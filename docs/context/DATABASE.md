@@ -301,6 +301,13 @@
 - `idx_premises_category` (category)
 - `idx_premises_actual` (actual)
 
+**Файл-исходник (08.12.2026):** при загрузке через
+`POST /api/projects/{id}/premises/upload` байты пишутся в `StoragePort`
+(Спека 8.0 §0.3 п.10), в `data` хранится ключ объекта: `storage_key`, `file_name`,
+`file_size`, `mime_type`. Легаси-строки хранят абсолютный путь в `data.file_path`;
+роут скачивания читает `storage_key`, а при его отсутствии — `file_path`
+(совместимость до разового переноса).
+
 **FK:** `premises_project_id_fkey` → projects.id (CASCADE).
 
 **Формат `data`:** каждое значение — `{"value": ..., "owner": ..., "source": ...}`;

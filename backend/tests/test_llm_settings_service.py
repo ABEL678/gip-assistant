@@ -140,9 +140,11 @@ async def test_update_fields(repo):
     changed = await service.update(
         uuid4(),
         provider=LLMProvider.OPENAI_COMPATIBLE,
+        base_url="https://api.example.com/v1",
         model_name="  gpt-4o  ",
     )
     assert changed.provider is LLMProvider.OPENAI_COMPATIBLE
+    assert changed.base_url == "https://api.example.com/v1"
     assert changed.model_name == "gpt-4o"
 
     repo.get_by_id.return_value = _settings()
@@ -234,3 +236,61 @@ async def test_delete(repo):
     repo.get_by_id.return_value = None
     with pytest.raises(ValueError, match="не найдены"):
         await service.delete(uuid4())
+
+
+# ---------- N1: base_url для openai_compatible — инвариант сервиса ----------
+
+
+@pytest.mark.asyncio
+async def test_create_openai_compatible_requires_base_url(repo):
+    """create: openai_compatible без base_url — ValueError, в репозиторий не пишем."""
+    service = _service(repo)
+
+    with pytest.raises(ValueError, match="base_url"):
+        await service.create(LLMProvider.OPENAI_COMPATIBLE, "gpt-4o-mini")
+
+    repo.save.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_create_openai_compatible_with_base_url(repo):
+    """create: openai_compatible с base_url — сохраняется нормализованным."""
+    service = _service(repo)
+
+    saved = await service.create(
+        LLMProvider.OPENAI_COMPATIBLE,
+        "gpt-4o-mini",
+        base_url="  https://api.example.com/v1  ",
+    )
+
+    assert saved.base_url == "https://api.example.com/v1"
+
+
+@pytest.mark.asyncio
+async def test_update_openai_compatible_keeps_base_url_invariant(repo):
+    """update: отсутствие base_url у openai_compatible — ValueError до save."""
+    settings = _settings(provider=LLMProvider.OPENAI_COMPATIBLE, base_url=None)
+    repo.get_by_id.return_value = settings
+    service = _service(repo)
+
+    with pytest.raises(ValueError, match="base_url"):
+        await service.update(settings.id, provider=LLMProvider.OPENAI_COMPATIBLE)
+
+    repo.save.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_update_cannot_clear_base_url_for_openai_compatible(repo):
+    """update: пустой base_url ("" = очистить) у openai_compatible — ValueError."""
+    settings = _settings(
+        provider=LLMProvider.OPENAI_COMPATIBLE,
+        base_url="https://api.example.com/v1",
+    )
+    repo.get_by_id.return_value = settings
+    service = _service(repo)
+
+    with pytest.raises(ValueError, match="base_url"):
+        await service.update(settings.id, base_url="")
+
+    repo.save.assert_not_awaited()
+

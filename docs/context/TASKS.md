@@ -612,6 +612,13 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 08.12.2026 — fix: три «важно» из аудита Волны 3 (N1, N2, N8)
+
+- ✅ **N1 (слой валидации):** правило «`openai_compatible` требует `base_url`» перенесено из роута `admin_llm.py` в `LLMSettingsService._require_base_url` и вызывается в `create()` и `update()` (проверяется итоговая пара `provider/base_url`, а не только присланные поля). Роут оставляет только маппинг `ValueError → 400`; `HTTPException` из адаптера убран.
+- ✅ **N2 (StoragePort для вложений):** `POST /api/projects/{id}/premises/upload` и `GET /api/premises/{id}/file` переведены на `StoragePort`: блокирующий `open(..., "wb")` в async-роуте убран, ключ `premises/{project_id}/{uuid}_{имя}` (имя санитизируется через `Path(...).name`), в `data` — `storage_key`/`file_name`/`file_size`/`mime_type`; скачивание — `StreamingResponse`; легаси-строки с `data.file_path` продолжают читаться (fallback). Ошибка сохранения метаданных удаляет объект (нет сирот).
+- ✅ **N8 (лимит загрузки):** `MAX_DOCUMENT_SIZE_BYTES = 50 МБ` в `DocumentVersionService.upload` (`ValueError` → 400) + ранний отказ по `UploadFile.size` в роуте до чтения файла в память. Как у файлов-исходников premises.
+- ✅ Тесты: 591 → 604 passed (+13: 4 на инвариант `base_url`, 2 на лимит размера версии, 7 на файлы-исходники через StoragePort). `premises.py` и его тест почищены от pre-existing lint: ruff 192 → 185. Схемы/типы OpenAPI не изменились (только summary/description параметра загрузки файла-исходника).
+
 ### 08.12.2026 — Волна 2: каркас Auth (M3 + m4)
 
 - ✅ **БД:** `users.password_hash VARCHAR(255) NULL` (telegram-пользователи без пароля валидны) + частичный уникальный индекс `uq_users_email` (`WHERE email IS NOT NULL`) — в `__table_args__` модели. Миграция `b3f7c1d94a20`; `upgrade head` → `downgrade -1` → `upgrade head` прошли, таблица `users` пуста (конфликтов индекса нет).
@@ -1118,7 +1125,7 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 547 | — |
+| Тесты pytest (backend) | 604 | — |
 | Тесты (frontend) | 0 | — (UI сброшен) |
 | Таблиц в БД | 23 + служебная `alembic_version` (DATABASE.md §2, 08.12.2026) | — |
 | `sa.Enum`-колонок с `values_callable` | 13 из 13 (08.12.2026) | 13 из 13 |

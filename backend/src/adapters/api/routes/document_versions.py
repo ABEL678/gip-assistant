@@ -26,6 +26,9 @@ from backend.src.domain.ports.storage_port import (
     StorageError,
     StorageObjectNotFoundError,
 )
+from backend.src.domain.services.document_version_service import (
+    MAX_DOCUMENT_SIZE_BYTES,
+)
 
 router = APIRouter(prefix="/api", tags=["document-versions"])
 
@@ -50,6 +53,12 @@ async def create_document_version(
     format_archive: Annotated[str | None, Form(max_length=20)] = None,
 ) -> DocumentVersionRead:
     # Ключ объекта, размер и SHA-256 считает сервис, а не клиент.
+    # Ранний отказ по size (если парсер его знает) — до чтения файла в память.
+    if file.size is not None and file.size > MAX_DOCUMENT_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Файл версии больше 50 МБ",
+        )
     data = await file.read()
     try:
         created = await service.upload(

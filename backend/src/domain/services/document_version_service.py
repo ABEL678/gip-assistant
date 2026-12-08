@@ -19,6 +19,9 @@ from backend.src.domain.ports.storage_port import StorageError, StoragePort
 
 logger = logging.getLogger(__name__)
 
+# Верхний предел размера файла версии: 50 МБ (как у файлов-исходников premises).
+MAX_DOCUMENT_SIZE_BYTES = 50 * 1024 * 1024
+
 
 def build_document_object_key(document_id: UUID, version: str) -> str:
     """Ключ объекта версии в хранилище: documents/{document_id}/{version}/{uuid}."""
@@ -87,6 +90,8 @@ class DocumentVersionService:
         """
         if not data:
             raise ValueError("Файл версии пуст")
+        if len(data) > MAX_DOCUMENT_SIZE_BYTES:
+            raise ValueError("Файл версии больше 50 МБ")
 
         await self._require_document(document_id)
 

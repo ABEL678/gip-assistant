@@ -399,6 +399,52 @@ async def test_upload_rejects_empty_file(version_repo, document_repo, service, f
 
 
 @pytest.mark.asyncio
+async def test_upload_rejects_too_large_file(
+    version_repo, document_repo, service, fake_storage, monkeypatch
+):
+    """Файл больше лимита (50 МБ) — ValueError до записи в хранилище (N8)."""
+    import backend.src.domain.services.document_version_service as dvs
+
+    monkeypatch.setattr(dvs, "MAX_DOCUMENT_SIZE_BYTES", 4)
+    document_repo.get_by_id.return_value = Document(
+        project_id=uuid4(),
+        document_type_id=uuid4(),
+        document_name="ПЗ",
+    )
+
+    with pytest.raises(ValueError, match="больше"):
+        await service.upload(
+            document_id=uuid4(), version="v1.0", file_name="a.pdf", data=b"12345"
+        )
+
+    assert fake_storage.saved == []
+    version_repo.save.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_upload_accepts_file_at_size_limit(
+    version_repo, document_repo, service, fake_storage, monkeypatch
+):
+    """Файл ровно по лимиту проходит (граница не ломает загрузку)."""
+    import backend.src.domain.services.document_version_service as dvs
+
+    monkeypatch.setattr(dvs, "MAX_DOCUMENT_SIZE_BYTES", 4)
+    document_repo.get_by_id.return_value = Document(
+        project_id=uuid4(),
+        document_type_id=uuid4(),
+        document_name="ПЗ",
+    )
+    version_repo.save.side_effect = lambda v: v
+
+    result = await service.upload(
+        document_id=uuid4(), version="v1.0", file_name="a.pdf", data=b"1234"
+    )
+
+    assert result.size_bytes == 4
+    assert len(fake_storage.saved) == 1
+
+
+@pytest.mark.asyncio
 async def test_upload_rejects_missing_document(
     version_repo, document_repo, service, fake_storage
 ):

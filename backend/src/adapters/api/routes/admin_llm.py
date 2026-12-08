@@ -22,7 +22,6 @@ from backend.src.application.dto.admin_llm import (
     LLMSwitchRequest,
 )
 from backend.src.domain.entities.llm_settings import LLMSettings
-from backend.src.domain.value_objects.enums import LLMProvider
 
 logger = logging.getLogger(__name__)
 
@@ -32,22 +31,9 @@ router = APIRouter(
     dependencies=[Depends(get_current_user)],
 )
 
-_OPENAI_COMPATIBLE_NEEDS_BASE_URL = (
-    "Для провайдера openai_compatible обязателен base_url"
-)
-
 
 def _to_read(settings_row: LLMSettings) -> LLMSettingsRead:
     return LLMSettingsRead.model_validate(settings_row, from_attributes=True)
-
-
-def _require_base_url(provider: LLMProvider, base_url: str | None) -> None:
-    """openai_compatible без base_url работать не может (400, не 500)."""
-    if provider is LLMProvider.OPENAI_COMPATIBLE and not base_url:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=_OPENAI_COMPATIBLE_NEEDS_BASE_URL,
-        )
 
 
 # ---------- Статус и переключение ----------
@@ -155,7 +141,6 @@ async def create_llm_settings(
     payload: LLMSettingsCreate,
     settings_service: LLMSettingsServiceDep,
 ) -> LLMSettingsRead:
-    _require_base_url(payload.provider, payload.base_url)
     try:
         created = await settings_service.create(
             provider=payload.provider,
@@ -190,10 +175,6 @@ async def update_llm_settings(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Настройки LLM {settings_id} не найдены",
         )
-
-    provider = payload.provider or current.provider
-    base_url = payload.base_url if payload.base_url is not None else current.base_url
-    _require_base_url(provider, base_url)
 
     try:
         updated = await settings_service.update(

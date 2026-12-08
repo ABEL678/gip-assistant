@@ -7,25 +7,55 @@ PATCH  /api/premises/{id}                         — обновить ввод�
 DELETE /api/premises/{id}                         — удалить вводную
 """
 
-from uuid import UUID
+import logging
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Annotated
+from urllib.parse import quote
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import StreamingResponse
 
-from backend.src.adapters.api.dependencies import PremiseServiceDep
+from backend.src.adapters.api.dependencies import PremiseServiceDep, StoragePortDep
 from backend.src.application.dto.premise import (
     PremiseCreate,
     PremiseRead,
     PremiseUpdate,
 )
+from backend.src.domain.ports.storage_port import (
+    StorageError,
+    StorageObjectNotFoundError,
+    StoragePort,
+)
 from backend.src.domain.value_objects.enums import PremiseCategory
-import os
-import uuid
-from pathlib import Path
 
-UPLOAD_DIR = Path("backend/uploads")
+logger = logging.getLogger(__name__)
+
+# Лимит размера файла-исходника: 50 МБ (как было в роуте до перевода на StoragePort).
+_MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024
+_CHUNK_SIZE = 64 * 1024
 
 router = APIRouter(prefix="/api", tags=["premises"])
+
+
+def build_premise_object_key(project_id: UUID, file_name: str) -> str:
+    """Ключ объекта-исходника: `premises/{project_id}/{uuid}_{имя}`."""
+    return f"premises/{project_id}/{uuid4()}_{file_name}"
+
+
+async def _stream_bytes(data: bytes) -> AsyncIterator[bytes]:
+    """Отдать байты порциями, не загружая их повторно в память."""
+    for offset in range(0, len(data), _CHUNK_SIZE):
+        yield data[offset : offset + _CHUNK_SIZE]
+
+
+async def _discard_object(storage: StoragePort, key: str) -> None:
+    """Best-effort удаление осиротевшего объекта (ошибка хранилища не маскирует исходную)."""
+    try:
+        await storage.delete(key)
+    except StorageError:
+        logger.warning("premise_storage_cleanup_failed key=%s", key)
 
 
 @router.post(
@@ -145,52 +175,91 @@ async def delete_premise(
 )
 async def upload_premise_file(
     project_id: UUID,
-    file: UploadFile = File(...),
-    category: PremiseCategory = Form(PremiseCategory.SOURCE_DATA),
-    name: str | None = Form(None),
-    service: PremiseServiceDep = None,  # type: ignore[assignment]
+    service: PremiseServiceDep,
+    storage: StoragePortDep,
+    file: Annotated[UploadFile, File(description="Файл-исходник")],
+    category: Annotated[PremiseCategory, Form()] = PremiseCategory.SOURCE_DATA,
+    name: Annotated[str | None, Form()] = None,
 ) -> PremiseRead:
-    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    project_dir = UPLOAD_DIR / str(project_id)
-    project_dir.mkdir(exist_ok=True)
-
-    file_id = uuid.uuid4()
-    safe_name = file.filename or "file"
-    file_path = project_dir / f"{file_id}_{safe_name}"
-
-    content = await file.read()
-    if len(content) > 50 * 1024 * 1024:
+    # Байты — только в StoragePort (Спека 8.0 §0.3 п.10), в БД — ключ объекта.
+    if file.size is not None and file.size > _MAX_FILE_SIZE_BYTES:
         raise HTTPException(400, "File too large (max 50 MB)")
 
-    with open(file_path, "wb") as f:
-        f.write(content)
+    safe_name = Path(file.filename or "file").name
+    content = await file.read()
+    if len(content) > _MAX_FILE_SIZE_BYTES:
+        raise HTTPException(400, "File too large (max 50 MB)")
 
-    premise_name = name or Path(safe_name).stem
+    key = build_premise_object_key(project_id, safe_name)
+    try:
+        await storage.save(key, content, file.content_type)
+    except StorageError as err:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Хранилище файлов недоступно",
+        ) from err
+
     data = {
-        "file_path": str(file_path),
+        "storage_key": key,
         "file_name": safe_name,
         "file_size": len(content),
         "mime_type": file.content_type,
     }
 
-    created = await service.create(
-        project_id=project_id,
-        category=category,
-        name=premise_name,
-        data=data,
-    )
+    try:
+        created = await service.create(
+            project_id=project_id,
+            category=category,
+            name=name or Path(safe_name).stem,
+            data=data,
+        )
+    except ValueError as err:
+        await _discard_object(storage, key)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)
+        ) from err
+    except Exception:
+        # Метаданные не сохранены — не оставляем осиротевший объект.
+        await _discard_object(storage, key)
+        raise
     return PremiseRead.model_validate(created, from_attributes=True)
 
 
-@router.get("/premises/{premise_id}/file")
+@router.get("/premises/{premise_id}/file", summary="Скачать файл-исходник")
 async def download_premise_file(
     premise_id: UUID,
-    service: PremiseServiceDep = None,  # type: ignore[assignment]
-):
+    service: PremiseServiceDep,
+    storage: StoragePortDep,
+) -> StreamingResponse:
     premise = await service.get(premise_id)
     if not premise:
         raise HTTPException(404, "Premise not found")
-    file_path = premise.data.get("file_path") if premise.data else None
-    if not file_path or not os.path.exists(file_path):
+
+    data = premise.data or {}
+    # Новые строки хранят ключ в `storage_key`; легаси — абсолютный путь в `file_path`
+    # (локальный адаптер принимает абсолютный ключ как есть).
+    key = data.get("storage_key") or data.get("file_path")
+    if not key:
         raise HTTPException(404, "File not found")
-    return FileResponse(file_path, filename=premise.data.get("file_name"))
+
+    try:
+        content = await storage.open(key)
+    except StorageObjectNotFoundError as err:
+        raise HTTPException(404, "File not found") from err
+    except StorageError as err:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Хранилище файлов недоступно",
+        ) from err
+
+    file_name = str(data.get("file_name") or "file")
+    media_type = str(data.get("mime_type") or "application/octet-stream")
+    return StreamingResponse(
+        _stream_bytes(content),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": (
+                f"attachment; filename*=UTF-8''{quote(file_name)}"
+            ),
+        },
+    )

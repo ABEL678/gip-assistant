@@ -51,6 +51,7 @@ class LLMSettingsService:
         """
         model_name = self._validate_model_name(model_name)
         normalized_base_url = self._normalize_base_url(base_url)
+        self._require_base_url(provider, normalized_base_url)
         validated_params = self._validate_params(params or {})
 
         encrypted: bytes | None = None
@@ -114,6 +115,10 @@ class LLMSettingsService:
             else:
                 settings.api_key_encrypted = None
                 settings.api_key_last4 = None
+
+        # Проверяем итоговую пару provider/base_url (а не только присланные поля):
+        # `None` означает «не менять», поэтому правило держится для любого писателя.
+        self._require_base_url(settings.provider, settings.base_url)
 
         saved = await self._repo.save(settings)
         logger.info("llm_settings_updated id=%s", saved.id)
@@ -183,6 +188,18 @@ class LLMSettingsService:
         if not (value.startswith("http://") or value.startswith("https://")):
             raise ValueError("base_url должен начинаться с http:// или https://")
         return value
+
+    @staticmethod
+    def _require_base_url(provider: LLMProvider, base_url: str | None) -> None:
+        """`openai_compatible` без base_url работать не может — ошибка валидации.
+
+        Правило живёт в сервисе, а не в роуте: его обязан соблюдать любой
+        писатель настроек (роут, скрипт, будущие AI-эндпоинты).
+        """
+        if provider is LLMProvider.OPENAI_COMPATIBLE and not base_url:
+            raise ValueError(
+                "Для провайдера openai_compatible обязателен base_url"
+            )
 
     @staticmethod
     def _validate_key(key: str) -> None:

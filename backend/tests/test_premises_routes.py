@@ -4,14 +4,13 @@
 FastAPI 0.143.x + TestClient (middleware не инициализирует AsyncExitStack).
 """
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
-import httpx
-from httpx import ASGITransport, AsyncClient
 from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 
 from backend.src.domain.value_objects.enums import PremiseCategory
 
@@ -48,8 +47,8 @@ def _make_premise(
     premise.schema = schema or {}
     premise.source_goal_id = None
     premise.source_document_id = None
-    premise.created_at = created_at or datetime.now(timezone.utc)
-    premise.updated_at = updated_at or datetime.now(timezone.utc)
+    premise.created_at = created_at or datetime.now(UTC)
+    premise.updated_at = updated_at or datetime.now(UTC)
     return premise
 
 
@@ -68,25 +67,29 @@ class TestPremisesRoutes:
         return service
 
     @pytest.fixture
-    async def client(self, mock_service):
+    async def client(self, mock_service, fake_storage):
         """Создаём AsyncClient с моками зависимостей."""
         # Создаём тестовый FastAPI app
+        from backend.src.adapters.api.dependencies import (
+            get_premise_service,
+            get_storage_port,
+        )
         from backend.src.adapters.api.routes.premises import router as premises_router
-        from backend.src.adapters.api.dependencies import get_premise_service
 
         app = FastAPI()
         app.include_router(premises_router)
 
-        # Мокируем зависимость
+        # Мокируем зависимости: сервис — AsyncMock, хранилище — in-memory fake
         def override_get_service():
             return mock_service
 
         app.dependency_overrides[get_premise_service] = override_get_service
+        app.dependency_overrides[get_storage_port] = lambda: fake_storage
 
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as ac:
             yield ac
-        
+
         # Очистка
         app.dependency_overrides.clear()
 
@@ -229,3 +232,128 @@ class TestPremisesRoutes:
         data = response.json()
         assert data["name"] == "Вводная с датой"
         assert data["date"] == "2026-10-17"
+
+    # ---------- Файлы-исходники через StoragePort (N2) ----------
+
+    async def test_upload_premise_file_uses_storage(
+        self, client, mock_service, fake_storage
+    ):
+        """POST upload: байты уходят в StoragePort, в БД — ключ, не путь."""
+        project_id = uuid4()
+        mock_service.create.return_value = _make_premise(
+            project_id=project_id,
+            data={"storage_key": "premises/x"},
+        )
+
+        response = await client.post(
+            f"/api/projects/{project_id}/premises/upload",
+            files={"file": ("tz.txt", b"hello", "text/plain")},
+        )
+
+        assert response.status_code == 201
+        assert len(fake_storage.saved) == 1
+        key, content, content_type = fake_storage.saved[0]
+        assert key.startswith(f"premises/{project_id}/")
+        assert content == b"hello"
+        assert content_type == "text/plain"
+
+        data_arg = mock_service.create.call_args.kwargs["data"]
+        assert data_arg["storage_key"] == key
+        assert data_arg["file_name"] == "tz.txt"
+        assert data_arg["file_size"] == 5
+        assert "file_path" not in data_arg
+
+    async def test_upload_premise_file_sanitizes_filename(
+        self, client, mock_service, fake_storage
+    ):
+        """Имя файла не даёт выйти за пределы префикса ключа."""
+        project_id = uuid4()
+        mock_service.create.return_value = _make_premise(data={"storage_key": "k"})
+
+        response = await client.post(
+            f"/api/projects/{project_id}/premises/upload",
+            files={"file": ("../evil.txt", b"x", "text/plain")},
+        )
+
+        assert response.status_code == 201
+        key = fake_storage.saved[0][0]
+        assert key.startswith(f"premises/{project_id}/")
+        assert "../" not in key
+        assert key.endswith("_evil.txt")
+
+    async def test_upload_premise_file_removes_object_on_error(
+        self, client, mock_service, fake_storage
+    ):
+        """Ошибка сохранения метаданных не оставляет осиротевший объект."""
+        mock_service.create.side_effect = ValueError("bad premise")
+
+        response = await client.post(
+            f"/api/projects/{uuid4()}/premises/upload",
+            files={"file": ("tz.txt", b"hello", "text/plain")},
+        )
+
+        assert response.status_code == 400
+        assert len(fake_storage.saved) == 1
+        assert fake_storage.deleted == [fake_storage.saved[0][0]]
+        assert fake_storage.objects == {}
+
+    async def test_download_premise_file_streams_from_storage(
+        self, client, mock_service, fake_storage
+    ):
+        """GET file: байты идут из StoragePort потоком, не JSON."""
+        key = "premises/p/file.txt"
+        await fake_storage.save(key, b"hello", "text/plain")
+        premise = _make_premise(
+            data={
+                "storage_key": key,
+                "file_name": "file.txt",
+                "mime_type": "text/plain",
+            }
+        )
+        mock_service.get.return_value = premise
+
+        response = await client.get(f"/api/premises/{premise.id}/file")
+
+        assert response.status_code == 200
+        assert response.content == b"hello"
+        assert response.headers["content-type"].startswith("text/plain")
+        assert "attachment" in response.headers["content-disposition"]
+        assert fake_storage.opened == [key]
+
+    async def test_download_premise_file_legacy_file_path(
+        self, client, mock_service, fake_storage
+    ):
+        """Легаси-строки с data.file_path читаются через StoragePort."""
+        legacy_path = "/old/uploads/tz.txt"
+        await fake_storage.save(legacy_path, b"old", None)
+        premise = _make_premise(
+            data={"file_path": legacy_path, "file_name": "tz.txt"}
+        )
+        mock_service.get.return_value = premise
+
+        response = await client.get(f"/api/premises/{premise.id}/file")
+
+        assert response.status_code == 200
+        assert response.content == b"old"
+        assert fake_storage.opened == [legacy_path]
+
+    async def test_download_premise_file_missing_object(
+        self, client, mock_service
+    ):
+        """Объекта по ключу нет — 404, не 500."""
+        premise = _make_premise(data={"storage_key": "missing/key"})
+        mock_service.get.return_value = premise
+
+        response = await client.get(f"/api/premises/{premise.id}/file")
+
+        assert response.status_code == 404
+
+    async def test_download_premise_file_without_key(self, client, mock_service):
+        """Нет ни storage_key, ни file_path — 404."""
+        premise = _make_premise(data={})
+        mock_service.get.return_value = premise
+
+        response = await client.get(f"/api/premises/{premise.id}/file")
+
+        assert response.status_code == 404
+

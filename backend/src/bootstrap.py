@@ -1,10 +1,52 @@
 """Composition Root. Собирает зависимости приложения."""
 
 from functools import lru_cache
+from uuid import UUID
 
+from backend.src.adapters.db.repositories import (
+    SqlAlchemyLLMSettingsRepository,
+    SqlAlchemyProjectRepository,
+)
+from backend.src.adapters.db.session import AsyncSessionLocal
+from backend.src.adapters.llm.runtime import RuntimeLLMAdapter
+from backend.src.adapters.security.fernet_cipher import FernetCipher
+from backend.src.adapters.storage import build_storage
 from backend.src.config import Settings, settings
+from backend.src.domain.entities.llm_settings import LLMSettings
+from backend.src.domain.entities.project import Project
 from backend.src.domain.ports.ai_port import AIPort
 from backend.src.domain.ports.ai_stub import AIStub
+from backend.src.domain.ports.llm_provider import LLMProviderPort
+from backend.src.domain.ports.storage_port import StoragePort
+
+
+async def load_active_llm_settings() -> LLMSettings | None:
+    """Активная настройка LLM (короткоживущая сессия, только SELECT)."""
+    async with AsyncSessionLocal() as session:
+        return await SqlAlchemyLLMSettingsRepository(session).get_active()
+
+
+async def load_llm_api_key(settings_id: UUID) -> str | None:
+    """Расшифрованный API-ключ настройки LLM.
+
+    Plaintext живёт только в памяти адаптера и не логируется.
+    Ошибки расшифровки `RuntimeLLMAdapter` поднимает как `LLMProviderError`.
+    """
+    async with AsyncSessionLocal() as session:
+        llm_settings = await SqlAlchemyLLMSettingsRepository(session).get_by_id(
+            settings_id
+        )
+    if llm_settings is None or llm_settings.api_key_encrypted is None:
+        return None
+    return FernetCipher(settings.LLM_ENCRYPTION_KEY).decrypt(
+        llm_settings.api_key_encrypted
+    )
+
+
+async def load_project_for_llm(project_id: UUID) -> Project | None:
+    """Проект для проверки светофора (короткоживущая сессия, только SELECT)."""
+    async with AsyncSessionLocal() as session:
+        return await SqlAlchemyProjectRepository(session).get_by_id(project_id)
 
 
 class Container:
@@ -12,11 +54,28 @@ class Container:
 
     def __init__(self, app_settings: Settings) -> None:
         self.settings = app_settings
+        # Черновики ТЗ (веха 5) — пока заглушка.
         self._ai_port: AIPort = AIStub()
+        self._storage_port: StoragePort = build_storage(app_settings)
+        self._llm_provider: LLMProviderPort = RuntimeLLMAdapter(
+            load_active_settings=load_active_llm_settings,
+            load_api_key=load_llm_api_key,
+            load_project=load_project_for_llm,
+        )
 
     @property
     def ai_port(self) -> AIPort:
         return self._ai_port
+
+    @property
+    def storage_port(self) -> StoragePort:
+        """Хранилище файлов по settings.STORAGE_BACKEND."""
+        return self._storage_port
+
+    @property
+    def llm_provider(self) -> LLMProviderPort:
+        """RuntimeLLMAdapter: активный провайдер, TTL-кэш, светофор."""
+        return self._llm_provider
 
 
 @lru_cache

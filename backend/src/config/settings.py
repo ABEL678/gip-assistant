@@ -45,6 +45,15 @@ class Settings(BaseSettings):
     # --- LLM ---
     LLM_ENCRYPTION_KEY: str = ""
 
+    # --- Storage (S3 / локальное хранилище файлов, M4) ---
+    STORAGE_BACKEND: str = "local"  # "local" | "s3"
+    STORAGE_LOCAL_DIR: str = "backend/uploads"
+    S3_ENDPOINT_URL: str = ""  # для S3-совместимых (Cloud.ru Object Storage)
+    S3_REGION: str = ""
+    S3_BUCKET: str = ""
+    S3_ACCESS_KEY: str = ""
+    S3_SECRET_KEY: str = ""
+
     # --- CORS ---
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
 

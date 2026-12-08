@@ -749,10 +749,12 @@
 - Причина RFI — `Decision` (`rfi_cause_decision_id`) или `Goal` (`rfi_cause_goal_id`), в одном RFI — одна причина; срок ответа — `rfi_due_date`; состояние — `rfi_state`.
 - Состояния `RfiState` (6 значений): `open` → `sent` → `answered` → `registered` / `closed`; `escalated` — эскалация просрочки.
 - Предложения RFI — эфемерные (`RfiProposal`, в БД не сохраняются), генерируются правилами («решение без ИД», «просроченный RFI» — 6.12b); утверждение предложения создаёт RFI: `formulation` → `title`, `rationale` → `description`.
-- Известные ограничения (TASKS.md §4, 6.12d): сервер не дедуплицирует предложения; `RfiRead` не содержит `description` (правка DTO — после вехи 4).
+- **Серверная дедупликация (шаг 4.1, 08.12.2026):** `GET .../rfis/proposals` не возвращает `create`-предложение, если по той же причине (`rfi_cause_decision_id`) уже есть открытый RFI (`rfi_state` не в `closed`/`registered`; `null` = открытый), и `escalate`-предложение для RFI, уже находящегося в `escalated`. Дедупликация — по фактическому состоянию RFI, без поля `processed_at` и без миграции (отклонение от `spec_week_4.md` §6 «без дедупликации» по заданию шага 4.1).
+- `RfiRead` содержит `description` (обоснование RFI; у старых RFI — `null`).
+- Известное расхождение (TASKS.md §4): спека §11 предполагает Action «Эскалировать», реализация выполняет только переход `rfi_state → escalated` (спека §7).
 
 ### GET /api/projects/{project_id}/rfis/proposals
-Предложения RFI (из правил). — 200: `RfiProposal[]`.
+Предложения RFI (из правил), без уже обработанных источников (дедупликация — см. выше). — 200: `RfiProposal[]`.
 
 ### POST /api/projects/{project_id}/rfis/from-proposal
 Утвердить предложение — создать RFI. Тело: `RfiProposalApprove` (`formulation`, `rationale`, `rfi_cause_decision_id`, `rfi_due_date`, `rfi_state` — опционально). — 201: `RfiRead`; 400 — `ValueError`; 409 — конфликт.
@@ -776,7 +778,7 @@ RFI по ID. — 200: `RfiRead`; 404.
 Эскалировать RFI (перевод в `escalated`; автономное действие агента RFI — 6.12e, DOMAIN.md §9.2). — 200: `RfiRead`; 400.
 
 **Ошибки (общие для группы):** `ValueError` → 400 (доменное правило), `IntegrityError` → 409 (конфликт), не найдено → 404.
-**Примечание:** спека предполагает Action «Эскалировать», реализация 6.12c выполняет только RFI-переход (согласование — TASKS.md §4, после вехи 4).
+**Примечание:** спека §11 предполагает Action «Эскалировать», реализация (спека §7) выполняет только RFI-переход; решение владельца — TASKS.md §4 (шаг 4.1).
 
 ---
 

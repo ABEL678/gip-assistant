@@ -6,12 +6,15 @@ from uuid import UUID
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.src.adapters.db.models.document import DocumentModel
-from backend.src.adapters.db.models.premise import PremiseModel
 from backend.src.adapters.db.models.task import Task as TaskModel
+from backend.src.adapters.db.repositories.task_mapping import (
+    fetch_premise_ids,
+    fetch_premise_ids_batch,
+    to_domain,
+)
 from backend.src.domain.entities.task import Task
 from backend.src.domain.ports.repositories import TaskRepository
-from backend.src.domain.value_objects.enums import RfiState, TaskStatus
+from backend.src.domain.value_objects.enums import TaskStatus
 
 
 class SqlAlchemyTaskRepository(TaskRepository):
@@ -27,11 +30,11 @@ class SqlAlchemyTaskRepository(TaskRepository):
         if model is None:
             return None
         premise_ids = (
-            await self._fetch_premise_ids(model.id)
+            await fetch_premise_ids(self._session, model.id)
             if model.is_rfi
             else []
         )
-        return self._to_domain(model, premise_ids=premise_ids)
+        return to_domain(model, premise_ids=premise_ids)
 
     async def get_by_project(
         self, project_id: UUID, limit: int = 500, offset: int = 0
@@ -44,16 +47,7 @@ class SqlAlchemyTaskRepository(TaskRepository):
             .offset(offset)
         )
         result = await self._session.execute(stmt)
-        models = result.scalars().all()
-        tasks = []
-        for m in models:
-            premise_ids = (
-                await self._fetch_premise_ids(m.id)
-                if m.is_rfi
-                else []
-            )
-            tasks.append(self._to_domain(m, premise_ids=premise_ids))
-        return tasks
+        return await self._to_domains(result.scalars().all())
 
     async def get_by_pair(
         self,
@@ -80,16 +74,7 @@ class SqlAlchemyTaskRepository(TaskRepository):
             )
         )
         result = await self._session.execute(stmt)
-        models = result.scalars().all()
-        tasks = []
-        for m in models:
-            premise_ids = (
-                await self._fetch_premise_ids(m.id)
-                if m.is_rfi
-                else []
-            )
-            tasks.append(self._to_domain(m, premise_ids=premise_ids))
-        return tasks
+        return await self._to_domains(result.scalars().all())
 
     async def get_overdue(self, as_of: date | None = None) -> list[Task]:
         as_of = as_of or date.today()
@@ -98,16 +83,7 @@ class SqlAlchemyTaskRepository(TaskRepository):
             TaskModel.status.notin_([TaskStatus.DONE, TaskStatus.CANCELLED]),
         )
         result = await self._session.execute(stmt)
-        models = result.scalars().all()
-        tasks = []
-        for m in models:
-            premise_ids = (
-                await self._fetch_premise_ids(m.id)
-                if m.is_rfi
-                else []
-            )
-            tasks.append(self._to_domain(m, premise_ids=premise_ids))
-        return tasks
+        return await self._to_domains(result.scalars().all())
 
     async def get_upcoming(self, days: int = 3) -> list[Task]:
         today = date.today()
@@ -118,16 +94,7 @@ class SqlAlchemyTaskRepository(TaskRepository):
             TaskModel.status.notin_([TaskStatus.DONE, TaskStatus.CANCELLED]),
         )
         result = await self._session.execute(stmt)
-        models = result.scalars().all()
-        tasks = []
-        for m in models:
-            premise_ids = (
-                await self._fetch_premise_ids(m.id)
-                if m.is_rfi
-                else []
-            )
-            tasks.append(self._to_domain(m, premise_ids=premise_ids))
-        return tasks
+        return await self._to_domains(result.scalars().all())
 
     async def save(self, task: Task) -> Task:
         model = self._to_model(task)
@@ -135,11 +102,11 @@ class SqlAlchemyTaskRepository(TaskRepository):
         await self._session.flush()
         await self._session.refresh(merged)
         premise_ids = (
-            await self._fetch_premise_ids(merged.id)
+            await fetch_premise_ids(self._session, merged.id)
             if merged.is_rfi
             else []
         )
-        return self._to_domain(merged, premise_ids=premise_ids)
+        return to_domain(merged, premise_ids=premise_ids)
 
     async def bulk_save(self, tasks: list[Task]) -> list[Task]:
         models = [self._to_model(t) for t in tasks]
@@ -147,15 +114,7 @@ class SqlAlchemyTaskRepository(TaskRepository):
         await self._session.flush()
         for m in models:
             await self._session.refresh(m)  # ← НОВЫЙ ЦИКЛ
-        result = []
-        for m in models:
-            premise_ids = (
-                await self._fetch_premise_ids(m.id)
-                if m.is_rfi
-                else []
-            )
-            result.append(self._to_domain(m, premise_ids=premise_ids))
-        return result
+        return await self._to_domains(models)
 
     async def delete(self, task_id: UUID) -> None:
         stmt = delete(TaskModel).where(TaskModel.id == task_id)
@@ -164,49 +123,14 @@ class SqlAlchemyTaskRepository(TaskRepository):
 
     # ---------- Mapping ----------
 
-    async def _fetch_premise_ids(self, task_id: UUID) -> list[UUID]:
-        """Premise ID через цепочку: Task → Document → Premise.
-
-        SELECT premise.id FROM premises
-        JOIN documents ON premises.source_document_id = documents.id
-        WHERE documents.rfi_id = :task_id
-        """
-        stmt = (
-            select(PremiseModel.id)
-            .join(DocumentModel, PremiseModel.source_document_id == DocumentModel.id)
-            .where(DocumentModel.rfi_id == task_id)
-        )
-        result = await self._session.execute(stmt)
-        return list(result.scalars().all())
-
-    def _to_domain(
-        self,
-        model: TaskModel,
-        premise_ids: list[UUID] | None = None,
-    ) -> Task:
-        return Task(
-            id=model.id,
-            project_id=model.project_id,
-            title=model.title,
-            description=model.description,
-            status=model.status,
-            assignee_id=model.assignee_id,
-            deadline=model.deadline,
-            section_code=model.section_code,
-            to_section_code=model.to_section_code,
-            sort_order=model.sort_order,
-            source=model.source,
-            is_complex=model.is_complex,
-            decision_id=model.decision_id,
-            is_rfi=model.is_rfi,
-            rfi_cause_decision_id=model.rfi_cause_decision_id,
-            rfi_cause_goal_id=model.rfi_cause_goal_id,
-            rfi_due_date=model.rfi_due_date,
-            rfi_state=RfiState(model.rfi_state) if model.rfi_state is not None else None,
-            premise_ids=premise_ids if premise_ids is not None else [],
-            created_at=model.created_at,
-            updated_at=model.updated_at,
-        )
+    async def _to_domains(self, models: list[TaskModel]) -> list[Task]:
+        """Смаппить список моделей, загрузив premise_ids одним запросом."""
+        rfi_ids = [m.id for m in models if m.is_rfi]
+        premise_map = await fetch_premise_ids_batch(self._session, rfi_ids)
+        return [
+            to_domain(m, premise_ids=premise_map.get(m.id, []))
+            for m in models
+        ]
 
     @staticmethod
     def _to_model(domain: Task) -> TaskModel:

@@ -4,7 +4,7 @@
 FastAPI 0.143.x + TestClient (middleware не инициализирует AsyncExitStack).
 """
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -396,3 +396,195 @@ class TestRfisRoutes:
         )
 
         assert response.status_code == 404
+
+    # --- #15 RfiRead.description ---
+
+    async def test_get_rfi_includes_description(self, client, mock_rfi_service):
+        """GET /rfis/{id} — 200, RfiRead содержит description (обоснование)."""
+        task_id = uuid4()
+        task = _make_task(
+            id=task_id,
+            rfi_state=RfiState.OPEN,
+            description="Не хватает ИД по нагрузкам на ВК",
+        )
+        mock_rfi_service.get.return_value = task
+
+        response = await client.get(f"/api/rfis/{task_id}")
+
+        assert response.status_code == 200
+        assert (
+            response.json()["description"]
+            == "Не хватает ИД по нагрузкам на ВК"
+        )
+
+    async def test_list_rfis_includes_description(self, client, mock_rfi_service):
+        """GET /projects/{id}/rfis — 200, description в списке."""
+        project_id = uuid4()
+        task = _make_task(
+            id=uuid4(),
+            project_id=project_id,
+            rfi_state=RfiState.OPEN,
+            description="Обоснование RFI",
+        )
+        mock_rfi_service.list_by_project.return_value = [task]
+
+        response = await client.get(f"/api/projects/{project_id}/rfis")
+
+        assert response.status_code == 200
+        assert response.json()[0]["description"] == "Обоснование RFI"
+
+    async def test_get_rfi_description_null_for_legacy(self, client, mock_rfi_service):
+        """GET /rfis/{id} — старый RFI без обоснования → description = null."""
+        task_id = uuid4()
+        mock_rfi_service.get.return_value = _make_task(id=task_id, rfi_state=RfiState.OPEN)
+
+        response = await client.get(f"/api/rfis/{task_id}")
+
+        assert response.status_code == 200
+        assert response.json()["description"] is None
+
+
+# ============================================================
+# Серверная дедупликация предложений (сквозь роут, реальный сервис)
+# ============================================================
+
+
+class _FakeDecisionRepo:
+    """Заглушка DecisionRepository для дедупликации."""
+
+    def __init__(self, decisions):
+        self._decisions = decisions
+
+    async def list_by_project(self, project_id):
+        return list(self._decisions)
+
+    async def get_by_id(self, decision_id):
+        return None
+
+
+class _FakeRfiRepo:
+    """Заглушка RfiRepository: RFI в памяти, мутируется тестом."""
+
+    def __init__(self, rfis=None):
+        self.rfis = list(rfis or [])
+
+    async def list_overdue(self, today, project_id):
+        return [
+            r
+            for r in self.rfis
+            if r.rfi_due_date is not None
+            and r.rfi_due_date < today
+            and r.rfi_state not in (RfiState.CLOSED, RfiState.REGISTERED)
+        ]
+
+    async def list_rfis_by_project(self, project_id):
+        return list(self.rfis)
+
+
+def _dedup_client(decision_repo, rfi_repo):
+    """App с реальным RfiProposalService поверх фейковых репозиториев."""
+    from backend.src.adapters.api.dependencies import (
+        get_rfi_proposal_service,
+        get_rfi_service,
+    )
+    from backend.src.adapters.api.routes.rfis import router as rfis_router
+    from backend.src.domain.services.rfi_proposal_service import (
+        RfiProposalService,
+    )
+
+    app = FastAPI()
+    app.include_router(rfis_router)
+    service = RfiProposalService(
+        decision_repo=decision_repo, rfi_repo=rfi_repo
+    )
+    app.dependency_overrides[get_rfi_proposal_service] = lambda: service
+    app.dependency_overrides[get_rfi_service] = lambda: AsyncMock()
+    return app
+
+
+class TestRfiProposalDedup:
+    """Повторный GET /proposals после обработки — предложения нет."""
+
+    @pytest.fixture
+    async def decision(self):
+        """Decision без Premise старше 5 дней."""
+        from backend.src.domain.entities.decision import Decision
+        from backend.src.domain.services.rfi_proposal_service import (
+            DECISION_AGE_DAYS,
+        )
+
+        created = date.today() - timedelta(days=DECISION_AGE_DAYS + 1)
+        decision = Decision(
+            project_id=uuid4(),
+            formulation="Передать расчёт ВК",
+            state="plan",
+            premise_ids=[],
+            created_at=datetime(
+                created.year, created.month, created.day, tzinfo=UTC
+            ),
+        )
+        decision.id = uuid4()
+        return decision
+
+    async def test_proposal_disappears_after_approval(self, decision):
+        """После утверждения (RFI по причине) GET /proposals пуст."""
+        project_id = decision.project_id
+        rfi_repo = _FakeRfiRepo()
+        app = _dedup_client(_FakeDecisionRepo([decision]), rfi_repo)
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            first = await client.get(
+                f"/api/projects/{project_id}/rfis/proposals"
+            )
+            assert first.status_code == 200
+            assert len(first.json()) == 1
+            assert first.json()[0]["action"] == "create"
+
+            # Утверждение предложения = созданный RFI с той же причиной
+            rfi_repo.rfis.append(
+                _make_task(
+                    project_id=project_id,
+                    rfi_state=RfiState.OPEN,
+                    rfi_cause_decision_id=decision.id,
+                )
+            )
+
+            second = await client.get(
+                f"/api/projects/{project_id}/rfis/proposals"
+            )
+
+        assert second.status_code == 200
+        assert second.json() == []
+
+    async def test_escalation_proposal_disappears_after_escalation(self):
+        """После эскалации RFI предложение escalate не возвращается."""
+        project_id = uuid4()
+        overdue = _make_task(
+            project_id=project_id,
+            rfi_state=RfiState.OPEN,
+            rfi_due_date=date.today() - timedelta(days=3),
+            title="Старый RFI",
+        )
+        rfi_repo = _FakeRfiRepo([overdue])
+        app = _dedup_client(_FakeDecisionRepo([]), rfi_repo)
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            first = await client.get(
+                f"/api/projects/{project_id}/rfis/proposals"
+            )
+            assert first.status_code == 200
+            assert [p["action"] for p in first.json()] == ["escalate"]
+
+            overdue.rfi_state = RfiState.ESCALATED
+            second = await client.get(
+                f"/api/projects/{project_id}/rfis/proposals"
+            )
+
+        assert second.status_code == 200
+        assert second.json() == []

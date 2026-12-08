@@ -241,9 +241,7 @@ def get_action_repo(session: DbSession) -> ActionRepository:
 
 
 def get_rfi_repo(session: DbSession) -> RfiRepository:
-    return SqlAlchemyRfiRepository(
-        session, SqlAlchemyTaskRepository(session)
-    )
+    return SqlAlchemyRfiRepository(session)
 
 
 def get_user_repo(session: DbSession) -> UserRepository:

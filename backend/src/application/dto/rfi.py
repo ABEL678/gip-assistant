@@ -43,6 +43,7 @@ class RfiRead(RfiBase):
 
     id: UUID
     project_id: UUID
+    description: str | None = None  # обоснование RFI (rationale предложения); у старых RFI — null
     status: TaskStatus  # в домене Task поле называется status: TaskStatus
     sort_order: int
     source: str

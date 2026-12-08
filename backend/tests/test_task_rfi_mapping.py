@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 
 from backend.src.adapters.db.models.task import Task as TaskModel
+from backend.src.adapters.db.repositories.task_mapping import to_domain
 from backend.src.adapters.db.repositories.task_repo import SqlAlchemyTaskRepository
 from backend.src.domain.entities.task import Task
 from backend.src.domain.value_objects.enums import RfiState
@@ -49,8 +50,7 @@ def test_task_rfi_to_domain(mock_session):
         rfi_due_date=date(2026, 12, 31),
         rfi_state="sent",
     )
-    repo = SqlAlchemyTaskRepository(mock_session)
-    task = repo._to_domain(model)
+    task = to_domain(model)
     assert task.is_rfi is True
     assert task.rfi_cause_decision_id == model.rfi_cause_decision_id
     assert task.rfi_cause_goal_id == model.rfi_cause_goal_id
@@ -78,8 +78,7 @@ def test_task_non_rfi_to_domain(mock_session):
         is_rfi=False,
         rfi_state=None,
     )
-    repo = SqlAlchemyTaskRepository(mock_session)
-    task = repo._to_domain(model)
+    task = to_domain(model)
     assert task.is_rfi is False
     assert task.rfi_state is None
 
@@ -96,8 +95,7 @@ def test_task_rfi_roundtrip(mock_session):
         rfi_state=RfiState.ESCALATED,
     )
     model = SqlAlchemyTaskRepository._to_model(original)
-    repo = SqlAlchemyTaskRepository(mock_session)
-    restored = repo._to_domain(model)
+    restored = to_domain(model)
     assert restored.is_rfi == original.is_rfi
     assert restored.rfi_cause_decision_id == original.rfi_cause_decision_id
     assert restored.rfi_cause_goal_id == original.rfi_cause_goal_id

@@ -495,14 +495,18 @@ class TestGoalPremiseIdsIntegration:
 
     @pytest.fixture
     async def db_session(self):
-        """Создаём сессию с транзакцией для изоляции."""
+        """Сессия с rollback-изоляцией (без COMMIT на выходе).
+
+        Транзакция открывается неявно первым запросом и откатывается
+        в finally — данные теста не попадают в БД.
+        """
         from backend.src.adapters.db.session import AsyncSessionLocal
 
         async with AsyncSessionLocal() as session:
-            # Начинаем транзакцию
-            async with session.begin():
+            try:
                 yield session
-            # После теста — rollback (данные не сохраняются)
+            finally:
+                await session.rollback()
 
     @pytest.fixture
     async def app(self, db_session):

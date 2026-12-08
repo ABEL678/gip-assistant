@@ -2,6 +2,7 @@
 
 Система предлагает — ГИП утверждает (DOMAIN.md §2).
 2 правила: decision_без_ид, rfi_просрочен.
+Поверх правил — серверная дедупликация уже обработанных источников.
 """
 
 import logging
@@ -22,13 +23,17 @@ logger = logging.getLogger(__name__)
 DECISION_AGE_DAYS = 5
 RFI_DUE_DATE_DELTA_DAYS = 14
 
+# Терминальные состояния RFI: по такой причине новый RFI не предлагается.
+TERMINAL_RFI_STATES = frozenset({RfiState.CLOSED, RfiState.REGISTERED})
+
 
 class RfiProposalService:
     """Сервис предложений RFI.
 
     Прогоняет решения и RFI проекта через правила и агрегирует результаты.
     Не сохраняет в БД — возвращает эфемерный список предложений.
-    Без дедупликации.
+    Дедупликация: источник с открытым RFI и уже эскалированный RFI
+    повторно не предлагаются (без поля processed_at).
     """
 
     def __init__(
@@ -73,6 +78,8 @@ class RfiProposalService:
         for task in overdue_rfis:
             proposals.extend(self._rule_rfi_overdue(task))
 
+        proposals = await self._deduplicate(project_id, proposals)
+
         # Детерминированные id для UI-ключей
         ns = uuid5(NAMESPACE_DNS, "gip-assistant-rfi-proposals")
         for p in proposals:
@@ -86,6 +93,58 @@ class RfiProposalService:
             project_id,
         )
         return proposals
+
+    # ---------- Дедупликация ----------
+
+    async def _deduplicate(
+        self, project_id: UUID, proposals: list[RfiProposal]
+    ) -> list[RfiProposal]:
+        """Убрать предложения, которые уже обработаны.
+
+        - create — если по тому же источнику (Decision) уже есть открытый RFI
+          (rfi_state не в TERMINAL_RFI_STATES; None считается открытым);
+        - escalate — если RFI уже эскалирован (предложение обработано).
+        """
+        project_rfis = await self._rfi_repo.list_rfis_by_project(project_id)
+
+        open_cause_decision_ids = {
+            rfi.rfi_cause_decision_id
+            for rfi in project_rfis
+            if rfi.rfi_cause_decision_id is not None
+            and (
+                rfi.rfi_state is None
+                or rfi.rfi_state not in TERMINAL_RFI_STATES
+            )
+        }
+        escalated_ids = {
+            rfi.id
+            for rfi in project_rfis
+            if rfi.rfi_state == RfiState.ESCALATED
+        }
+
+        kept: list[RfiProposal] = []
+        for proposal in proposals:
+            if (
+                proposal.action == "create"
+                and proposal.reason_decision_id in open_cause_decision_ids
+            ):
+                continue
+            if (
+                proposal.action == "escalate"
+                and proposal.existing_rfi_id in escalated_ids
+            ):
+                continue
+            kept.append(proposal)
+
+        dropped = len(proposals) - len(kept)
+        if dropped:
+            logger.info(
+                "Deduplicated %d rfi proposals for project %s",
+                dropped,
+                project_id,
+            )
+        return kept
+
 
     # ---------- Правила ----------
 

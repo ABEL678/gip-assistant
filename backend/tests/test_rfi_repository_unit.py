@@ -1,7 +1,8 @@
 """Unit-тесты SqlAlchemyRfiRepository (AsyncMock на session.execute)."""
 
+from contextlib import contextmanager
 from datetime import date, timedelta
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -10,10 +11,9 @@ from backend.src.adapters.db.models.task import Task as TaskModel
 from backend.src.adapters.db.repositories.rfi_repository import (
     SqlAlchemyRfiRepository,
 )
-from backend.src.adapters.db.repositories.task_repo import (
-    SqlAlchemyTaskRepository,
-)
 from backend.src.domain.value_objects.enums import RfiState, TaskStatus
+
+_MAPPING_MODULE = "backend.src.adapters.db.repositories.rfi_repository"
 
 
 @pytest.fixture
@@ -22,14 +22,8 @@ def mock_session():
 
 
 @pytest.fixture
-def mock_task_repo(mock_session):
-    repo = SqlAlchemyTaskRepository(mock_session)
-    return repo
-
-
-@pytest.fixture
-def rfi_repo(mock_session, mock_task_repo):
-    return SqlAlchemyRfiRepository(mock_session, mock_task_repo)
+def rfi_repo(mock_session):
+    return SqlAlchemyRfiRepository(mock_session)
 
 
 def _make_task_model(
@@ -58,6 +52,26 @@ def _make_task_model(
     return model
 
 
+@contextmanager
+def _patched_mapping():
+    """Подменить общие хелперы task_mapping (маппинг и батч premise_ids)."""
+    with (
+        patch(
+            f"{_MAPPING_MODULE}.fetch_premise_ids_batch",
+            new=AsyncMock(return_value={}),
+        ),
+        patch(
+            f"{_MAPPING_MODULE}.fetch_premise_ids",
+            new=AsyncMock(return_value=[]),
+        ),
+        patch(
+            f"{_MAPPING_MODULE}.to_domain",
+            new=MagicMock(side_effect=lambda m, premise_ids=None: m),
+        ),
+    ):
+        yield
+
+
 @pytest.mark.asyncio
 async def test_list_rfis_by_project(rfi_repo, mock_session):
     """list_rfis_by_project — фильтрует is_rfi=true."""
@@ -70,13 +84,8 @@ async def test_list_rfis_by_project(rfi_repo, mock_session):
     mock_result.scalars().all.return_value = [rfi_model]
     mock_session.execute = AsyncMock(return_value=mock_result)
 
-    # Mock _fetch_premise_ids и _to_domain
-    rfi_repo._task_repo._fetch_premise_ids = AsyncMock(return_value=[])
-    rfi_repo._task_repo._to_domain = MagicMock(
-        side_effect=lambda m, premise_ids: m
-    )
-
-    result = await rfi_repo.list_rfis_by_project(project_id)
+    with _patched_mapping():
+        result = await rfi_repo.list_rfis_by_project(project_id)
 
     assert len(result) == 1
     mock_session.execute.assert_called_once()
@@ -94,12 +103,8 @@ async def test_get_rfi_by_found(rfi_repo, mock_session):
     mock_result.scalar_one_or_none.return_value = rfi_model
     mock_session.execute = AsyncMock(return_value=mock_result)
 
-    rfi_repo._task_repo._fetch_premise_ids = AsyncMock(return_value=[])
-    rfi_repo._task_repo._to_domain = MagicMock(
-        side_effect=lambda m, premise_ids: m
-    )
-
-    result = await rfi_repo.get_rfi_by_id(rfi_id)
+    with _patched_mapping():
+        result = await rfi_repo.get_rfi_by_id(rfi_id)
 
     assert result is not None
     assert result.id == rfi_id
@@ -130,12 +135,8 @@ async def test_list_by_cause_decision(rfi_repo, mock_session):
     mock_result.scalars().all.return_value = [rfi_model]
     mock_session.execute = AsyncMock(return_value=mock_result)
 
-    rfi_repo._task_repo._fetch_premise_ids = AsyncMock(return_value=[])
-    rfi_repo._task_repo._to_domain = MagicMock(
-        side_effect=lambda m, premise_ids: m
-    )
-
-    result = await rfi_repo.list_by_cause_decision(decision_id)
+    with _patched_mapping():
+        result = await rfi_repo.list_by_cause_decision(decision_id)
 
     assert len(result) == 1
 
@@ -154,12 +155,8 @@ async def test_list_by_cause_goal(rfi_repo, mock_session):
     mock_result.scalars().all.return_value = [rfi_model]
     mock_session.execute = AsyncMock(return_value=mock_result)
 
-    rfi_repo._task_repo._fetch_premise_ids = AsyncMock(return_value=[])
-    rfi_repo._task_repo._to_domain = MagicMock(
-        side_effect=lambda m, premise_ids: m
-    )
-
-    result = await rfi_repo.list_by_cause_goal(goal_id)
+    with _patched_mapping():
+        result = await rfi_repo.list_by_cause_goal(goal_id)
 
     assert len(result) == 1
 
@@ -179,11 +176,7 @@ async def test_list_overdue(rfi_repo, mock_session):
     mock_result.scalars().all.return_value = [rfi_model]
     mock_session.execute = AsyncMock(return_value=mock_result)
 
-    rfi_repo._task_repo._fetch_premise_ids = AsyncMock(return_value=[])
-    rfi_repo._task_repo._to_domain = MagicMock(
-        side_effect=lambda m, premise_ids: m
-    )
-
-    result = await rfi_repo.list_overdue(date.today(), project_id)
+    with _patched_mapping():
+        result = await rfi_repo.list_overdue(date.today(), project_id)
 
     assert len(result) == 1

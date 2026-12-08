@@ -6,7 +6,7 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.14
+**Версия:** 2.15
 **Обновлено:** 08.12.2026
 **Автор:** ГИП, руководитель разработки
 
@@ -561,13 +561,12 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **Ветка `feat/entity-type-templates-domain`** — в паузе. Не мержить, не удалять. Решение — после пересборки дорожной карты.
 - ⚠️ **GigaCode может «перебирать варианты»** — давать явные команды.
 - ⚠️ **GigaCode Agent не имеет whitelist** — Auto-Approve пусто.
-- ⚠️ **B027: TaskRepository.get_by_pair без @abstractmethod** — техдолг Этапа 1.
+- ✅ **B027 (закрыто 08.12.2026, шаг 4.1):** `TaskRepository.get_by_pair` в порте объявлен `@abstractmethod` (`backend/src/domain/ports/repositories.py`); реализация `SqlAlchemyTaskRepository` не менялась.
 - ⚠️ **GitHub Actions** для авто-генерации DATABASE.md / API.md — не настроены.
 - ⚠️ **ESLint в frontend** — не настроен (только tsc).
-- ⚠️ **TestGoalPremiseIdsIntegration (test_goals_routes.py)** — fixture использует `session.begin()` → COMMIT на exit, вопреки комментарию «rollback». Данные не утекают при pytest (autouse `dispose_engine` + rollback на уровне сессии), но fixture commit — нарушение изоляции. Чинить — отдельная задача после вехи 4.
+- ✅ **TestGoalPremiseIdsIntegration (закрыто 08.12.2026, шаг 4.1):** fixture в `test_goals_routes.py` больше не использует `session.begin()` → COMMIT на exit; изоляция — `try/finally: await session.rollback()` (семантика как в остальных fixture).
 - ✅ **Двойная конвенция enum (закрыто 08.12.2026, волна 1 — M2):** все `sa.Enum`-колонки объявлены с `values_callable`, PG-метки приведены к `.value` миграцией `b7c1e9a4d3f8`. Остаток `decision_links.link_type` закрыт отдельной задачей 08.12.2026: `values_callable` в модели + миграция `d1f3a7c95e42` (`SEQUENTIAL`→`sequential`, `PARALLEL`→`parallel`, `NESTED`→`nested`). Итого 13 из 13 enum-колонок по конвенции.
-- ⚠️ **N+1 в TaskRepository:** `get_by_project` / `get_by_pair` / `get_overdue` / `get_upcoming` — по одному `_fetch_premise_ids` на каждый RFI-ряд. Батчинг JOIN → batch IN — 6.12e / после вехи 4.
-- ⚠️ **RfiRepository использует private-члены TaskRepository:** `_fetch_premise_ids` и `_to_domain`. При рефакторинге TaskRepository (например, вынос common logic) — проверить RfiRepository на совместимость.
+- ✅ **N+1 в TaskRepository (закрыто 08.12.2026, шаг 4.1):** `get_by_project` / `get_by_pair` / `get_overdue` / `get_upcoming` / `bulk_save` грузят premise_ids одним запросом (`fetch_premise_ids_batch`, `WHERE documents.rfi_id IN (...)`), сборка в памяти. Общая логика вынесена в `adapters/db/repositories/task_mapping.py` (`to_domain`, `fetch_premise_ids`, `fetch_premise_ids_batch`); `SqlAlchemyRfiRepository` больше не принимает `SqlAlchemyTaskRepository` и не использует его private-члены, его списки тоже батчевые. Тесты: 604 → 616 passed.
 - ⚠️ **6.11a: `decision_id` в домене Task и маппинге TaskRepository** —
   отклонение от спеки `spec_week_3.md §2.1` (там связь Decision → Task
   только через FK в БД, домен Task про Decision не знает). Причина:
@@ -595,15 +594,15 @@ DecisionLink), не смешиваются с 6.11a–e.
   `RULES.md §12.5`. Реализация — в вехе 4 (агент RFI).
   До реализации — агенты работают в режиме «только чтение через
   существующий API», без прямого доступа к БД и без сторонних MCP.
-- ⚠️ **DATABASE.md — pre-existing дубли:** §2.17/§2.18/§2.19 (document_types, documents, document_versions — дважды), два `## 3.`. Чинить — отдельная задача «cleanup DATABASE.md» (после вехи 4).
+- ✅ **DATABASE.md — pre-existing дубли (закрыто ранее, проверено 08.12.2026, шаг 4.1):** §2.17/§2.18/§2.19 (document_types, documents, document_versions) и второй `## 3.` в файле отсутствуют — заголовки идут 2.1…2.24 без повторов, `## 3.` один. Правок не потребовалось.
 - ⚠️ **LLM-ключи (6.14, Б1):** `api_key` — **шифрование** (Fernet, ключ `LLM_ENCRYPTION_KEY` в `.env`). В БД — `api_key_encrypted` (ciphertext), `api_key_last4` (для UI). Plaintext — только в памяти `RuntimeLLMAdapter`. `.env` — не коммитить.
 - ⚠️ **Светофор (6.14, В2):** `Project.data_security_level` (enum `green`/`yellow`/`red`). `RuntimeLLMAdapter.generate(prompt, system_prompt, project_id)` — читает уровень; если `red` — `ValueError`. Regex — **не** используется.
 - ⚠️ **Порядок (6.14, В3):** 6.12d → 6.14a–d → 6.12e. 6.14 — **вне** вехи 3, но **в** вехе 4 (после UI RFI, до агента RFI).
 - ⚠️ **6.13a–d / 6.12f — очередь после вехи 4:** дельта-подсессии (парсинг PDF/DOCX, связывание Document↔Premise, валидация, RevisionDiffPanel) + `gip-mcp-gateway`. См. `docs/context/MASTER_PIPELINE.md`. Не начинать до закрытия 6.12d и 6.14a–d.
-- ⚠️ **`RfiRead` без `description` (6.12d):** текст обоснования в карточке RFI не показывается; `rationale` виден только в предложении до утверждения. Правка backend-DTO + тестов — отдельная задача после вехи 4.
-- ⚠️ **Предложения RFI не дедуплицируются (6.12d):** сервер возвращает предложение и после утверждения/эскалации; UI скрывает обработанные локально до «Обновить», после чего повторное создание возможно. Серверная дедупликация — после вехи 4.
+- ✅ **`RfiRead.description` (закрыто 08.12.2026, шаг 4.1):** поле `description: str | None` добавлено в `application/dto/rfi.py`; текст обоснования (rationale предложения) возвращается в `GET /rfis/{id}` и в списке, у старых RFI — `null`. OpenAPI: единственное изменение — это поле в схеме `RfiRead`.
+- ✅ **Серверная дедупликация RFI-предложений (закрыто 08.12.2026, шаг 4.1):** `RfiProposalService` после правил отбрасывает `create`-предложения, если по той же причине (`rfi_cause_decision_id`) уже есть открытый RFI (`rfi_state` не в `closed`/`registered`), и `escalate`-предложения для уже эскалированного RFI. Без поля `processed_at` и без миграции — обработанность выводится из фактического состояния RFI. UI-скрытие в `RfiProposalList` осталось, но серверный ответ уже не содержит обработанных предложений.
 - ✅ **`API.md` — раздел RFI (закрыто 08.12.2026, правка по аудиту):** добавлен раздел 14 «RFI» — 8 эндпоинтов 6.12c, модель данных, состояния `RfiState`, ошибки.
-- ⚠️ **Спека §11 vs backend 6.12c (6.12d):** спека предполагает Action «Эскалировать», backend создаёт только RFI-переход (`POST /rfis/{id}/escalate`). Согласовать спеку и реализацию — после вехи 4.
+- ⚠️ **Спека §11 vs backend 6.12c (открыто, шаг 4.1 08.12.2026 — нужно решение владельца):** `spec_week_4.md` §7 описывает `POST /rfis/{id}/escalate` как PATCH состояния (`rfi_state = escalated`) без Action, а §11 (демо) утверждает «RFI `rfi_state = escalated`, Action «Эскалировать» создан». Реализация соответствует §7 (только переход состояния); Action не создаётся. Варианты для владельца: (а) поправить §11 под §7; (б) добавить creation Action через `ActionService` (`formulation` = «Эскалировать RFI: {title}», `task_id` = RFI, `state` = plan, `deadline` = `rfi_due_date`) и синхронно поправить §7. Догадка о параметрах Action не делалась — поведение эндпоинта не менялось.
 - ⚠️ **`Rfi.rfi_state` в TS non-null, DTO nullable (6.12d, m1):** у RFI-ряда значение всегда есть; fallback (ветка `null` → лейбл по умолчанию) — при расширении DTO.
 - ⚠️ **`RfiForm` `useEffect` по `initialData` сбрасывает dirty-флаги (6.12d, m3):** после инвалидации `["rfis"]` открытая форма может потерять несохранённый ввод. Чинить при следующей правке формы.
 - ⚠️ **`RfiPage` без `projectId` (6.12d, m5):** хуки disabled → `rfisLoading=true` навсегда вместо заглушки. Недостижимо: маршрут всегда с `:id`.
@@ -611,6 +610,18 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **`handledProposals` не сбрасывается при смене `projectId` (6.12d, m7):** коллизий нет (ключи содержат UUID). Сброс — если появится смена проекта внутри страницы.
 
 ## 5. Журнал (Changelog)
+
+### 08.12.2026 — шаг 4.1: завершение RFI-слоя (домен, сервисы, репозитории)
+
+- ✅ **Дедупликация предложений (сервер):** `RfiProposalService._deduplicate` — `create` не возвращается, если по той же причине уже есть открытый RFI (`rfi_state` не в `closed`/`registered`; `None` = открытый), `escalate` не возвращается для уже эскалированного RFI. Выбран фильтр по существующим RFI: без поля `processed_at` и без миграции. Отклонение от `spec_week_4.md` §6 («без дедупликации») — по заданию шага 4.1, зафиксировано в `API.md` §14.
+- ✅ **`RfiRead.description`:** поле добавлено в DTO (`application/dto/rfi.py`), отдаётся в `GET /rfis/{id}` и в списке, у старых RFI — `null`. OpenAPI diff — только это поле в схеме `RfiRead`.
+- ✅ **N+1 закрыт:** `task_mapping.py` (`to_domain`, `fetch_premise_ids`, `fetch_premise_ids_batch`); все list-методы `TaskRepository` (`get_by_project`, `get_by_pair`, `get_overdue`, `get_upcoming`, `bulk_save`) грузят premise_ids батчем `WHERE documents.rfi_id IN (...)`. `SqlAlchemyRfiRepository` больше не зависит от `SqlAlchemyTaskRepository` (нет private-членов), его списки тоже батчевые; DI `get_rfi_repo` упрощён.
+- ✅ **B027:** `TaskRepository.get_by_pair` — `@abstractmethod` в порте.
+- ✅ **Fixture:** `TestGoalPremiseIdsIntegration` — без `session.begin()`/COMMIT, изоляция через `try/finally: rollback`.
+- ✅ **Тесты:** 604 → **616 passed**, 0 skipped (+12: дедупликация 4 сервисных + 2 сквозь роут + 1 сквозной с БД, `description` 3, батч `get_by_project`/`get_overdue` 2). `ruff check backend/`: 185 → **184** (новых замечаний нет; −1 pre-existing после рефакторинга).
+- ⚠️ **Эскалация §11:** расхождение спеки (§7 «только `rfi_state`» vs §11 «+ Action «Эскалировать»») не разрешалось догадкой — вынесено в §4 с двумя вариантами для владельца.
+- ℹ️ `DATABASE.md` §2.17–2.19: дублей в файле нет (проверено) — долг был закрыт ранее.
+- ℹ️ Коммит(ы) в ветке `feat/rfi-pipeline-cleanup`, push не делался.
 
 ### 08.12.2026 — fix: три «важно» из аудита Волны 3 (N1, N2, N8)
 
@@ -1125,7 +1136,8 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 604 | — |
+| Тесты pytest (backend) | 616 | — |
+| `ruff check backend/` | 184 (pre-existing долг; шаг 4.1 — новых 0) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
 | Таблиц в БД | 23 + служебная `alembic_version` (DATABASE.md §2, 08.12.2026) | — |
 | `sa.Enum`-колонок с `values_callable` | 13 из 13 (08.12.2026) | 13 из 13 |

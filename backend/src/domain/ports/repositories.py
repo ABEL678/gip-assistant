@@ -78,6 +78,7 @@ class TaskRepository(ABC):
     @abstractmethod
     async def delete(self, task_id: UUID) -> None: ...
 
+    @abstractmethod
     async def get_by_pair(
         self,
         project_id: UUID,

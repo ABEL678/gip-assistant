@@ -6,8 +6,8 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.12
-**Обновлено:** 27.10.2026
+**Версия:** 2.13
+**Обновлено:** 08.12.2026
 **Автор:** ГИП, руководитель разработки
 
 ---
@@ -296,6 +296,13 @@
 
 **Итог:** 219 passed, ruff чисто.
 
+### Волна 1 — Гигиена (M1 + M2) — ЗАКРЫТА (08.12.2026)
+
+- ✅ **M1:** `PremiseDataField` — `@dataclass(frozen=True, slots=True)` (`domain/value_objects/premise_data.py`), Pydantic из `domain/` убран (0 совпадений).
+- ✅ **M2:** `values_callable` в 6 колонках (`goals.state`, `decisions.state`, `premises.category`, `actions.state`, `norms.norm_type`, `changes.status`); литерал `"contract"` в `rule_based_goal_validator` заменён на `PremiseCategory.CONTRACT`.
+- ✅ Миграция `b7c1e9a4d3f8` — lowercase-метки 4 PG-enum типов; `action_state` / `change_status` уже были lowercase.
+- ✅ 520 passed; OpenAPI без изменений. Остаток M2: `decision_links.link_type`.
+
 ---
 
 ## 2. В работе (In Progress)
@@ -534,7 +541,7 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **GitHub Actions** для авто-генерации DATABASE.md / API.md — не настроены.
 - ⚠️ **ESLint в frontend** — не настроен (только tsc).
 - ⚠️ **TestGoalPremiseIdsIntegration (test_goals_routes.py)** — fixture использует `session.begin()` → COMMIT на exit, вопреки комментарию «rollback». Данные не утекают при pytest (autouse `dispose_engine` + rollback на уровне сессии), но fixture commit — нарушение изоляции. Чинить — отдельная задача после вехи 4.
-- ⚠️ **Двойная конвенция enum:** `RfiState` использует `.value` (строковые `'open'`, `'closed'`…), `GoalState` / `DecisionState` / `PremiseCategory` — `.name` (`'PLAN'`, `'CONTRACT'`). «Привести к одной (values) — после вехи 4».
+- ✅ **Двойная конвенция enum (закрыто 08.12.2026, волна 1 — M2):** все `sa.Enum`-колонки объявлены с `values_callable`, PG-метки приведены к `.value` миграцией `b7c1e9a4d3f8`. Остаток: `decision_links.link_type` (`decision_link_type` — метки `SEQUENTIAL`/`PARALLEL`/`NESTED`, `values_callable` нет) — в инвентаризацию M2 не входил, нужно отдельное решение владельца.
 - ⚠️ **N+1 в TaskRepository:** `get_by_project` / `get_by_pair` / `get_overdue` / `get_upcoming` — по одному `_fetch_premise_ids` на каждый RFI-ряд. Батчинг JOIN → batch IN — 6.12e / после вехи 4.
 - ⚠️ **RfiRepository использует private-члены TaskRepository:** `_fetch_premise_ids` и `_to_domain`. При рефакторинге TaskRepository (например, вынос common logic) — проверить RfiRepository на совместимость.
 - ⚠️ **6.11a: `decision_id` в домене Task и маппинге TaskRepository** —
@@ -580,6 +587,15 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **`handledProposals` не сбрасывается при смене `projectId` (6.12d, m7):** коллизий нет (ключи содержат UUID). Сброс — если появится смена проекта внутри страницы.
 
 ## 5. Журнал (Changelog)
+
+### 08.12.2026 — Волна 1 Гигиены: M1 (чистый домен) + M2 (единая enum-конвенция)
+
+- ✅ **M1:** `PremiseDataField` (`backend/src/domain/value_objects/premise_data.py`) переписан с Pydantic-модели на `@dataclass(frozen=True, slots=True)`; поля и семантика («owner не указан — нет данных») сохранены, поведение DTO не изменилось. `grep pydantic backend/src/domain/` — 0 совпадений.
+- ✅ **M2 (модели):** `values_callable=lambda e: [x.value for x in e]` добавлен в 6 колонок: `goals.state`, `decisions.state`, `premises.category`, `actions.state`, `norms.norm_type`, `changes.status`. Имена и значения доменных enum не менялись.
+- ✅ **M2 (литералы):** `rule_based_goal_validator.py:118` — сравнение `premise.category.value == "contract"` заменено на `premise.category == PremiseCategory.CONTRACT`. Прочих литералов имён enum против enum-колонок в `backend/` нет (UPPER_CASE-литералы относятся к String-колонкам `tasks.status`/`cross_tasks.status` и не тронуты).
+- ✅ **M2 (миграция):** `b7c1e9a4d3f8` — `ALTER TYPE ... RENAME VALUE` для `goal_state`, `decision_state`, `premise_category`, `norm_type` (21 пара имя→значение); `action_state` и `change_status` уже были lowercase — не тронуты (отмечено в комментарии миграции); `down()` обращает список. Проверено: upgrade → downgrade -1 → upgrade, данные (5 goals, 8 premises) сохранились, все 6 `unnest(enum_range(...))` возвращают только lowercase.
+- ✅ Тесты: 520 passed, 0 skipped. OpenAPI (`app.openapi()`) до/после — идентичен (контракты не изменились).
+- ⚠️ Расхождения с планом волны (для решения владельца): (1) `values_callable` в моделях стало 12, а не 10 — в плане не учтены уже конформные `project_standards.type` и `revision_decisions.decision`, зато не учтён `decision_links.link_type` (не конформен, оставлен как есть); (2) `ruff check backend/` не чист: 194 ошибки на main и 194 после правок (дельта 0) — это pre-existing долг, не связанный с волной.
 
 ### 08.12.2026 — docs: правки по сквозному аудиту документации Stream Harness
 
@@ -1061,6 +1077,7 @@ DecisionLink), не смешиваются с 6.11a–e.
 | Тесты pytest (backend) | 520 | — |
 | Тесты (frontend) | 0 | — (UI сброшен) |
 | Таблиц в БД | 23 + служебная `alembic_version` (DATABASE.md §2, 08.12.2026) | — |
+| `sa.Enum`-колонок с `values_callable` | 12 из 13 (`decision_links.link_type` — остаток M2, 08.12.2026) | 13 из 13 |
 | Эндпоинтов API | 119 (116 роутеров + 3 системных, 08.12.2026) | — |
 | Клиентов | 0 | 1 пилот |
 | MRR | 0 ₽ | 5 000 ₽ |

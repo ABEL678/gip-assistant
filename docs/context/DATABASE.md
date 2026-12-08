@@ -4,11 +4,11 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически через
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
-**Версия:** 1.7
-**Обновлено:** 08.12.2026 (правка по аудиту: сняты дубли нумерации §2.17–2.19, цепочка миграций дополнена до `65999c8dbf97`, издание норматива — ГОСТ Р 21.101-2026 по указанию владельца)
+**Версия:** 1.8
+**Обновлено:** 08.12.2026 (волна 1 Гигиены: enum-конвенция `.value` + `values_callable`, метки 4 PG-enum типов переименованы в lowercase, миграция `b7c1e9a4d3f8`)
 **СУБД:** PostgreSQL 15+
 **ORM:** SQLAlchemy 2.0 async
-**Текущая миграция:** `65999c8dbf97`
+**Текущая миграция:** `b7c1e9a4d3f8`
 
 ---
 
@@ -301,6 +301,10 @@
 
 **FK:** `premises_project_id_fkey` → projects.id (CASCADE).
 
+**Формат `data`:** каждое значение — `{"value": ..., "owner": ..., "source": ...}`;
+в домене это `PremiseDataField` (`domain/value_objects/premise_data.py`) — с волны 1 Гигиены
+`@dataclass(frozen=True, slots=True)` без зависимости от Pydantic (M1).
+
 ### 2.11. goals
 
 **Назначение:** цели управления проектом (выводятся из вводных).
@@ -579,11 +583,22 @@
 |------|-----|-------------|
 | version_num | VARCHAR(32) | PK |
 
-**Текущая версия:** `65999c8dbf97` (add llm_settings and data_security_level, 27.10.2026).
+**Текущая версия:** `b7c1e9a4d3f8` (rename enum labels to enum values, 08.12.2026).
 
 ---
 
 ## 3. Enum'ы (значения)
+
+**Конвенция (волна 1 Гигиены, M2):**
+
+- Каждая `sa.Enum`-колонка объявляется с `values_callable=lambda e: [x.value for x in e]` —
+  в PostgreSQL попадает **значение** члена enum (`plan`), а не его имя (`PLAN`).
+- Репозитории пишут `domain.field.value`, читают `EnumClass(model.field)` — обе стороны
+  работают с `.value`, поэтому литерал-строка против enum-колонки считается дефектом.
+- Строковые колонки-«псевдоenum» (`tasks.status`, `cross_tasks.status`, `import_logs.status`,
+  `users.role`, `executors.type`, `documents.lifecycle_status`, `projects.stage`) — это
+  `String`, они по-прежнему хранят значения в UPPER_CASE (`NOT_STARTED`, `DESIGNER`, `DRAFT`);
+  конвенция `.value` на них не распространяется.
 
 | Enum | Значения | Где используется |
 |------|----------|------------------|
@@ -596,8 +611,12 @@
 | PremiseCategory | contract, tz, customer_requirement, source_data, norm, npa, bureaucracy, internal | premises.category |
 | GoalState | plan, in_progress, achieved, cancelled | goals.state |
 | DecisionState | plan, in_progress, accepted, cancelled, replaced | decisions.state |
+| ActionState | plan, in_progress, done, overdue, cancelled | actions.state |
 | NormType | gost, snip, npa, xml_schema, other | norms.norm_type |
-| DecisionLinkType | sequential, parallel, nested | decision_links.link_type |
+| ChangeStatus | added, removed, changed, unchanged | changes.status |
+| DecisionLinkType | sequential, parallel, nested (в БД пока UPPER_CASE — вне области M2, см. примечание ниже) | decision_links.link_type |
+| ProjectStandardType | deadline, composition, format | project_standards.type |
+| RevisionDecisionType | accepted, accepted_with_frame, remark, rejected, moved, deadline | revision_decisions.decision |
 | VerificationStatus | confirmed, not_confirmed, requires_check, no_data | goals.verification_status |
 | XMLDocumentStatus | DRAFT, GENERATED, VALIDATED, INVALID, EXPORTED | xml_documents (план) |
 | DocumentKind | ПД, РД | домен (value_objects/document.py) |
@@ -607,6 +626,15 @@
 | RfiState | open, sent, answered, registered, closed, escalated | tasks.rfi_state |
 | LLMProvider | qwen, openai_compatible | llm_settings.provider |
 | DataSecurityLevel | green, yellow, red | projects.data_security_level |
+
+**Примечание по `decision_links.link_type`:** колонка объявлена без `values_callable`,
+а PG-тип `decision_link_type` хранит метки `SEQUENTIAL`/`PARALLEL`/`NESTED`. В инвентаризацию
+M2 волны 1 она не входила и в миграции `b7c1e9a4d3f8` не менялась — требуется отдельное
+решение владельца (кандидат в M2-остаток).
+
+**Примечание по `action_state` / `change_status`:** их PG-типы созданы сразу с lowercase-метками
+(миграции `f9eba6941cdf` и `a1b2c3d4e5f7`), поэтому миграция `b7c1e9a4d3f8` их не трогает;
+`values_callable` на этих колонках добавлен, чтобы конвенция была единой.
 
 ---
 
@@ -662,6 +690,7 @@
 | `c0a9ff2f6038` | add Task.is_rfi + Document-Action links (RFI) | 2026-10-22 |
 | `b76037d5f79c` | add documents.rfi_id + premises.source_document_id | 2026-10-22 |
 | `65999c8dbf97` | add llm_settings and data_security_level | 2026-10-27 |
+| `b7c1e9a4d3f8` | rename enum labels to enum values (M2: `goal_state`, `decision_state`, `premise_category`, `norm_type`) | 2026-12-08 |
 
 **Правка по аудиту 08.12.2026:** таблица цепочки дополнена с 10 до 18 миграций (сверена с `down_revision` в файлах `backend/alembic/versions/`); порядок `686491cea3fd` / `de7ac71d9ae0` исправлен по фактической цепочке.
 

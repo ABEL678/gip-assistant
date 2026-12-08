@@ -36,3 +36,7 @@ class LLMProviderPort(ABC):
     async def aclose(self) -> None:
         """Освободить ресурсы (HTTP-клиент). По умолчанию — no-op."""
         return None
+
+    async def invalidate(self) -> None:
+        """Сбросить кэш настроек/клиентов (диспетчер). По умолчанию — no-op."""
+        return None

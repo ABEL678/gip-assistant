@@ -30,6 +30,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyEntityTypeRepository,
     SqlAlchemyGoalRepository,
     SqlAlchemyImportLogRepository,
+    SqlAlchemyLLMSettingsRepository,
     SqlAlchemyNormRepository,
     SqlAlchemyPremiseRepository,
     SqlAlchemyProjectRepository,
@@ -46,13 +47,14 @@ from backend.src.adapters.db.session import AsyncSessionLocal
 from backend.src.adapters.security.argon2_password_hasher import (
     Argon2PasswordHasher,
 )
+from backend.src.adapters.security.fernet_cipher import FernetCipher
 from backend.src.adapters.security.jose_token_service import JoseTokenService
 from backend.src.bootstrap import get_container
 from backend.src.config import settings
 from backend.src.domain.entities.user import User
 from backend.src.domain.ports.goal_validator import GoalValidatorService
+from backend.src.domain.ports.llm_provider import LLMProviderPort
 from backend.src.domain.ports.password_hasher_port import PasswordHasherPort
-from backend.src.domain.ports.storage_port import StoragePort
 from backend.src.domain.ports.repositories import (
     ActionRepository,
     ChangeRepository,
@@ -68,6 +70,7 @@ from backend.src.domain.ports.repositories import (
     EntityTypeRepository,
     GoalRepository,
     ImportLogRepository,
+    LLMSettingsRepository,
     NormRepository,
     PremiseRepository,
     ProjectRepository,
@@ -80,6 +83,8 @@ from backend.src.domain.ports.repositories import (
     TaskRepository,
     UserRepository,
 )
+from backend.src.domain.ports.secret_cipher import SecretCipherPort
+from backend.src.domain.ports.storage_port import StoragePort
 from backend.src.domain.ports.token_service_port import (
     InvalidTokenError,
     TokenServicePort,
@@ -100,6 +105,7 @@ from backend.src.domain.services import (
     GoalProposalService,
     GoalService,
     ImportService,
+    LLMSettingsService,
     MatrixService,
     NormService,
     PremiseService,
@@ -244,6 +250,10 @@ def get_user_repo(session: DbSession) -> UserRepository:
     return SqlAlchemyUserRepository(session)
 
 
+def get_llm_settings_repo(session: DbSession) -> LLMSettingsRepository:
+    return SqlAlchemyLLMSettingsRepository(session)
+
+
 ProjectRepoDep = Annotated[ProjectRepository, Depends(get_project_repo)]
 TaskRepoDep = Annotated[TaskRepository, Depends(get_task_repo)]
 CrossTaskRepoDep = Annotated[CrossTaskRepository, Depends(get_cross_task_repo)]
@@ -274,6 +284,26 @@ RevisionDecisionRepoDep = Annotated[
 ActionRepoDep = Annotated[ActionRepository, Depends(get_action_repo)]
 RfiRepoDep = Annotated[RfiRepository, Depends(get_rfi_repo)]
 UserRepoDep = Annotated[UserRepository, Depends(get_user_repo)]
+
+
+# ---------- LLM (M5, 6.14c-d) ----------
+
+
+def get_secret_cipher() -> SecretCipherPort:
+    """Fernet-шифрование ключей LLM (ключ — только из settings/.env)."""
+    return FernetCipher(settings.LLM_ENCRYPTION_KEY)
+
+
+def get_llm_provider() -> LLMProviderPort:
+    """Активный LLM-провайдер из Composition Root (RuntimeLLMAdapter)."""
+    return get_container().llm_provider
+
+
+LLMSettingsRepoDep = Annotated[
+    LLMSettingsRepository, Depends(get_llm_settings_repo)
+]
+SecretCipherDep = Annotated[SecretCipherPort, Depends(get_secret_cipher)]
+LLMProviderDep = Annotated[LLMProviderPort, Depends(get_llm_provider)]
 
 
 # ---------- Storage (M4) ----------
@@ -620,6 +650,13 @@ def get_rfi_proposal_service(
     )
 
 
+def get_llm_settings_service(
+    repo: LLMSettingsRepoDep,
+    cipher: SecretCipherDep,
+) -> LLMSettingsService:
+    return LLMSettingsService(repo=repo, cipher=cipher)
+
+
 ImportServiceDep = Annotated[ImportService, Depends(get_import_service)]
 MatrixServiceDep = Annotated[MatrixService, Depends(get_matrix_service)]
 EntityTypeServiceDep = Annotated[EntityTypeService, Depends(get_entity_type_service)]
@@ -667,3 +704,6 @@ RevisionDecisionServiceDep = Annotated[
 ActionServiceDep = Annotated[ActionService, Depends(get_action_service)]
 RfiServiceDep = Annotated[RfiService, Depends(get_rfi_service)]
 RfiProposalServiceDep = Annotated[RfiProposalService, Depends(get_rfi_proposal_service)]
+LLMSettingsServiceDep = Annotated[
+    LLMSettingsService, Depends(get_llm_settings_service)
+]

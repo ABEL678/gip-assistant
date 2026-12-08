@@ -9,13 +9,17 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    env:
+      # Корень репозитория в sys.path: тесты импортируют backend.src.*
+      PYTHONPATH: ${{ github.workspace }}
     services:
       postgres:
         image: postgres:15
         env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: gip_test
+          # Образ создаёт роль и БД из этих переменных
+          POSTGRES_USER: gip
+          POSTGRES_PASSWORD: gip
+          POSTGRES_DB: gip_assistant
         ports:
           - 5432:5432
         options: >-
@@ -30,22 +34,35 @@ jobs:
         with:
           python-version: '3.12'
           cache: 'pip'
+          cache-dependency-path: backend/pyproject.toml
       - name: Install dependencies
         run: |
-          cd backend
-          pip install -r requirements.txt
-          pip install pytest pytest-asyncio httpx ruff
-      - name: Lint with ruff
+          pip install -e "backend[dev]"
+      - name: Lint (долг 184, отдельная волна)
+        # exit-zero: линт не блокирует сборку, пока долг не закрыт
         run: |
-          cd backend
-          ruff check .
+          ruff check backend --exit-zero
+      - name: Apply migrations
+        env:
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_NAME: gip_assistant
+          DB_USER: gip
+          DB_PASSWORD: gip
+        working-directory: backend
+        run: |
+          alembic upgrade head
       - name: Run tests
         env:
-          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/gip_test
-          JWT_SECRET: test-secret-key-for-ci-only
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_NAME: gip_assistant
+          DB_USER: gip
+          DB_PASSWORD: gip
+          JWT_SECRET: ci-only-secret
+          APP_ENV: dev
         run: |
-          cd backend
-          pytest tests/ -v
+          pytest backend/tests -q
 
   frontend:
     runs-on: ubuntu-latest

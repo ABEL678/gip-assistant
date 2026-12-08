@@ -109,6 +109,10 @@ mode: all
 
     .venv\Scripts\activate && pytest backend/tests/ -v
 
+> Перед тестами нужны обе editable-установки: `pip install -e "backend[dev]"` и
+> `pip install -e "gip-mcp-gateway"` — gateway-тесты импортируют `gip_mcp_gateway`
+> (и `mcp==1.30.0`), без установки будут collection errors.
+
 **Alembic (из корня, с переходом в backend):**
 
     cd backend && ..\.venv\Scripts\activate && alembic current

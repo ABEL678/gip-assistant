@@ -42,3 +42,71 @@
 `state` = plan, `deadline` = `rfi_due_date`) и поправить §7.
 
 Коммит: `ffdec2f fix(rfi): server-side proposal dedup, RfiRead.description, batch premise_ids, B027, fixture isolation`.
+
+## Шаг 4.3 — «gip-mcp-gateway: MCP-шлюз агентов» (09.12.2026)
+
+Ветка: `feat/mcp-gateway` (от `main` f8cd7b3). Push не делался; docker не запускался.
+
+### Сделано
+
+1. **Сервисный токен gateway→backend** — `backend/src/adapters/security/gateway_token.py`:
+   `InvalidGatewayTokenError`, `GatewayPrincipal(sub, scopes: frozenset)`,
+   `issue_gateway_token(secret, scopes, ttl_days=90, subject="gip-mcp-gateway")` (JWT HS256,
+   клеймы `sub`/`scope`/`iat`/`exp`), `verify_gateway_token` (пустой секрет, битая подпись,
+   истёкший срок, отсутствие `sub` → доменная ошибка; `scope` нормализуется).
+   `Settings.GATEWAY_TOKEN_SECRET` (пусто = сервисная поверхность выключена).
+   CLI `backend/scripts/issue_gateway_token.py` (секрет только из env, в приложение не импортируется).
+2. **Поверхность `/api/agent-gateway/*`** — `backend/src/adapters/api/routes/agent_gateway.py`
+   (+ регистрация в `routes/__init__.py` и `main.py`): 4 эндпоинта строго под своим scope,
+   только проксирование в `RfiService` / `RfiAgentService` / `AgentLogService`.
+   DI (`dependencies.py`): `get_gateway_principal`, `require_gateway_scope` (403
+   `scope required: <scope>`), `get_agent_log_service`/`AgentLogServiceDep`, `SettingsDep`.
+3. **`AgentLogService`** — `backend/src/domain/services/agent_log_service.py`, тонкий
+   `record(...)` поверх `AgentLogRepository.save` (по решению владельца 09.12.2026);
+   `RfiService`/`RfiAgentService` не изменены, `ACTION_NOTIFY` — в gateway-профиле.
+4. **Пакет `gip-mcp-gateway/`** — `pyproject.toml` (`mcp==1.30.0`), `settings.py`,
+   `backend_client.py` (Bearer сервисного токена, `BackendError(status, detail)`, токен не
+   попадает в исключения/логи), `tools.py` (три Tool, UUID-валидация до backend),
+   `profiles.py` (`agent_rfi`, `ALLOWED_TOOLS`, `ACTION_NOTIFY`), `logging_json.py`
+   (одна JSON-строка на вызов + маскирование token/secret/password/authorization),
+   `mcp_server.py` (FastMCP, 3 Tool), `app.py` (`/healthz` без auth, `/mcp*` под
+   `GATEWAY_AGENT_TOKEN` через `secrets.compare_digest`, MCP смонтирован в `/`),
+   `Dockerfile` (python:3.12-slim, user 10001, без БД-драйверов), `README.md`.
+5. **Инфраструктура** — compose-сервис `gateway` (read_only, tmpfs, cap_drop ALL,
+   no-new-privileges, user 10001, сеть `agent_net` без host-портов, лимиты 0.5 CPU/256M),
+   `backend` в `default` + `agent_net`, `agent_net: internal: true`; `.env.example` — блок
+   `GATEWAY_*`; CI — `pip install -e "gip-mcp-gateway"` рядом с `backend[dev]`.
+6. **Docs-sync** — `API.md` §21c (4 эндпоинта, 401/403), `DATABASE.md` (изменений нет,
+   `AgentLog` переиспользован, `action="notify"`), `ARCHITECTURE.md` §7.6 (факт реализации),
+   `TASKS.md` (журнал 09.12.2026, §2/§3/§4, метрики, исключение из «НЕТ UI — НЕТ ФИЧИ»).
+
+### Верификация (после установки `gip-mcp-gateway` + `mcp==1.30.0`)
+
+- `pytest backend/tests -q` — **672 passed, 0 failed** (baseline 639; +15 роутов
+  `/api/agent-gateway/*` + 18 gateway-тестов), последовательно (xdist нет).
+- `ruff check backend/` — **184** (baseline 184, дельта 0; новые файлы чистые).
+  `ruff check gip-mcp-gateway/` — чисто. YAML compose разобран `yaml.safe_load` — ok.
+- `assert app.openapi()`: 137 операций / 87 путей (+4/+3 относительно 08.12.2026).
+- **Рантайм MCP:** uvicorn `gip_mcp_gateway.app:app` → `initialize` + `list_tools` живым
+  MCP-клиентом: ровно 3 Tool (`read_rfi_remarks`, `create_rfi`, `send_notification`);
+  `/healthz` 200; `/mcp` без токена и с неверным токеном → 401.
+- **Сквозной smoke gateway→backend** (backend на 8001, gateway на 8098, реальная БД):
+  `read_rfi_remarks` → просрочка проекта; `send_notification` → запись `AgentLog`
+  (`action="notify"`, evidence.message) и 201; невалидный UUID → ошибка Tool без вызова
+  backend; токен с `rfi:read` на `POST /agent-log` → 403 `scope required: agentlog:write`
+  **без записи в БД** (проверено запросом к `agent_logs`); без токена / битая подпись → 401.
+  Smoke-запись из журнала удалена после проверки.
+
+### Не проверено
+
+- Docker-проверки: `docker compose up -d --build gateway`, health в контейнере, egress
+  (`agent_net: internal: true`), `uid=10001`, read-only root FS — docker в сессии недоступен;
+  конфигурация проверена только разбором YAML. Проверить на машине с docker.
+
+### Открытый вопрос владельцу
+
+`RfiCreate` в проекте не содержит `project_id` (spec_week_4 §4: проект — path-параметр),
+а gateway-путь `/rfis` без path-параметра. Чтобы не менять существующий DTO и контракт
+RFI-роутов, введён `GatewayRfiCreate(RfiCreate)` + `project_id` в `application/dto/agent.py`
+(поля RFI — 1:1 с `RfiCreate`). Альтернатива — расширять сам `RfiCreate`.
+

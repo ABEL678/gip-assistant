@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     JWT_ALG: str = "HS256"
     JWT_EXPIRE_MINUTES: int = 1440
 
+    # --- Auth / Gateway (шаг 4.3) ---
+    # HS256-секрет сервисного токена gateway→backend.
+    # Пусто = сервисная поверхность /api/agent-gateway выключена (все вызовы → 401).
+    GATEWAY_TOKEN_SECRET: str = ""
+
     # --- Telegram ---
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_DIGEST_CRON: str = "0 9 * * *"

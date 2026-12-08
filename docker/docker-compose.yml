@@ -36,6 +36,17 @@ services:
         condition: service_healthy
     ports:
       - "8000:8000"
+    # default — БД и публикация порта; agent_net — приём вызовов от gateway.
+    networks:
+      - default
+      - agent_net
+    healthcheck:
+      # /api/health отдаёт 200 без БД-запросов; без внешних утилит (stdlib).
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   # ============ Excel worker ============
   worker:
@@ -51,5 +62,46 @@ services:
       db:
         condition: service_healthy
 
+  # ============ MCP gateway (агенты, шаг 4.3) ============
+  # Изолированный контейнер: только внутренняя сеть agent_net (без egress),
+  # read-only root FS, без capabilities, user 10001. Host-порт не публикуется.
+  # Секреты шлюза передаются только те, что нужны: общий корневой .env сюда
+  # не подключается (DB_*, JWT_SECRET, LLM_*, TELEGRAM_* не попадают).
+  # Значения берутся из окружения/корневого .env:
+  #   docker compose --env-file .env -f docker/docker-compose.yml up -d
+  gateway:
+    build:
+      context: ..
+      dockerfile: gip-mcp-gateway/Dockerfile
+    container_name: gip_mcp_gateway
+    environment:
+      BACKEND_BASE_URL: http://backend:8000
+      GATEWAY_SERVICE_TOKEN: ${GATEWAY_SERVICE_TOKEN:-}
+      GATEWAY_AGENT_TOKEN: ${GATEWAY_AGENT_TOKEN:-}
+      GATEWAY_AGENT_PROFILE: ${GATEWAY_AGENT_PROFILE:-agent_rfi}
+    depends_on:
+      backend:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "10001:10001"
+    networks:
+      - agent_net
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
 volumes:
   pgdata:
+
+networks:
+  # Внутренняя сеть без выхода в интернет: gateway видит только backend.
+  agent_net:
+    internal: true

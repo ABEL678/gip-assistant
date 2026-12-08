@@ -477,6 +477,29 @@ EvoClaw позволяет агенту самому выбирать MCP-сер
 **Референс:** NVIDIA NemoClaw (OpenShell, Network Policies, Sandbox
 Hardening, Policy Presets).
 
+### Факт реализации (шаг 4.3, 09.12.2026)
+
+Слой реализован: сервис `gip-mcp-gateway` — отдельный контейнер
+(`gip-mcp-gateway/`, образ `python:3.12-slim`, **без** SQLAlchemy/asyncpg/
+psycopg2), MCP SDK `mcp==1.30.0`, FastMCP + Streamable HTTP, `GET /healthz`
+без auth, MCP — по `/mcp` под `Authorization: Bearer <GATEWAY_AGENT_TOKEN>`.
+
+- **Ровно три Tool:** `read_rfi_remarks`, `create_rfi`, `send_notification`;
+  профиль `agent_rfi` (`GATEWAY_AGENT_PROFILE`) разрешает все три, вызов вне
+  профиля/несуществующий Tool отклоняется без обращения к backend.
+- **Канал к данным — только HTTP:** сервисный JWT HS256 (`GATEWAY_TOKEN_SECRET`,
+  scope `rfi:read`/`rfi:write`/`agentlog:read`/`agentlog:write`) на новую
+  внутреннюю поверхность `backend /api/agent-gateway/*` (`require_gateway_scope`:
+  401 без токена, 403 без scope); SQL и новых репозиториев нет.
+- **Изоляция:** compose-сеть `agent_net` (`internal: true`) только для
+  `backend` + `gateway`; host-порт не публикуется; `read_only: true`,
+  `tmpfs /tmp`, `cap_drop: [ALL]`, `no-new-privileges`, `user 10001:10001`,
+  лимиты `cpus: 0.5` / `memory: 256M`.
+- **Аудит:** журнал вызовов — JSON-строка в stdout на каждый Tool (`tool`,
+  `args` с маскированием token/secret/password/authorization, `status`,
+  `duration_ms`, `request_id`); бизнес-записи — в `AgentLog` (внешней доставки
+  уведомлений нет, Telegram отложен).
+
 ## 8. Что нельзя нарушать (чек-лист для ИИ)
 
 - ❌ Не импортировать FastAPI / SQLAlchemy в `domain/`.

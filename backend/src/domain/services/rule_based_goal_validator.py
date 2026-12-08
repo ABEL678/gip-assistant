@@ -22,6 +22,7 @@ from backend.src.domain.ports.repositories import (
 )
 from backend.src.domain.value_objects.enums import (
     GoalState,
+    PremiseCategory,
     ProjectStandardType,
     VerificationStatus,
 )
@@ -115,7 +116,7 @@ class RuleBasedGoalValidator(GoalValidatorService):
             # Rule 5: противоречие deadline с договором → NOT_CONFIRMED
             if goal.deadline is not None:
                 for premise in premises:
-                    if premise.category.value == "contract":
+                    if premise.category == PremiseCategory.CONTRACT:
                         df = premise.data_field("deadline")
                         if df is not None and df.owner is not None:
                             try:

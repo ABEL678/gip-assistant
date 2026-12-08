@@ -44,6 +44,9 @@ dependencies = [
 
     # --- HTTP client ---
     "httpx>=0.28",
+
+    # --- Storage (S3, M4) ---
+    "boto3>=1.35",
 ]
 
 [project.optional-dependencies]

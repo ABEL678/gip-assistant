@@ -10,6 +10,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.src.application.dto.rfi import RfiCreate
 from backend.src.domain.value_objects.enums import RfiState
 
 
@@ -62,3 +63,27 @@ class RfiAgentRunRead(BaseModel):
     escalated: list[RfiAgentEscalatedRead] = Field(default_factory=list)
     failed: list[UUID] = Field(default_factory=list)
     log_id: UUID | None = None
+
+
+# ---------- Gateway агента (шаг 4.3) ----------
+
+
+class GatewayRfiCreate(RfiCreate):
+    """Тело `POST /api/agent-gateway/rfis`: `RfiCreate` + `project_id`.
+
+    Поля RFI — один в один `RfiCreate` (тот же DTO, что у пользовательского
+    роута `create_rfi`). Отличие только в транспорте: у gateway-роута нет
+    path-параметра `project_id` (путь `/rfis`, не `/projects/{id}/rfis`),
+    поэтому проект передаётся в теле.
+    """
+
+    project_id: UUID
+
+
+class GatewayNotificationCreate(BaseModel):
+    """Тело `POST /api/agent-gateway/agent-log` (tool `send_notification`)."""
+
+    project_id: UUID | None = None
+    entity_type: str | None = None
+    entity_id: UUID | None = None
+    message: str = ""

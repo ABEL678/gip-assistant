@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gip-mcp-gateway"
+version = "0.1.0"
+description = "GIP Assistant — MCP-шлюз агентов (fixed tools, HTTP-прокси в backend)"
+requires-python = ">=3.12"
+authors = [{ name = "GIP-Assistant Team" }]
+
+dependencies = [
+    # --- Web (MCP-транспорт + /healthz) ---
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
+    # --- HTTP-клиент к backend ---
+    "httpx>=0.28",
+    # --- Настройки из env ---
+    "pydantic-settings>=2.6",
+    # --- MCP SDK: точный пин, линия 1.x (решение владельца 09.12.2026) ---
+    "mcp==1.30.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["gip_mcp_gateway*"]

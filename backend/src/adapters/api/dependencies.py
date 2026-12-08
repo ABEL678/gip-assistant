@@ -8,7 +8,7 @@
 И передаём их в роуты через `Depends`.
 """
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
@@ -49,9 +49,14 @@ from backend.src.adapters.security.argon2_password_hasher import (
     Argon2PasswordHasher,
 )
 from backend.src.adapters.security.fernet_cipher import FernetCipher
+from backend.src.adapters.security.gateway_token import (
+    GatewayPrincipal,
+    InvalidGatewayTokenError,
+    verify_gateway_token,
+)
 from backend.src.adapters.security.jose_token_service import JoseTokenService
 from backend.src.bootstrap import get_container
-from backend.src.config import settings
+from backend.src.config import Settings, get_settings, settings
 from backend.src.domain.entities.user import User
 from backend.src.domain.ports.goal_validator import GoalValidatorService
 from backend.src.domain.ports.llm_provider import LLMProviderPort
@@ -93,6 +98,7 @@ from backend.src.domain.ports.token_service_port import (
 )
 from backend.src.domain.services import (
     ActionService,
+    AgentLogService,
     ChangeService,
     DecisionLinkService,
     DecisionNormService,
@@ -408,6 +414,66 @@ OptionalCurrentUserDep = Annotated[
 ]
 
 
+# ---------- Security (сервисный токен gateway→backend, шаг 4.3) ----------
+
+
+def get_app_settings() -> Settings:
+    """Настройки приложения (singleton из .env)."""
+    return get_settings()
+
+
+SettingsDep = Annotated[Settings, Depends(get_app_settings)]
+
+
+async def get_gateway_principal(
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)
+    ],
+    app_settings: SettingsDep,
+) -> GatewayPrincipal:
+    """Сервисный субъект gateway по Bearer-токену.
+
+    401 — нет заголовка, битая подпись, истёкший срок или не задан секрет.
+    Пользовательский JWT сюда не подходит: секреты разные.
+    """
+    if credentials is None:
+        raise _unauthorized()
+
+    try:
+        return verify_gateway_token(
+            credentials.credentials, app_settings.GATEWAY_TOKEN_SECRET
+        )
+    except InvalidGatewayTokenError as err:
+        raise _unauthorized() from err
+
+
+GatewayPrincipalDep = Annotated[
+    GatewayPrincipal, Depends(get_gateway_principal)
+]
+
+
+def require_gateway_scope(
+    *required: str,
+) -> Callable[[GatewayPrincipal], Awaitable[GatewayPrincipal]]:
+    """Фабрика зависимости: все `required` scope обязаны быть у principal.
+
+    Токен валиден, но scope нет → 403 `detail="scope required: <scope>"`.
+    """
+
+    async def _dependency(
+        principal: GatewayPrincipalDep,
+    ) -> GatewayPrincipal:
+        for scope in required:
+            if scope not in principal.scopes:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"scope required: {scope}",
+                )
+        return principal
+
+    return _dependency
+
+
 # ---------- Domain services ----------
 
 
@@ -673,6 +739,13 @@ def get_rfi_agent_service(
     )
 
 
+def get_agent_log_service(
+    agent_log_repo: AgentLogRepoDep,
+) -> AgentLogService:
+    """Тонкий сервис записи в AgentLog (шаг 4.3, gateway tool notify)."""
+    return AgentLogService(repository=agent_log_repo)
+
+
 ImportServiceDep = Annotated[ImportService, Depends(get_import_service)]
 MatrixServiceDep = Annotated[MatrixService, Depends(get_matrix_service)]
 EntityTypeServiceDep = Annotated[EntityTypeService, Depends(get_entity_type_service)]
@@ -725,4 +798,7 @@ LLMSettingsServiceDep = Annotated[
 ]
 RfiAgentServiceDep = Annotated[
     RfiAgentService, Depends(get_rfi_agent_service)
+]
+AgentLogServiceDep = Annotated[
+    AgentLogService, Depends(get_agent_log_service)
 ]

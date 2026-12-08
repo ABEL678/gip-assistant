@@ -36,6 +36,10 @@ services:
         condition: service_healthy
     ports:
       - "8000:8000"
+    # default — БД и публикация порта; agent_net — приём вызовов от gateway.
+    networks:
+      - default
+      - agent_net
 
   # ============ Excel worker ============
   worker:
@@ -51,5 +55,39 @@ services:
       db:
         condition: service_healthy
 
+  # ============ MCP gateway (агенты, шаг 4.3) ============
+  # Изолированный контейнер: только внутренняя сеть agent_net (без egress),
+  # read-only root FS, без capabilities, user 10001. Host-порт не публикуется.
+  gateway:
+    build:
+      context: ..
+      dockerfile: gip-mcp-gateway/Dockerfile
+    container_name: gip_mcp_gateway
+    env_file: ../.env
+    environment:
+      BACKEND_BASE_URL: http://backend:8000
+    depends_on:
+      - backend
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "10001:10001"
+    networks:
+      - agent_net
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
 volumes:
   pgdata:
+
+networks:
+  # Внутренняя сеть без выхода в интернет: gateway видит только backend.
+  agent_net:
+    internal: true

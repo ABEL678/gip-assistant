@@ -325,6 +325,16 @@
 
 ## 2. В работе (In Progress)
 
+**09.12.2026 — веха 4, шаг 4.3: `gip-mcp-gateway` (6.12f) — код готов, приёмка в работе.**
+
+- ✅ **Backend-поверхность:** новая внутренняя поверхность `/api/agent-gateway/*` (4 эндпоинта, только проксирование в `RfiService`/`RfiAgentService`/`AgentLogService`), сервисный токен gateway (JWT HS256 `issue_gateway_token`/`verify_gateway_token`, `GATEWAY_TOKEN_SECRET`), DI `get_gateway_principal` + `require_gateway_scope` (401/403), тонкий `AgentLogService.record` вместо правки `RfiService`/`RfiAgentService`. `ACTION_NOTIFY` — только на уровне gateway-профиля.
+- ✅ **Gateway:** пакет `gip-mcp-gateway/` (FastMCP, `mcp==1.30.0`), три Tool (`read_rfi_remarks`, `create_rfi`, `send_notification`), профиль `agent_rfi`, JSON-лог вызова с маскированием секретов, `/healthz`, MCP на `/mcp` под `GATEWAY_AGENT_TOKEN`.
+- ✅ **Инфраструктура:** `gip-mcp-gateway/Dockerfile` (python:3.12-slim, user 10001, без БД-драйверов), compose-сервис `gateway` + сеть `agent_net` (`internal: true`, host-порт не публикуется), `.env.example` (3 плейсхолдера + профиль), CI — установка `gip-mcp-gateway` рядом с `backend[dev]`.
+- ✅ **Тесты:** установлены `gip-mcp-gateway` + `mcp==1.30.0`; полный прогон — **672 passed** (639 baseline + 15 роутов `/api/agent-gateway/*` + 18 gateway-тестов), 0 failed.
+- ✅ **Рантайм-проверка MCP:** живой Streamable HTTP на `/mcp` (MCP-клиент → `initialize` → `list_tools` = ровно 3 Tool), `/healthz` 200, 401 на `/mcp` без/с неверным токеном; сквозной smoke gateway→backend: `read_rfi_remarks` вернул просрочку проекта, `send_notification` записал `AgentLog` (`action="notify"`), 403 `scope required: agentlog:write` для токена с `rfi:read` без побочных записей.
+- ⏳ **Ожидает:** `docker compose up -d --build gateway` → health, egress, uid/read-only (в сессии docker не запускался; конфигурация проверена только разбором YAML).
+- ℹ️ Инфраструктурное исключение из «НЕТ UI — НЕТ ФИЧИ» — см. §3.
+
 **08.12.2026 — веха 4, шаг 4.2: агент RFI (6.12e) закрыт, 4.3 (`gip-mcp-gateway`) — следующий.**
 
 - ✅ Агент RFI: `RfiAgentService` (`list_overdue`, `run`/эскалация, журнал), единственная мутация — эскалация RFI через существующий `RfiService`; границы автономии — константа `ALLOWED_ACTIONS = {list_overdue, escalate_rfi}`.
@@ -532,7 +542,7 @@
 ### 6.12e / 6.12f — агент RFI + gip-mcp-gateway
 
 **6.12e** — агент RFI (автономные действия: `list_overdue`, эскалация, лог). ✅ ЗАКРЫТ 08.12.2026 (шаг 4.2).
-**6.12f** — `gip-mcp-gateway` (отдельный сервис, FastAPI-контейнер, MCP-протокол, Tools для агента RFI). ⏳ следующий шаг (4.3).
+**6.12f** — `gip-mcp-gateway` (отдельный сервис, FastAPI-контейнер, MCP-протокол, Tools для агента RFI). 🔄 шаг 4.3 — код готов 09.12.2026, приёмка в работе (установка пакета + docker-проверки).
 
 Ссылка: `ARCHITECTURE.md §7.6`, `RULES.md §12.5`, `docs/context/MASTER_PIPELINE.md §2 (шаг 6)`.
 
@@ -541,6 +551,16 @@
 **Автозапуск агентов (планировщик/cron) и напоминания в Telegram** — не входят
 в 6.12e: агент запускается только вручную (`POST /api/agents/rfi/run`).
 Автоматизация — решение владельца после вехи 6 (план §1.2, ограничения; `gip-assistant_full_plan.md` §6).
+
+**Исключение из «НЕТ UI — НЕТ ФИЧИ» (шаг 4.3 / 6.12f).**
+
+> Шаг 4.3 «gip-mcp-gateway (6.12f)» — инфраструктурный. Пользовательского UI нет по
+> замыслу: шлюз потребляется агентом-контейнером по MCP, а не человеком. Приёмка
+> заменена на: health-эндпоинт, smoke-сценарий агента через gateway, тесты и проверку
+> egress. Пользовательская ценность появится в шаге, который подключает агента к gateway
+> (веха 6) — там UI-требование восстановится.
+
+Ссылка: `docs/tasks/4.3_plan.md` §6; `docs/context/TASKS.md` §5 (журнал 09.12.2026).
 
 ### Очередь после вехи 3 (доработка вехи 1)
 
@@ -575,6 +595,9 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **UI агента RFI требует Bearer-токен (шаг 4.2, 08.12.2026):** 3 эндпоинта защищены `get_current_user` (требование шага), а UI логина появится только в вехе 6. До этого секция «Агент RFI» в браузере получит 401, пока в `localStorage` нет валидного `gip_token` (как временная форма входа в `AdminLLMPage`). Не блокер: smoke-проверка — через Swagger/токен.
 - ⚠️ **Планировщика у агента RFI нет (шаг 4.2):** запуск только ручной (`POST /api/agents/rfi/run`). Автозапуск/cron и Telegram-напоминания — решение владельца после вехи 6 (`TASKS.md` §3, план §6).
 - ⚠️ **`pytest --parallel 4` недоступен в окружении (шаг 4.2):** `pytest-xdist` не установлен, новые зависимости без согласования не добавляются; полный suite прогнан без `--parallel` (639 passed). Поставить `pytest-xdist` — отдельным решением владельца.
+- ℹ️ **Gateway-тесты требуют установленного пакета (шаг 4.3):** `backend/tests/test_gateway_healthz.py`, `test_gateway_tools.py`, `test_gateway_scope.py` импортируют `gip_mcp_gateway` (и `mcp==1.30.0`); без `pip install -e "gip-mcp-gateway"` падают на `ModuleNotFoundError` при сборке. Пакет установлен в dev-venv и в CI (строка в `.github/workflows/ci.yml`); skip/xfail не ставились.
+- ⚠️ **Docker-проверки шага 4.3 локально не выполнялись:** `docker compose up -d --build gateway`, `/healthz`, smoke MCP-клиентом, egress (`agent_net internal: true`), `uid=10001`/read-only FS — за координатором (в сессии docker запрещён). Проверен только YAML-разбор compose.
+- ✅ **Рантайм подтверждён (шаг 4.3):** установлены `gip-mcp-gateway` + `mcp==1.30.0`; Streamable HTTP реально доступен по `/mcp` (`FastMCP.streamable_http_app()` смонтирован в `/`), `FastMCP.list_tools()` и `mcp.session_manager.run()` (lifespan) работают — подтверждено живым MCP-клиентом (`initialize` + `list_tools` = 3 Tool), smoke через backend и тестами.
 - ⚠️ **`agent_logs.evidence` — JSONB без схемы (шаг 4.2):** состав (`rfi_due_date`, `previous_state`, `new_state`, `checked`, `escalated`, `failed`) фиксируется сервисом, а не БД; при расширении набора полей — согласовать формат с UI/аудитом.
 - ⚠️ **`GET /api/agents/rfi/log` — `project_id` опционален (шаг 4.2):** без него журнал отдаётся по всем проектам (`limit` ≤ 200). Если появится многопроектный доступ по ролям — фильтр по проекту станет обязательным (веха 6, изоляция по `user_id`).
 - ⚠️ **`GET /api/agents/rfi/overdue` не валидирует существование проекта (шаг 4.2):** как `GET /projects/{id}/rfis` — неизвестный проект даёт пустой список, а не 404.
@@ -632,6 +655,17 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **`handledProposals` не сбрасывается при смене `projectId` (6.12d, m7):** коллизий нет (ключи содержат UUID). Сброс — если появится смена проекта внутри страницы.
 
 ## 5. Журнал (Changelog)
+
+### 09.12.2026 — шаг 4.3: `gip-mcp-gateway` (6.12f) — MCP-шлюз агентов, фиксированные Tool, песочница
+
+- ✅ **Сервисный токен gateway→backend:** `adapters/security/gateway_token.py` (`issue_gateway_token`, `verify_gateway_token`, `GatewayPrincipal(sub, scopes)`, доменный `InvalidGatewayTokenError`; JWT HS256, клеймы `sub`/`scope`/`iat`/`exp`, TTL 90 дней), `GATEWAY_TOKEN_SECRET` в `Settings` (пусто → сервисная поверхность выключена). Служебный CLI `backend/scripts/issue_gateway_token.py` (секрет — только из env, в приложение не импортируется).
+- ✅ **Внутренняя поверхность backend** (`routes/agent_gateway.py`, `prefix="/api/agent-gateway"`, регистрация в `routes/__init__.py` + `main.py`): `GET /rfis/overdue` (`rfi:read` → `RfiAgentService.list_overdue`), `GET /agent-log` (`agentlog:read` → `RfiAgentService.list_log`), `POST /rfis` (`rfi:write` → `RfiService.create`, 201/400/409), `POST /agent-log` (`agentlog:write` → `AgentLogService.record`, 201). DI: `get_gateway_principal` (нет токена/битая подпись/истёк/секрет пуст → 401 через `_unauthorized`), `require_gateway_scope` (нет scope → 403 `scope required: <scope>`), `get_agent_log_service`/`AgentLogServiceDep`, `SettingsDep`.
+- ✅ **`AgentLogService`** (`domain/services/agent_log_service.py`): тонкий `record(action, agent_name, project_id, entity_type, entity_id, result, error, evidence)` поверх существующего `AgentLogRepository.save` — по решению владельца 09.12.2026; `RfiService` и `RfiAgentService` не изменены ни на строку, `ACTION_NOTIFY` живёт в gateway-профиле.
+- ✅ **Пакет `gip-mcp-gateway/`:** `pyproject.toml` (fastapi, uvicorn, httpx, pydantic-settings, `mcp==1.30.0`), `settings.py`, `backend_client.py` (httpx + Bearer сервисного токена, `BackendError(status, detail)`, токен не попадает в исключения/логи), `tools.py` (три Tool как чистые async-функции, UUID-валидация до backend), `profiles.py` (`agent_rfi`, `ALLOWED_TOOLS`, `ACTION_NOTIFY`), `logging_json.py` (одна JSON-строка на вызов, маскирование token/secret/password/authorization), `mcp_server.py` (FastMCP, 3 Tool, профиль + лог), `app.py` (`/healthz` без auth; `/mcp*` под `GATEWAY_AGENT_TOKEN` через `secrets.compare_digest`; MCP смонтирован в `/` → URL `/mcp`), `Dockerfile` (python:3.12-slim, `USER 10001:10001`, без build-essential/БД-драйверов), `README.md`.
+- ✅ **Инфраструктура:** `docker/docker-compose.yml` — сервис `gateway` (`env_file`, `BACKEND_BASE_URL`, `depends_on: backend`, `read_only`, `tmpfs /tmp`, `cap_drop: ALL`, `no-new-privileges`, `user 10001:10001`, сеть `agent_net` без host-портов, лимиты 0.5 CPU / 256M); `backend` — `default` + `agent_net`; `networks.agent_net: internal: true`; `db`/`worker` не тронуты. `.env.example` — блок `GATEWAY_*` (пустые плейсхолдеры). CI — `pip install -e "gip-mcp-gateway"` рядом с `backend[dev]`.
+- ✅ **Тесты:** 639 → **672 passed** (15 роутов `/api/agent-gateway/*`: 401/403/201/400, `RfiService.create` не вызван при отказе, `action="notify"` + evidence; 18 gateway-тестов: healthz ровно 3 Tool, реестр, mock-backend на `httpx.MockTransport`, payload 1:1, 400/409, отказ профиля без вызова backend, 401 на `/mcp`, JSON-лог с маскированием). Установлены `gip-mcp-gateway` + `mcp==1.30.0`. `ruff check backend/` — **184** (дельта 0; новые файлы чистые).
+- ⚠️ **Отклонение от буквы задания, требующее фиксации:** `RfiCreate` в проекте **не содержит** `project_id` (spec_week_4 §4: проект в path). Чтобы не менять существующий DTO/контракт RFI-роутов, для gateway введён `GatewayRfiCreate(RfiCreate)` + `project_id` в `application/dto/agent.py`; поля RFI — 1:1 с `RfiCreate`. Вопрос: оставить схему отдельной (как сделано) или расширять `RfiCreate` — решение владельца.
+- ℹ️ Docker-проверки (compose up, health в контейнере, egress, uid/read-only) не выполнялись: docker в сессии недоступен. Коммит — в ветке `feat/mcp-gateway`, push не делался.
 
 ### 08.12.2026 — шаг 4.2: агент RFI (6.12e) — list_overdue, эскалация, AgentLog
 
@@ -1176,12 +1210,12 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 639 (08.12.2026; шаг 4.2, +23) | — |
-| `ruff check backend/` | 184 (pre-existing долг; шаг 4.2 — новых 0) | 0 |
+| Тесты pytest (backend) | 672 (09.12.2026; шаг 4.3, +15 роутов + 18 gateway) | — |
+| `ruff check backend/` | 184 (pre-existing долг; шаг 4.3 — новых 0) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
-| Таблиц в БД | 24 + служебная `alembic_version` (DATABASE.md §2, 08.12.2026) | — |
+| Таблиц в БД | 24 + служебная `alembic_version` (DATABASE.md §2, 09.12.2026: шаг 4.3 — без изменений) | — |
 | `sa.Enum`-колонок с `values_callable` | 13 из 13 (08.12.2026) | 13 из 13 |
-| Эндпоинтов API | 133 операций OpenAPI / 84 путей (+3 агентских, 08.12.2026) | — |
+| Эндпоинтов API | 137 операций OpenAPI / 87 путей (+4 операции / +3 пути gateway, 09.12.2026) | — |
 | Клиентов | 0 | 1 пилот |
 | MRR | 0 ₽ | 5 000 ₽ |
 | `docs/context/` готовность | 9/9 файлов + `docs/README.md` | 9/9 |
@@ -1189,7 +1223,7 @@ DecisionLink), не смешиваются с 6.11a–e.
 | UI Уровня 1.5 | 100% | — |
 | Портов репозиториев | 18 (08.12.2026: +`AgentLogRepository`) | — |
 | Репозиториев SQLAlchemy | 17 (+`SqlAlchemyAgentLogRepository`) | — |
-| Сервисов | 19 (+`RfiAgentService`) | — |
+| Сервисов | 20 (+`AgentLogService`, шаг 4.3) | — |
 | API-клиентов | 12 (+`rfiAgentApi`) | — |
 | Хуков TanStack Query | 56 (+3: `useRfiAgent*`) | — |
 | **DOMAIN.md** | **v1.1** | — |
@@ -1198,7 +1232,7 @@ DecisionLink), не смешиваются с 6.11a–e.
 | **Новых сущностей (Goal/Decision/Action/Norm/RFI)** | **2** | **5** |
 | **Агентов** | **1** (`rfi_agent`, шаг 4.2) | **5** |
 | **UI вехи 3** | **100%** | — |
-| **Веха 4 6.12a–e** | **ЗАКРЫТЫ** (6.12f — шаг 4.3) | — |
+| **Веха 4 6.12a–e** | **ЗАКРЫТЫ**; **6.12f** — код готов 09.12.2026, приёмка в работе (install + docker) | — |
 
 ---
 

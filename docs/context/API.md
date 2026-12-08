@@ -1195,6 +1195,64 @@ result, error, evidence, created_at}]`; `action` — `run` / `list_overdue` / `e
 
 ---
 
+## 21c. Gateway агента — сервисная поверхность (шаг 4.3)
+
+Внутренняя поверхность для MCP-шлюза `gip-mcp-gateway`: единственный канал
+доступа агента к данным (ARCHITECTURE.md §7.6, RULES.md §12.5). Роуты только
+проксируют в существующие сервисы (`RfiService`, `RfiAgentService`,
+`AgentLogService`) — SQL и дублей бизнес-логики нет.
+
+**Аутентификация:** сервисный JWT HS256 (клеймы `sub`, `scope`, `iat`, `exp`),
+подпись — `GATEWAY_TOKEN_SECRET`. Это **не** пользовательский токен из
+`/api/auth/login`: пользовательский JWT здесь не действует (и наоборот).
+Выпуск — `python backend/scripts/issue_gateway_token.py --scopes ...`.
+
+**Коды периметра (общие для всех четырёх роутов):**
+
+- **401** — нет заголовка `Authorization`, битая подпись, истёкший срок или
+  `GATEWAY_TOKEN_SECRET` не задан (`WWW-Authenticate: Bearer`);
+- **403** — токен валиден, но нужного scope нет: `{"detail": "scope required: <scope>"}`.
+
+### GET /api/agent-gateway/rfis/overdue
+
+**Описание:** просроченные RFI проекта (проекция агента: идентификация, срок, состояние).
+**Scope:** `rfi:read`. **Сервис:** `RfiAgentService.list_overdue(project_id)`.
+**Query:** `project_id` (UUID, обязателен).
+**Ответ 200:** `[{id, project_id, title, rfi_due_date, rfi_state}]`.
+**Ошибка 400:** доменное правило (`ValueError`).
+
+### GET /api/agent-gateway/agent-log
+
+**Описание:** журнал `AgentLog` (последние записи, `created_at DESC`).
+**Scope:** `agentlog:read`. **Сервис:** `RfiAgentService.list_log(project_id, limit)`.
+**Query:** `project_id` (UUID, опционально — по умолчанию все проекты), `limit` (1–200, по умолчанию 50).
+**Ответ 200:** `[{id, agent_name, actor_user_id, project_id, action, entity_type, entity_id, result, error, evidence, created_at}]`.
+
+### POST /api/agent-gateway/rfis
+
+**Описание:** создать RFI (единственная бизнес-мутация агента).
+**Scope:** `rfi:write`. **Сервис:** `RfiService.create(...)`.
+**Тело:** поля `RfiCreate` (`title`, `rfi_cause_decision_id`, `rfi_cause_goal_id`,
+`rfi_due_date`, `rfi_state`, `deadline`, `assignee_id`, `is_complex`) + `project_id`
+(UUID) — у пути нет path-параметра проекта, проект передаётся в теле
+(схема `GatewayRfiCreate`).
+**Ответ 201:** `RfiRead`.
+**Ошибки:** 400 — доменное правило (`ValueError`); 409 — `IntegrityError` (`{"detail": "conflict"}`).
+
+### POST /api/agent-gateway/agent-log
+
+**Описание:** уведомление агента во внутренний журнал (`action="notify"`);
+внешней доставки нет (Telegram — отдельное решение). **Scope:** `agentlog:write`.
+**Сервис:** `AgentLogService.record(...)` поверх `AgentLogRepository` (шаг 4.2);
+`RfiService` и `RfiAgentService` не задействованы.
+**Тело (`GatewayNotificationCreate`):** `project_id` (UUID | null), `entity_type` (str | null),
+`entity_id` (UUID | null), `message` (str, по умолчанию `""`).
+**Ответ 201:** `AgentLogRead` (`agent_name="rfi_agent"`, `result="success"`,
+`evidence={"message": ...}` — только если `message` непустой).
+**Ошибка 400:** доменное правило.
+
+---
+
 ## 22. Эндпоинты в планах
 
 ### MVP (нед. 3) — Шаблоны

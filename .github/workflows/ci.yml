@@ -38,6 +38,7 @@ jobs:
       - name: Install dependencies
         run: |
           pip install -e "backend[dev]"
+          pip install -e "gip-mcp-gateway"
       - name: Lint (долг 184, отдельная волна)
         # exit-zero: линт не блокирует сборку, пока долг не закрыт
         run: |

@@ -1,6 +1,7 @@
 """Доменные сервисы."""
 
 from backend.src.domain.services.action_service import ActionService
+from backend.src.domain.services.agent_log_service import AgentLogService
 from backend.src.domain.services.change_service import ChangeService
 from backend.src.domain.services.decision_link_service import DecisionLinkService
 from backend.src.domain.services.decision_norm_service import DecisionNormService
@@ -39,6 +40,7 @@ from backend.src.domain.services.task_service import TaskService
 
 __all__ = [
     "ActionService",
+    "AgentLogService",
     "ChangeService",
     "DecisionLinkService",
     "DecisionNormService",

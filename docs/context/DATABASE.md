@@ -605,7 +605,7 @@
 | agent_name | str(100) | да | `rfi_agent` (имя агента) |
 | actor_user_id | UUID | нет | FK → `users.id` (SET NULL); пользователь, запустивший агента вручную |
 | project_id | UUID | нет | FK → `projects.id` (CASCADE); проект-периметр агента |
-| action | str(100) | да | `run` / `list_overdue` / `escalate_rfi` |
+| action | str(100) | да | `run` / `list_overdue` / `escalate_rfi` / `notify` (gateway, шаг 4.3) |
 | entity_type | str(50) | нет | `project` / `rfi` |
 | entity_id | UUID | нет | объект действия (без FK — полиморфная ссылка) |
 | result | str(20) | да | `success` / `partial` / `failed` / `skipped`; server_default `success` |
@@ -621,6 +621,12 @@
 - `idx_agent_logs_agent` — (`agent_name`).
 
 **Миграция:** `4a2e7c9f1b63` (08.12.2026).
+
+**Шаг 4.3 (`gip-mcp-gateway`, 09.12.2026): изменений в БД нет.** Новых таблиц,
+колонок, индексов и миграций не добавлено: gateway не подключается к PostgreSQL
+(образ без драйверов БД), а tool `send_notification` пишет в существующую
+`agent_logs` (`action="notify"`) через уже существующий `AgentLogRepository.save`
+(новый тонкий `AgentLogService.record` — доменный сервис, без схемы БД).
 
 ---
 

@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.src.adapters.db.repositories import (
     SqlAlchemyActionRepository,
+    SqlAlchemyAgentLogRepository,
     SqlAlchemyChangeRepository,
     SqlAlchemyCrossTaskRepository,
     SqlAlchemyDecisionLinkRepository,
@@ -57,6 +58,7 @@ from backend.src.domain.ports.llm_provider import LLMProviderPort
 from backend.src.domain.ports.password_hasher_port import PasswordHasherPort
 from backend.src.domain.ports.repositories import (
     ActionRepository,
+    AgentLogRepository,
     ChangeRepository,
     CrossTaskRepository,
     DecisionLinkRepository,
@@ -114,6 +116,7 @@ from backend.src.domain.services import (
     ResultService,
     RevisionDecisionService,
     RevisionService,
+    RfiAgentService,
     RfiProposalService,
     RfiService,
     RuleBasedGoalValidator,
@@ -252,6 +255,10 @@ def get_llm_settings_repo(session: DbSession) -> LLMSettingsRepository:
     return SqlAlchemyLLMSettingsRepository(session)
 
 
+def get_agent_log_repo(session: DbSession) -> AgentLogRepository:
+    return SqlAlchemyAgentLogRepository(session)
+
+
 ProjectRepoDep = Annotated[ProjectRepository, Depends(get_project_repo)]
 TaskRepoDep = Annotated[TaskRepository, Depends(get_task_repo)]
 CrossTaskRepoDep = Annotated[CrossTaskRepository, Depends(get_cross_task_repo)]
@@ -282,6 +289,7 @@ RevisionDecisionRepoDep = Annotated[
 ActionRepoDep = Annotated[ActionRepository, Depends(get_action_repo)]
 RfiRepoDep = Annotated[RfiRepository, Depends(get_rfi_repo)]
 UserRepoDep = Annotated[UserRepository, Depends(get_user_repo)]
+AgentLogRepoDep = Annotated[AgentLogRepository, Depends(get_agent_log_repo)]
 
 
 # ---------- LLM (M5, 6.14c-d) ----------
@@ -655,6 +663,16 @@ def get_llm_settings_service(
     return LLMSettingsService(repo=repo, cipher=cipher)
 
 
+def get_rfi_agent_service(
+    rfi_service: "RfiServiceDep",
+    agent_log_repo: AgentLogRepoDep,
+) -> RfiAgentService:
+    return RfiAgentService(
+        rfi_service=rfi_service,
+        log_repo=agent_log_repo,
+    )
+
+
 ImportServiceDep = Annotated[ImportService, Depends(get_import_service)]
 MatrixServiceDep = Annotated[MatrixService, Depends(get_matrix_service)]
 EntityTypeServiceDep = Annotated[EntityTypeService, Depends(get_entity_type_service)]
@@ -704,4 +722,7 @@ RfiServiceDep = Annotated[RfiService, Depends(get_rfi_service)]
 RfiProposalServiceDep = Annotated[RfiProposalService, Depends(get_rfi_proposal_service)]
 LLMSettingsServiceDep = Annotated[
     LLMSettingsService, Depends(get_llm_settings_service)
+]
+RfiAgentServiceDep = Annotated[
+    RfiAgentService, Depends(get_rfi_agent_service)
 ]

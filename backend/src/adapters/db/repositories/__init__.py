@@ -3,6 +3,9 @@
 from backend.src.adapters.db.repositories.action_repository import (
     SqlAlchemyActionRepository,
 )
+from backend.src.adapters.db.repositories.agent_log_repository import (
+    SqlAlchemyAgentLogRepository,
+)
 from backend.src.adapters.db.repositories.change_repository import (
     SqlAlchemyChangeRepository,
 )
@@ -81,6 +84,7 @@ from backend.src.adapters.db.repositories.user_repo import (
 
 __all__ = [
     "SqlAlchemyActionRepository",
+    "SqlAlchemyAgentLogRepository",
     "SqlAlchemyChangeRepository",
     "SqlAlchemyCrossTaskRepository",
     "SqlAlchemyDecisionLinkRepository",

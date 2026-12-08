@@ -8,6 +8,7 @@ from fastapi_offline import FastAPIOffline
 from backend.src.adapters.api.routes import (
     actions_router,
     admin_llm_router,
+    agents_router,
     auth_router,
     decision_links_router,
     decision_norms_router,
@@ -70,6 +71,7 @@ app.add_middleware(
 app.include_router(projects_router)
 app.include_router(auth_router)
 app.include_router(admin_llm_router)
+app.include_router(agents_router)
 app.include_router(actions_router)
 app.include_router(import_excel_router)
 app.include_router(tasks_router)

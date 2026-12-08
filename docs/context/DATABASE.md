@@ -592,7 +592,35 @@
 |------|-----|-------------|
 | version_num | VARCHAR(32) | PK |
 
-**Текущая версия:** `b7c1e9a4d3f8` (rename enum labels to enum values, 08.12.2026).
+**Текущая версия:** `4a2e7c9f1b63` (add agent_logs, 08.12.2026).
+
+### 2.25. agent_logs
+
+**Назначение:** журнал действий агентов (6.12e; RULES.md §12.5.5, DOMAIN.md §9.2):
+кто (агент/пользователь), что, где, с каким результатом и на основе каких данных.
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| id | UUID | да | PK, `uuid4` в приложении |
+| agent_name | str(100) | да | `rfi_agent` (имя агента) |
+| actor_user_id | UUID | нет | FK → `users.id` (SET NULL); пользователь, запустивший агента вручную |
+| project_id | UUID | нет | FK → `projects.id` (CASCADE); проект-периметр агента |
+| action | str(100) | да | `run` / `list_overdue` / `escalate_rfi` |
+| entity_type | str(50) | нет | `project` / `rfi` |
+| entity_id | UUID | нет | объект действия (без FK — полиморфная ссылка) |
+| result | str(20) | да | `success` / `partial` / `failed` / `skipped`; server_default `success` |
+| error | str(2000) | нет | текст доменной ошибки |
+| evidence | JSONB | нет | на основе каких данных (срок, предыдущее состояние, счётчики) |
+| created_at, updated_at | TIMESTAMPTZ | да | `TimestampMixin` |
+
+**Индексы:**
+
+- `agent_logs_pkey` (PK);
+- `idx_agent_logs_project_created` — (`project_id`, `created_at`) для журнала проекта;
+- `idx_agent_logs_entity` — (`entity_type`, `entity_id`) для истории объекта;
+- `idx_agent_logs_agent` — (`agent_name`).
+
+**Миграция:** `4a2e7c9f1b63` (08.12.2026).
 
 ---
 
@@ -704,8 +732,9 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `b7c1e9a4d3f8` | rename enum labels to enum values (M2: `goal_state`, `decision_state`, `premise_category`, `norm_type`) | 2026-12-08 |
 | `b3f7c1d94a20` | add users.password_hash + partial unique index on users.email (M3) | 2026-12-08 |
 | `c5a7e2f18d34` | rename document_versions.file_path → s3_key (M4) | 2026-12-08 |
+| `4a2e7c9f1b63` | add agent_logs (6.12e: журнал агента RFI) | 2026-12-08 |
 
-**Голова:** `c5a7e2f18d34`.
+**Голова:** `4a2e7c9f1b63`.
 
 **Правка по аудиту 08.12.2026:** таблица цепочки дополнена с 10 до 18 миграций (сверена с `down_revision` в файлах `backend/alembic/versions/`); порядок `686491cea3fd` / `de7ac71d9ae0` исправлен по фактической цепочке.
 

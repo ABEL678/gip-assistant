@@ -9,6 +9,7 @@ from datetime import date
 from uuid import UUID
 
 from backend.src.domain.entities.action import Action
+from backend.src.domain.entities.agent_log import AgentLogEntry
 from backend.src.domain.entities.change import Change
 from backend.src.domain.entities.cross_task import CrossTask
 from backend.src.domain.entities.decision import Decision
@@ -588,6 +589,23 @@ class ActionRepository(ABC):
     @abstractmethod
     async def delete(self, action_id: UUID) -> None:
         """Удалить действие по ID."""
+
+
+class AgentLogRepository(ABC):
+    """Порт журнала действий агентов (6.12e, RULES.md §12.5.5)."""
+
+    @abstractmethod
+    async def save(self, entry: AgentLogEntry) -> AgentLogEntry:
+        """Записать действие агента (merge по id)."""
+
+    @abstractmethod
+    async def list_recent(
+        self,
+        *,
+        project_id: UUID | None = None,
+        limit: int = 50,
+    ) -> list[AgentLogEntry]:
+        """Последние записи журнала, сортировка по created_at DESC."""
 
 
 class LLMSettingsRepository(ABC):

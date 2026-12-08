@@ -26,6 +26,10 @@ from backend.src.domain.services.proposal_protocol_service import ProposalProtoc
 from backend.src.domain.services.result_service import ResultService
 from backend.src.domain.services.revision_decision_service import RevisionDecisionService
 from backend.src.domain.services.revision_service import RevisionService
+from backend.src.domain.services.rfi_agent_service import (
+    RfiAgentRunResult,
+    RfiAgentService,
+)
 from backend.src.domain.services.rfi_proposal_service import RfiProposalService
 from backend.src.domain.services.rfi_service import RfiService
 from backend.src.domain.services.rule_based_goal_validator import RuleBasedGoalValidator
@@ -55,6 +59,8 @@ __all__ = [
     "PremiseService",
     "ProjectStandardService",
     "ProposalProtocolService",
+    "RfiAgentRunResult",
+    "RfiAgentService",
     "RfiProposalService",
     "RfiService",
     "ResultService",

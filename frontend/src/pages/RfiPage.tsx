@@ -26,6 +26,7 @@ import { usePremises } from "@/hooks/usePremises"
 import { RfiCard } from "@/components/RfiCard"
 import { RfiForm } from "@/components/RfiForm"
 import { RfiProposalList } from "@/components/RfiProposalList"
+import { RfiAgentPanel } from "@/components/RfiAgentPanel"
 import {
   type Rfi,
   type RfiProposal,
@@ -234,6 +235,9 @@ export function RfiPage() {
           approving={approving}
         />
       </div>
+
+      {/* Агент RFI (6.12e): ручной запуск, просрочка, журнал */}
+      {projectId && <RfiAgentPanel projectId={projectId} />}
 
       {/* Empty state */}
       {!rfisLoading && !rfisError && rfis && rfis.length === 0 && (

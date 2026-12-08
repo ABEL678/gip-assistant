@@ -1,6 +1,7 @@
 """Все ORM-модели (см. ТЗ 3.0, раздел 4.3)."""
 
 from backend.src.adapters.db.models.action import ActionModel
+from backend.src.adapters.db.models.agent_log import AgentLogModel
 from backend.src.adapters.db.models.change import ChangeModel
 from backend.src.adapters.db.models.cross_task import CrossTask
 from backend.src.adapters.db.models.decision import DecisionModel
@@ -35,6 +36,7 @@ from backend.src.adapters.db.models.user import User
 
 __all__ = [
     "ActionModel",
+    "AgentLogModel",
     "ChangeModel",
     "CrossTask",
     "DecisionGoalModel",

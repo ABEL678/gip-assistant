@@ -775,7 +775,7 @@ RFI по ID. — 200: `RfiRead`; 404.
 Удалить RFI. — 204; 400 — доменное ограничение.
 
 ### POST /api/rfis/{rfi_id}/escalate
-Эскалировать RFI (перевод в `escalated`; автономное действие агента RFI — 6.12e, DOMAIN.md §9.2). — 200: `RfiRead`; 400.
+Эскалировать RFI (перевод в `escalated`; автономное действие агента RFI — 6.12e, DOMAIN.md §9.2; ручной запуск агента — §21b). — 200: `RfiRead`; 400.
 
 **Ошибки (общие для группы):** `ValueError` → 400 (доменное правило), `IntegrityError` → 409 (конфликт), не найдено → 404.
 **Примечание:** эскалация — только переход состояния RFI (`rfi_state → escalated`), Action «Эскалировать» не создаётся: спека §11 приведена к §7 решением владельца 08.12.2026 (шаг 4.1).
@@ -1091,7 +1091,8 @@ TTL — `JWT_EXPIRE_MINUTES` (default 1440), алгоритм — `JWT_ALG` (HS2
 email, сброс пароля, перевод существующих эндпоинтов на `get_current_user`,
 изоляция данных по `user_id`.
 
-**Сейчас все остальные эндпоинты — публичные** (однопользовательский режим разработки).
+**Сейчас защищены токеном только `GET /api/auth/me`, `/api/admin/llm/*` (§21a) и
+`/api/agents/*` (§21b); остальные эндпоинты публичны** (однопользовательский режим разработки).
 
 **Инвариант (веха 6, правка по аудиту 08.12.2026):** публичный контур не открывается до ввода Auth — деплой держится во внутреннем периметре (закрытый контур, Swagger не публикуется). После ввода Auth (JWT + Argon2) — изоляция данных по `user_id` (MASTER_SPEC_8_0 §2.6).
 
@@ -1148,6 +1149,49 @@ api_key_last4, params, is_active, created_at, updated_at`.
 **Body:** `{provider?, model_name?, base_url?, params?, api_key?}`.
 **Ответ 200:** `LLMSettingsRead`. **404:** настройка не найдена.
 **Ошибка 400:** невалидные данные / `openai_compatible` без `base_url`.
+
+---
+
+## 21b. Агенты — агент RFI (6.12e)
+
+Агент RFI: находит просроченные RFI (`rfi_due_date < today`, `rfi_state` не в
+`closed`/`answered`/`registered`/`escalated`) и эскалирует их через
+существующий `RfiService` (единственная мутация агента). Каждое действие
+пишется в `agent_logs` (`AgentLog`, RULES.md §12.5.5). Данные — проекция
+существующих сервисов (DOMAIN.md §9.2.1): прямых SQL-запросов у агента нет.
+До шага 4.3 (`gip-mcp-gateway`) агент работает внутри backend, без сторонних
+MCP и сетевых вызовов. Планировщика нет — только ручной запуск.
+
+Все эндпоинты требуют Bearer-токен (`get_current_user`) — без токена 401.
+`project_id` — проект-периметр агента (query-параметр). Ошибки: `ValueError` → 400,
+`IntegrityError` → 409.
+
+### POST /api/agents/rfi/run
+
+**Описание:** ручной запуск агента — эскалация всех просроченных RFI проекта.
+Идемпотентно: уже эскалированные RFI повторно не эскалируются.
+
+**Query:** `project_id` (UUID, обязателен).
+**Ответ 200:** `{project_id, agent_name: "rfi_agent", checked, escalated: [{id, title, rfi_state}],
+failed: [uuid], log_id}`.
+**Ошибка 400:** доменное правило / действие вне границ автономии. **409:** конфликт.
+
+### GET /api/agents/rfi/overdue
+
+**Описание:** текущая просрочка в проекции агента (только идентификация, срок, состояние).
+
+**Query:** `project_id` (UUID, обязателен).
+**Ответ 200:** `[{id, project_id, title, rfi_due_date, rfi_state}]`.
+**Ошибка 400:** доменное правило.
+
+### GET /api/agents/rfi/log
+
+**Описание:** журнал действий агента (последние записи, `created_at DESC`).
+
+**Query:** `project_id` (UUID, опционально — по умолчанию все проекты), `limit` (1–200, по умолчанию 50).
+**Ответ 200:** `[{id, agent_name, actor_user_id, project_id, action, entity_type, entity_id,
+result, error, evidence, created_at}]`; `action` — `run` / `list_overdue` / `escalate_rfi`,
+`result` — `success` / `partial` / `failed` / `skipped`.
 
 ---
 

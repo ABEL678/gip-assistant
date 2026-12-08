@@ -325,6 +325,15 @@
 
 ## 2. В работе (In Progress)
 
+**08.12.2026 — веха 4, шаг 4.2: агент RFI (6.12e) закрыт, 4.3 (`gip-mcp-gateway`) — следующий.**
+
+- ✅ Агент RFI: `RfiAgentService` (`list_overdue`, `run`/эскалация, журнал), единственная мутация — эскалация RFI через существующий `RfiService`; границы автономии — константа `ALLOWED_ACTIONS = {list_overdue, escalate_rfi}`.
+- ✅ `AgentLog`: домен `AgentLogEntry`, таблица `agent_logs` (миграция `4a2e7c9f1b63`), порт `AgentLogRepository`, репозиторий, DTO.
+- ✅ 3 эндпоинта под `get_current_user`: `POST /api/agents/rfi/run`, `GET /api/agents/rfi/overdue`, `GET /api/agents/rfi/log`.
+- ✅ UI: секция «Агент RFI» (`RfiAgentPanel`) на странице RFI — кнопка запуска, список просрочек, журнал.
+- ⏳ Дальше: шаг 4.3 — `gip-mcp-gateway` (MCP-протокол, фиксированный набор Tools, AgentLog из gateway).
+- ℹ️ Планировщик/cron не вводились: запуск агента — только вручную (автоматизация — решение владельца после вехи 6, §3).
+
 **08.12.2026 — Волна 2 Гигиены: каркас Auth (M3) закрыт.**
 
 - ✅ M3 (каркас): `users.password_hash`, частичный уникальный индекс `uq_users_email` (миграция `b3f7c1d94a20`); порты `PasswordHasherPort` / `TokenServicePort`; адаптеры `Argon2PasswordHasher` / `JoseTokenService`; `get_current_user` (HTTPBearer) в DI; 3 роута `/api/auth/register|login|me`; fail-fast `JWT_SECRET` в prod. Закрыт и m4 (орфанный `user_repo` подключён через `get_user_repo`/`UserRepoDep`).
@@ -522,12 +531,16 @@
 
 ### 6.12e / 6.12f — агент RFI + gip-mcp-gateway
 
-**6.12e** — агент RFI (автономные действия: `list_overdue`, эскалация, лог).
-**6.12f** — `gip-mcp-gateway` (отдельный сервис, FastAPI-контейнер, MCP-протокол, Tools для агента RFI).
+**6.12e** — агент RFI (автономные действия: `list_overdue`, эскалация, лог). ✅ ЗАКРЫТ 08.12.2026 (шаг 4.2).
+**6.12f** — `gip-mcp-gateway` (отдельный сервис, FastAPI-контейнер, MCP-протокол, Tools для агента RFI). ⏳ следующий шаг (4.3).
 
 Ссылка: `ARCHITECTURE.md §7.6`, `RULES.md §12.5`, `docs/context/MASTER_PIPELINE.md §2 (шаг 6)`.
 
 **Порядок:** 6.12e → 6.12f.
+
+**Автозапуск агентов (планировщик/cron) и напоминания в Telegram** — не входят
+в 6.12e: агент запускается только вручную (`POST /api/agents/rfi/run`).
+Автоматизация — решение владельца после вехи 6 (план §1.2, ограничения; `gip-assistant_full_plan.md` §6).
 
 ### Очередь после вехи 3 (доработка вехи 1)
 
@@ -558,6 +571,13 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 **Известные ограничения (не блокеры):**
 
+- ✅ **Агент RFI (6.12e, закрыто 08.12.2026, шаг 4.2):** `RfiAgentService` (`list_overdue`, `run` — эскалация просроченных, журнал), единственная мутация — эскалация RFI через `RfiService.escalate`; границы автономии — константа `ALLOWED_ACTIONS = {list_overdue, escalate_rfi}` (расширение — только решением владельца); `AgentLog` (`agent_logs`, миграция `4a2e7c9f1b63`); 3 эндпоинта `/api/agents/rfi/*` под `get_current_user`; UI-секция `RfiAgentPanel`. Идемпотентность — по фактическому состоянию RFI (повторный запуск не эскалирует `escalated`).
+- ⚠️ **UI агента RFI требует Bearer-токен (шаг 4.2, 08.12.2026):** 3 эндпоинта защищены `get_current_user` (требование шага), а UI логина появится только в вехе 6. До этого секция «Агент RFI» в браузере получит 401, пока в `localStorage` нет валидного `gip_token` (как временная форма входа в `AdminLLMPage`). Не блокер: smoke-проверка — через Swagger/токен.
+- ⚠️ **Планировщика у агента RFI нет (шаг 4.2):** запуск только ручной (`POST /api/agents/rfi/run`). Автозапуск/cron и Telegram-напоминания — решение владельца после вехи 6 (`TASKS.md` §3, план §6).
+- ⚠️ **`pytest --parallel 4` недоступен в окружении (шаг 4.2):** `pytest-xdist` не установлен, новые зависимости без согласования не добавляются; полный suite прогнан без `--parallel` (639 passed). Поставить `pytest-xdist` — отдельным решением владельца.
+- ⚠️ **`agent_logs.evidence` — JSONB без схемы (шаг 4.2):** состав (`rfi_due_date`, `previous_state`, `new_state`, `checked`, `escalated`, `failed`) фиксируется сервисом, а не БД; при расширении набора полей — согласовать формат с UI/аудитом.
+- ⚠️ **`GET /api/agents/rfi/log` — `project_id` опционален (шаг 4.2):** без него журнал отдаётся по всем проектам (`limit` ≤ 200). Если появится многопроектный доступ по ролям — фильтр по проекту станет обязательным (веха 6, изоляция по `user_id`).
+- ⚠️ **`GET /api/agents/rfi/overdue` не валидирует существование проекта (шаг 4.2):** как `GET /projects/{id}/rfis` — неизвестный проект даёт пустой список, а не 404.
 - ⚠️ **Ветка `feat/entity-type-templates-domain`** — в паузе. Не мержить, не удалять. Решение — после пересборки дорожной карты.
 - ⚠️ **GigaCode может «перебирать варианты»** — давать явные команды.
 - ⚠️ **GigaCode Agent не имеет whitelist** — Auto-Approve пусто.
@@ -612,6 +632,16 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **`handledProposals` не сбрасывается при смене `projectId` (6.12d, m7):** коллизий нет (ключи содержат UUID). Сброс — если появится смена проекта внутри страницы.
 
 ## 5. Журнал (Changelog)
+
+### 08.12.2026 — шаг 4.2: агент RFI (6.12e) — list_overdue, эскалация, AgentLog
+
+- ✅ **Домен/БД:** `AgentLogEntry` (`domain/entities/agent_log.py`), порт `AgentLogRepository` (`save`, `list_recent`), модель `AgentLogModel` (`agent_logs`, индексы в `__table_args__`: `idx_agent_logs_project_created`, `idx_agent_logs_entity`, `idx_agent_logs_agent`), репозиторий `SqlAlchemyAgentLogRepository`, миграция `4a2e7c9f1b63` (ручная: autogenerate тянет pre-existing дрейф типов, §4).
+- ✅ **`RfiAgentService`** (`domain/services/rfi_agent_service.py`): `list_overdue` (`rfi_due_date < today`, `rfi_state` не в `closed`/`answered`/`registered`/`escalated`) поверх проекции `RfiService.list_by_project` — без SQL и без доступа к репозиторию RFI; `run` — эскалация через `RfiService.escalate` + записи в `AgentLog` (`run` + `escalate_rfi`, ошибки — `failed`/`partial`); идемпотентность повторного запуска (эскалированные RFI не попадают в просрочку); границы автономии — константа `ALLOWED_ACTIONS`.
+- ✅ **Эндпоинты** (`routes/agents.py`, регистрация в `routes/__init__.py` + `main.py`): `POST /api/agents/rfi/run`, `GET /api/agents/rfi/overdue`, `GET /api/agents/rfi/log` — все под `get_current_user` (401 без Bearer); `ValueError` → 400, `IntegrityError` → 409. DI: `AgentLogRepoDep`, `RfiAgentServiceDep`.
+- ✅ **UI:** `api/rfiAgentApi.ts` (+словари подписей), `hooks/useRfiAgent.ts` (3 хука), `components/RfiAgentPanel.tsx` — кнопка «Запустить агент», список просрочек, журнал последних записей; вставлен в `RfiPage.tsx`. Инвалидация `["rfis"]`, `["rfi-proposals"]`, `["rfi-agent-overdue"]`, `["rfi-agent-log"]`.
+- ✅ **Тесты:** 616 → **639 passed**, 0 skipped (+23: 13 unit `RfiAgentService` + 10 роутов, включая 401 на 3 эндпоинтах). `ruff check backend/` — **184** (0 новых; новые файлы чистые). `tsc -b` — зелёный; `npm run build` заблокирован sandbox-ограничением (`spawn EPERM` в vite при загрузке конфига), не дефект кода.
+- ℹ️ **Ограничения шага:** сторонних MCP и сетевых вызовов нет (gateway — шаг 4.3); планировщика нет — только ручной запуск; UI-секция требует Bearer-токен до появления UI логина (веха 6).
+- ℹ️ Коммит в ветке `feat/rfi-agent`, push не делался.
 
 ### 08.12.2026 — шаг 4.1: завершение RFI-слоя (домен, сервисы, репозитории)
 
@@ -1146,29 +1176,29 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 616 | — |
-| `ruff check backend/` | 184 (pre-existing долг; шаг 4.1 — новых 0) | 0 |
+| Тесты pytest (backend) | 639 (08.12.2026; шаг 4.2, +23) | — |
+| `ruff check backend/` | 184 (pre-existing долг; шаг 4.2 — новых 0) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
-| Таблиц в БД | 23 + служебная `alembic_version` (DATABASE.md §2, 08.12.2026) | — |
+| Таблиц в БД | 24 + служебная `alembic_version` (DATABASE.md §2, 08.12.2026) | — |
 | `sa.Enum`-колонок с `values_callable` | 13 из 13 (08.12.2026) | 13 из 13 |
-| Эндпоинтов API | 122 (119 роутеров + 3 системных, 08.12.2026) | — |
+| Эндпоинтов API | 133 операций OpenAPI / 84 путей (+3 агентских, 08.12.2026) | — |
 | Клиентов | 0 | 1 пилот |
 | MRR | 0 ₽ | 5 000 ₽ |
 | `docs/context/` готовность | 9/9 файлов + `docs/README.md` | 9/9 |
 | UI Уровня 1 | 100% | — |
 | UI Уровня 1.5 | 100% | — |
-| Портов репозиториев | 14 → 17 | — |
-| Репозиториев SQLAlchemy | 13 → 16 | — |
-| Сервисов | 18 | — |
-| API-клиентов | 11 | — |
-| Хуков TanStack Query | 53 | — |
+| Портов репозиториев | 18 (08.12.2026: +`AgentLogRepository`) | — |
+| Репозиториев SQLAlchemy | 17 (+`SqlAlchemyAgentLogRepository`) | — |
+| Сервисов | 19 (+`RfiAgentService`) | — |
+| API-клиентов | 12 (+`rfiAgentApi`) | — |
+| Хуков TanStack Query | 56 (+3: `useRfiAgent*`) | — |
 | **DOMAIN.md** | **v1.1** | — |
-| **Таблиц в БД** | **23 + alembic_version (сверено с DATABASE.md §2)** | — |
+| **Таблиц в БД** | **24 + alembic_version (сверено с DATABASE.md §2)** | — |
 | **React Flow страницы** | **3** (canvas-demo, timeline-demo, skeleton-demo) | — |
 | **Новых сущностей (Goal/Decision/Action/Norm/RFI)** | **2** | **5** |
-| **Агентов** | **0** | **5** |
+| **Агентов** | **1** (`rfi_agent`, шаг 4.2) | **5** |
 | **UI вехи 3** | **100%** | — |
-| **Веха 4 6.12a–d** | **ЗАКРЫТЫ** | — |
+| **Веха 4 6.12a–e** | **ЗАКРЫТЫ** (6.12f — шаг 4.3) | — |
 
 ---
 

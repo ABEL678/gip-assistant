@@ -79,24 +79,29 @@ ImportLog) + пользовательские (EntityType + Entity в JSONB). П
 | 4. RFI | 6.12a: модель + миграция `c0a9ff2f6038`; 6.12b: репозиторий/сервисы; 6.12c: 8 эндпоинтов + DI; 6.12d: UI (страница, карточка, форма, предложения). 25.10.2026. |
 | 5. LLM-админка | 6.14a: `llm_settings` (Fernet-ключ), `Project.data_security_level`, репозиторий/сервис; миграция `65999c8dbf97`. 6.14b: `QwenAdapter`, `OpenAICompatibleAdapter`, `RuntimeLLMAdapter` (TTL, светофор, `aclose`); +39 тестов. 27.10.2026. 6.14c-d (M5): 7 роутов `/api/admin/llm/*`, `llm_provider` в bootstrap, `AdminLLMPage`. 08.12.2026. |
 | 6. Хранилище файлов (M4) | `StoragePort` + адаптеры local/S3 (boto3, `asyncio.to_thread`); `document_versions.file_path → s3_key` (миграция `c5a7e2f18d34`); загрузка версии — multipart, скачивание — `StreamingResponse`; скрипт разового переноса `backend/scripts/migrate_files_to_s3.py`. 08.12.2026. |
+| 7. Агент RFI (6.12e) | `RfiAgentService`: поиск просроченных RFI и эскалация через существующий `RfiService` (единственная мутация), журнал `AgentLog` (`agent_logs`, миграция `4a2e7c9f1b63`); границы автономии — константа сервиса; 3 эндпоинта `/api/agents/rfi/*` под `get_current_user`; UI-секция «Агент RFI» на странице RFI. Запуск — только ручной, gateway (`gip-mcp-gateway`) — шаг 4.3. 08.12.2026. |
 
-**Текущее состояние:** 591 тест pytest, ruff 192 (pre-existing долг, дельта −1),
-frontend: `tsc -b` и сборка бандла зелёные (см. отчёт волны 3 по sandbox-ограничению),
-23 таблицы БД + служебная `alembic_version` (DATABASE.md §2). Слой данных LLM (6.14a),
-адаптеры (6.14b), админка LLM (6.14c-d) и слой хранения файлов (M4) готовы.
-Веха 4 закрывается после 6.12e (агент RFI).
+**Текущее состояние:** 639 тестов pytest, ruff 184 (pre-existing долг, шаг 4.2 — новых 0),
+frontend: `tsc -b` зелёный (сборка бандла в sandbox-окружении агента блокируется `spawn EPERM`),
+24 таблицы БД + служебная `alembic_version` (DATABASE.md §2). Слой данных LLM (6.14a),
+адаптеры (6.14b), админка LLM (6.14c-d), хранение файлов (M4) и агент RFI (6.12e) готовы.
+Веха 4 закрывается после 6.12f (`gip-mcp-gateway`, шаг 4.3).
 
 ---
 
 ## 5. Что в работе / следующий шаг
 
-**Следующий шаг:** 6.13a–d (парсинг + связывание + валидация + ревизии) →
-6.12e (агент RFI) → 6.12f (gip-mcp-gateway).
+**Следующий шаг:** 6.12f / шаг 4.3 — `gip-mcp-gateway` (MCP-протокол, фиксированный
+набор Tools, AgentLog из gateway). Агент RFI (6.12e) закрыт 08.12.2026 (шаг 4.2).
 
 **Волна 3 (08.12.2026):** слой S3 (M4) — порт `StoragePort`, адаптеры local/S3,
 `document_versions.s3_key`, multipart-загрузка и скачивание версий; админка LLM (M5) —
 7 роутов `/api/admin/llm/*` под `get_current_user`, `RuntimeLLMAdapter` в Composition
 Root, страница `AdminLLMPage` с временной формой входа (веха 6 — полноценный UI).
+
+**Агент RFI (шаг 4.2, 08.12.2026):** ручной запуск, единственная автономная мутация —
+эскалация RFI; `AgentLog` и UI-секция на странице RFI. UI-секция требует Bearer-токен
+до появления UI логина (веха 6); планировщик не вводился.
 
 **Ветка `feat/entity-type-templates-domain`** — в паузе, не мержить, не удалять.
 

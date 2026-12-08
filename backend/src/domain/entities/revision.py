@@ -1,5 +1,7 @@
 """Доменная сущность Revision (версия документа)."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from uuid import UUID, uuid4

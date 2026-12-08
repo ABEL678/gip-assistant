@@ -11,7 +11,8 @@
 from collections.abc import AsyncGenerator
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.src.adapters.db.repositories import (
@@ -39,9 +40,17 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyRfiRepository,
     SqlAlchemyStopFlagRepository,
     SqlAlchemyTaskRepository,
+    SqlAlchemyUserRepository,
 )
 from backend.src.adapters.db.session import AsyncSessionLocal
+from backend.src.adapters.security.argon2_password_hasher import (
+    Argon2PasswordHasher,
+)
+from backend.src.adapters.security.jose_token_service import JoseTokenService
+from backend.src.config import settings
+from backend.src.domain.entities.user import User
 from backend.src.domain.ports.goal_validator import GoalValidatorService
+from backend.src.domain.ports.password_hasher_port import PasswordHasherPort
 from backend.src.domain.ports.repositories import (
     ActionRepository,
     ChangeRepository,
@@ -67,6 +76,11 @@ from backend.src.domain.ports.repositories import (
     RfiRepository,
     StopFlagRepository,
     TaskRepository,
+    UserRepository,
+)
+from backend.src.domain.ports.token_service_port import (
+    InvalidTokenError,
+    TokenServicePort,
 )
 from backend.src.domain.services import (
     ActionService,
@@ -224,6 +238,10 @@ def get_rfi_repo(session: DbSession) -> RfiRepository:
     )
 
 
+def get_user_repo(session: DbSession) -> UserRepository:
+    return SqlAlchemyUserRepository(session)
+
+
 ProjectRepoDep = Annotated[ProjectRepository, Depends(get_project_repo)]
 TaskRepoDep = Annotated[TaskRepository, Depends(get_task_repo)]
 CrossTaskRepoDep = Annotated[CrossTaskRepository, Depends(get_cross_task_repo)]
@@ -253,6 +271,92 @@ RevisionDecisionRepoDep = Annotated[
 ]
 ActionRepoDep = Annotated[ActionRepository, Depends(get_action_repo)]
 RfiRepoDep = Annotated[RfiRepository, Depends(get_rfi_repo)]
+UserRepoDep = Annotated[UserRepository, Depends(get_user_repo)]
+
+
+# ---------- Security (Auth-каркас, веха 6) ----------
+
+
+def get_password_hasher() -> PasswordHasherPort:
+    """Хэшер паролей (Argon2)."""
+    return Argon2PasswordHasher()
+
+
+def get_token_service() -> TokenServicePort:
+    """Сервис JWT access-токенов (секрет и TTL — из settings)."""
+    return JoseTokenService(
+        secret=settings.JWT_SECRET,
+        alg=settings.JWT_ALG,
+        expire_minutes=settings.JWT_EXPIRE_MINUTES,
+    )
+
+
+PasswordHasherDep = Annotated[PasswordHasherPort, Depends(get_password_hasher)]
+TokenServiceDep = Annotated[TokenServicePort, Depends(get_token_service)]
+
+# auto_error=False: отсутствие заголовка → наш 401, а не 403 от HTTPBearer.
+_bearer_scheme = HTTPBearer(auto_error=False)
+
+_UNAUTHORIZED_DETAIL = "Требуется авторизация"
+
+
+def _unauthorized() -> HTTPException:
+    """401 без деталей: не раскрываем состояние токена/пользователя."""
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=_UNAUTHORIZED_DETAIL,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+async def get_current_user(
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)
+    ],
+    user_repo: UserRepoDep,
+    token_service: TokenServiceDep,
+) -> User:
+    """Пользователь по Bearer-токену. 401 — нет/невалидный токен, неактивен."""
+    if credentials is None:
+        raise _unauthorized()
+
+    try:
+        user_id = token_service.decode_access_token(credentials.credentials)
+    except InvalidTokenError as err:
+        raise _unauthorized() from err
+
+    user = await user_repo.get_by_id(user_id)
+    if user is None or not user.is_active:
+        raise _unauthorized()
+    return user
+
+
+async def get_current_user_optional(
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)
+    ],
+    user_repo: UserRepoDep,
+    token_service: TokenServiceDep,
+) -> User | None:
+    """Пользователь по Bearer-токену или None (переходный период)."""
+    if credentials is None:
+        return None
+
+    try:
+        user_id = token_service.decode_access_token(credentials.credentials)
+    except InvalidTokenError:
+        return None
+
+    user = await user_repo.get_by_id(user_id)
+    if user is None or not user.is_active:
+        return None
+    return user
+
+
+CurrentUserDep = Annotated[User, Depends(get_current_user)]
+OptionalCurrentUserDep = Annotated[
+    User | None, Depends(get_current_user_optional)
+]
 
 
 # ---------- Domain services ----------

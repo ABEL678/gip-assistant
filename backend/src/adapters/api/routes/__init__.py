@@ -1,6 +1,7 @@
 """HTTP-роуты API."""
 
 from backend.src.adapters.api.routes.actions import router as actions_router
+from backend.src.adapters.api.routes.auth import router as auth_router
 from backend.src.adapters.api.routes.decision_links import (
     router as decision_links_router,
 )
@@ -37,6 +38,7 @@ from backend.src.adapters.api.routes.tasks import router as tasks_router
 
 __all__ = [
     "actions_router",
+    "auth_router",
     "decision_links_router",
     "decision_norms_router",
     "decisions_router",

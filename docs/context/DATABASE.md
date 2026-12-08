@@ -183,14 +183,16 @@
 |------|-----|-------------|----------|
 | id | UUID | PK, default=uuid4 | ID |
 | name | VARCHAR(300) | NOT NULL | Имя |
-| email | VARCHAR(200) | UNIQUE, nullable | Email |
-| password_hash | VARCHAR(255) | nullable | Argon2-хеш |
+| email | VARCHAR(200) | nullable, частичный UNIQUE | Email (уникален среди не-NULL) |
+| password_hash | VARCHAR(255) | nullable | Argon2-хеш (NULL — вход по паролю недоступен) |
 | telegram_id | BIGINT | UNIQUE, nullable | Telegram ID |
 | role | VARCHAR(10) | NOT NULL, default='DESIGNER' | GIP / DESIGNER / OBSERVER |
 | is_active | BOOLEAN | NOT NULL, default=true | Активен |
 | created_at | TIMESTAMPTZ | NOT NULL | Создано |
 
-**Индексы:** `users_pkey` (PK).
+**Индексы:** `users_pkey` (PK); `uq_users_email` — частичный уникальный
+(`UNIQUE (email) WHERE email IS NOT NULL`, миграция `b3f7c1d94a20`, волна 2).
+`password_hash` хранит только Argon2-хеш; пароль в БД и логах не хранится.
 
 ### 2.7. import_logs
 

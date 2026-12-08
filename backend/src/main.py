@@ -7,6 +7,7 @@ from fastapi_offline import FastAPIOffline
 
 from backend.src.adapters.api.routes import (
     actions_router,
+    auth_router,
     decision_links_router,
     decision_norms_router,
     decisions_router,
@@ -37,6 +38,13 @@ logging.basicConfig(
 container = get_container()
 settings = container.settings
 
+# Fail-fast: в prod нельзя стартовать с дефолтным секретом JWT.
+# В dev (APP_ENV != "prod") старт не блокируется.
+if settings.APP_ENV == "prod" and settings.JWT_SECRET == "change_me":
+    raise RuntimeError(
+        "JWT_SECRET не настроен: задайте непустой секрет для APP_ENV=prod"
+    )
+
 app = FastAPIOffline(
     title=settings.APP_NAME,
     version="0.1.0",
@@ -59,6 +67,7 @@ app.add_middleware(
 # ---------- API routers ----------
 
 app.include_router(projects_router)
+app.include_router(auth_router)
 app.include_router(actions_router)
 app.include_router(import_excel_router)
 app.include_router(tasks_router)

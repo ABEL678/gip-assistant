@@ -6,7 +6,7 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.13
+**Версия:** 2.14
 **Обновлено:** 08.12.2026
 **Автор:** ГИП, руководитель разработки
 
@@ -307,6 +307,12 @@
 
 ## 2. В работе (In Progress)
 
+**08.12.2026 — Волна 2 Гигиены: каркас Auth (M3) закрыт.**
+
+- ✅ M3 (каркас): `users.password_hash`, частичный уникальный индекс `uq_users_email` (миграция `b3f7c1d94a20`); порты `PasswordHasherPort` / `TokenServicePort`; адаптеры `Argon2PasswordHasher` / `JoseTokenService`; `get_current_user` (HTTPBearer) в DI; 3 роута `/api/auth/register|login|me`; fail-fast `JWT_SECRET` в prod. Закрыт и m4 (орфанный `user_repo` подключён через `get_user_repo`/`UserRepoDep`).
+- ⏳ Осталось до вехи 6 (вне каркаса): UI логина, перевод существующих 119 эндпоинтов на `get_current_user`, изоляция данных по `user_id`, refresh-токены, роли/permissions, подтверждение email, сброс пароля.
+- ℹ️ Все существующие эндпоинты публичны; защищён только `GET /api/auth/me` (инвариант ТЗ 8.0 §2.6 — публичный контур не открывается до полного Auth).
+
 **На 27.10.2026 — Веха 4 (RFI): 6.12a–6.12d, 6.14a–b закрыты; в работе — 6.14c–d.**
 
 - ✅ 6.11b — ЗАКРЫТ (22.10.2026).
@@ -587,6 +593,19 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **`handledProposals` не сбрасывается при смене `projectId` (6.12d, m7):** коллизий нет (ключи содержат UUID). Сброс — если появится смена проекта внутри страницы.
 
 ## 5. Журнал (Changelog)
+
+### 08.12.2026 — Волна 2: каркас Auth (M3 + m4)
+
+- ✅ **БД:** `users.password_hash VARCHAR(255) NULL` (telegram-пользователи без пароля валидны) + частичный уникальный индекс `uq_users_email` (`WHERE email IS NOT NULL`) — в `__table_args__` модели. Миграция `b3f7c1d94a20`; `upgrade head` → `downgrade -1` → `upgrade head` прошли, таблица `users` пуста (конфликтов индекса нет).
+- ✅ **Домен:** `User.password_hash: str | None = None`; маппинг `_to_domain/_to_model` обновлён. **Регрессия закрыта:** `save()` перед `merge` читает существующую строку и сохраняет прежний `password_hash`, если в домене `None` (иначе `merge` затирал хэш) — 3 теста в `test_user_repo_save_password.py`.
+- ✅ **Порты:** `PasswordHasherPort` (`hash`/`verify`), `TokenServicePort` (`create_access_token`/`decode_access_token` + `InvalidTokenError`) — домен чистый, без инфра-импортов.
+- ✅ **Адаптеры:** `Argon2PasswordHasher` (passlib, argon2id) и `JoseTokenService` (python-jose, HS256, payload `sub/iat/exp/type=access`, `settings.JWT_*`); исключения jose → `InvalidTokenError`.
+- ✅ **DI:** `get_user_repo`/`UserRepoDep`, `get_password_hasher`/`PasswordHasherDep`, `get_token_service`/`TokenServiceDep`, `get_current_user` (`HTTPBearer`, 401 при отсутствии/невалидности токена, неактивном или несуществующем пользователе), `get_current_user_optional`, `CurrentUserDep`/`OptionalCurrentUserDep`.
+- ✅ **Роуты:** `/api/auth/register` (201; дубль email → 409; пароль < 8 → 422), `/api/auth/login` (200; неверный email/пароль/пустой хэш/неактивен → 401 с единым detail), `/api/auth/me` (200; Bearer). `password_hash` не попадает ни в DTO, ни в OpenAPI.
+- ✅ **Fail-fast:** `main.py` — при `APP_ENV=prod` и `JWT_SECRET=="change_me"` → `RuntimeError`; в dev старт не блокируется.
+- ✅ **Тесты:** +26 (`test_password_hasher` 3, `test_token_service` 7, `test_auth_routes` 13, `test_user_repo_save_password` 3) — **547 passed**, 0 skipped. Baseline до волны — 521 passed.
+- ℹ️ `ruff check backend/`: 194 до волны → 193 после (дельта −1: удалён pre-existing W292 в `user_repo.py`, который правился; новых замечаний нет). Alembic-версии исключены из линтера конфигом.
+- ℹ️ Вне каркаса (веха 6): UI логина, защита остальных 119 эндпоинтов, изоляция по `user_id`, refresh-токены, роли/permissions, подтверждение email, сброс пароля.
 
 ### 08.12.2026 — fix: `decision_links.link_type` — единая enum-конвенция (отдельная задача)
 
@@ -1081,11 +1100,11 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 521 | — |
+| Тесты pytest (backend) | 547 | — |
 | Тесты (frontend) | 0 | — (UI сброшен) |
 | Таблиц в БД | 23 + служебная `alembic_version` (DATABASE.md §2, 08.12.2026) | — |
 | `sa.Enum`-колонок с `values_callable` | 13 из 13 (08.12.2026) | 13 из 13 |
-| Эндпоинтов API | 119 (116 роутеров + 3 системных, 08.12.2026) | — |
+| Эндпоинтов API | 122 (119 роутеров + 3 системных, 08.12.2026) | — |
 | Клиентов | 0 | 1 пилот |
 | MRR | 0 ₽ | 5 000 ₽ |
 | `docs/context/` готовность | 9/9 файлов + `docs/README.md` | 9/9 |

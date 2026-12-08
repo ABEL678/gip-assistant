@@ -161,5 +161,8 @@ def _elapsed_ms(started: float) -> float:
     return (time.perf_counter() - started) * 1000.0
 
 
-# Готовый сервер приложения (клиент backend — из env-настроек).
-mcp = build_mcp_server()
+# Клиент backend — один на процесс; закрывается в lifespan приложения (`app.py`).
+backend_client = BackendClient.from_settings()
+
+# Готовый сервер приложения (клиент backend — общий `backend_client`).
+mcp = build_mcp_server(client=backend_client)

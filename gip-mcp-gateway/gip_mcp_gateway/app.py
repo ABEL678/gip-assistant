@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from gip_mcp_gateway import profiles
-from gip_mcp_gateway.mcp_server import mcp
+from gip_mcp_gateway.mcp_server import backend_client, mcp
 from gip_mcp_gateway.settings import settings
 
 HEALTH_PATH = "/healthz"
@@ -78,13 +78,16 @@ def _authorization_header(headers: list[tuple[bytes, bytes]]) -> bytes:
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
-    """Старт/останов MCP-сессий Streamable HTTP (если SDK даёт менеджер)."""
+    """Старт/останов MCP-сессий Streamable HTTP и закрытие HTTP-клиента backend."""
     session_manager = getattr(mcp, "session_manager", None)
-    if session_manager is None:
-        yield
-        return
-    async with session_manager.run():
-        yield
+    try:
+        if session_manager is None:
+            yield
+        else:
+            async with session_manager.run():
+                yield
+    finally:
+        await backend_client.aclose()
 
 
 app = FastAPI(

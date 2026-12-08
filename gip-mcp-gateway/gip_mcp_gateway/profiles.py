@@ -9,10 +9,6 @@ TOOL_READ_RFI_REMARKS = "read_rfi_remarks"
 TOOL_CREATE_RFI = "create_rfi"
 TOOL_SEND_NOTIFICATION = "send_notification"
 
-# Действие журнала для tool send_notification (внешней доставки нет:
-# решение владельца 09.12.2026 — пишем только AgentLog).
-ACTION_NOTIFY = "notify"
-
 PROFILE_AGENT_RFI = "agent_rfi"
 
 # Порядок фиксирован: используется в /healthz и в описании MCP-сервера.

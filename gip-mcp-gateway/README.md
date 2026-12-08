@@ -83,8 +83,15 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 ## Запуск
 
 ```powershell
-docker compose -f docker/docker-compose.yml up -d --build gateway
+# gateway получает только свои переменные (GATEWAY_*), поэтому значения
+# подставляются из корневого .env через --env-file:
+docker compose --env-file .env -f docker/docker-compose.yml up -d --build gateway
 ```
+
+Без `--env-file .env` плейсхолдеры `GATEWAY_*` в compose будут пустыми:
+`/mcp` начнёт отвечать `401` (закрытый по умолчанию шлюз), а
+`GATEWAY_SERVICE_TOKEN` — пустой, поэтому вызовы backend пойдут без валидного
+сервисного токена.
 
 Контейнер `gip_mcp_gateway`: `read_only`, `tmpfs /tmp`, `cap_drop: ALL`,
 `no-new-privileges`, `user 10001:10001`, только сеть `agent_net`

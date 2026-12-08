@@ -34,7 +34,12 @@ class NormModel(Base, TimestampMixin):
     code: Mapped[str] = mapped_column(String(100), nullable=False)
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     norm_type: Mapped[str] = mapped_column(
-        Enum(NormType, name="norm_type", create_type=False),
+        Enum(
+            NormType,
+            name="norm_type",
+            create_type=False,
+            values_callable=lambda e: [x.value for x in e],
+        ),
         nullable=False,
     )
     issued_at: Mapped[date | None] = mapped_column(Date, nullable=True)

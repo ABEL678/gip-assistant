@@ -33,6 +33,11 @@ class ChangeModel(Base, TimestampMixin):
     old_value: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     new_value: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     status: Mapped[str] = mapped_column(
-        Enum(ChangeStatus, name="change_status", create_type=False),
+        Enum(
+            ChangeStatus,
+            name="change_status",
+            create_type=False,
+            values_callable=lambda e: [x.value for x in e],
+        ),
         nullable=False,
     )

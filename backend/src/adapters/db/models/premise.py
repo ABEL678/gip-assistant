@@ -34,7 +34,12 @@ class PremiseModel(Base, TimestampMixin):
         nullable=False,
     )
     category: Mapped[str] = mapped_column(
-        Enum(PremiseCategory, name="premise_category", create_type=False),
+        Enum(
+            PremiseCategory,
+            name="premise_category",
+            create_type=False,
+            values_callable=lambda e: [x.value for x in e],
+        ),
         nullable=False,
     )
     name: Mapped[str] = mapped_column(String(500), nullable=False)

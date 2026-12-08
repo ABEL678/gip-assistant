@@ -40,7 +40,12 @@ class GoalModel(Base, TimestampMixin):
     )
     priority: Mapped[int | None] = mapped_column(Integer, nullable=True)
     state: Mapped[str] = mapped_column(
-        Enum(GoalState, name="goal_state", create_type=False),
+        Enum(
+            GoalState,
+            name="goal_state",
+            create_type=False,
+            values_callable=lambda e: [x.value for x in e],
+        ),
         nullable=False,
         default=GoalState.PLAN,
     )

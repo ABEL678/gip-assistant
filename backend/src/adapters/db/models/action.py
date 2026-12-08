@@ -41,7 +41,12 @@ class ActionModel(Base, TimestampMixin):
         nullable=True,
     )
     state: Mapped[str] = mapped_column(
-        Enum(ActionState, name="action_state", create_type=False),
+        Enum(
+            ActionState,
+            name="action_state",
+            create_type=False,
+            values_callable=lambda e: [x.value for x in e],
+        ),
         nullable=False,
         default=ActionState.PLAN,
     )

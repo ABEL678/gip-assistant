@@ -35,7 +35,12 @@ class DecisionModel(Base, TimestampMixin):
     context: Mapped[str | None] = mapped_column(Text, nullable=True)
     deadline: Mapped[str | None] = mapped_column(Date, nullable=True)
     state: Mapped[str] = mapped_column(
-        Enum(DecisionState, name="decision_state", create_type=False),
+        Enum(
+            DecisionState,
+            name="decision_state",
+            create_type=False,
+            values_callable=lambda e: [x.value for x in e],
+        ),
         nullable=False,
         default=DecisionState.PLAN,
     )

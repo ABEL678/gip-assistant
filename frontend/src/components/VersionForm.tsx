@@ -4,47 +4,37 @@ import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 
+interface VersionFormPayload {
+  version: string
+  file: File
+  format_archive: string | null
+  change_number: number | null
+}
+
 interface VersionFormProps {
-  onSubmit: (payload: {
-    version: string
-    file_path: string
-    file_name: string
-    hash_sha256: string
-    format_original: string
-    format_archive: string | null
-    size_bytes: number
-    change_number: number | null
-  }) => void
+  onSubmit: (payload: VersionFormPayload) => void
   onCancel: () => void
   isPending: boolean
 }
 
 export function VersionForm({ onSubmit, onCancel, isPending }: VersionFormProps) {
   const [version, setVersion] = useState("")
-  const [filePath, setFilePath] = useState("")
-  const [fileName, setFileName] = useState("")
-  const [hashSha256, setHashSha256] = useState("")
-  const [formatOriginal, setFormatOriginal] = useState("")
+  const [file, setFile] = useState<File | null>(null)
   const [formatArchive, setFormatArchive] = useState("")
-  const [sizeBytes, setSizeBytes] = useState("")
   const [changeNumber, setChangeNumber] = useState("")
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
 
-    if (!version.trim() || !filePath.trim() || !fileName.trim()
-        || !hashSha256.trim() || !formatOriginal.trim() || !sizeBytes.trim()) {
+    if (!version.trim() || !file) {
       return
     }
 
+    // Ключ объекта, SHA-256 и размер считает сервер при загрузке.
     onSubmit({
       version: version.trim(),
-      file_path: filePath.trim(),
-      file_name: fileName.trim(),
-      hash_sha256: hashSha256.trim(),
-      format_original: formatOriginal.trim(),
+      file,
       format_archive: formatArchive.trim() || null,
-      size_bytes: Number(sizeBytes) || 0,
       change_number: changeNumber.trim() ? Number(changeNumber) : null,
     })
   }
@@ -66,44 +56,16 @@ export function VersionForm({ onSubmit, onCancel, isPending }: VersionFormProps)
             />
           </div>
 
-          {/* file_path */}
+          {/* file */}
           <div>
-            <Label>Путь к файлу *</Label>
+            <Label>Файл документа *</Label>
             <Input
-              value={filePath}
-              onChange={(e) => setFilePath(e.target.value)}
-              placeholder="/files/..."
+              type="file"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             />
-          </div>
-
-          {/* file_name */}
-          <div>
-            <Label>Имя файла *</Label>
-            <Input
-              value={fileName}
-              onChange={(e) => setFileName(e.target.value)}
-              placeholder="document.pdf"
-            />
-          </div>
-
-          {/* hash_sha256 */}
-          <div>
-            <Label>Хэш SHA-256 *</Label>
-            <Input
-              value={hashSha256}
-              onChange={(e) => setHashSha256(e.target.value)}
-              placeholder="64 символа (hex)"
-            />
-          </div>
-
-          {/* format_original */}
-          <div>
-            <Label>Формат *</Label>
-            <Input
-              value={formatOriginal}
-              onChange={(e) => setFormatOriginal(e.target.value)}
-              placeholder="pdf"
-            />
+            {file && (
+              <p className="mt-1 text-sm text-muted-foreground">{file.name}</p>
+            )}
           </div>
 
           {/* format_archive */}
@@ -113,17 +75,6 @@ export function VersionForm({ onSubmit, onCancel, isPending }: VersionFormProps)
               value={formatArchive}
               onChange={(e) => setFormatArchive(e.target.value)}
               placeholder="zip"
-            />
-          </div>
-
-          {/* size_bytes */}
-          <div>
-            <Label>Размер (байты) *</Label>
-            <Input
-              type="number"
-              value={sizeBytes}
-              onChange={(e) => setSizeBytes(e.target.value)}
-              placeholder="0"
             />
           </div>
 
@@ -139,8 +90,8 @@ export function VersionForm({ onSubmit, onCancel, isPending }: VersionFormProps)
           </div>
         </CardContent>
         <CardFooter className="gap-2">
-          <Button type="submit" disabled={isPending}>
-            {isPending ? "Добавление..." : "Добавить версию"}
+          <Button type="submit" disabled={isPending || !file}>
+            {isPending ? "Загрузка..." : "Загрузить версию"}
           </Button>
           <Button variant="outline" type="button" onClick={onCancel}>
             Отмена

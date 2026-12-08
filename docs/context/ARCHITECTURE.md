@@ -145,7 +145,7 @@
     │   └── digest.py
     ├── import_export/            # Excel-парсер
     │   └── excel_parser.py
-    ├── storage/                  # MinIO AIStor (MVP)
+    ├── storage/                  # Хранилище файлов: local (dev) / S3 (prod), boto3
     └── llm/                      # Qwen 2.5 (MVP-3)
 
 **Пример SQLAlchemy-модели:**
@@ -235,6 +235,19 @@
     EntityTypeServiceDep = Annotated[EntityTypeService, Depends(get_entity_type_service)]
 
 **Правило:** в роутах используем **только** `*ServiceDep` и `*RepoDep`. Никаких прямых импортов классов.
+
+### 3.1. Composition Root (`backend/src/bootstrap.py`)
+
+Внешние адаптеры собираются в одном месте — `Container`:
+
+- `ai_port` → `AIStub` (черновики ТЗ, веха 5);
+- `storage_port` → `build_storage(settings)` по `STORAGE_BACKEND` (`local` | `s3`);
+- `llm_provider` → `RuntimeLLMAdapter` с тремя loader-колбэками (активная настройка,
+  расшифрованный API-ключ через `FernetCipher`, проект для светофора). Загрузчики
+  открывают короткоживущую сессию `AsyncSessionLocal` только на чтение.
+
+Роуты получают адаптеры через DI (`dependencies.py`: `get_storage_port`,
+`get_llm_provider`), а не создают их сами.
 
 ---
 

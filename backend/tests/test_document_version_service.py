@@ -1,5 +1,6 @@
 """Тесты DocumentVersionService."""
 
+import hashlib
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -21,8 +22,8 @@ def document_repo():
 
 
 @pytest.fixture
-def service(version_repo, document_repo):
-    return DocumentVersionService(version_repo, document_repo)
+def service(version_repo, document_repo, fake_storage):
+    return DocumentVersionService(version_repo, document_repo, fake_storage)
 
 
 @pytest.fixture
@@ -52,7 +53,7 @@ async def test_create_minimal(version_repo, document_repo, service, document_id,
     result = await service.create(
         document_id=document_id,
         version="v1.0",
-        file_path="/files/v1.pdf",
+        s3_key="/files/v1.pdf",
         file_name="v1.pdf",
         hash_sha256="a" * 64,
         format_original="pdf",
@@ -79,7 +80,7 @@ async def test_create_with_all_fields(version_repo, document_repo, service, docu
     result = await service.create(
         document_id=document_id,
         version="v1.1",
-        file_path="/files/v1_1.pdf",
+        s3_key="/files/v1_1.pdf",
         file_name="v1_1.pdf",
         hash_sha256="b" * 64,
         format_original="pdf",
@@ -105,7 +106,7 @@ async def test_create_rejects_missing_document(version_repo, document_repo, serv
         await service.create(
             document_id=uuid4(),
             version="v1.0",
-            file_path="/f",
+            s3_key="/f",
             file_name="f",
             hash_sha256="a" * 64,
             format_original="pdf",
@@ -124,7 +125,7 @@ async def test_get_by_id_found(version_repo, service):
     version = DocumentVersion(
         document_id=uuid4(),
         version="v1.0",
-        file_path="/f",
+        s3_key="/f",
         file_name="f",
         hash_sha256="a" * 64,
         format_original="pdf",
@@ -152,11 +153,11 @@ async def test_get_by_id_not_found(version_repo, service):
 async def test_list_by_document(version_repo, service):
     """list_by_document возвращает список версий."""
     v1 = DocumentVersion(
-        document_id=uuid4(), version="v1.0", file_path="/f1", file_name="f1",
+        document_id=uuid4(), version="v1.0", s3_key="/f1", file_name="f1",
         hash_sha256="a" * 64, format_original="pdf", size_bytes=1024,
     )
     v2 = DocumentVersion(
-        document_id=v1.document_id, version="v1.1", file_path="/f2", file_name="f2",
+        document_id=v1.document_id, version="v1.1", s3_key="/f2", file_name="f2",
         hash_sha256="b" * 64, format_original="pdf", size_bytes=2048,
     )
     version_repo.list_by_document.return_value = [v1, v2]
@@ -174,7 +175,7 @@ async def test_get_current_found(version_repo, service):
     version = DocumentVersion(
         document_id=uuid4(),
         version="v1.0",
-        file_path="/f",
+        s3_key="/f",
         file_name="f",
         hash_sha256="a" * 64,
         format_original="pdf",
@@ -208,7 +209,7 @@ async def test_set_current_success(version_repo, document_repo, service, documen
     version = DocumentVersion(
         document_id=document_id,
         version="v1.0",
-        file_path="/f",
+        s3_key="/f",
         file_name="f",
         hash_sha256="a" * 64,
         format_original="pdf",
@@ -255,7 +256,7 @@ async def test_set_current_rejects_mismatched_document(version_repo, document_re
     wrong_version = DocumentVersion(
         document_id=uuid4(),
         version="v1.0",
-        file_path="/f",
+        s3_key="/f",
         file_name="f",
         hash_sha256="a" * 64,
         format_original="pdf",
@@ -273,12 +274,12 @@ async def test_set_current_rejects_mismatched_document(version_repo, document_re
 
 
 @pytest.mark.asyncio
-async def test_delete_non_current_version(version_repo, document_repo, service):
+async def test_delete_non_current_version(version_repo, document_repo, service, fake_storage):
     """Удаление не-текущей версии — document.current_version_id не трогается."""
     version = DocumentVersion(
         document_id=uuid4(),
         version="v1.0",
-        file_path="/f",
+        s3_key="documents/doc/v1.0/1",
         file_name="f",
         hash_sha256="a" * 64,
         format_original="pdf",
@@ -293,6 +294,8 @@ async def test_delete_non_current_version(version_repo, document_repo, service):
     version_repo.delete.assert_called_once_with(version.id)
     document_repo.save.assert_not_called()
     document_repo.get_by_id.assert_not_called()
+    # Объект в хранилище удаляется вместе с версией.
+    assert fake_storage.deleted == [version.s3_key]
 
 
 @pytest.mark.asyncio
@@ -301,7 +304,7 @@ async def test_delete_current_version_resets_document(version_repo, document_rep
     version = DocumentVersion(
         document_id=document.id,
         version="v1.0",
-        file_path="/f",
+        s3_key="/f",
         file_name="f",
         hash_sha256="a" * 64,
         format_original="pdf",
@@ -329,3 +332,135 @@ async def test_delete_not_found(version_repo, service):
 
     assert result is False
     version_repo.delete.assert_not_called()
+
+
+# ---------- Загрузка файла в хранилище (M4) ----------
+
+
+@pytest.mark.asyncio
+async def test_upload_saves_bytes_with_generated_key(
+    version_repo, document_repo, service, document_id, document, fake_storage
+):
+    """upload кладёт байты в хранилище под сгенерированным ключом."""
+    document_repo.get_by_id.return_value = document
+    version_repo.save.side_effect = lambda v: v
+    payload = b"%PDF-1.7 test bytes"
+
+    result = await service.upload(
+        document_id=document_id,
+        version="v1.0",
+        file_name="act.pdf",
+        data=payload,
+        content_type="application/pdf",
+    )
+
+    assert len(fake_storage.saved) == 1
+    key, saved_data, content_type = fake_storage.saved[0]
+    assert key == result.s3_key
+    assert key.startswith(f"documents/{document_id}/v1.0/")
+    assert saved_data == payload
+    assert content_type == "application/pdf"
+    # Размер и checksum считает сервер, а не клиент.
+    assert result.size_bytes == len(payload)
+    assert result.hash_sha256 == hashlib.sha256(payload).hexdigest()
+    assert result.format_original == "pdf"
+    version_repo.save.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_upload_keys_are_unique(
+    version_repo, document_repo, service, document_id, document, fake_storage
+):
+    """Два upload одной версии не перезаписывают объекты друг друга."""
+    document_repo.get_by_id.return_value = document
+    version_repo.save.side_effect = lambda v: v
+
+    first = await service.upload(
+        document_id=document_id, version="v1.0", file_name="a.pdf", data=b"one"
+    )
+    second = await service.upload(
+        document_id=document_id, version="v1.0", file_name="a.pdf", data=b"two"
+    )
+
+    assert first.s3_key != second.s3_key
+    assert set(fake_storage.objects) == {first.s3_key, second.s3_key}
+
+
+@pytest.mark.asyncio
+async def test_upload_rejects_empty_file(version_repo, document_repo, service, fake_storage):
+    """Пустой файл — ValueError, в хранилище ничего не пишется."""
+    with pytest.raises(ValueError, match="пуст"):
+        await service.upload(
+            document_id=uuid4(), version="v1.0", file_name="a.pdf", data=b""
+        )
+
+    assert fake_storage.saved == []
+    version_repo.save.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_upload_rejects_missing_document(
+    version_repo, document_repo, service, fake_storage
+):
+    """Документа нет — ValueError, объект не создаётся."""
+    document_repo.get_by_id.return_value = None
+
+    with pytest.raises(ValueError, match="не найден"):
+        await service.upload(
+            document_id=uuid4(), version="v1.0", file_name="a.pdf", data=b"x"
+        )
+
+    assert fake_storage.saved == []
+    version_repo.save.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_upload_removes_object_when_db_save_fails(
+    version_repo, document_repo, service, document_id, document, fake_storage
+):
+    """Сбой записи в БД не оставляет осиротевший объект в хранилище."""
+    document_repo.get_by_id.return_value = document
+    version_repo.save.side_effect = RuntimeError("db down")
+
+    with pytest.raises(RuntimeError, match="db down"):
+        await service.upload(
+            document_id=document_id, version="v1.0", file_name="a.pdf", data=b"x"
+        )
+
+    assert fake_storage.objects == {}
+    assert len(fake_storage.deleted) == 1
+
+
+# ---------- Скачивание файла из хранилища (M4) ----------
+
+
+@pytest.mark.asyncio
+async def test_download_returns_bytes_from_storage(version_repo, service, fake_storage):
+    """download читает объект по s3_key версии."""
+    version = DocumentVersion(
+        document_id=uuid4(),
+        version="v1.0",
+        s3_key="documents/doc/v1.0/abc",
+        file_name="act.pdf",
+        hash_sha256="a" * 64,
+        format_original="pdf",
+        size_bytes=4,
+    )
+    version_repo.get_by_id.return_value = version
+    fake_storage.objects[version.s3_key] = b"data"
+
+    found, data = await service.download(version.id)
+
+    assert found is version
+    assert data == b"data"
+    assert fake_storage.opened == [version.s3_key]
+
+
+@pytest.mark.asyncio
+async def test_download_missing_version(version_repo, service):
+    """download несуществующей версии → ValueError."""
+    version_repo.get_by_id.return_value = None
+
+    with pytest.raises(ValueError, match="не найдена"):
+        await service.download(uuid4())
+

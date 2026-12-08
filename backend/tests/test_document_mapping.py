@@ -174,7 +174,7 @@ def test_document_version_roundtrip():
     v = DocumentVersion(
         document_id=document_id,
         version="v1.0",
-        file_path="/x/y.pdf",
+        s3_key="documents/x/y.pdf",
         file_name="y.pdf",
         hash_sha256="a" * 64,
         format_original="pdf",

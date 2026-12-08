@@ -7,7 +7,7 @@ export interface DocumentVersion {
   document_id: string
   version: string
   change_number: number | null
-  file_path: string
+  s3_key: string
   file_name: string
   hash_sha256: string
   format_original: string
@@ -16,6 +16,13 @@ export interface DocumentVersion {
   is_current: boolean
   uploaded_by: string | null
   uploaded_at: string
+}
+
+export interface DocumentVersionUpload {
+  version: string
+  file: File
+  format_archive?: string | null
+  change_number?: number | null
 }
 
 // ====== API-клиент ======
@@ -44,22 +51,32 @@ export const documentVersionsApi = {
     return data
   },
 
+  // Загрузка — multipart: байты файла не идут в JSON, ключ и хэш считает сервер.
   async create(
     documentId: string,
-    payload: {
-      version: string
-      file_path: string
-      file_name: string
-      hash_sha256: string
-      format_original: string
-      format_archive?: string | null
-      size_bytes: number
-      change_number?: number | null
-    },
+    payload: DocumentVersionUpload,
   ): Promise<DocumentVersion> {
+    const form = new FormData()
+    form.append("version", payload.version)
+    form.append("file", payload.file)
+    if (payload.format_archive) {
+      form.append("format_archive", payload.format_archive)
+    }
+    if (payload.change_number !== null && payload.change_number !== undefined) {
+      form.append("change_number", String(payload.change_number))
+    }
+
     const { data } = await apiClient.post<DocumentVersion>(
       `/documents/${documentId}/versions`,
-      payload,
+      form,
+    )
+    return data
+  },
+
+  async download(versionId: string): Promise<Blob> {
+    const { data } = await apiClient.get<Blob>(
+      `/document-versions/${versionId}/download`,
+      { responseType: "blob" },
     )
     return data
   },

@@ -506,23 +506,32 @@
 
 ### POST /api/documents/{document_id}/versions
 
-**Описание:** создать версию ГОСТ-документа.
+**Описание:** загрузить версию ГОСТ-документа. `multipart/form-data`: байты файла
+идут в файле, а не в JSON-payload (Спека 8.0 §0.3 п.10).
 
-**Body:**
-    {
-      "version": "1.0",
-      "file_path": "/storage/docs/123.pdf",
-      "file_name": "ПЗ.pdf",
-      "hash_sha256": "abc123...",
-      "format_original": "pdf",
-      "size_bytes": 1048576,
-      "change_number": 1,
-      "format_archive": "zip"
-    }
+**Form-data:**
+- `file` — файл версии (обязателен);
+- `version` — номер версии (v1.0, v1.1);
+- `change_number` — номер изменения (опционально);
+- `format_archive` — архивный формат (опционально).
 
-**Ответ 201:** созданная версия.
+Ключ объекта (`s3_key`), размер (`size_bytes`), checksum (`hash_sha256`) и формат
+оригинала (`format_original`) считает сервер при загрузке. Файлы хранятся в
+хранилище (`STORAGE_BACKEND`: `local` | `s3`), в БД — только `s3_key`.
 
-**Ошибка 400:** документ не найден.
+**Ответ 201:** созданная версия (без байтов файла).
+
+**Ошибка 400:** документ не найден или файл пуст.
+**Ошибка 502:** хранилище файлов недоступно.
+
+### GET /api/document-versions/{version_id}/download
+
+**Описание:** скачать файл версии. Ответ — поток байтов
+(`application/octet-stream`, `Content-Disposition: attachment`).
+
+**Ответ 200:** тело файла.
+**Ошибка 404:** версия или объект в хранилище не найдены.
+**Ошибка 502:** хранилище файлов недоступно.
 
 ### GET /api/documents/{document_id}/versions/current
 

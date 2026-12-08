@@ -522,7 +522,7 @@
 | document_id | UUID | FK → documents.id (CASCADE), NOT NULL | Документ |
 | version | VARCHAR(20) | NOT NULL | Номер версии (v1.0, v1.1) |
 | change_number | INT | nullable | Номер изменения |
-| file_path | VARCHAR(1000) | NOT NULL | Путь к файлу |
+| s3_key | VARCHAR(1000) | NOT NULL | Ключ объекта в хранилище (local/S3) |
 | file_name | VARCHAR(500) | NOT NULL | Имя файла |
 | hash_sha256 | VARCHAR(64) | NOT NULL | Хеш SHA-256 |
 | format_original | VARCHAR(20) | NOT NULL | Формат (dwg, docx, pdf) |
@@ -695,6 +695,10 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `b76037d5f79c` | add documents.rfi_id + premises.source_document_id | 2026-10-22 |
 | `65999c8dbf97` | add llm_settings and data_security_level | 2026-10-27 |
 | `b7c1e9a4d3f8` | rename enum labels to enum values (M2: `goal_state`, `decision_state`, `premise_category`, `norm_type`) | 2026-12-08 |
+| `b3f7c1d94a20` | add users.password_hash + partial unique index on users.email (M3) | 2026-12-08 |
+| `c5a7e2f18d34` | rename document_versions.file_path → s3_key (M4) | 2026-12-08 |
+
+**Голова:** `c5a7e2f18d34`.
 
 **Правка по аудиту 08.12.2026:** таблица цепочки дополнена с 10 до 18 миграций (сверена с `down_revision` в файлах `backend/alembic/versions/`); порядок `686491cea3fd` / `de7ac71d9ae0` исправлен по фактической цепочке.
 

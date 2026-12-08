@@ -15,6 +15,52 @@ from backend.src.domain.ports.repositories import (
     ImportLogRepository,
     TaskRepository,
 )
+from backend.src.domain.ports.storage_port import (
+    StorageObjectNotFoundError,
+    StoragePort,
+)
+
+
+class FakeStorageAdapter(StoragePort):
+    """In-memory хранилище для тестов (замена local/S3)."""
+
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+        self.content_types: dict[str, str | None] = {}
+        self.saved: list[tuple[str, bytes, str | None]] = []
+        self.opened: list[str] = []
+        self.deleted: list[str] = []
+
+    async def save(
+        self,
+        key: str,
+        data: bytes,
+        content_type: str | None = None,
+    ) -> str:
+        self.objects[key] = data
+        self.content_types[key] = content_type
+        self.saved.append((key, data, content_type))
+        return key
+
+    async def open(self, key: str) -> bytes:
+        self.opened.append(key)
+        if key not in self.objects:
+            raise StorageObjectNotFoundError(f"Объект {key!r} не найден")
+        return self.objects[key]
+
+    async def delete(self, key: str) -> None:
+        self.deleted.append(key)
+        self.objects.pop(key, None)
+
+    async def exists(self, key: str) -> bool:
+        return key in self.objects
+
+
+@pytest.fixture
+def fake_storage() -> FakeStorageAdapter:
+    """Пустое in-memory хранилище файлов."""
+    return FakeStorageAdapter()
+
 
 
 @pytest.fixture(autouse=True)

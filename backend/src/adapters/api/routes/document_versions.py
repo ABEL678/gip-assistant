@@ -1,24 +1,35 @@
 """Роуты для версий ГОСТ-документов.
 
-POST   /api/documents/{id}/versions                              — создать версию
+POST   /api/documents/{id}/versions                              — загрузить версию (multipart)
 GET    /api/documents/{id}/versions/current                      — текущая версия
 GET    /api/documents/{id}/versions                              — список версий
 GET    /api/document-versions/{id}                               — версия по ID
+GET    /api/document-versions/{id}/download                      — скачать файл версии
 PATCH  /api/documents/{id}/versions/{version_id}/set-current     — сделать текущей
 DELETE /api/document-versions/{id}                               — удалить версию
+
+Спека 8.0 §0.3 п.10: байты файлов не в JSON-payload — загрузка идёт
+multipart-ом, выдача — потоком (`StreamingResponse`) из `StoragePort`.
 """
 
+from collections.abc import AsyncIterator
+from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
+from fastapi.responses import StreamingResponse
 
 from backend.src.adapters.api.dependencies import DocumentVersionServiceDep
-from backend.src.application.dto.document_version import (
-    DocumentVersionCreate,
-    DocumentVersionRead,
+from backend.src.application.dto.document_version import DocumentVersionRead
+from backend.src.domain.ports.storage_port import (
+    StorageError,
+    StorageObjectNotFoundError,
 )
 
 router = APIRouter(prefix="/api", tags=["document-versions"])
+
+_CHUNK_SIZE = 64 * 1024
 
 
 # ---------- Document Versions ----------
@@ -28,28 +39,38 @@ router = APIRouter(prefix="/api", tags=["document-versions"])
     "/documents/{document_id}/versions",
     response_model=DocumentVersionRead,
     status_code=status.HTTP_201_CREATED,
-    summary="Создать версию ГОСТ-документа",
+    summary="Загрузить версию ГОСТ-документа",
 )
 async def create_document_version(
     document_id: UUID,
-    payload: DocumentVersionCreate,
     service: DocumentVersionServiceDep,
+    file: Annotated[UploadFile, File(description="Файл версии документа")],
+    version: Annotated[str, Form(min_length=1, max_length=20)],
+    change_number: Annotated[int | None, Form(ge=0)] = None,
+    format_archive: Annotated[str | None, Form(max_length=20)] = None,
 ) -> DocumentVersionRead:
+    # Ключ объекта, размер и SHA-256 считает сервис, а не клиент.
+    data = await file.read()
     try:
-        created = await service.create(
+        created = await service.upload(
             document_id=document_id,
-            version=payload.version,
-            file_path=payload.file_path,
-            file_name=payload.file_name,
-            hash_sha256=payload.hash_sha256,
-            format_original=payload.format_original,
-            size_bytes=payload.size_bytes,
-            change_number=payload.change_number,
-            format_archive=payload.format_archive,
+            version=version,
+            file_name=file.filename or "document.bin",
+            data=data,
+            content_type=file.content_type,
+            change_number=change_number,
+            format_archive=format_archive,
             uploaded_by=None,
         )
     except ValueError as err:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)) from err
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)
+        ) from err
+    except StorageError as err:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Хранилище файлов недоступно",
+        ) from err
     return DocumentVersionRead.model_validate(created, from_attributes=True)
 
 
@@ -105,6 +126,42 @@ async def get_document_version(
     return DocumentVersionRead.model_validate(version, from_attributes=True)
 
 
+@router.get(
+    "/document-versions/{version_id}/download",
+    summary="Скачать файл версии ГОСТ-документа",
+)
+async def download_document_version(
+    version_id: UUID,
+    service: DocumentVersionServiceDep,
+) -> StreamingResponse:
+    try:
+        version, data = await service.download(version_id)
+    except ValueError as err:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(err)
+        ) from err
+    except StorageObjectNotFoundError as err:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Файл версии {version_id} не найден в хранилище",
+        ) from err
+    except StorageError as err:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Хранилище файлов недоступно",
+        ) from err
+
+    return StreamingResponse(
+        _stream_bytes(data),
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": (
+                f"attachment; filename*=UTF-8''{quote(version.file_name)}"
+            ),
+        },
+    )
+
+
 @router.patch(
     "/documents/{document_id}/versions/{version_id}/set-current",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -119,7 +176,9 @@ async def set_current_document_version(
     try:
         await service.set_current(document_id, version_id)
     except ValueError as err:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)) from err
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)
+        ) from err
 
 
 @router.delete(
@@ -134,9 +193,20 @@ async def delete_document_version(
     try:
         deleted = await service.delete(version_id)
     except ValueError as err:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)) from err
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)
+        ) from err
     if not deleted:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"DocumentVersion {version_id} not found",
         )
+
+
+# ---------- Helpers ----------
+
+
+async def _stream_bytes(data: bytes) -> AsyncIterator[bytes]:
+    """Отдать байты порциями, не загружая их повторно в память."""
+    for offset in range(0, len(data), _CHUNK_SIZE):
+        yield data[offset : offset + _CHUNK_SIZE]

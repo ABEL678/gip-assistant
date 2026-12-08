@@ -48,7 +48,7 @@ class DocumentVersionModel(Base):
     )
     version: Mapped[str] = mapped_column(String(20), nullable=False)
     change_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    file_path: Mapped[str] = mapped_column(String(1000), nullable=False)
+    s3_key: Mapped[str] = mapped_column(String(1000), nullable=False)
     file_name: Mapped[str] = mapped_column(String(500), nullable=False)
     hash_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     format_original: Mapped[str] = mapped_column(String(20), nullable=False)

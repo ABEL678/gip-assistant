@@ -1,5 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { documentVersionsApi } from "@/api/documentVersionsApi"
+import {
+  type DocumentVersionUpload,
+  documentVersionsApi,
+} from "@/api/documentVersionsApi"
 
 export function useDocumentVersions(documentId: string) {
   return useQuery({
@@ -28,18 +31,8 @@ export function useDocumentVersion(versionId: string) {
 export function useCreateDocumentVersion(documentId: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (
-      payload: {
-        version: string
-        file_path: string
-        file_name: string
-        hash_sha256: string
-        format_original: string
-        format_archive?: string | null
-        size_bytes: number
-        change_number?: number | null
-      },
-    ) => documentVersionsApi.create(documentId, payload),
+    mutationFn: (payload: DocumentVersionUpload) =>
+      documentVersionsApi.create(documentId, payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["document-versions", documentId] })
     },

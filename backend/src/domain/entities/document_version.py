@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 class DocumentVersion:
     document_id: UUID
     version: str  # v1.0, v1.1
-    file_path: str
+    s3_key: str  # ключ объекта в хранилище (локально или S3)
     file_name: str
     hash_sha256: str
     format_original: str

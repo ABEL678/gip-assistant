@@ -32,12 +32,8 @@ export function DocumentVersionsPage() {
 
   const handleFormSubmit = (payload: {
     version: string
-    file_path: string
-    file_name: string
-    hash_sha256: string
-    format_original: string
+    file: File
     format_archive: string | null
-    size_bytes: number
     change_number: number | null
   }) => {
     createMutation.mutate(payload, {

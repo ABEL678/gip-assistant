@@ -47,10 +47,12 @@ from backend.src.adapters.security.argon2_password_hasher import (
     Argon2PasswordHasher,
 )
 from backend.src.adapters.security.jose_token_service import JoseTokenService
+from backend.src.bootstrap import get_container
 from backend.src.config import settings
 from backend.src.domain.entities.user import User
 from backend.src.domain.ports.goal_validator import GoalValidatorService
 from backend.src.domain.ports.password_hasher_port import PasswordHasherPort
+from backend.src.domain.ports.storage_port import StoragePort
 from backend.src.domain.ports.repositories import (
     ActionRepository,
     ChangeRepository,
@@ -274,6 +276,17 @@ RfiRepoDep = Annotated[RfiRepository, Depends(get_rfi_repo)]
 UserRepoDep = Annotated[UserRepository, Depends(get_user_repo)]
 
 
+# ---------- Storage (M4) ----------
+
+
+def get_storage_port() -> StoragePort:
+    """Хранилище файлов, собранное в Composition Root (bootstrap)."""
+    return get_container().storage_port
+
+
+StoragePortDep = Annotated[StoragePort, Depends(get_storage_port)]
+
+
 # ---------- Security (Auth-каркас, веха 6) ----------
 
 
@@ -419,10 +432,12 @@ def get_document_service(
 def get_document_version_service(
     version_repo: DocumentVersionRepoDep,
     document_repo: DocumentRepoDep,
+    storage_port: StoragePortDep,
 ) -> DocumentVersionService:
     return DocumentVersionService(
         version_repo=version_repo,
         document_repo=document_repo,
+        storage_port=storage_port,
     )
 
 

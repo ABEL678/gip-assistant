@@ -301,7 +301,7 @@
 - ✅ **M1:** `PremiseDataField` — `@dataclass(frozen=True, slots=True)` (`domain/value_objects/premise_data.py`), Pydantic из `domain/` убран (0 совпадений).
 - ✅ **M2:** `values_callable` в 6 колонках (`goals.state`, `decisions.state`, `premises.category`, `actions.state`, `norms.norm_type`, `changes.status`); литерал `"contract"` в `rule_based_goal_validator` заменён на `PremiseCategory.CONTRACT`.
 - ✅ Миграция `b7c1e9a4d3f8` — lowercase-метки 4 PG-enum типов; `action_state` / `change_status` уже были lowercase.
-- ✅ 520 passed; OpenAPI без изменений. Остаток M2: `decision_links.link_type`.
+- ✅ 520 passed; OpenAPI без изменений. Остаток M2 `decision_links.link_type` закрыт отдельной задачей 08.12.2026 (миграция `d1f3a7c95e42`).
 
 ---
 
@@ -541,7 +541,7 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **GitHub Actions** для авто-генерации DATABASE.md / API.md — не настроены.
 - ⚠️ **ESLint в frontend** — не настроен (только tsc).
 - ⚠️ **TestGoalPremiseIdsIntegration (test_goals_routes.py)** — fixture использует `session.begin()` → COMMIT на exit, вопреки комментарию «rollback». Данные не утекают при pytest (autouse `dispose_engine` + rollback на уровне сессии), но fixture commit — нарушение изоляции. Чинить — отдельная задача после вехи 4.
-- ✅ **Двойная конвенция enum (закрыто 08.12.2026, волна 1 — M2):** все `sa.Enum`-колонки объявлены с `values_callable`, PG-метки приведены к `.value` миграцией `b7c1e9a4d3f8`. Остаток: `decision_links.link_type` (`decision_link_type` — метки `SEQUENTIAL`/`PARALLEL`/`NESTED`, `values_callable` нет) — в инвентаризацию M2 не входил, нужно отдельное решение владельца.
+- ✅ **Двойная конвенция enum (закрыто 08.12.2026, волна 1 — M2):** все `sa.Enum`-колонки объявлены с `values_callable`, PG-метки приведены к `.value` миграцией `b7c1e9a4d3f8`. Остаток `decision_links.link_type` закрыт отдельной задачей 08.12.2026: `values_callable` в модели + миграция `d1f3a7c95e42` (`SEQUENTIAL`→`sequential`, `PARALLEL`→`parallel`, `NESTED`→`nested`). Итого 13 из 13 enum-колонок по конвенции.
 - ⚠️ **N+1 в TaskRepository:** `get_by_project` / `get_by_pair` / `get_overdue` / `get_upcoming` — по одному `_fetch_premise_ids` на каждый RFI-ряд. Батчинг JOIN → batch IN — 6.12e / после вехи 4.
 - ⚠️ **RfiRepository использует private-члены TaskRepository:** `_fetch_premise_ids` и `_to_domain`. При рефакторинге TaskRepository (например, вынос common logic) — проверить RfiRepository на совместимость.
 - ⚠️ **6.11a: `decision_id` в домене Task и маппинге TaskRepository** —
@@ -588,6 +588,13 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 08.12.2026 — fix: `decision_links.link_type` — единая enum-конвенция (отдельная задача)
+
+- ✅ **Модель:** `DecisionLinkModel.link_type` (`backend/src/adapters/db/models/decision_link.py`) получила `values_callable=lambda e: [x.value for x in e]` — теперь колонка хранит `.value` члена `DecisionLinkType`, как остальные 12 enum-колонок.
+- ✅ **Миграция `d1f3a7c95e42`:** `ALTER TYPE decision_link_type RENAME VALUE` — `SEQUENTIAL`→`sequential`, `PARALLEL`→`parallel`, `NESTED`→`nested`; `down()` обращает список. До миграции репозиторий писал `.value` в UPPER-тип и INSERT падал (`invalid input value for enum decision_link_type: "sequential"`); таблица была пуста, потери данных нет.
+- ✅ **Тест:** `test_decision_link_mapping.py` — новый `test_decision_link_column_stores_enum_values_not_names` проверяет `DecisionLinkModel.__table__.c.link_type.type.enums == ["sequential", "parallel", "nested"]`; старый тест закреплял только Python-атрибут и не видел несовместимость с БД.
+- ✅ Тесты: 521 passed (было 520), 0 skipped. `ruff check backend/` — 194 ошибки до и после (pre-existing, дельта 0; `alembic/versions` исключён из линтера). Alembic: `upgrade head` → `current` = `d1f3a7c95e42`; метки проверены в dev-БД — только lowercase.
+
 ### 08.12.2026 — Волна 1 Гигиены: M1 (чистый домен) + M2 (единая enum-конвенция)
 
 - ✅ **M1:** `PremiseDataField` (`backend/src/domain/value_objects/premise_data.py`) переписан с Pydantic-модели на `@dataclass(frozen=True, slots=True)`; поля и семантика («owner не указан — нет данных») сохранены, поведение DTO не изменилось. `grep pydantic backend/src/domain/` — 0 совпадений.
@@ -595,7 +602,7 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ✅ **M2 (литералы):** `rule_based_goal_validator.py:118` — сравнение `premise.category.value == "contract"` заменено на `premise.category == PremiseCategory.CONTRACT`. Прочих литералов имён enum против enum-колонок в `backend/` нет (UPPER_CASE-литералы относятся к String-колонкам `tasks.status`/`cross_tasks.status` и не тронуты).
 - ✅ **M2 (миграция):** `b7c1e9a4d3f8` — `ALTER TYPE ... RENAME VALUE` для `goal_state`, `decision_state`, `premise_category`, `norm_type` (21 пара имя→значение); `action_state` и `change_status` уже были lowercase — не тронуты (отмечено в комментарии миграции); `down()` обращает список. Проверено: upgrade → downgrade -1 → upgrade, данные (5 goals, 8 premises) сохранились, все 6 `unnest(enum_range(...))` возвращают только lowercase.
 - ✅ Тесты: 520 passed, 0 skipped. OpenAPI (`app.openapi()`) до/после — идентичен (контракты не изменились).
-- ⚠️ Расхождения с планом волны (для решения владельца): (1) `values_callable` в моделях стало 12, а не 10 — в плане не учтены уже конформные `project_standards.type` и `revision_decisions.decision`, зато не учтён `decision_links.link_type` (не конформен, оставлен как есть); (2) `ruff check backend/` не чист: 194 ошибки на main и 194 после правок (дельта 0) — это pre-existing долг, не связанный с волной.
+- ⚠️ Расхождения с планом волны (для решения владельца): (1) `values_callable` в моделях стало 12, а не 10 — в плане не учтены уже конформные `project_standards.type` и `revision_decisions.decision`, зато не учтён `decision_links.link_type` (не конформен; исправлен отдельной задачей 08.12.2026, миграция `d1f3a7c95e42`); (2) `ruff check backend/` не чист: 194 ошибки на main и 194 после правок (дельта 0) — это pre-existing долг, не связанный с волной.
 
 ### 08.12.2026 — docs: правки по сквозному аудиту документации Stream Harness
 
@@ -1074,10 +1081,10 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 520 | — |
+| Тесты pytest (backend) | 521 | — |
 | Тесты (frontend) | 0 | — (UI сброшен) |
 | Таблиц в БД | 23 + служебная `alembic_version` (DATABASE.md §2, 08.12.2026) | — |
-| `sa.Enum`-колонок с `values_callable` | 12 из 13 (`decision_links.link_type` — остаток M2, 08.12.2026) | 13 из 13 |
+| `sa.Enum`-колонок с `values_callable` | 13 из 13 (08.12.2026) | 13 из 13 |
 | Эндпоинтов API | 119 (116 роутеров + 3 системных, 08.12.2026) | — |
 | Клиентов | 0 | 1 пилот |
 | MRR | 0 ₽ | 5 000 ₽ |

@@ -29,6 +29,13 @@ def test_decision_link_to_model_enum_value():
     assert isinstance(model.link_type, str)
 
 
+def test_decision_link_column_stores_enum_values_not_names():
+    """PG-enum хранит значения (lowercase), а не имена членов (SEQUENTIAL)."""
+    db_enum = DecisionLinkModel.__table__.c.link_type.type
+
+    assert db_enum.enums == ["sequential", "parallel", "nested"]
+
+
 def test_decision_link_to_domain_enum_value():
     """Model → domain: строка 'nested' превращается в DecisionLinkType.NESTED."""
     model = DecisionLinkModel(

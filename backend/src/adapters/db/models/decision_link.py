@@ -50,6 +50,11 @@ class DecisionLinkModel(Base, TimestampMixin):
         nullable=False,
     )
     link_type: Mapped[str] = mapped_column(
-        Enum(DecisionLinkType, name="decision_link_type", create_type=False),
+        Enum(
+            DecisionLinkType,
+            name="decision_link_type",
+            create_type=False,
+            values_callable=lambda e: [x.value for x in e],
+        ),
         nullable=False,
     )

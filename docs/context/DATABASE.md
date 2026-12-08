@@ -614,7 +614,7 @@
 | ActionState | plan, in_progress, done, overdue, cancelled | actions.state |
 | NormType | gost, snip, npa, xml_schema, other | norms.norm_type |
 | ChangeStatus | added, removed, changed, unchanged | changes.status |
-| DecisionLinkType | sequential, parallel, nested (в БД пока UPPER_CASE — вне области M2, см. примечание ниже) | decision_links.link_type |
+| DecisionLinkType | sequential, parallel, nested | decision_links.link_type |
 | ProjectStandardType | deadline, composition, format | project_standards.type |
 | RevisionDecisionType | accepted, accepted_with_frame, remark, rejected, moved, deadline | revision_decisions.decision |
 | VerificationStatus | confirmed, not_confirmed, requires_check, no_data | goals.verification_status |
@@ -627,10 +627,12 @@
 | LLMProvider | qwen, openai_compatible | llm_settings.provider |
 | DataSecurityLevel | green, yellow, red | projects.data_security_level |
 
-**Примечание по `decision_links.link_type`:** колонка объявлена без `values_callable`,
-а PG-тип `decision_link_type` хранит метки `SEQUENTIAL`/`PARALLEL`/`NESTED`. В инвентаризацию
-M2 волны 1 она не входила и в миграции `b7c1e9a4d3f8` не менялась — требуется отдельное
-решение владельца (кандидат в M2-остаток).
+**Примечание по `decision_links.link_type`:** колонка получила `values_callable`,
+PG-тип `decision_link_type` приведён к меткам `sequential`/`parallel`/`nested`
+миграцией `d1f3a7c95e42` (08.12.2026, отдельная задача вне плана волн). До неё
+репозиторий писал `.value` (`sequential`) в тип с UPPER-метками, и INSERT падал
+(`invalid input value for enum decision_link_type`). Теперь конвенция `.value`
+соблюдается всеми 13 enum-колонками.
 
 **Примечание по `action_state` / `change_status`:** их PG-типы созданы сразу с lowercase-метками
 (миграции `f9eba6941cdf` и `a1b2c3d4e5f7`), поэтому миграция `b7c1e9a4d3f8` их не трогает;

@@ -19,9 +19,7 @@ class ProjectStandardModel(Base, TimestampMixin):
         Index("idx_project_standards_type", "type"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     premise_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("premises.id", ondelete="CASCADE"),

@@ -4,8 +4,8 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически из OpenAPI
 > (`/openapi.json`). Пока — вручную.
 
-**Версия:** 1.2
-**Обновлено:** 24.10.2026
+**Версия:** 1.4
+**Обновлено:** 08.12.2026 (правка по аудиту: добавлен раздел 14 «RFI», инвариант публичного контура в §10, XML-эндпоинты сняты; издание норматива в примерах — ГОСТ Р 21.101-2026, указание владельца)
 **Base URL:** `http://localhost:8000`
 **Документация:** `http://localhost:8000/api/docs` (Swagger UI)
 
@@ -13,7 +13,7 @@
 
 ## 1. Обзор
 
-**Всего эндпоинтов:** 68 + системные.
+**Всего эндпоинтов:** 119 — 116 в роутерах `backend/src/adapters/api/routes/` + 3 системных (сверено с кодом 08.12.2026). В этом документе описана основная часть; Actions, Results, ProjectStandards, Revisions и отдельные эндпоинты Goals/Premises — отдельный документационный проход (HANDOFF §5).
 
 **Группы:**
 
@@ -731,6 +731,45 @@
 
 ---
 
+## 14. RFI (запросы информации)
+
+> Раздел добавлен правкой по аудиту 08.12.2026 — закрыта известная проблема 6.12d «API.md без расширенного раздела RFI». RFI — это `Task` с `is_rfi=true` (сессия 6.12a, миграция `c0a9ff2f6038`); спека — `docs/specs/spec_week_4.md` §4.
+
+**Модель данных:**
+- Причина RFI — `Decision` (`rfi_cause_decision_id`) или `Goal` (`rfi_cause_goal_id`), в одном RFI — одна причина; срок ответа — `rfi_due_date`; состояние — `rfi_state`.
+- Состояния `RfiState` (6 значений): `open` → `sent` → `answered` → `registered` / `closed`; `escalated` — эскалация просрочки.
+- Предложения RFI — эфемерные (`RfiProposal`, в БД не сохраняются), генерируются правилами («решение без ИД», «просроченный RFI» — 6.12b); утверждение предложения создаёт RFI: `formulation` → `title`, `rationale` → `description`.
+- Известные ограничения (TASKS.md §4, 6.12d): сервер не дедуплицирует предложения; `RfiRead` не содержит `description` (правка DTO — после вехи 4).
+
+### GET /api/projects/{project_id}/rfis/proposals
+Предложения RFI (из правил). — 200: `RfiProposal[]`.
+
+### POST /api/projects/{project_id}/rfis/from-proposal
+Утвердить предложение — создать RFI. Тело: `RfiProposalApprove` (`formulation`, `rationale`, `rfi_cause_decision_id`, `rfi_due_date`, `rfi_state` — опционально). — 201: `RfiRead`; 400 — `ValueError`; 409 — конфликт.
+
+### GET /api/projects/{project_id}/rfis
+Список RFI проекта. — 200: `RfiRead[]`.
+
+### POST /api/projects/{project_id}/rfis
+Создать RFI. Тело: `RfiCreate` — `title` (обязательное, 1–1000), XOR-причина `rfi_cause_decision_id` / `rfi_cause_goal_id`, `rfi_due_date`, `rfi_state` (по умолчанию `open`), `deadline`, `assignee_id`, `is_complex`. — 201: `RfiRead`; 400/409.
+
+### GET /api/rfis/{rfi_id}
+RFI по ID. — 200: `RfiRead`; 404.
+
+### PATCH /api/rfis/{rfi_id}
+Обновить RFI (частично: `title`, `deadline`, `assignee_id`, `is_complex`, причина, `rfi_due_date`, `rfi_state`). — 200: `RfiRead`; 400/404.
+
+### DELETE /api/rfis/{rfi_id}
+Удалить RFI. — 204; 400 — доменное ограничение.
+
+### POST /api/rfis/{rfi_id}/escalate
+Эскалировать RFI (перевод в `escalated`; автономное действие агента RFI — 6.12e, DOMAIN.md §9.2). — 200: `RfiRead`; 400.
+
+**Ошибки (общие для группы):** `ValueError` → 400 (доменное правило), `IntegrityError` → 409 (конфликт), не найдено → 404.
+**Примечание:** спека предполагает Action «Эскалировать», реализация 6.12c выполняет только RFI-переход (согласование — TASKS.md §4, после вехи 4).
+
+---
+
 ## 15. Decisions (Решения)
 
 ### POST /api/projects/{project_id}/decisions
@@ -940,7 +979,7 @@
 
 ---
 
-## 14. System
+## 19. System
 
 ### GET /api/health
 
@@ -995,29 +1034,22 @@
 - Изоляция данных по `user_id`.
 - Роли: ГИП / Дизайнер / Наблюдатель.
 
-**Сейчас все эндпоинты — публичные.**
+**Сейчас все эндпоинты — публичные** (однопользовательский режим разработки).
+
+**Инвариант (веха 6, правка по аудиту 08.12.2026):** публичный контур не открывается до ввода Auth — деплой держится во внутреннем периметре (закрытый контур, Swagger не публикуется). После ввода Auth (JWT + Argon2) — изоляция данных по `user_id` (MASTER_SPEC_8_0 §2.6).
 
 ---
 
-## 13. Эндпоинты в планах
+## 22. Эндпоинты в планах
 
 ### MVP (нед. 3) — Шаблоны
 - GET `/api/entity-type-templates`
 - GET `/api/entity-type-templates/{code}`
 - POST `/api/projects/{id}/entity-types/from-template/{code}`
 
-### MVP-1.5 — XML
-- GET `/api/xml-schemas`
-- GET `/api/xml-schemas/{code}`
-- POST `/api/xml-schemas/sync`
-- POST `/api/projects/{id}/xml-export`
-- GET `/api/xml-documents/{id}`
-- GET `/api/xml-documents/{id}/download`
-- DELETE `/api/xml-documents/{id}`
-
 ---
 
-## 12. Автогенерация (MVP-2)
+## 23. Автогенерация (MVP-2)
 
 **План:** GitHub Actions обновляет `API.md` из OpenAPI-схемы.
 

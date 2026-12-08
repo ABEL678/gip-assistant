@@ -18,7 +18,9 @@ class DecisionLinkModel(Base, TimestampMixin):
         Index("idx_decision_links_from", "from_decision_id"),
         Index("idx_decision_links_to", "to_decision_id"),
         UniqueConstraint(
-            "from_decision_id", "to_decision_id", "link_type",
+            "from_decision_id",
+            "to_decision_id",
+            "link_type",
             name="uq_decision_links_triple",
         ),
         CheckConstraint(

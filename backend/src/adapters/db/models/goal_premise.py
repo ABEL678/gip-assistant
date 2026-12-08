@@ -30,6 +30,4 @@ class GoalPremiseModel(Base):
         nullable=False,
         server_default=func.now(),
     )
-    goal: Mapped["GoalModel"] = relationship(
-        "GoalModel", back_populates="premise_links"
-    )
+    goal: Mapped["GoalModel"] = relationship("GoalModel", back_populates="premise_links")

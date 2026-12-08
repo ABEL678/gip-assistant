@@ -13,6 +13,7 @@ class Entity:
     Например: «ТУ на водоснабжение» (запись типа «Исходные данные»).
     Данные хранятся в JSON.
     """
+
     project_id: UUID
     entity_type_id: UUID
     data: dict[str, Any] = field(default_factory=dict)

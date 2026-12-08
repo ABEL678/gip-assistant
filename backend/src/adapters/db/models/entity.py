@@ -35,9 +35,7 @@ class EntityModel(Base, TimestampMixin):
         ForeignKey("entity_types.id", ondelete="CASCADE"),
         nullable=False,
     )
-    data: Mapped[dict[str, Any]] = mapped_column(
-        JSONB, nullable=False, default=dict
-    )
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     # Связи

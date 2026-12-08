@@ -14,9 +14,7 @@ class EntityTypeModel(Base, TimestampMixin):
     """Тип пользовательской сущности (см. ТЗ 4.3, раздел 4.4)."""
 
     __tablename__ = "entity_types"
-    __table_args__ = (
-        Index("idx_entity_types_project", "project_id"),
-    )
+    __table_args__ = (Index("idx_entity_types_project", "project_id"),)
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -32,13 +30,9 @@ class EntityTypeModel(Base, TimestampMixin):
     icon: Mapped[str] = mapped_column(String(50), nullable=False, default="📄")
     color: Mapped[str] = mapped_column(String(20), nullable=False, default="gray")
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    schema: Mapped[dict[str, Any]] = mapped_column(
-        JSONB, nullable=False, default=dict
-    )
+    schema: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     xml_schema_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    is_system: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
+    is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     # Связи

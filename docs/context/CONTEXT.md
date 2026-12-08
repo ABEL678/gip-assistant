@@ -77,10 +77,10 @@ ImportLog) + пользовательские (EntityType + Entity в JSONB). П
 | 2. Действия | Action, Task.is_complex; сервисы, эндпоинты, UI. |
 | 3. Решения и связи | Decision, Norm, DecisionLink; 21 эндпоинт; UI. Закрыта 22.10.2026. |
 | 4. RFI | 6.12a: модель + миграция `c0a9ff2f6038`; 6.12b: репозиторий/сервисы; 6.12c: 8 эндпоинтов + DI; 6.12d: UI (страница, карточка, форма, предложения). 25.10.2026. |
-| 4. LLM-админка | 6.14a: `llm_settings` (Fernet-ключ), `Project.data_security_level`, репозиторий/сервис; миграция `65999c8dbf97`. 6.14b: `QwenAdapter`, `OpenAICompatibleAdapter`, `RuntimeLLMAdapter` (TTL, светофор, `aclose`); +39 тестов. 27.10.2026. |
+| 5. LLM-админка | 6.14a: `llm_settings` (Fernet-ключ), `Project.data_security_level`, репозиторий/сервис; миграция `65999c8dbf97`. 6.14b: `QwenAdapter`, `OpenAICompatibleAdapter`, `RuntimeLLMAdapter` (TTL, светофор, `aclose`); +39 тестов. 27.10.2026. |
 
 **Текущее состояние:** 520 тест pytest, frontend build и lint зелёные,
-28 таблиц БД. Слой данных LLM (6.14a) + адаптеры (6.14b) готовы.
+23 таблицы БД + служебная `alembic_version` (DATABASE.md §2). Слой данных LLM (6.14a) + адаптеры (6.14b) готовы.
 Веха 4 закрывается после 6.12e (агент RFI).
 
 ---
@@ -148,5 +148,5 @@ ImportLog) + пользовательские (EntityType + Entity в JSONB). П
 
 ---
 
-**Конец CONTEXT.md v2.18.**
+**Конец CONTEXT.md v2.20.**
 *

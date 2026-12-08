@@ -42,9 +42,7 @@ class DocumentLinkModel(Base):
         ForeignKey("documents.id", ondelete="CASCADE"),
         nullable=False,
     )
-    link_type: Mapped[str] = mapped_column(
-        String(30), nullable=False, default="reference"
-    )
+    link_type: Mapped[str] = mapped_column(String(30), nullable=False, default="reference")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

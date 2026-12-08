@@ -14,9 +14,7 @@ class ImportLog(Base):
     """Лог импорта Excel (см. ТЗ 4.3, раздел 4.3)."""
 
     __tablename__ = "import_logs"
-    __table_args__ = (
-        Index("idx_import_logs_project", "project_id"),
-    )
+    __table_args__ = (Index("idx_import_logs_project", "project_id"),)
     ...
 
     id: Mapped[uuid.UUID] = mapped_column(

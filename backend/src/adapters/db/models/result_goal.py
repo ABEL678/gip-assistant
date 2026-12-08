@@ -26,5 +26,6 @@ class ResultGoalModel(Base):
         primary_key=True,
     )
     created_at: Mapped[datetime] = mapped_column(
-        server_default=func.now(), nullable=False,
+        server_default=func.now(),
+        nullable=False,
     )

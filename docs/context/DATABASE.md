@@ -4,8 +4,8 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически через
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
-**Версия:** 1.5
-**Обновлено:** 27.10.2026
+**Версия:** 1.7
+**Обновлено:** 08.12.2026 (правка по аудиту: сняты дубли нумерации §2.17–2.19, цепочка миграций дополнена до `65999c8dbf97`, издание норматива — ГОСТ Р 21.101-2026 по указанию владельца)
 **СУБД:** PostgreSQL 15+
 **ORM:** SQLAlchemy 2.0 async
 **Текущая миграция:** `65999c8dbf97`
@@ -455,17 +455,7 @@
 
 **FK:** decisions (CASCADE), norms (CASCADE).
 
-### 2.19. alembic_version
-
-**Назначение:** служебная таблица Alembic.
-
-| Поле | Тип | Ограничения |
-|------|-----|-------------|
-| version_num | VARCHAR(32) | PK |
-
-**Текущая версия:** `c52a3c176d47` (add norms + decision_links + decision_norms).
-
-### 2.17. document_types
+### 2.19. document_types
 
 **Назначение:** справочник типов ГОСТ-документов.
 
@@ -480,7 +470,7 @@
 
 **Индексы:** `document_types_pkey` (PK), `uq_document_types_code` (UNIQUE).
 
-### 2.18. documents
+### 2.20. documents
 
 **Назначение:** карточка ГОСТ-документа (ГОСТ Р 21.101-2026).
 
@@ -516,7 +506,7 @@
 
 **FK:** projects, entities (SET NULL), tasks (SET NULL), document_types, documents (само-рекурсия), users.
 
-### 2.19. document_versions
+### 2.21. document_versions
 
 **Назначение:** версия файла ГОСТ-документа.
 
@@ -540,7 +530,7 @@
 
 **Индексы:** `document_versions_pkey` (PK), `idx_document_versions_document`, `idx_document_versions_current` (partial: WHERE is_current = TRUE).
 
-### 2.20. document_links
+### 2.22. document_links
 
 **Назначение:** связь между ГОСТ-документами.
 
@@ -556,7 +546,7 @@
 
 **Индексы:** `document_links_pkey` (PK), `idx_document_links_source`, `idx_document_links_target`.
 
-### 2.21. llm_settings
+### 2.23. llm_settings
 
 **Назначение:** настройки LLM-провайдера (активный провайдер, модель, шифрованный ключ).
 
@@ -580,6 +570,16 @@
 
 - `llm_settings_pkey` (PK);
 - `idx_llm_settings_active` — UNIQUE partial `WHERE is_active = true`.
+
+### 2.24. alembic_version
+
+**Назначение:** служебная таблица Alembic.
+
+| Поле | Тип | Ограничения |
+|------|-----|-------------|
+| version_num | VARCHAR(32) | PK |
+
+**Текущая версия:** `65999c8dbf97` (add llm_settings and data_security_level, 27.10.2026).
 
 ---
 
@@ -610,9 +610,9 @@
 
 ---
 
-## 3. Новые таблицы/колонки (6.12a)
+## 4. Новые таблицы/колонки (6.12a)
 
-### 3.1. actions — новая колонка
+### 4.1. actions — новая колонка
 
 | Поле | Тип | Ограничения | Описание |
 |------|-----|-------------|----------|
@@ -620,7 +620,7 @@
 
 **Индекс:** `idx_actions_result_document`.
 
-### 3.2. documents — новая колонка
+### 4.2. documents — новая колонка
 
 | Поле | Тип | Ограничения | Описание |
 |------|-----|-------------|----------|
@@ -628,7 +628,7 @@
 
 **Индекс:** `idx_documents_trigger_action`.
 
-### 3.3. rfi_state enum
+### 4.3. rfi_state enum
 
 **Значения:** `open`, `sent`, `answered`, `registered`, `closed`, `escalated`.
 
@@ -638,7 +638,7 @@
 
 ---
 
-## 4. Миграции Alembic
+## 5. Миграции Alembic
 
 **Текущая цепочка:**
 
@@ -649,11 +649,21 @@
 | `78ada0d52056` | add entity_types and entities tables | 2026-10-10 |
 | `d357e719c8bf` | add indexes and xml_schema_code | 2026-10-11 |
 | `c719d9b4537e` | add gost document model | 2026-10-13 |
-| `de7ac71d9ae0` | goal_premise_links_relationship | 2026-10-17 |
 | `686491cea3fd` | add_premises_and_goals | 2026-10-16 |
+| `de7ac71d9ae0` | goal_premise_links_relationship | 2026-10-17 |
 | `cd056578f798` | add verification_status to goals | 2026-10-18 |
+| `a1b2c3d4e5f7` | add revisions, changes, revision_decisions, stop_flags; premise_id to documents | 2026-10-18 |
+| `b8f3a1c2d9e0` | add result, project_standard, result_goals, standard_goals | 2026-10-20 |
+| `8fc3a69b4247` | add source_goal_id to premises | 2026-10-20 |
+| `f9eba6941cdf` | add actions table | 2026-10-20 |
+| `25cd82ea2cf7` | add is_complex to tasks | 2026-10-20 |
 | `8aad8fd713f0` | add decisions + decision_goals + decision_premises + tasks.decision_id | 2026-10-22 |
 | `c52a3c176d47` | add norms + decision_links + decision_norms | 2026-10-22 |
+| `c0a9ff2f6038` | add Task.is_rfi + Document-Action links (RFI) | 2026-10-22 |
+| `b76037d5f79c` | add documents.rfi_id + premises.source_document_id | 2026-10-22 |
+| `65999c8dbf97` | add llm_settings and data_security_level | 2026-10-27 |
+
+**Правка по аудиту 08.12.2026:** таблица цепочки дополнена с 10 до 18 миграций (сверена с `down_revision` в файлах `backend/alembic/versions/`); порядок `686491cea3fd` / `de7ac71d9ae0` исправлен по фактической цепочке.
 
 **Команды:**
 
@@ -671,7 +681,7 @@
 
 ---
 
-## 5. Подключение к БД
+## 6. Подключение к БД
 
 **Локально (Docker Compose):**
 
@@ -693,7 +703,7 @@
 
 ---
 
-## 6. Автогенерация (MVP-2)
+## 7. Автогенерация (MVP-2)
 
 **План:** GitHub Actions обновляет `DATABASE.md` при изменении моделей.
 

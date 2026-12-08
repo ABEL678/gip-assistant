@@ -13,6 +13,7 @@ class EntityType:
     Например: «Исходные данные», «Запросы», «Протоколы».
     Содержит схему полей (JSONB).
     """
+
     project_id: UUID
     name: str
     icon: str = "📄"

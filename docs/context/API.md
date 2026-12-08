@@ -1095,6 +1095,60 @@ email, сброс пароля, перевод существующих эндп
 
 ---
 
+## 21a. Admin LLM (админка 6.14c-d)
+
+Все эндпоинты требуют Bearer-токен (`get_current_user`) — без токена 401.
+Plaintext API-ключ не возвращается никогда: только `api_key_last4`.
+
+### GET /api/admin/llm/status
+
+**Описание:** активная настройка LLM + результат `health_check()` адаптера.
+
+**Ответ 200:** `{provider, model_name, is_active, updated_at, healthy}`.
+Если активной настройки нет — `provider=null`, `healthy` отдаётся как есть.
+
+### POST /api/admin/llm/switch
+
+**Описание:** активировать настройку (`deactivate_all` + `save`) и сбросить
+кэш адаптера (`RuntimeLLMAdapter.invalidate()`) — смена без перезапуска backend.
+
+**Body:** `{"settings_id": "uuid"}`.
+**Ответ 200:** активированная настройка.
+**Ошибка 404:** настройка не найдена.
+
+### GET /api/admin/llm/providers
+
+**Описание:** все настройки провайдеров (без plaintext-ключа).
+**Ответ 200:** `[LLMSettingsRead, ...]` — `id, provider, model_name, base_url,
+api_key_last4, params, is_active, created_at, updated_at`.
+
+### GET /api/admin/llm/settings
+
+**Описание:** список настроек LLM. **Ответ 200:** `[LLMSettingsRead, ...]`.
+
+### GET /api/admin/llm/settings/{settings_id}
+
+**Описание:** настройка по ID. **Ответ 200:** `LLMSettingsRead`. **404:** нет.
+
+### POST /api/admin/llm/settings
+
+**Описание:** создать настройку. `api_key` шифруется Fernet (`LLM_ENCRYPTION_KEY`),
+в БД — `api_key_encrypted` + `api_key_last4`.
+
+**Body:** `{provider, model_name, base_url?, params?, api_key?}`.
+**Ответ 201:** `LLMSettingsRead` (без ключа).
+**Ошибка 400:** невалидные данные; для `openai_compatible` обязателен `base_url`.
+
+### PUT /api/admin/llm/settings/{settings_id}
+
+**Описание:** обновить настройку. Пустой/отсутствующий `api_key` = «не менять ключ».
+
+**Body:** `{provider?, model_name?, base_url?, params?, api_key?}`.
+**Ответ 200:** `LLMSettingsRead`. **404:** настройка не найдена.
+**Ошибка 400:** невалидные данные / `openai_compatible` без `base_url`.
+
+---
+
 ## 22. Эндпоинты в планах
 
 ### MVP (нед. 3) — Шаблоны

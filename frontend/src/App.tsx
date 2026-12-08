@@ -28,6 +28,7 @@ import { DecisionsPage } from "@/pages/DecisionsPage"
 import { NormsPage } from "@/pages/NormsPage"
 import { DecisionLinkPage } from "@/pages/DecisionLinkPage"
 import { RfiPage } from "@/pages/RfiPage"
+import { AdminLLMPage } from "@/pages/AdminLLMPage"
 
 function App() {
   return (
@@ -35,6 +36,7 @@ function App() {
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<ProjectsPage />} />
+          <Route path="admin/llm" element={<AdminLLMPage />} />
           <Route path="projects/:id" element={<ProjectPage />} />
           <Route path="projects/:id/import" element={<ImportExcelPage />} />
           <Route path="projects/:id/matrix" element={<MatrixPage />} />

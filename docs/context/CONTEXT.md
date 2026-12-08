@@ -77,19 +77,26 @@ ImportLog) + пользовательские (EntityType + Entity в JSONB). П
 | 2. Действия | Action, Task.is_complex; сервисы, эндпоинты, UI. |
 | 3. Решения и связи | Decision, Norm, DecisionLink; 21 эндпоинт; UI. Закрыта 22.10.2026. |
 | 4. RFI | 6.12a: модель + миграция `c0a9ff2f6038`; 6.12b: репозиторий/сервисы; 6.12c: 8 эндпоинтов + DI; 6.12d: UI (страница, карточка, форма, предложения). 25.10.2026. |
-| 5. LLM-админка | 6.14a: `llm_settings` (Fernet-ключ), `Project.data_security_level`, репозиторий/сервис; миграция `65999c8dbf97`. 6.14b: `QwenAdapter`, `OpenAICompatibleAdapter`, `RuntimeLLMAdapter` (TTL, светофор, `aclose`); +39 тестов. 27.10.2026. |
+| 5. LLM-админка | 6.14a: `llm_settings` (Fernet-ключ), `Project.data_security_level`, репозиторий/сервис; миграция `65999c8dbf97`. 6.14b: `QwenAdapter`, `OpenAICompatibleAdapter`, `RuntimeLLMAdapter` (TTL, светофор, `aclose`); +39 тестов. 27.10.2026. 6.14c-d (M5): 7 роутов `/api/admin/llm/*`, `llm_provider` в bootstrap, `AdminLLMPage`. 08.12.2026. |
+| 6. Хранилище файлов (M4) | `StoragePort` + адаптеры local/S3 (boto3, `asyncio.to_thread`); `document_versions.file_path → s3_key` (миграция `c5a7e2f18d34`); загрузка версии — multipart, скачивание — `StreamingResponse`; скрипт разового переноса `backend/scripts/migrate_files_to_s3.py`. 08.12.2026. |
 
-**Текущее состояние:** 520 тест pytest, frontend build и lint зелёные,
-23 таблицы БД + служебная `alembic_version` (DATABASE.md §2). Слой данных LLM (6.14a) + адаптеры (6.14b) готовы.
+**Текущее состояние:** 591 тест pytest, ruff 192 (pre-existing долг, дельта −1),
+frontend: `tsc -b` и сборка бандла зелёные (см. отчёт волны 3 по sandbox-ограничению),
+23 таблицы БД + служебная `alembic_version` (DATABASE.md §2). Слой данных LLM (6.14a),
+адаптеры (6.14b), админка LLM (6.14c-d) и слой хранения файлов (M4) готовы.
 Веха 4 закрывается после 6.12e (агент RFI).
 
 ---
 
 ## 5. Что в работе / следующий шаг
 
-**Следующий шаг:** 6.14c–d (роуты, UI админки LLM) →
-6.13a–d (парсинг + связывание + валидация + ревизии) → 6.12e (агент RFI) →
-6.12f (gip-mcp-gateway).
+**Следующий шаг:** 6.13a–d (парсинг + связывание + валидация + ревизии) →
+6.12e (агент RFI) → 6.12f (gip-mcp-gateway).
+
+**Волна 3 (08.12.2026):** слой S3 (M4) — порт `StoragePort`, адаптеры local/S3,
+`document_versions.s3_key`, multipart-загрузка и скачивание версий; админка LLM (M5) —
+7 роутов `/api/admin/llm/*` под `get_current_user`, `RuntimeLLMAdapter` в Composition
+Root, страница `AdminLLMPage` с временной формой входа (веха 6 — полноценный UI).
 
 **Ветка `feat/entity-type-templates-domain`** — в паузе, не мержить, не удалять.
 

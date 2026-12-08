@@ -305,6 +305,24 @@
 
 ---
 
+### Волна 3 — Слой S3 (M4) + админка LLM (M5) — ЗАКРЫТА (08.12.2026)
+
+- ✅ **M4:** порт `domain/ports/storage_port.py`; адаптеры `adapters/storage/`
+  (`local`, `s3` на boto3 + `asyncio.to_thread`), фабрика `build_storage`;
+  `STORAGE_BACKEND` в settings/.env.example; `Container.storage_port`.
+- ✅ **M4:** миграция `c5a7e2f18d34` — `document_versions.file_path → s3_key`
+  (обратима, данные не теряются). Загрузка версии — multipart, ключ/размер/SHA-256
+  считает сервер; скачивание — `GET /api/document-versions/{id}/download`
+  (`StreamingResponse`). Скрипт переноса — `backend/scripts/migrate_files_to_s3.py`
+  (вручную, не вызывается из Alembic/старта).
+- ✅ **M5:** `Container.llm_provider` → `RuntimeLLMAdapter` с тремя loader-колбэками;
+  7 роутов `/api/admin/llm/*` под `get_current_user`; `AdminLLMPage` +
+  `adminLlmApi.ts` + `useAdminLlm.ts`; Bearer-интерсептор в `client.ts`.
+- ✅ Тесты: 547 → 591 passed (storage 16, версии 15, админка LLM 13).
+  ruff: 193 → 192 (новых замечаний нет).
+
+---
+
 ## 2. В работе (In Progress)
 
 **08.12.2026 — Волна 2 Гигиены: каркас Auth (M3) закрыт.**

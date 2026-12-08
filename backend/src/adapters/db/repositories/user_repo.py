@@ -44,6 +44,13 @@ class SqlAlchemyUserRepository(UserRepository):
 
     async def save(self, user: User) -> User:
         model = self._to_model(user)
+        if user.password_hash is None:
+            # merge() записал бы NULL поверх существующего хэша: доменный User
+            # приходит без password_hash (поле не читается наружу). Сохраняем
+            # прежний хэш, если он был в БД.
+            existing = await self._session.get(UserModel, user.id)
+            if existing is not None and existing.password_hash is not None:
+                model.password_hash = existing.password_hash
         merged = await self._session.merge(model)
         await self._session.flush()
         await self._session.refresh(merged)
@@ -61,6 +68,7 @@ class SqlAlchemyUserRepository(UserRepository):
             telegram_id=model.telegram_id,
             is_active=model.is_active,
             created_at=model.created_at,
+            password_hash=model.password_hash,
         )
 
     @staticmethod
@@ -72,4 +80,5 @@ class SqlAlchemyUserRepository(UserRepository):
             email=domain.email,
             telegram_id=domain.telegram_id,
             is_active=domain.is_active,
+            password_hash=domain.password_hash,
         )

@@ -18,3 +18,5 @@ class User:
     is_active: bool = True
     id: UUID = field(default_factory=uuid4)
     created_at: datetime | None = None
+    # Argon2-хеш пароля. None — вход по паролю недоступен (telegram-пользователь).
+    password_hash: str | None = None

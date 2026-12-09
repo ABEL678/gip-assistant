@@ -1,15 +1,16 @@
-"""Интеграционные тесты моделей состава работ и спайна (шаг 5.1).
+"""Интеграционные тесты моделей состава работ и спайна (шаг 5.1/5.3).
 
 Реальная БД, savepoint-изоляция: все данные теста откатываются.
 Проверяют persist/маппинг, M:N, enum-значения в БД и GIN на JSONB.
 """
 
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from backend.src.adapters.db.models.premise import PremiseModel
 from backend.src.adapters.db.models.project import Project
@@ -20,20 +21,37 @@ from backend.src.adapters.db.models.result import ResultModel
 from backend.src.adapters.db.repositories.backlog_item_repo import (
     SqlAlchemyBacklogItemRepository,
 )
+from backend.src.adapters.db.repositories.backlog_item_rfi_link_repo import (
+    SqlAlchemyBacklogItemRfiLinkRepository,
+)
+from backend.src.adapters.db.repositories.presentation_outcome_repo import (
+    SqlAlchemyPresentationOutcomeRepository,
+)
 from backend.src.adapters.db.repositories.release_stage_repo import (
     SqlAlchemyReleaseStageRepository,
 )
 from backend.src.adapters.db.repositories.spine_call_log_repo import (
     SqlAlchemySpineCallLogRepository,
 )
+from backend.src.adapters.db.repositories.stage_progress_repo import (
+    SqlAlchemyStageProgressRepository,
+)
+from backend.src.adapters.db.repositories.task_repo import (
+    SqlAlchemyTaskRepository,
+)
 from backend.src.adapters.db.session import AsyncSessionLocal
 from backend.src.domain.entities.backlog_item import BacklogItem
+from backend.src.domain.entities.backlog_item_rfi_link import BacklogItemRfiLink
+from backend.src.domain.entities.presentation_outcome import PresentationOutcome
 from backend.src.domain.entities.release_stage import ReleaseStage
 from backend.src.domain.entities.spine_call_log import SpineCallLog
+from backend.src.domain.entities.stage_progress import StageProgress
+from backend.src.domain.entities.task import Task
 from backend.src.domain.value_objects.enums import (
     BacklogItemState,
     MilestoneType,
     PremiseCategory,
+    PresentationOutcomeStatus,
     ReleaseStageStatus,
     SpineCallStatus,
     SpineContract,
@@ -317,3 +335,176 @@ async def test_spine_call_log_jsonb_gin(session):
         )
     ).scalar_one()
     assert "gin" in indexdef.lower()
+
+
+# ---------- Шаг 5.3: модели приёма К3/К4/К5 ----------
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_stage_progress_persist_roundtrip(session):
+    """stage_progress: enum/JSONB/Numeric/даты и ключ идемпотентности."""
+    project_id = await _seed_project(session)
+    stage = await _seed_stage(session, project_id)
+    repo = SqlAlchemyStageProgressRepository(session)
+
+    entry = StageProgress(
+        release_stage_id=stage.id,
+        contract=SpineContract.K4,
+        external_id="stage-ext-1",
+        norm_hours_accepted=Decimal("120.50"),
+        norm_hours_total=Decimal("200.00"),
+        burnup=[
+            {
+                "section_code": "АР",
+                "accepted_norm_hours": "120.50",
+                "total_norm_hours": "200.00",
+            }
+        ],
+        increments=[{"external_id": "INC-1", "norm_hours_accepted": "120.50"}],
+        backlog_item_external_ids=["BI-1"],
+        forecast_acceptance_date=date(2026, 7, 15),
+        forecast_generated_at=datetime(2026, 6, 1, tzinfo=UTC),
+        plan_deviation_norm_hours=Decimal("-10.00"),
+        plan_deviation_days=-2,
+        payload_version="k4-speed-v1.abc123abc123",
+        payload_hash="deadbeef",
+        raw={"schema_version": "k4-speed-v1"},
+        received_at=datetime.now(UTC),
+    )
+    assert await repo.add_if_absent(entry) is True
+    assert await repo.add_if_absent(entry) is False  # повтор по ключу
+
+    rows = await repo.list_by_stage(stage.id)
+    assert len(rows) == 1
+    loaded = rows[0]
+    assert loaded.norm_hours_accepted == Decimal("120.50")
+    assert loaded.burnup[0]["section_code"] == "АР"
+    assert loaded.forecast_acceptance_date == date(2026, 7, 15)
+    assert loaded.plan_deviation_days == -2
+    assert await repo.exists(
+        SpineContract.K4,
+        loaded.source,
+        "stage-ext-1",
+        "k4-speed-v1.abc123abc123",
+    )
+    assert await repo.latest_version(
+        stage.id, SpineContract.K4, "stage-ext-1"
+    ) == "k4-speed-v1.abc123abc123"
+
+    row = (
+        await session.execute(
+            text(
+                "SELECT contract, source FROM stage_progress WHERE id = :id"
+            ),
+            {"id": loaded.id},
+        )
+    ).one()
+    assert row[0] == "K4"
+    assert row[1] == "sod"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_presentation_outcome_persist_roundtrip(session):
+    """presentation_outcomes: исход-энум, замечания и remark_actions JSONB."""
+    project_id = await _seed_project(session)
+    stage = await _seed_stage(session, project_id)
+    repo = SqlAlchemyPresentationOutcomeRepository(session)
+
+    entry = PresentationOutcome(
+        release_stage_id=stage.id,
+        external_id="PR-1",
+        increment_external_id="INC-1",
+        outcome=PresentationOutcomeStatus.REJECTED,
+        presented_at=datetime(2026, 5, 5, tzinfo=UTC),
+        remarks=[
+            {
+                "external_id": "RM-1",
+                "formulation": "Не соответствует ТЗ",
+                "severity": "blocking",
+            }
+        ],
+        backlog_item_external_ids=["BI-1"],
+        remark_actions=[
+            {
+                "kind": "decision",
+                "source_key": "presentation:PR-1",
+                "remark_external_id": None,
+                "object_id": str(uuid4()),
+                "created_at": datetime.now(UTC).isoformat(),
+            }
+        ],
+        payload_version="k5-presentations-v1.abc123abc123",
+        raw={"schema_version": "k5-presentations-v1"},
+        received_at=datetime.now(UTC),
+    )
+    assert await repo.add_if_absent(entry) is True
+    assert await repo.add_if_absent(entry) is False
+
+    rows = await repo.list_by_stage(stage.id)
+    assert len(rows) == 1
+    assert rows[0].outcome is PresentationOutcomeStatus.REJECTED
+    assert rows[0].remarks[0]["severity"] == "blocking"
+    assert rows[0].remark_actions[0]["kind"] == "decision"
+    assert await repo.exists(
+        rows[0].source, "PR-1", "k5-presentations-v1.abc123abc123"
+    )
+
+    raw_outcome = (
+        await session.execute(
+            text(
+                "SELECT outcome FROM presentation_outcomes WHERE id = :id"
+            ),
+            {"id": rows[0].id},
+        )
+    ).scalar_one()
+    assert raw_outcome == "rejected"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_backlog_item_rfi_link_persist_roundtrip(session):
+    """backlog_item_rfi_links: пара уникальна, поля SLA сохраняются."""
+    project_id = await _seed_project(session)
+    stage = await _seed_stage(session, project_id)
+    item_repo = SqlAlchemyBacklogItemRepository(session)
+    item = await item_repo.save(
+        BacklogItem(
+            project_id=project_id,
+            release_stage_id=stage.id,
+            formulation="Разработать раздел АР",
+            estimate_norm_hours=Decimal("50.00"),
+            priority=2,
+            section_code="АР",
+        )
+    )
+    task = await SqlAlchemyTaskRepository(session).save(
+        Task(project_id=project_id, title="RFI: уточнить ИД")
+    )
+    repo = SqlAlchemyBacklogItemRfiLinkRepository(session)
+
+    saved = await repo.save(
+        BacklogItemRfiLink(
+            backlog_item_id=item.id,
+            rfi_task_id=task.id,
+            sla_type="delivery",
+            affects_forecast=False,
+            impact_days=7,
+        )
+    )
+
+    loaded = await repo.get(saved.id)
+    assert loaded is not None
+    assert loaded.sla_type == "delivery"
+    assert loaded.affects_forecast is False
+    assert loaded.impact_days == 7
+    assert (await repo.get_by_pair(item.id, task.id)).id == saved.id
+    assert [row.id for row in await repo.list_by_stage(stage.id)] == [saved.id]
+
+    with pytest.raises(IntegrityError):
+        # UNIQUE-пара на уровне БД; SAVEPOINT откатывает только вставку.
+        async with session.begin_nested():
+            await repo.save(
+                BacklogItemRfiLink(
+                    backlog_item_id=item.id,
+                    rfi_task_id=task.id,
+                )
+            )

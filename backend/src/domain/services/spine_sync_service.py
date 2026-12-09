@@ -1,4 +1,4 @@
-"""SpineSyncService — контракты К1/К2 вниз и К1 вверх (шаг 5.2).
+"""SpineSyncService — контракты К1/К2 вниз, К1 вверх и pull К3/К4/К5.
 
 К1 «Состав работ этапа» — двунаправленный:
 - вниз: `push_backlog_items` (режимы `all` — утверждение состава ГИПом,
@@ -9,20 +9,29 @@
 К2 «Рамка этапа»: `push_release_stage_calendar` — вехи-приёмки и календарная
 рамка; кандидат цели цикла — только утверждённое ГИПом предложение.
 
-PROVISIONAL: пути и payload К1/К2 вниз в действующем SPINE_CONTRACTS не
-зафиксированы (планируемое Ф3.1). До прод-интеграции СОД значения временные —
-блокер-долг `TASKS.md` §4; контракт в коде не меняется.
+К3/К4/К5 (шаг 5.3, ред. 5 — **pull**): ассистент — клиент СОД, читает факты
+через `SpinePort` и применяет их идемпотентно. Двухфазно: ответ → проверки
+(схема/версии, этап/проект, валидация фактов, дедупликация) → запись фактов
+→ одна строка журнала применения (`from_sod`). Отказ — результат `rejected`
+без исключения и без частичной записи.
+
+PROVISIONAL: пути и payload К1/К2 вниз и К3/К4/К5 вверх в действующем
+SPINE_CONTRACTS не зафиксированы (планируемые Ф3.1/Ф3.2/Ф3.3). До
+прод-интеграции СОД значения временные — блокер-долг `TASKS.md` §4;
+контракт в коде не меняется.
 """
 
 from __future__ import annotations
 
 import secrets
 import uuid
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Literal
 
 from backend.src.domain.entities.backlog_item import BacklogItem
+from backend.src.domain.entities.decision import Decision
 from backend.src.domain.entities.external_id_link import (
     ExternalIdLink,
     ExternalIdLinkConflictError,
@@ -32,34 +41,52 @@ from backend.src.domain.entities.implementation_plan import (
     ImplementationPlanItem,
 )
 from backend.src.domain.entities.management_decision import ManagementDecision
+from backend.src.domain.entities.presentation_outcome import PresentationOutcome
+from backend.src.domain.entities.project import Project
 from backend.src.domain.entities.release_stage import ReleaseStage
 from backend.src.domain.entities.release_stage_milestone import (
     ReleaseStageMilestone,
 )
 from backend.src.domain.entities.spine_outbox import SpineOutboxEntry
+from backend.src.domain.entities.stage_progress import StageProgress
+from backend.src.domain.entities.task import Task
 from backend.src.domain.ports.external_structure_resolver import (
     ExternalStructureResolverPort,
 )
 from backend.src.domain.ports.repositories import (
     BacklogItemRepository,
+    DecisionRepository,
     ExternalIdLinkRepository,
+    PresentationOutcomeRepository,
     ProjectRepository,
     ReleaseStageMilestoneRepository,
     ReleaseStageRepository,
     SpineCallLogRepository,
+    StageProgressRepository,
+    TaskRepository,
     UserRepository,
 )
 from backend.src.domain.ports.spine_port import (
     SpineRequest,
     SpineUnavailableError,
 )
+from backend.src.domain.services.remark_mapping import map_remarks
 from backend.src.domain.services.spine_call_service import SpineCallService
 from backend.src.domain.services.spine_outbox_service import SpineOutboxService
+from backend.src.domain.services.spine_pull_validation import (
+    PullValidationError,
+    parse_k3,
+    parse_k4,
+    parse_k5,
+)
 from backend.src.domain.value_objects.enums import (
+    DecisionState,
+    DecisionType,
     ExternalIdObjectType,
     ExternalIdSource,
     SpineCallStatus,
     SpineContract,
+    TaskStatus,
     UserRole,
 )
 from backend.src.domain.value_objects.spine import (
@@ -76,12 +103,57 @@ from backend.src.domain.value_objects.spine import (
     message_payload_version,
     payload_digest,
 )
+from backend.src.domain.value_objects.spine_pull import (
+    PULL_STATUS_DUPLICATE,
+    PULL_STATUS_OK,
+    PULL_STATUS_REJECTED,
+    K3PullResult,
+    K4PullResult,
+    K5Presentation,
+    K5PullResult,
+)
 
 # PROVISIONAL: пути К1/К2 вниз (Ф3.1 СОД ещё не зафиксировал).
 K1_SCHEMA = "k1-backlog-v1"
 K2_SCHEMA = "k2-frame-v1"
 K1_PATH_TEMPLATE = "/projects/{project_code}/backlog/sync/"
 K2_PATH_TEMPLATE = "/projects/{project_code}/release-stage/sync/"
+
+# PROVISIONAL (шаг 5.3, до спеки Ф3.2/Ф3.3): поддерживаемые схемы pull.
+# Список упорядочен от старых к новым; исторические схемы не удаляются,
+# иначе валидный апгрейд был бы отвергнут как «вне поддерживаемых».
+PULL_SCHEMAS: dict[SpineContract, tuple[str, ...]] = {
+    SpineContract.K3: ("k3-sets-v1",),
+    SpineContract.K4: ("k4-speed-v1",),
+    SpineContract.K5: ("k5-presentations-v1",),
+}
+
+# PROVISIONAL (шаг 5.3): пути GET к СОД.
+PULL_PATHS: dict[SpineContract, str] = {
+    SpineContract.K3: "/projects/{project_code}/increments/",
+    SpineContract.K4: "/projects/{project_code}/speed/",
+    SpineContract.K5: "/projects/{project_code}/presentations/",
+}
+
+
+def schema_number(schema: str | None) -> int | None:
+    """Номер версии схемы из `-vN` (`k3-sets-v2` → 2); None — не разбирается."""
+    if not schema:
+        return None
+    head = schema.split(".", 1)[0]
+    marker = head.rfind("-v")
+    if marker < 0:
+        return None
+    tail = head[marker + 2 :]
+    return int(tail) if tail.isdigit() else None
+
+
+def payload_schema(payload_version: str | None) -> str | None:
+    """Схема из хранимой версии `<schema>.<hash12>`."""
+    if not payload_version:
+        return None
+    return payload_version.split(".", 1)[0]
+
 
 
 class SpineSyncService:
@@ -101,6 +173,10 @@ class SpineSyncService:
         outbox_service: SpineOutboxService,
         resolver: ExternalStructureResolverPort,
         project_structures_path: str = "",
+        stage_progress_repo: StageProgressRepository | None = None,
+        presentation_outcome_repo: PresentationOutcomeRepository | None = None,
+        task_repo: TaskRepository | None = None,
+        decision_repo: DecisionRepository | None = None,
     ) -> None:
         self._stage_repo = stage_repo
         self._milestone_repo = milestone_repo
@@ -113,6 +189,11 @@ class SpineSyncService:
         self._outbox_service = outbox_service
         self._resolver = resolver
         self._project_structures_path = project_structures_path
+        # Шаг 5.3 (pull К3/К4/К5): обязательны только для pull-методов.
+        self._progress_repo = stage_progress_repo
+        self._outcome_repo = presentation_outcome_repo
+        self._task_repo = task_repo
+        self._decision_repo = decision_repo
 
     # ------------------------------------------------------------------
     # Общие шаги
@@ -672,9 +753,603 @@ class SpineSyncService:
         result.registered = list(dict.fromkeys(result.registered))
         return result
 
+    # ------------------------------------------------------------------
+    # К3/К4/К5 вверх — pull (шаг 5.3)
+    # ------------------------------------------------------------------
+
+    async def pull_k3(self, release_stage_id: uuid.UUID) -> K3PullResult:
+        """Pull К3: статусы комплектов (append-only снимки + журнал)."""
+        contract = SpineContract.K3
+        start = await self._start_pull(contract, release_stage_id)
+        if start.rejection:
+            return K3PullResult(
+                status=PULL_STATUS_REJECTED,
+                diagnostics=[await self._reject_pull(start, start.rejection)],
+                fetched_at=datetime.now(UTC),
+            )
+        try:
+            facts = parse_k3(start.body)
+        except PullValidationError as err:
+            return await self._rejected_k3(start, str(err))
+
+        for fact in facts:
+            reason = await self._version_rejection(start, fact.external_id)
+            if reason is not None:
+                return await self._rejected_k3(start, reason)
+
+        received_at = datetime.now(UTC)
+        raw_by_id = {
+            str(item.get("external_id")): item
+            for item in start.body.get("increments") or []
+            if isinstance(item, dict)
+        }
+        accepted = 0
+        duplicates = 0
+        for fact in facts:
+            # Версия и хеш — на факт: инкрементальный ответ не должен
+            # переотправлять неизменные комплекты под новым ключом.
+            raw_fact = dict(raw_by_id.get(fact.external_id) or {})
+            fact_version = message_payload_version(start.schema, raw_fact)
+            fact_hash = payload_digest(raw_fact)
+            if await self._progress_repo.exists(
+                contract,
+                ExternalIdSource.SOD,
+                fact.external_id,
+                fact_version,
+            ):
+                duplicates += 1
+                continue
+            inserted = await self._progress_repo.add_if_absent(
+                StageProgress(
+                    release_stage_id=release_stage_id,
+                    contract=contract,
+                    external_id=fact.external_id,
+                    increment_status=fact.status,
+                    status_changed_at=fact.status_changed_at,
+                    backlog_item_external_ids=list(
+                        fact.backlog_item_external_ids
+                    ),
+                    source=ExternalIdSource.SOD,
+                    payload_version=fact_version,
+                    payload_hash=fact_hash,
+                    raw=raw_fact,
+                    received_at=received_at,
+                )
+            )
+            if inserted:
+                accepted += 1
+            else:
+                duplicates += 1
+
+        await self._call_service.record_inbound(
+            contract=contract,
+            external_ids=[
+                start.stage_external_id,
+                *[fact.external_id for fact in facts],
+            ],
+            payload_version=start.payload_version,
+            status=SpineCallStatus.SKIPPED
+            if not facts
+            else SpineCallStatus.OK,
+            request_id=start.request_id,
+        )
+        return K3PullResult(
+            status=self._pull_status(accepted, duplicates),
+            increments=facts,
+            accepted=accepted,
+            duplicates=duplicates,
+            payload_version=start.payload_version,
+            fetched_at=received_at,
+        )
+
+    async def pull_k4(self, release_stage_id: uuid.UUID) -> K4PullResult:
+        """Pull К4: скорость, burn-up, прогноз приёмки и отклонение от плана."""
+        contract = SpineContract.K4
+        start = await self._start_pull(contract, release_stage_id)
+        if start.rejection:
+            return K4PullResult(
+                status=PULL_STATUS_REJECTED,
+                diagnostics=[await self._reject_pull(start, start.rejection)],
+                fetched_at=datetime.now(UTC),
+            )
+        try:
+            snapshot = parse_k4(start.body)
+        except PullValidationError as err:
+            return await self._rejected_k4(start, str(err))
+
+        reason = await self._version_rejection(start, start.stage_external_id)
+        if reason is not None:
+            return await self._rejected_k4(start, reason)
+
+        digest = payload_digest(start.body)
+        received_at = datetime.now(UTC)
+        accepted = 0
+        duplicates = 0
+        if await self._progress_repo.exists(
+            contract,
+            ExternalIdSource.SOD,
+            start.stage_external_id,
+            start.payload_version or "",
+        ):
+            duplicates = 1
+        else:
+            inserted = await self._progress_repo.add_if_absent(
+                StageProgress(
+                    release_stage_id=release_stage_id,
+                    contract=contract,
+                    external_id=start.stage_external_id,
+                    norm_hours_accepted=snapshot.norm_hours_accepted,
+                    norm_hours_total=snapshot.norm_hours_total,
+                    burnup=[
+                        {
+                            "section_code": section.section_code,
+                            "accepted_norm_hours": str(
+                                section.accepted_norm_hours
+                            ),
+                            "total_norm_hours": str(section.total_norm_hours),
+                        }
+                        for section in snapshot.burnup
+                    ],
+                    increments=[
+                        {
+                            "external_id": norm.external_id,
+                            "norm_hours_accepted": str(
+                                norm.norm_hours_accepted
+                            ),
+                        }
+                        for norm in snapshot.increments
+                    ],
+                    forecast_acceptance_date=(
+                        snapshot.forecast_acceptance_date
+                    ),
+                    forecast_generated_at=snapshot.forecast_generated_at,
+                    plan_deviation_norm_hours=(
+                        snapshot.plan_deviation_norm_hours
+                    ),
+                    plan_deviation_days=snapshot.plan_deviation_days,
+                    source=ExternalIdSource.SOD,
+                    payload_version=start.payload_version or start.schema,
+                    payload_hash=digest,
+                    raw=dict(start.body),
+                    received_at=received_at,
+                )
+            )
+            accepted = 1 if inserted else 0
+            duplicates = 0 if inserted else 1
+
+        await self._call_service.record_inbound(
+            contract=contract,
+            external_ids=[start.stage_external_id],
+            payload_version=start.payload_version,
+            status=SpineCallStatus.OK,
+            request_id=start.request_id,
+        )
+        return K4PullResult(
+            status=self._pull_status(accepted, duplicates),
+            accepted=accepted,
+            duplicates=duplicates,
+            payload_version=start.payload_version,
+            fetched_at=received_at,
+        )
+
+    async def pull_k5(self, release_stage_id: uuid.UUID) -> K5PullResult:
+        """Pull К5: исходы предъявлений; замечания → Task/Decision."""
+        contract = SpineContract.K5
+        start = await self._start_pull(contract, release_stage_id)
+        if start.rejection:
+            return K5PullResult(
+                status=PULL_STATUS_REJECTED,
+                diagnostics=[await self._reject_pull(start, start.rejection)],
+                fetched_at=datetime.now(UTC),
+            )
+        try:
+            presentations, diagnostics = parse_k5(start.body)
+        except PullValidationError as err:
+            return await self._rejected_k5(start, str(err))
+
+        for presentation in presentations:
+            reason = await self._version_rejection(
+                start, presentation.external_id
+            )
+            if reason is not None:
+                return await self._rejected_k5(start, reason)
+
+        stage = start.stage
+        project = start.project
+        assert stage is not None and project is not None  # проверено в _start_pull
+        existing_actions: list[dict[str, Any]] = []
+        for row in await self._outcome_repo.list_by_stage(release_stage_id):
+            existing_actions.extend(
+                action
+                for action in (row.remark_actions or [])
+                if isinstance(action, dict)
+            )
+
+        payload_version = start.payload_version or start.schema
+        received_at = datetime.now(UTC)
+        raw_by_id = {
+            str(item.get("external_id")): item
+            for item in start.body.get("presentations") or []
+            if isinstance(item, dict)
+        }
+        accepted = 0
+        duplicates = 0
+        for presentation in presentations:
+            raw_protocol = dict(raw_by_id.get(presentation.external_id) or {})
+            # Версия/хеш — на протокол, а не на всё тело ответа.
+            protocol_version = message_payload_version(
+                start.schema, raw_protocol
+            )
+            protocol_hash = payload_digest(raw_protocol)
+            if await self._outcome_repo.exists(
+                ExternalIdSource.SOD,
+                presentation.external_id,
+                protocol_version,
+            ):
+                duplicates += 1
+                continue
+            backlog_refs = list(presentation.backlog_item_external_ids)
+            if not backlog_refs:
+                backlog_refs = await self._derive_backlog_refs(
+                    release_stage_id, presentation, diagnostics
+                )
+            outcome_id = uuid.uuid4()
+            # Сначала факт (append-only), затем материализация и учёт в той же
+            # транзакции: при гонке add_if_absent вернёт False и Task/Decision
+            # не создаются вовсе (нет частичного применения).
+            inserted = await self._outcome_repo.add_if_absent(
+                PresentationOutcome(
+                    id=outcome_id,
+                    release_stage_id=release_stage_id,
+                    external_id=presentation.external_id,
+                    increment_external_id=presentation.increment_external_id,
+                    outcome=presentation.outcome,
+                    presented_at=presentation.presented_at,
+                    # Факты СОД хранятся как есть, без правки (нормализация
+                    # severity влияет только на материализацию).
+                    remarks=list(raw_protocol.get("remarks") or []),
+                    backlog_item_external_ids=backlog_refs,
+                    remark_actions=[],
+                    source=ExternalIdSource.SOD,
+                    payload_version=protocol_version,
+                    payload_hash=protocol_hash,
+                    raw=raw_protocol,
+                    received_at=received_at,
+                )
+            )
+            if not inserted:
+                duplicates += 1
+                continue
+            mapping = map_remarks(
+                presentation.outcome,
+                presentation.remarks,
+                backlog_refs,
+                existing_actions,
+                protocol_external_id=presentation.external_id,
+                increment_external_id=presentation.increment_external_id,
+            )
+            diagnostics.extend(mapping.diagnostics)
+            actions = await self._materialize_actions(
+                project_id=stage.project_id,
+                presentation=presentation,
+                actions=mapping.actions,
+                payload_version=protocol_version,
+            )
+            await self._outcome_repo.set_remark_actions(outcome_id, actions)
+            existing_actions.extend(actions)
+            accepted += 1
+
+        await self._call_service.record_inbound(
+            contract=contract,
+            external_ids=[
+                start.stage_external_id,
+                *[item.external_id for item in presentations],
+            ],
+            payload_version=payload_version,
+            status=SpineCallStatus.SKIPPED
+            if not presentations
+            else SpineCallStatus.OK,
+            request_id=start.request_id,
+        )
+        return K5PullResult(
+            status=self._pull_status(accepted, duplicates),
+            presentations=presentations,
+            accepted=accepted,
+            duplicates=duplicates,
+            diagnostics=diagnostics,
+            payload_version=payload_version,
+            fetched_at=received_at,
+        )
+
+    # ---------- pull: общие шаги ----------
+
+    async def _start_pull(
+        self, contract: SpineContract, release_stage_id: uuid.UUID
+    ) -> _PullStart:
+        """Фаза запроса: резолв этапа/проекта → GET СОД → проверки конверта."""
+        if (
+            self._progress_repo is None
+            or self._outcome_repo is None
+            or self._task_repo is None
+            or self._decision_repo is None
+        ):
+            raise ValueError(
+                "pull К3/К4/К5 не сконфигурирован: нет репозиториев"
+            )
+        schema = PULL_SCHEMAS[contract][-1]
+        start = _PullStart(
+            contract=contract, schema=schema, request_id=uuid.uuid4().hex
+        )
+        stage = await self._stage_repo.get(release_stage_id)
+        if stage is None:
+            start.rejection = "релиз-этап не найден"
+            return start
+        start.stage = stage
+        start.stage_external_id = stage.spine_external_id or ""
+        project = await self._project_repo.get_by_id(stage.project_id)
+        if project is None:
+            start.rejection = "проект этапа не найден"
+            return start
+        start.project = project
+        if not stage.spine_external_id:
+            start.rejection = (
+                "у этапа нет идентификатора обмена: сначала синхронизируйте "
+                "рамку этапа (К2)"
+            )
+            return start
+
+        request = SpineRequest(
+            contract=contract,
+            method="GET",
+            path=PULL_PATHS[contract].format(project_code=project.code),
+            payload={},
+            payload_version=schema,
+            call_key=(
+                f"call:pull-{contract.value.lower()}-"
+                f"{start.stage_external_id}-{schema}"
+            ),
+            external_ids=[start.stage_external_id],
+            request_id=start.request_id,
+        )
+        response = await self._call_service.execute(request)
+        if response.final_status == SpineCallStatus.SKIPPED:
+            start.rejection = "спайн отключён (skipped)"
+            return start
+        body = response.body
+        if not isinstance(body, dict) or not body:
+            start.rejection = "ответ СОД пуст или не является объектом"
+            return start
+
+        response_schema = str(body.get("schema_version") or schema)
+        start.schema = response_schema
+        if response_schema not in PULL_SCHEMAS[contract]:
+            start.rejection = (
+                f"неизвестная версия схемы: {response_schema} "
+                f"(поддерживаются: {', '.join(PULL_SCHEMAS[contract])})"
+            )
+            return start
+
+        body_stage = str(body.get("release_stage_external_id") or "").strip()
+        if not body_stage:
+            start.rejection = "в ответе нет release_stage_external_id"
+            return start
+        if body_stage != start.stage_external_id:
+            start.rejection = (
+                "ответ СОД относится к другому этапу: "
+                f"{body_stage} ≠ {start.stage_external_id}"
+            )
+            return start
+        body_project = str(body.get("project_code") or "").strip()
+        if body_project and body_project != project.code:
+            start.rejection = (
+                "ответ СОД относится к другому проекту: "
+                f"{body_project} ≠ {project.code}"
+            )
+            return start
+
+        start.body = body
+        start.payload_version = message_payload_version(response_schema, body)
+        return start
+
+    async def _version_rejection(
+        self, start: _PullStart, external_id: str
+    ) -> str | None:
+        """Правила версий §2.1: откат/смешение и хранимая вне поддерживаемых."""
+        if start.stage is None:
+            return None
+        if start.contract == SpineContract.K5:
+            # К5 хранится в presentation_outcomes, а не в stage_progress.
+            stored = await self._outcome_repo.latest_version(
+                start.stage.id, external_id
+            )
+        else:
+            stored = await self._progress_repo.latest_version(
+                start.stage.id, start.contract, external_id
+            )
+        if not stored:
+            return None
+        stored_schema = payload_schema(stored)
+        incoming_number = schema_number(start.schema)
+        stored_number = schema_number(stored_schema)
+        if stored_number is not None and incoming_number is not None:
+            if stored_number > incoming_number:
+                return (
+                    "откат версии: хранимая схема "
+                    f"{stored_schema} новее входящей {start.schema}"
+                )
+            return None
+        return (
+            "хранимая версия вне поддерживаемых: "
+            f"{stored_schema or stored}"
+        )
+
+    async def _reject_pull(self, start: _PullStart, reason: str) -> str:
+        """Отказ без частичной записи: одна строка применения + причина."""
+        await self._call_service.record_inbound(
+            contract=start.contract,
+            external_ids=(
+                [start.stage_external_id] if start.stage_external_id else []
+            ),
+            payload_version=start.payload_version or start.schema or None,
+            status=(
+                SpineCallStatus.SKIPPED
+                if start.rejection and "skipped" in start.rejection
+                else SpineCallStatus.FAILED
+            ),
+            error=reason,
+            request_id=start.request_id or None,
+        )
+        return reason
+
+    async def _rejected_k3(
+        self, start: _PullStart, reason: str
+    ) -> K3PullResult:
+        await self._reject_pull(start, reason)
+        return K3PullResult(
+            status=PULL_STATUS_REJECTED,
+            diagnostics=[reason],
+            fetched_at=datetime.now(UTC),
+        )
+
+    async def _rejected_k4(
+        self, start: _PullStart, reason: str
+    ) -> K4PullResult:
+        await self._reject_pull(start, reason)
+        return K4PullResult(
+            status=PULL_STATUS_REJECTED,
+            diagnostics=[reason],
+            fetched_at=datetime.now(UTC),
+        )
+
+    async def _rejected_k5(
+        self, start: _PullStart, reason: str
+    ) -> K5PullResult:
+        await self._reject_pull(start, reason)
+        return K5PullResult(
+            status=PULL_STATUS_REJECTED,
+            diagnostics=[reason],
+            fetched_at=datetime.now(UTC),
+        )
+
+    @staticmethod
+    def _pull_status(accepted: int, duplicates: int) -> str:
+        if accepted == 0:
+            # Пустой список фактов или всё уже принято — не «ok с нулём».
+            return PULL_STATUS_DUPLICATE
+        return PULL_STATUS_OK
+
+    async def _derive_backlog_refs(
+        self,
+        release_stage_id: uuid.UUID,
+        presentation: K5Presentation,
+        diagnostics: list[str],
+    ) -> list[str]:
+        """Элементы состава комплекта из последнего К3-снимка (если есть)."""
+        if not presentation.increment_external_id:
+            return []
+        rows = await self._progress_repo.list_by_stage(
+            release_stage_id, contract=SpineContract.K3
+        )
+        latest = [
+            row
+            for row in rows
+            if row.external_id == presentation.increment_external_id
+        ]
+        if not latest:
+            diagnostics.append(
+                f"комплект {presentation.increment_external_id}: снимок К3 "
+                "не найден — привязка к элементам не определена"
+            )
+            return []
+        return list(latest[-1].backlog_item_external_ids)
+
+    async def _materialize_actions(
+        self,
+        *,
+        project_id: uuid.UUID,
+        presentation: K5Presentation,
+        actions: list[Any],
+        payload_version: str,
+    ) -> list[dict[str, Any]]:
+        """Создать Task/Decision по решению `map_remarks` и учесть их.
+
+        Факты К5 при этом не меняются; идемпотентность — по `remark_actions`.
+        """
+        created: list[dict[str, Any]] = []
+        now = datetime.now(UTC)
+        for action in actions:
+            if action.kind == "decision":
+                decision = await self._decision_repo.save(
+                    Decision(
+                        project_id=project_id,
+                        formulation=action.formulation,
+                        rationale=action.rationale,
+                        context=action.context,
+                        state=DecisionState.PROPOSED,
+                        decision_type=DecisionType.PRESENTATION,
+                    )
+                )
+                await self._link_repo.supersede(
+                    ExternalIdLink(
+                        object_type=ExternalIdObjectType.DECISION,
+                        object_id=decision.id,
+                        source=ExternalIdSource.SOD,
+                        external_id=presentation.external_id,
+                        payload_version=payload_version,
+                        idempotency_key=link_idempotency_key(
+                            ExternalIdSource.SOD,
+                            presentation.external_id,
+                            payload_version,
+                        ),
+                        payload_hash=None,
+                    )
+                )
+                object_id = decision.id
+            else:
+                task = await self._task_repo.save(
+                    Task(
+                        project_id=project_id,
+                        title=action.formulation,
+                        description=(
+                            "Замечание предъявления "
+                            f"{presentation.external_id} / комплект "
+                            f"{presentation.increment_external_id or '—'}"
+                        ),
+                        status=TaskStatus.NOT_STARTED,
+                        source="spine_k5",
+                        deadline=action.due_date,
+                        section_code=action.section_code,
+                    )
+                )
+                object_id = task.id
+            created.append(
+                {
+                    "kind": action.kind,
+                    "source_key": action.source_key,
+                    "remark_external_id": action.remark_external_id,
+                    "object_id": str(object_id),
+                    "created_at": now.isoformat(),
+                }
+            )
+        return created
+
+
+@dataclass
+class _PullStart:
+    """Состояние pull-вызова между фазами (запрос → проверки → запись)."""
+
+    contract: SpineContract
+    schema: str
+    request_id: str
+    stage: ReleaseStage | None = None
+    project: Project | None = None
+    body: dict[str, Any] = field(default_factory=dict)
+    payload_version: str | None = None
+    stage_external_id: str = ""
+    rejection: str | None = None
+
 
 # ---------- Канонизация (для тестов и повторного использования) ----------
-
 
 def canonical_body(body: dict[str, Any]) -> str:
     """Каноническая форма тела (sort_keys, без пробелов)."""

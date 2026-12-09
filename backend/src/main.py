@@ -27,6 +27,7 @@ from backend.src.adapters.api.routes import (
     premises_router,
     project_standards_router,
     projects_router,
+    release_stages_router,
     results_router,
     revisions_router,
     rfis_router,
@@ -95,6 +96,7 @@ app.include_router(results_router)
 app.include_router(project_standards_router)
 app.include_router(revisions_router)
 app.include_router(rfis_router)
+app.include_router(release_stages_router)
 app.include_router(spine_router)
 
 # Единый маппинг доменных ошибок спайна (409/400/403/502/202).

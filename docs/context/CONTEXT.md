@@ -82,26 +82,27 @@ ImportLog) + пользовательские (EntityType + Entity в JSONB). П
 | 7. Агент RFI (6.12e) | `RfiAgentService`: поиск просроченных RFI и эскалация через существующий `RfiService` (единственная мутация), журнал `AgentLog` (`agent_logs`, миграция `4a2e7c9f1b63`); границы автономии — константа сервиса; 3 эндпоинта `/api/agents/rfi/*` под `get_current_user`; UI-секция «Агент RFI» на странице RFI. Запуск — только ручной, gateway (`gip-mcp-gateway`) — шаг 4.3. 08.12.2026. |
 | 8. Модели состава работ и спайна (шаг 5.1) | 8 enum'ов + 5 доменных сущностей (`ReleaseStage`, `ReleaseStageMilestone`, `BacklogItem`/`GranularityIssue`, `ExternalIdLink`, `SpineCallLog`), 4 порта и 4 репозитория, 7 таблиц (миграция `97e9e6e85214`: `release_stages`, `release_stage_results`, `release_stage_milestones`, `backlog_items`, `backlog_item_premises`, `external_id_links`, `spine_call_log`), DTO `spine.py` и `BacklogItemService` («действующая вводная» / `ACCEPTED`-решение → элемент, валидатор гранулярности DOMAIN §3.8). Эндпоинтов/UI нет — модельный шаг (UI — 5.2/5.3). 09.12.2026. |
 
-| 9. Спайн-клиент и К1/К2 вниз (шаг 5.2) | `SpinePort` + `SpineCallService` (журнал на каждую попытку) + `SpineClient` (httpx, Bearer, scopes, ретраи), очередь `spine_outbox` (дедуп, backoff, `reset_dead`, догонка статусов), К1 вниз/вверх, К2 (стабильные `spine_external_id`, кандидат цели только от ГИПа), `ManagementDecision`/`ImplementationPlan` со следом, `DecisionType`; 4 таблицы, миграция `c3d4e5f6a7b8`; 6 эндпоинтов. UI — шаг 5.3. 09.12.2026. |
+| 9. Спайн-клиент и К1/К2 вниз (шаг 5.2) | `SpinePort` + `SpineCallService` (журнал на каждую попытку) + `SpineClient` (httpx, Bearer, scopes, ретраи), очередь `spine_outbox` (дедуп, backoff, `reset_dead`, догонка статусов), К1 вниз/вверх, К2 (стабильные `spine_external_id`, кандидат цели только от ГИПа), `ManagementDecision`/`ImplementationPlan` со следом, `DecisionType`; 4 таблицы, миграция `c3d4e5f6a7b8`; 6 эндпоинтов. 09.12.2026. |
+| 10. Контракты вверх К3/К4/К5 (шаг 5.3, PULL) | `pull_k3/k4/k5` через `SpinePort` (схемы `k3-sets-v1`/`k4-speed-v1`/`k5-presentations-v1`, PROVISIONAL), идемпотентность `source+external_id+payload_version`, отказ при откате версий (422, без частичной записи), `stage_progress`/`presentation_outcomes`/`backlog_item_rfi_links` (миграция `d5f6a7b8c9d0`), замечания → `Task`/`Decision(presentation, proposed)` без правки фактов, страница `ReleaseStagePage` с burn-up/исходами/решениями/health. 09.12.2026. |
 
-**Текущее состояние:** 689 + 59 = 748 тестов pytest (шаг 5.2: +56 новых +3 долгов 5.1),
-ruff 184 (baseline 184, новых 0), frontend: `tsc -b` зелёный (сборка бандла
-в sandbox-окружении агента блокируется `spawn EPERM`), 45 таблиц БД (44 прикладных +
-служебная `alembic_version`, голова `c3d4e5f6a7b8`; DATABASE.md §2). Слой данных LLM
+**Текущее состояние:** 810 тестов pytest (шаг 5.3: +62), ruff 184 (baseline 184,
+новых 0), frontend `npm run build` зелёный, 48 таблиц БД (47 прикладных +
+служебная `alembic_version`, голова `d5f6a7b8c9d0`; DATABASE.md §2). Слой данных LLM
 (6.14a), адаптеры (6.14b), админка LLM (6.14c-d), хранение файлов (M4), агент RFI
-(6.12e), модели состава работ/спайна (5.1) и контур вниз К1/К2 (5.2) готовы.
+(6.12e), модели состава работ/спайна (5.1), контур вниз К1/К2 (5.2) и контракты
+вверх К3/К4/К5 с UI релиз-этапа (5.3) готовы.
 Веха 4 закрывается после приёмки 6.12f (`gip-mcp-gateway`, шаг 4.3).
 
 ---
 
 ## 5. Что в работе / следующий шаг
 
-**Следующий шаг:** шаг 5.3 — приём К3/К4/К5 (`/api/spine/ingest/*` под ApiToken
-спайна), страница релиз-этапа, панель «Решения», health-панель спайна.
-
-**Шаг 5.2 (09.12.2026):** спайн-клиент, К1/К2 вниз, очередь `spine_outbox`,
-решения со следом — код и миграция `c3d4e5f6a7b8` готовы, +49 тестов.
-**PROVISIONAL:** пути/scopes К1/К2 вниз — до Ф3-спеки СОД (TASKS.md §4).
+**Шаг 5.3 (09.12.2026, PULL):** контракты вверх К3/К4/К5, модели приёма,
+pull-роуты, страница релиз-этапа, панель «Решения» и health-панель спайна —
+код и миграция `d5f6a7b8c9d0` готовы, +62 теста, `npm run build` зелёный.
+**Следующее:** аудит 5.3 и демо на тестовом контуре СОД.
+**PROVISIONAL:** пути/схемы К3/К4/К5 к СОД — до спеки Ф3.2/Ф3.3 (TASKS.md §4);
+циклы (Wave) К3 не моделируются; push-ingest не вводился.
 
 **Волна 3 (08.12.2026):** слой S3 (M4) — порт `StoragePort`, адаптеры local/S3,
 `document_versions.s3_key`, multipart-загрузка и скачивание версий; админка LLM (M5) —

@@ -4,6 +4,9 @@ from backend.src.adapters.db.models.action import ActionModel
 from backend.src.adapters.db.models.agent_log import AgentLogModel
 from backend.src.adapters.db.models.backlog_item import BacklogItemModel
 from backend.src.adapters.db.models.backlog_item_premise import BacklogItemPremiseModel
+from backend.src.adapters.db.models.backlog_item_rfi_link import (
+    BacklogItemRfiLinkModel,
+)
 from backend.src.adapters.db.models.change import ChangeModel
 from backend.src.adapters.db.models.cross_task import CrossTask
 from backend.src.adapters.db.models.decision import DecisionModel
@@ -32,6 +35,9 @@ from backend.src.adapters.db.models.management_decision import (
 )
 from backend.src.adapters.db.models.norm import NormModel
 from backend.src.adapters.db.models.premise import PremiseModel
+from backend.src.adapters.db.models.presentation_outcome import (
+    PresentationOutcomeModel,
+)
 from backend.src.adapters.db.models.project import Project
 from backend.src.adapters.db.models.project_standard import ProjectStandardModel
 from backend.src.adapters.db.models.release_stage import ReleaseStageModel
@@ -45,6 +51,7 @@ from backend.src.adapters.db.models.revision import RevisionModel
 from backend.src.adapters.db.models.revision_decision import RevisionDecisionModel
 from backend.src.adapters.db.models.spine_call_log import SpineCallLogModel
 from backend.src.adapters.db.models.spine_outbox import SpineOutboxModel
+from backend.src.adapters.db.models.stage_progress import StageProgressModel
 from backend.src.adapters.db.models.standard_goal import StandardGoalModel
 from backend.src.adapters.db.models.stop_flag import StopFlagModel
 from backend.src.adapters.db.models.task import Task
@@ -56,6 +63,7 @@ __all__ = [
     "AgentLogModel",
     "BacklogItemModel",
     "BacklogItemPremiseModel",
+    "BacklogItemRfiLinkModel",
     "ChangeModel",
     "CrossTask",
     "DecisionGoalModel",
@@ -80,6 +88,7 @@ __all__ = [
     "ManagementDecisionModel",
     "NormModel",
     "PremiseModel",
+    "PresentationOutcomeModel",
     "Project",
     "ProjectStandardModel",
     "ReleaseStageMilestoneModel",
@@ -91,6 +100,7 @@ __all__ = [
     "ResultModel",
     "SpineCallLogModel",
     "SpineOutboxModel",
+    "StageProgressModel",
     "StandardGoalModel",
     "StopFlagModel",
     "Task",

@@ -26,6 +26,7 @@ from backend.src.domain.entities.external_id_link import (
 from backend.src.domain.entities.user import User
 from backend.src.domain.ports.spine_port import (
     SpineAuthError,
+    SpineError,
     SpinePayloadConflictError,
     SpinePayloadRejectedError,
     SpineScopeError,
@@ -295,5 +296,58 @@ async def test_sync_stage_found_and_bad_request():
             json={"contracts": ["K1"]},
         )
         assert response.status_code == 400
+
+
+_TOKEN = "super-secret-token"
+
+_FIXED_DETAILS = {
+    409: {"конфликт контура спайна", "конфликт реестра внешних идентификаторов"},
+    400: {"ошибка контура спайна"},
+    403: {"ошибка контура спайна"},
+    502: {"ошибка аутентификации в спайне", "ошибка контура спайна"},
+    202: {"ошибка контура спайна"},
+}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        (SpinePayloadConflictError(f"conflict {_TOKEN}"), 409),
+        (ExternalIdLinkConflictError(f"registry {_TOKEN}"), 409),
+        (SpinePayloadRejectedError(f"bad payload {_TOKEN}"), 400),
+        (SpineScopeError(f"forbidden {_TOKEN}"), 403),
+        (SpineAuthError(f"invalid token {_TOKEN}"), 502),
+        (SpineError(f"generic {_TOKEN}"), 502),
+        (SpineUnavailableError(f"timeout {_TOKEN}"), 202),
+    ],
+)
+async def test_error_responses_never_contain_token(exc, expected):
+    """Токен и str(exc) не попадают в тело: detail фиксирован (§6.2)."""
+    gip = _user(UserRole.GIP)
+    app = _app(
+        gip,
+        {
+            get_release_stage_repo: lambda: _StageRepoStub(),
+            get_spine_sync_service: lambda: _RaisingSyncStub(exc),
+            get_management_decision_service: lambda: _DecisionStub(),
+            get_spine_call_log_repo: lambda: _LogStub(),
+            get_spine_outbox_service: lambda: _OutboxStub(),
+        },
+    )
+    async with _client(app) as client:
+        response = await client.post(
+            f"/api/release-stages/{uuid4()}/sync",
+            json={"contracts": ["K1"]},
+        )
+    assert response.status_code == expected, response.text
+    body = response.text
+    assert _TOKEN not in body
+    assert "***" not in body
+    assert "Traceback" not in body
+    payload = response.json()
+    assert payload["detail"] in _FIXED_DETAILS[expected]
+    if expected == 202:
+        assert payload["status"] == "queued"
 
 

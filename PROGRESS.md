@@ -1,5 +1,189 @@
 # PROGRESS.md — отчёты подсессий
 
+## Шаг 5.3 — правки по аудиту (09.12.2026)
+
+- Критерий журнала уточнён: pull — одна строка на HTTP-вызов (`to_sod`) +
+  одна строка применения (`from_sod`); ingest — одна строка на сообщение
+  (не реализуется). Направления проставляются явно.
+- Версия/хеш — **на факт** (`schema + hash(факта)`): инкрементальный ответ
+  (+1 комплект/протокол) не дублирует неизменные; `accepted` растёт на 1.
+- К5: решение и счётчик задач резолвятся по реестру `ExternalIdLink`
+  (external_id протокола) и actions всех версий — новая версия протокола
+  не теряет Decision/задачи в панели.
+- Косметики: нейтральный `detail` для общего `SpineError`; пустой ответ →
+  `status="duplicate"`; `count_by_status` отдаёт все ключи с нулями;
+  отсутствие К3-снимка → диагностика.
+- Проверки: `pytest backend/tests -q` — **810 passed**; `ruff check backend/`
+  — 184 (дельта 0); `alembic check` — no new operations; frontend не
+  менялся (build не перезапускался).
+
+## Шаг 5.3 — backend «Контракты вверх (К3/К4/К5): pull, модели приёма, API» (09.12.2026)
+
+Ветка: `feat/spine-up`. Push и коммит не выполнялись (коммит — за лидом после
+ревью). `frontend/**` и `docs/**` не изменялись. Направление — **PULL**
+(решение владельца 09.12.2026): push-ingest, `SpineIngestTokenDep` и
+`SPINE_INGEST_TOKEN` не вводились.
+
+### Сделано (backend)
+
+1. **Косметики 5.2 (отдельный первый коммит).** `adapters/spine/client.py`:
+   jitter применяется к ограниченной базе, итоговая задержка повторно
+   ограничивается `BACKOFF_MAX` (инвариант «никогда > cap»).
+   `adapters/api/errors.py`: фиксированный `detail` для всех обработчиков
+   спайна/реестра — `str(exc)` в тело не попадает, токен не светится (409
+   спайна «конфликт контура спайна», 409 реестра «конфликт реестра внешних
+   идентификаторов», 400/403/202 «ошибка контура спайна», 502 «ошибка
+   аутентификации в спайне»).
+   `domain/services/spine_outbox_service.py`: `claim_due` внутри `try/except`,
+   `process_due` не поднимает исключение (ошибка → `result.errors`).
+2. **Модели/enum'ы.** Новые enum: `IncrementStatus` (6 значений),
+   `PresentationOutcomeStatus` (3), additive `DecisionState.PROPOSED`.
+   ORM: `stage_progress`, `presentation_outcomes`, `backlog_item_rfi_links`
+   (+ индексы, UNIQUE-ключи идемпотентности, JSONB, `source` enum
+   `external_id_source`), доменные сущности и регистрация
+   в `models/__init__.py`.
+3. **Миграция** `d5f6a7b8c9d0_add_spine_up_models` (ручная,
+   `down_revision="c3d4e5f6a7b8"`): `CREATE TYPE` ×2,
+   `ALTER TYPE decision_state ADD VALUE IF NOT EXISTS 'proposed'`,
+   3 таблицы + индексы; downgrade обратный (значение enum не удаляется —
+   докстринг). Существующие таблицы не менялись.
+4. **Порты/репозитории.** `StageProgressRepository.add_if_absent`
+   (INSERT … ON CONFLICT DO NOTHING по `uq_stage_progress_idempotency`),
+   `list_by_stage`, `latest_version`, `exists`; `PresentationOutcomeRepository`
+   аналогично; `BacklogItemRfiLinkRepository` (`save`/`get`/`list_by_stage`/
+   `get_by_pair`); расширения `ReleaseStageRepository.get_by_spine_external_id`,
+   `ExternalIdLinkRepository.list_active_by_objects`,
+   `DecisionRepository.get_by_ids`.
+5. **Pull К3/К4/К5** (`SpineSyncService.pull_k3|pull_k4|pull_k5`,
+   `spine_pull_validation.py`, `value_objects/spine_pull.py`): GET через
+   `SpineCallService` (`PULL_PATHS` PROVISIONAL `/projects/{code}/increments/`,
+   `/speed/`, `/presentations/`; схемы `k3-sets-v1`/`k4-speed-v1`/
+   `k5-presentations-v1`; `payload_version=<schema>.<sha256[:12]>`).
+   Двухфазно: проверки (схема, правила версий `PULL_SCHEMAS`, этап/проект,
+   валидация фактов, дедупликация) → запись (`add_if_absent`, К5-маппинг) →
+   одна строка `SpineCallService.record_inbound` (`from_sod`); HTTP-попытки
+   пишет `execute`. Отказ — `rejected` без исключения и без частичной записи;
+   ошибка записи не перехватывается (rollback).
+   `remark_mapping.py` — чистая функция: `rejected` → core
+   `Decision(decision_type=presentation, state=proposed)` + `ExternalIdLink`
+   на протокол; `blocking/major` → `Task(TaskStatus.NOT_STARTED)`; `minor` —
+   только факт; дедупликация по `remark_actions`; формулировка > 500 симв. —
+   объект не создаётся, факт принимается.
+6. **Сервисы чтения.** `ReleaseStageViewService.build_overview` (последние
+   снимки, привязка элементов по `ExternalIdLink`, агрегация «максимум
+   `COALESCE(status_changed_at, received_at)`, при равенстве — худший статус»,
+   исход последнего протокола, решения из `remark_actions`,
+   `diagnostics` без выдуманных связей), `BacklogItemRfiLinkService`
+   (валидация: RFI-задача, один проект, `sla_type`, `impact_days` 0…365,
+   идемпотентная пара).
+7. **API.** `POST /api/spine/pull/k3|k4|k5` (JWT + роль ГИП, тело
+   `{release_stage_id}`; отказ — `JSONResponse(422)` **без** `raise`, чтобы
+   журнал закоммитился; `SpineUnavailableError` → 503, без outbox);
+   `GET /api/spine/health` (счётчики outbox + последние `spine_call_log`);
+   новый роут-модуль `release_stages.py`: `GET /api/release-stages?project_id`,
+   `GET /api/release-stages/{id}/overview`,
+   `GET /api/management-decisions?release_stage_id`,
+   `GET /api/management-decisions/{id}`,
+   `POST /api/backlog-items/{item_id}/rfi-links` (ГИП). Регистрация в
+   `routes/__init__.py` и `main.py`; DTO — `application/dto/spine_pull.py`,
+   `application/dto/release_stage.py`; DI — новые репозитории/сервисы,
+   `get_spine_sync_service` расширен.
+8. **Seed демо** — `backend/scripts/seed_release_stage_demo.py`
+   (идемпотентный: проект `GIP-DEMO-530`, этап со `spine_external_id`,
+   3 вехи, 4 элемента с разными `section_code`/`estimate_norm_hours`;
+   `logging`, без `print`). Запуск из корня:
+   `.venv\Scripts\python.exe -m backend.scripts.seed_release_stage_demo`.
+
+### Верификация
+
+- `pytest backend/tests -q` — **805 passed, 0 failed** (baseline 748;
+  +57: 49 новых кейсов §5 плана — pull/чтение/модели/роуты — и 8
+  параметризованных проверок трёх косметик 5.2).
+- `ruff check backend/` — **184** (baseline 184, дельта 0).
+- `alembic upgrade head → downgrade -1 → upgrade head` — ok;
+  `alembic check` — «No new upgrade operations detected».
+- Seed прогнан дважды: первый — создал, второй — `проект=0, этап=0,
+  вехи=0, элементы=0`; в БД 1 этап, 3 вехи, 4 элемента.
+
+### Отступления / проблемы
+
+- `python -m alembic` не работает (у пакета нет `__main__`); использован
+  `.venv\Scripts\alembic.exe` из `backend/`.
+- PROVISIONAL-пути/схемы К3/К4/К5 зафиксированы в коде и в отчёте
+  (`TASKS.md` §4 обновляет лид); `SPINE_CONTRACTS_K1_K5.md` не менялся.
+- Политика версий для К5 опирается на `PresentationOutcomeRepository`
+  (`latest_version`/`set_remark_actions` добавлены при интеграции лидом):
+  откат версии К5 → 422 без частичного применения (тест
+  `test_k5_version_downgrade_rejected_without_partial`).
+- `docs/context/*` не обновлялись (по указанию: доки обновляет лид).
+
+## Шаг 5.3 — frontend «Контракты вверх (К3/К4/К5): страница релиз-этапа» (09.12.2026)
+
+Ветка: `feat/spine-up`. Push и коммит не выполнялись. Backend шага 5.3 пишет
+параллельный агент; `backend/**` не изменялся.
+
+### Сделано (frontend)
+
+1. **API-слой** — `frontend/src/api/releaseStageApi.ts`: типы контракта
+   (ReleaseStage, Milestone, BacklogItem(+Overview), StageProgress,
+   PresentationOutcome/Remark/Decision, ManagementDecision, RFI-link,
+   ReleaseStageOverview, SpineHealth, SpineCallLog, SpinePullResult,
+   SpineSyncResult) и вызовы через `apiClient`: `fetchStages`, `fetchOverview`,
+   `fetchStageDecisions`, `fetchDecision`, `fetchSpineHealth`, `syncStage`,
+   `pullContract` (К3/К4/К5), `approveDecision`, `sendDecision`,
+   `updateDecisionStatus`, `createRfiLink`. Хелперы `toNumber`,
+   `describeApiError`, `hideUuids` (внутренние UUID не попадают в текст UI).
+2. **Словарь** — `frontend/src/api/spineDictionary.ts`: `INCREMENT_STATUS_LABELS`,
+   `PRESENTATION_OUTCOME_LABELS`, `MANAGEMENT_DECISION_STATUS_LABELS`,
+   `DECISION_TYPE_LABELS`, `DECISION_STATE_LABELS`, `SLA_LABELS`,
+   `SEVERITY_LABELS`, `MILESTONE_TYPE_LABELS`, `STAGE_TYPE_LABELS`,
+   `RELEASE_STAGE_STATUS_LABELS`, `BACKLOG_ITEM_STATE_LABELS`,
+   `SPINE_CONTRACT_LABELS`, `SPINE_CALL_STATUS_LABELS`, порядок статусов,
+   `STATUS_TONE` + tone-карты и `dictionaryLabel`.
+3. **Хуки** — `useReleaseStage.ts` (`useReleaseStages`,
+   `useReleaseStageOverview`, `useSpineHealth`, `useSyncStage`,
+   `usePullContract`; инвалидация `["release-stage", stageId]` и
+   `["spine-health"]`), `useManagementDecision.ts` (`useStageDecisions`,
+   `useApproveDecision`, `useSendDecision`, `useUpdateDecisionStatus`;
+   инвалидация overview и `["management-decisions", stageId]`).
+4. **Страница** — `pages/ReleaseStagePage.tsx`: карточка этапа (название,
+   стадия, статус, плановые даты), кнопки «Синхронизировать (К1/К2)» и
+   «Обновить из СОД» (К3/К4/К5), сводка (прогноз приёмки, принято
+   нормо-часов x из y, отклонение от плана, счётчики комплектов,
+   замечания по severity/исходам), burn-up, вехи, таблица элементов состава
+   (статус комплекта, RFI-SLA подсветкой, число замечаний), панели исходов,
+   решений и health, пустые состояния, inline `Alert` на ошибках и
+   диагностике; 422 pull показывается как отказ с диагностикой.
+5. **Компоненты** — `BurnupChart.tsx` (recharts 3.10: стек `Area` по
+   `section_code`, X — `received_at`, Y — нормо-часы, `ReferenceLine`
+   прогноза; своих расчётов нет), `IncrementStatusBadge.tsx`,
+   `ManagementDecisionPanel.tsx` (5 статусов + переходы 5.2),
+   `PresentationOutcomesPanel.tsx` (read-only, замечания, связанное
+   `Decision` с `DecisionState`), `SpineHealthPanel.tsx` (очередь
+   pending/in_flight/sent/dead, последние вызовы, ошибки).
+6. **Роутинг/проект** — `App.tsx`: `projects/:id/stages/:stageId`;
+   `ProjectPage.tsx`: секция «Релиз-этапы» (`useReleaseStages`, ссылки,
+   пустое состояние «Этапов пока нет»).
+
+### Верификация
+
+- `cd frontend && npx tsc -b` — **зелёный** (exit 0).
+- `npm run lint` (oxlint) — 0 errors; 25 warnings — все в существующих
+  файлах, по новым файлам замечаний нет.
+- `npm run build` — **зелёный** (`tsc -b` + `vite build`, 2958 модулей,
+  4.5 с). В песочнице DSH первый запуск падал `spawn EPERM`; прогон выполнен
+  с разрешением danger-full-access (ограничение среды, не кода).
+
+### Отступления
+
+- Типы overview приведены к фактическому контракту backend
+  (`backlog_items`, `presentations`, `presentation_outcome`,
+  `rfi_sla_overdue`, `last_calls`) при интеграции лидом.
+- Новых npm-зависимостей нет (`recharts@3.10.1` уже установлен).
+- Подписи статусов — provisional (решение владельца №8), текстуально
+  совпадают с палитрой СОД.
+- Формы создания/редактирования не добавлялись (план §4.5).
+
 ## Шаг 5.2 — «Спайн-клиент, контракты вниз (К1/К2), решения со следом» (09.12.2026)
 
 Ветка: `feat/spine-down` (от `main` 8f3c1a7d2b64). Push не делался.

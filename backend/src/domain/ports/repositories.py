@@ -11,6 +11,7 @@ from uuid import UUID
 from backend.src.domain.entities.action import Action
 from backend.src.domain.entities.agent_log import AgentLogEntry
 from backend.src.domain.entities.backlog_item import BacklogItem
+from backend.src.domain.entities.backlog_item_rfi_link import BacklogItemRfiLink
 from backend.src.domain.entities.change import Change
 from backend.src.domain.entities.cross_task import CrossTask
 from backend.src.domain.entities.decision import Decision
@@ -32,6 +33,7 @@ from backend.src.domain.entities.llm_settings import LLMSettings
 from backend.src.domain.entities.management_decision import ManagementDecision
 from backend.src.domain.entities.norm import Norm
 from backend.src.domain.entities.premise import Premise
+from backend.src.domain.entities.presentation_outcome import PresentationOutcome
 from backend.src.domain.entities.project import Project
 from backend.src.domain.entities.project_standard import ProjectStandard
 from backend.src.domain.entities.release_stage import ReleaseStage
@@ -41,6 +43,7 @@ from backend.src.domain.entities.revision import Revision
 from backend.src.domain.entities.revision_decision import RevisionDecision
 from backend.src.domain.entities.spine_call_log import SpineCallLog
 from backend.src.domain.entities.spine_outbox import SpineOutboxEntry
+from backend.src.domain.entities.stage_progress import StageProgress
 from backend.src.domain.entities.stop_flag import StopFlag
 from backend.src.domain.entities.task import Task
 from backend.src.domain.entities.user import User
@@ -347,6 +350,13 @@ class DecisionRepository(ABC):
     @abstractmethod
     async def list_by_project(self, project_id: UUID) -> list[Decision]:
         """Решения проекта, сортировка по created_at DESC."""
+
+    @abstractmethod
+    async def get_by_ids(self, decision_ids: list[UUID]) -> list[Decision]:
+        """Решения по списку ID (карточки решений, созданных из К5).
+
+        Пустой список ID → пустой результат без запроса в БД.
+        """
 
     @abstractmethod
     async def save(self, decision: Decision) -> Decision:
@@ -669,6 +679,12 @@ class ReleaseStageRepository(ABC):
         """Этапы проекта, сортировка по planned_start_date, created_at."""
 
     @abstractmethod
+    async def get_by_spine_external_id(
+        self, external_id: str
+    ) -> ReleaseStage | None:
+        """Этап по стабильному идентификатору обмена с СОД (pull К3/К4/К5)."""
+
+    @abstractmethod
     async def add_result_link(self, stage_id: UUID, result_id: UUID) -> None:
         """Связать этап с результатом (M:N, идемпотентно)."""
 
@@ -741,6 +757,17 @@ class ExternalIdLinkRepository(ABC):
         object_id: UUID,
     ) -> list[ExternalIdLink]:
         """Ссылки объекта, сортировка по created_at DESC."""
+
+    @abstractmethod
+    async def list_active_by_objects(
+        self,
+        object_type: ExternalIdObjectType,
+        object_ids: list[UUID],
+    ) -> list[ExternalIdLink]:
+        """Активные ссылки батчем по списку объектов (без N+1).
+
+        Пустой список ID → пустой результат без запроса в БД.
+        """
 
 
 class SpineCallLogRepository(ABC):
@@ -904,3 +931,115 @@ class SpineOutboxRepository(ABC):
     @abstractmethod
     async def count_by_status(self) -> dict[str, int]:
         """Счётчики строк по статусам (health)."""
+
+
+# ---------- Шаг 5.3: приём К3/К4/К5 (pull) ----------
+
+
+class StageProgressRepository(ABC):
+    """Порт снимков фактов К3/К4 (append-only, шаг 5.3)."""
+
+    @abstractmethod
+    async def add_if_absent(self, entry: StageProgress) -> bool:
+        """Вставить снимок; `False` — такой ключ идемпотентности уже есть.
+
+        Адаптер — `INSERT … ON CONFLICT DO NOTHING` по
+        `uq_stage_progress_idempotency`; БД-уникальность — последний рубеж
+        идемпотентности (в т.ч. при гонке).
+        """
+
+    @abstractmethod
+    async def list_by_stage(
+        self,
+        release_stage_id: UUID,
+        *,
+        contract: SpineContract | None = None,
+    ) -> list[StageProgress]:
+        """Снимки этапа, сортировка по received_at, created_at."""
+
+    @abstractmethod
+    async def latest_version(
+        self,
+        release_stage_id: UUID,
+        contract: SpineContract,
+        external_id: str,
+    ) -> str | None:
+        """`payload_version` последнего снимка позиции (для правил версий)."""
+
+    @abstractmethod
+    async def exists(
+        self,
+        contract: SpineContract,
+        source: ExternalIdSource,
+        external_id: str,
+        payload_version: str,
+    ) -> bool:
+        """Есть ли уже снимок с этим ключом идемпотентности."""
+
+
+class PresentationOutcomeRepository(ABC):
+    """Порт протоколов предъявления К5 (append-only, шаг 5.3)."""
+
+    @abstractmethod
+    async def add_if_absent(self, entry: PresentationOutcome) -> bool:
+        """Вставить протокол; `False` — ключ идемпотентности уже есть."""
+
+    @abstractmethod
+    async def list_by_stage(
+        self, release_stage_id: UUID
+    ) -> list[PresentationOutcome]:
+        """Протоколы этапа, сортировка по presented_at, received_at."""
+
+    @abstractmethod
+    async def exists(
+        self,
+        source: ExternalIdSource,
+        external_id: str,
+        payload_version: str,
+    ) -> bool:
+        """Есть ли уже протокол с этим ключом идемпотентности."""
+
+    @abstractmethod
+    async def latest_version(
+        self,
+        release_stage_id: UUID,
+        external_id: str,
+    ) -> str | None:
+        """Последняя принятая версия payload протокола (правила §2.1)."""
+
+    @abstractmethod
+    async def set_remark_actions(
+        self,
+        outcome_id: UUID,
+        actions: list[dict],
+    ) -> None:
+        """Записать учёт `remark_actions` (не факты) после материализации.
+
+        Вызывается в той же транзакции, что и `add_if_absent`: факты
+        (`remarks`/`raw`) не редактируются, меняется только бухгалтерия
+        созданных Task/Decision.
+        """
+
+
+class BacklogItemRfiLinkRepository(ABC):
+    """Порт SLA-зависимостей «элемент состава ↔ RFI» (шаг 5.3)."""
+
+    @abstractmethod
+    async def save(self, link: BacklogItemRfiLink) -> BacklogItemRfiLink:
+        """Создать или обновить связь (merge по id)."""
+
+    @abstractmethod
+    async def get(self, link_id: UUID) -> BacklogItemRfiLink | None:
+        """Связь по ID."""
+
+    @abstractmethod
+    async def list_by_stage(
+        self, release_stage_id: UUID
+    ) -> list[BacklogItemRfiLink]:
+        """Связи этапа (через `backlog_items.release_stage_id`)."""
+
+    @abstractmethod
+    async def get_by_pair(
+        self, backlog_item_id: UUID, rfi_task_id: UUID
+    ) -> BacklogItemRfiLink | None:
+        """Связь по паре (идемпотентность привязки)."""

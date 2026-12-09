@@ -1,0 +1,503 @@
+import { useState } from "react"
+import { Link, useParams } from "react-router-dom"
+import { ArrowLeft } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { BurnupChart } from "@/components/BurnupChart"
+import { IncrementStatusBadge } from "@/components/IncrementStatusBadge"
+import { ManagementDecisionPanel } from "@/components/ManagementDecisionPanel"
+import { PresentationOutcomesPanel } from "@/components/PresentationOutcomesPanel"
+import { SpineHealthPanel } from "@/components/SpineHealthPanel"
+import { formatIsoDate } from "@/api/rfiApi"
+import {
+  type PullContract,
+  type SpinePullResult,
+  describeApiError,
+  hideUuids,
+  toNumber,
+} from "@/api/releaseStageApi"
+import {
+  BACKLOG_ITEM_STATE_LABELS,
+  INCREMENT_STATUS_LABELS,
+  INCREMENT_STATUS_ORDER,
+  MILESTONE_TYPE_LABELS,
+  MILESTONE_TYPE_TONE,
+  PRESENTATION_OUTCOME_LABELS,
+  RELEASE_STAGE_STATUS_LABELS,
+  RELEASE_STAGE_STATUS_TONE,
+  SEVERITY_LABELS,
+  STAGE_TYPE_LABELS,
+  STATUS_TONE,
+  dictionaryLabel,
+} from "@/api/spineDictionary"
+import {
+  usePullContract,
+  useReleaseStageOverview,
+  useSyncStage,
+} from "@/hooks/useReleaseStage"
+
+const PULL_CONTRACTS: PullContract[] = ["K3", "K4", "K5"]
+
+const SEVERITIES = ["blocking", "major", "minor"] as const
+
+const OUTCOMES = [
+  "accepted",
+  "accepted_with_remarks",
+  "rejected",
+] as const
+
+const numberFormat = new Intl.NumberFormat("ru-RU", {
+  maximumFractionDigits: 2,
+})
+
+function formatHours(value: number | null | undefined): string {
+  if (value === null || value === undefined) return "—"
+  return numberFormat.format(value)
+}
+
+function formatDateTime(value: string | null): string {
+  if (!value) return "—"
+  return `${formatIsoDate(value.slice(0, 10))} ${value.slice(11, 16)}`.trim()
+}
+
+/** Диагностика отказа pull приходит телом 422 без поля `detail`. */
+function pullRejectionDiagnostics(error: unknown): string[] | null {
+  if (typeof error !== "object" || error === null) return null
+  const response = (error as { response?: { data?: unknown } }).response
+  const data = response?.data
+  if (typeof data !== "object" || data === null) return null
+  const diagnostics = (data as { diagnostics?: unknown }).diagnostics
+  if (!Array.isArray(diagnostics)) return null
+  return diagnostics.map((item) => hideUuids(String(item)))
+}
+
+function pullNotice(result: SpinePullResult): string {
+  const base =
+    `Обновление ${result.contract}: принято ${result.accepted}, ` +
+    `дублей ${result.duplicates}`
+  if (result.diagnostics.length === 0) return base
+  return `${base}. Диагностика: ${result.diagnostics.join("; ")}`
+}
+
+export function ReleaseStagePage() {
+  const { id: projectId, stageId } = useParams<{
+    id: string
+    stageId: string
+  }>()
+  const { data: overview, isLoading, isError, error } = useReleaseStageOverview(
+    stageId!,
+  )
+  const syncStage = useSyncStage(stageId!)
+  const pullContract = usePullContract(stageId!)
+
+  const [errorText, setErrorText] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  const handleSync = () => {
+    setErrorText(null)
+    setNotice(null)
+    syncStage.mutate(
+      { contracts: ["K1", "K2"], goal_candidate: null, force: false },
+      {
+        onSuccess: (result) =>
+          setNotice(
+            `Синхронизация (К1/К2): ${result.status}` +
+              (result.diagnostics.length > 0
+                ? `. Диагностика: ${result.diagnostics.join("; ")}`
+                : ""),
+          ),
+        onError: (err) => setErrorText(describeApiError(err)),
+      },
+    )
+  }
+
+  const handlePull = (contract: PullContract) => {
+    setErrorText(null)
+    setNotice(null)
+    pullContract.mutate(contract, {
+      onSuccess: (result) => setNotice(pullNotice(result)),
+      onError: (err) => {
+        const diagnostics = pullRejectionDiagnostics(err)
+        if (diagnostics) {
+          setNotice(
+            `Обновление ${contract}: отказ` +
+              (diagnostics.length > 0 ? ` — ${diagnostics.join("; ")}` : ""),
+          )
+          return
+        }
+        setErrorText(describeApiError(err))
+      },
+    })
+  }
+
+  if (isLoading) {
+    return <div className="text-muted-foreground">Загрузка этапа...</div>
+  }
+
+  if (isError || !overview) {
+    return (
+      <div className="space-y-4">
+        <Alert variant="destructive">
+          <AlertDescription>
+            {describeApiError(error ?? new Error("Этап не найден"))}
+          </AlertDescription>
+        </Alert>
+        <Link to={`/projects/${projectId}`}>
+          <Button variant="outline">← К проекту</Button>
+        </Link>
+      </div>
+    )
+  }
+
+  const { stage, milestones, backlog_items, progress, presentations, diagnostics } =
+    overview
+
+  const latestK4 = progress
+    .filter((item) => item.contract === "K4")
+    .sort((a, b) => b.received_at.localeCompare(a.received_at))[0]
+
+  const normAccepted = latestK4 ? toNumber(latestK4.norm_hours_accepted) : null
+  const normTotal = latestK4 ? toNumber(latestK4.norm_hours_total) : null
+  const deviationHours =
+    latestK4?.plan_deviation_norm_hours === null ||
+    latestK4?.plan_deviation_norm_hours === undefined
+      ? null
+      : toNumber(latestK4.plan_deviation_norm_hours)
+  const deviationDays = latestK4?.plan_deviation_days ?? null
+
+  const incrementCounts = INCREMENT_STATUS_ORDER.map((status) => ({
+    status,
+    count: backlog_items.filter((item) => item.increment_status === status).length,
+  }))
+
+  const allRemarks = presentations.flatMap((item) => item.remarks)
+  const severityCounts = SEVERITIES.map((severity) => ({
+    severity,
+    count: allRemarks.filter((remark) => remark.severity === severity).length,
+  }))
+  const outcomeCounts = OUTCOMES.map((outcome) => ({
+    outcome,
+    count: presentations.filter((item) => item.outcome === outcome).length,
+  }))
+
+  const pullPending = pullContract.isPending
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center gap-4">
+        <Link to={`/projects/${projectId}`}>
+          <Button variant="ghost" size="icon">
+            <ArrowLeft className="h-4 w-4" />
+          </Button>
+        </Link>
+        <div>
+          <h1 className="text-2xl font-bold">{stage.name}</h1>
+          <p className="text-sm text-muted-foreground">
+            Этап проекта · {dictionaryLabel(STAGE_TYPE_LABELS, stage.stage)} ·
+            {` ${formatIsoDate(stage.planned_start_date)} — ${formatIsoDate(stage.planned_end_date)}`}
+          </p>
+        </div>
+        <Badge
+          className={
+            STATUS_TONE[RELEASE_STAGE_STATUS_TONE[stage.status] ?? "neutral"]
+          }
+        >
+          {dictionaryLabel(RELEASE_STAGE_STATUS_LABELS, stage.status)}
+        </Badge>
+      </div>
+
+      {errorText && (
+        <Alert variant="destructive">
+          <AlertDescription>{errorText}</AlertDescription>
+        </Alert>
+      )}
+      {notice && (
+        <Alert>
+          <AlertDescription>{notice}</AlertDescription>
+        </Alert>
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Действия по этапу</CardTitle>
+          <CardDescription>
+            Синхронизация вниз (К1/К2) и обновление фактов из СОД (К3/К4/К5)
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-wrap items-center gap-2">
+          <Button onClick={handleSync} disabled={syncStage.isPending}>
+            {syncStage.isPending ? "Синхронизация..." : "Синхронизировать (К1/К2)"}
+          </Button>
+          <span className="ml-2 text-sm text-muted-foreground">
+            Обновить из СОД:
+          </span>
+          {PULL_CONTRACTS.map((contract) => (
+            <Button
+              key={contract}
+              variant="outline"
+              size="sm"
+              disabled={pullPending}
+              onClick={() => handlePull(contract)}
+            >
+              {pullPending ? "Обновление..." : contract}
+            </Button>
+          ))}
+        </CardContent>
+      </Card>
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Прогноз приёмки</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xl font-semibold">
+              {formatIsoDate(latestK4?.forecast_acceptance_date ?? null)}
+            </p>
+            <p className="text-xs text-muted-foreground">источник: СОД (К4)</p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Принято нормо-часов</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xl font-semibold">
+              {formatHours(normAccepted)}{" "}
+              <span className="text-sm text-muted-foreground">
+                из {formatHours(normTotal)}
+              </span>
+            </p>
+            <p className="text-xs text-muted-foreground">факт СОД (К4)</p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Отклонение от плана</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xl font-semibold">
+              {formatHours(deviationHours)} ч
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {deviationDays === null ? "дни: —" : `дни: ${deviationDays}`}
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Комплекты</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-1">
+            {incrementCounts.map(({ status, count }) => (
+              <div
+                key={status}
+                className="flex items-center justify-between text-sm"
+              >
+                <span className="text-muted-foreground">
+                  {INCREMENT_STATUS_LABELS[status]}
+                </span>
+                <span className="font-medium">{count}</span>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Замечания предъявлений</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-1">
+          <p className="text-xl font-semibold">
+            Всего: {allRemarks.length}
+            <span className="ml-2 text-sm font-normal text-muted-foreground">
+              (по severity)
+            </span>
+          </p>
+          {severityCounts.map(({ severity, count }) => (
+            <div
+              key={severity}
+              className="flex items-center justify-between text-sm"
+            >
+              <span className="text-muted-foreground">
+                {dictionaryLabel(SEVERITY_LABELS, severity)}
+              </span>
+              <span className="font-medium">{count}</span>
+            </div>
+          ))}
+          <div className="mt-2 border-t pt-2 text-xs text-muted-foreground">
+            Исходы:{" "}
+            {outcomeCounts
+              .map(
+                ({ outcome, count }) =>
+                  `${PRESENTATION_OUTCOME_LABELS[outcome]} — ${count}`,
+              )
+              .join(" · ")}
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Burn-up приёмки</CardTitle>
+          <CardDescription>
+            Нормо-часы по разделам ПП № 87 на снимках К4; прогноз — факт СОД
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <BurnupChart progress={progress} />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Вехи приёмки</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {milestones.length === 0 ? (
+            <p className="py-4 text-center text-sm text-muted-foreground">
+              Вех пока нет
+            </p>
+          ) : (
+            <ul className="divide-y">
+              {milestones.map((milestone) => (
+                <li
+                  key={milestone.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2"
+                >
+                  <div className="flex items-center gap-2">
+                    <Badge
+                      className={
+                        STATUS_TONE[
+                          MILESTONE_TYPE_TONE[milestone.milestone_type] ?? "neutral"
+                        ]
+                      }
+                    >
+                      {dictionaryLabel(
+                        MILESTONE_TYPE_LABELS,
+                        milestone.milestone_type,
+                      )}
+                    </Badge>
+                    <span>{milestone.formulation}</span>
+                  </div>
+                  <span className="text-sm text-muted-foreground">
+                    План: {formatIsoDate(milestone.planned_date)} · Факт:{" "}
+                    {formatIsoDate(milestone.actual_date)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Элементы состава работ</CardTitle>
+          <CardDescription>
+            Статус комплекта из К3, замечания и просроченный RFI-SLA
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {backlog_items.length === 0 ? (
+            <p className="py-4 text-center text-sm text-muted-foreground">
+              Элементов состава пока нет
+            </p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>№</TableHead>
+                  <TableHead>Формулировка</TableHead>
+                  <TableHead>Раздел</TableHead>
+                  <TableHead>Оценка, ч</TableHead>
+                  <TableHead>Состояние</TableHead>
+                  <TableHead>Статус комплекта</TableHead>
+                  <TableHead>RFI-SLA</TableHead>
+                  <TableHead>Замечания</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {backlog_items.map((item, index) => (
+                  <TableRow
+                    key={item.id}
+                    className={item.rfi_sla_overdue ? "bg-red-50" : undefined}
+                  >
+                    <TableCell>{index + 1}</TableCell>
+                    <TableCell className="max-w-[28rem] truncate">
+                      {item.formulation}
+                    </TableCell>
+                    <TableCell>{item.section_code}</TableCell>
+                    <TableCell>
+                      {formatHours(toNumber(item.estimate_norm_hours))}
+                    </TableCell>
+                    <TableCell>
+                      {dictionaryLabel(BACKLOG_ITEM_STATE_LABELS, item.state)}
+                    </TableCell>
+                    <TableCell>
+                      <IncrementStatusBadge status={item.increment_status} />
+                    </TableCell>
+                    <TableCell>
+                      {item.rfi_sla_overdue ? (
+                        <Badge className={STATUS_TONE.danger}>Просрочен</Badge>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      {item.remarks_count ? item.remarks_count : "—"}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      <PresentationOutcomesPanel presentations={presentations} />
+
+      <ManagementDecisionPanel stageId={stageId!} />
+
+      <SpineHealthPanel />
+
+      {diagnostics.length > 0 && (
+        <Alert>
+          <AlertTitle>Диагностика обзора</AlertTitle>
+          <AlertDescription>
+            <ul className="list-disc pl-4">
+              {diagnostics.map((item, index) => (
+                <li key={`${index}-${item}`}>{hideUuids(item)}</li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      <p className="text-xs text-muted-foreground">
+        Снимки К3/К4/К5 — факты СОД; последний принятый снимок:{" "}
+        {latestK4 ? formatDateTime(latestK4.received_at) : "—"}
+      </p>
+    </div>
+  )
+}

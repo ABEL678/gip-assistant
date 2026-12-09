@@ -173,10 +173,14 @@ class SqlAlchemySpineOutboxRepository(SpineOutboxRepository):
             SpineOutboxModel.status
         )
         result = await self._session.execute(stmt)
-        return {
+        counts = {
             (status.value if hasattr(status, "value") else str(status)): count
             for status, count in result.all()
         }
+        # Health-панель ждёт все четыре ключа даже при пустой очереди.
+        for status in SpineOutboxStatus:
+            counts.setdefault(status.value, 0)
+        return counts
 
     # ---------- Mapping ----------
 

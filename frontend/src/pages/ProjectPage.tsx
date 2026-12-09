@@ -15,6 +15,14 @@ import { useDecisions } from "@/hooks/useDecisions"
 import { useRfis } from "@/hooks/useRfis"
 import { projectStandardApi } from "@/api/projectStandardApi"
 import { RFI_STATE_LABELS, formatIsoDate } from "@/api/rfiApi"
+import { useReleaseStages } from "@/hooks/useReleaseStage"
+import {
+  RELEASE_STAGE_STATUS_LABELS,
+  RELEASE_STAGE_STATUS_TONE,
+  STAGE_TYPE_LABELS,
+  STATUS_TONE,
+  dictionaryLabel,
+} from "@/api/spineDictionary"
 
 import { DocumentCard } from "@/components/DocumentCard"
 
@@ -67,6 +75,9 @@ export function ProjectPage() {
   const { data: decisions, isLoading: decisionsLoading } = useDecisions(id!)
 
   const { data: rfis, isLoading: rfisLoading } = useRfis(id!)
+
+  const { data: releaseStages, isLoading: releaseStagesLoading } =
+    useReleaseStages(id!)
 
   if (isLoading) {
     return <div className="text-muted-foreground">Загрузка проекта...</div>
@@ -153,6 +164,60 @@ export function ProjectPage() {
             </div>
           </CardContent>
         </Card>
+      </div>
+
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xl font-semibold">
+            Релиз-этапы{" "}
+            <span className="text-muted-foreground">
+              ({releaseStages?.length ?? 0})
+            </span>
+          </h2>
+        </div>
+
+        {releaseStagesLoading ? (
+          <p className="text-muted-foreground">Загрузка...</p>
+        ) : !releaseStages || releaseStages.length === 0 ? (
+          <div className="text-center py-8 text-muted-foreground">
+            Этапов пока нет
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {releaseStages.map((stage) => (
+              <Link key={stage.id} to={`/projects/${id}/stages/${stage.id}`}>
+                <Card className="h-full transition-colors hover:bg-muted/50">
+                  <CardHeader>
+                    <CardTitle className="text-base">{stage.name}</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-2 text-sm">
+                    <div className="flex items-center gap-2">
+                      <Badge
+                        className={
+                          STATUS_TONE[
+                            RELEASE_STAGE_STATUS_TONE[stage.status] ?? "neutral"
+                          ]
+                        }
+                      >
+                        {dictionaryLabel(
+                          RELEASE_STAGE_STATUS_LABELS,
+                          stage.status,
+                        )}
+                      </Badge>
+                      <span className="text-muted-foreground">
+                        {dictionaryLabel(STAGE_TYPE_LABELS, stage.stage)}
+                      </span>
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      План: {formatIsoDate(stage.planned_start_date)} —{" "}
+                      {formatIsoDate(stage.planned_end_date)}
+                    </div>
+                  </CardContent>
+                </Card>
+              </Link>
+            ))}
+          </div>
+        )}
       </div>
 
       <Card>

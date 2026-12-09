@@ -9,6 +9,9 @@ from backend.src.adapters.db.repositories.agent_log_repository import (
 from backend.src.adapters.db.repositories.backlog_item_repo import (
     SqlAlchemyBacklogItemRepository,
 )
+from backend.src.adapters.db.repositories.backlog_item_rfi_link_repo import (
+    SqlAlchemyBacklogItemRfiLinkRepository,
+)
 from backend.src.adapters.db.repositories.change_repository import (
     SqlAlchemyChangeRepository,
 )
@@ -69,6 +72,9 @@ from backend.src.adapters.db.repositories.norm_repository import (
 from backend.src.adapters.db.repositories.premise_repository import (
     SqlAlchemyPremiseRepository,
 )
+from backend.src.adapters.db.repositories.presentation_outcome_repo import (
+    SqlAlchemyPresentationOutcomeRepository,
+)
 from backend.src.adapters.db.repositories.project_repo import (
     SqlAlchemyProjectRepository,
 )
@@ -99,6 +105,9 @@ from backend.src.adapters.db.repositories.spine_call_log_repo import (
 from backend.src.adapters.db.repositories.spine_outbox_repo import (
     SqlAlchemySpineOutboxRepository,
 )
+from backend.src.adapters.db.repositories.stage_progress_repo import (
+    SqlAlchemyStageProgressRepository,
+)
 from backend.src.adapters.db.repositories.stop_flag_repository import (
     SqlAlchemyStopFlagRepository,
 )
@@ -113,6 +122,7 @@ __all__ = [
     "SqlAlchemyActionRepository",
     "SqlAlchemyAgentLogRepository",
     "SqlAlchemyBacklogItemRepository",
+    "SqlAlchemyBacklogItemRfiLinkRepository",
     "SqlAlchemyChangeRepository",
     "SqlAlchemyCrossTaskRepository",
     "SqlAlchemyDecisionLinkRepository",
@@ -133,6 +143,7 @@ __all__ = [
     "SqlAlchemyManagementDecisionRepository",
     "SqlAlchemyNormRepository",
     "SqlAlchemyPremiseRepository",
+    "SqlAlchemyPresentationOutcomeRepository",
     "SqlAlchemyProjectRepository",
     "SqlAlchemyProjectStandardRepository",
     "SqlAlchemyReleaseStageMilestoneRepository",
@@ -143,6 +154,7 @@ __all__ = [
     "SqlAlchemyRevisionRepository",
     "SqlAlchemySpineCallLogRepository",
     "SqlAlchemySpineOutboxRepository",
+    "SqlAlchemyStageProgressRepository",
     "SqlAlchemyStopFlagRepository",
     "SqlAlchemyTaskRepository",
     "SqlAlchemyUserRepository",

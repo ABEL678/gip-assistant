@@ -1,12 +1,16 @@
-"""Роуты спайна и управленческих решений (шаг 5.2).
+"""Роуты спайна и управленческих решений (5.2) + pull К3/К4/К5 (5.3).
 
 Все эндпоинты — под `get_current_user`; действия «вниз» (sync/approve/send/
-PATCH/flush) — только ГИП (403 иначе): на границе уходит утверждённое.
+PATCH/flush) и pull-триггеры — только ГИП (403 иначе): на границе уходит
+утверждённое. Pull К3/К4/К5 — **чтение фактов СОД** через `SpinePort`
+(решение владельца 09.12.2026, план 5.3 ред. 5), не приём извне.
 """
 
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from backend.src.adapters.api.dependencies import (
@@ -24,9 +28,20 @@ from backend.src.application.dto.management_decision import (
     SpineSyncResult,
 )
 from backend.src.application.dto.spine import SpineCallLogRead
+from backend.src.application.dto.spine_pull import (
+    SpineHealthRead,
+    SpinePullRequest,
+    SpinePullResult,
+)
 from backend.src.domain.entities.user import User
-from backend.src.domain.value_objects.enums import SpineContract, UserRole
+from backend.src.domain.ports.spine_port import SpineUnavailableError
+from backend.src.domain.value_objects.enums import (
+    SpineCallStatus,
+    SpineContract,
+    UserRole,
+)
 from backend.src.domain.value_objects.spine import GoalCandidate
+from backend.src.domain.value_objects.spine_pull import PULL_STATUS_REJECTED
 
 router = APIRouter(prefix="/api", tags=["spine"])
 
@@ -250,4 +265,129 @@ async def flush_spine_outbox(
         dead=processed.dead,
         errors=processed.errors,
         revived=revived,
+    )
+
+
+# ---------- Pull К3/К4/К5 (шаг 5.3, решение владельца: PULL) ----------
+
+
+def _pull_result(result: Any) -> SpinePullResult:
+    """Единый маппинг доменного результата pull в ответ роута (без UUID)."""
+    return SpinePullResult(
+        status=result.status,
+        contract=result.contract,
+        accepted=result.accepted,
+        duplicates=result.duplicates,
+        diagnostics=list(result.diagnostics or []),
+        payload_version=result.payload_version,
+        fetched_at=result.fetched_at,
+    )
+
+
+async def _run_pull(
+    contract: SpineContract,
+    payload: SpinePullRequest,
+    user: User,
+    sync_service: Any,
+    stage_repo: Any,
+) -> SpinePullResult | JSONResponse:
+    """Выполнить pull и отдать 200/422 без `raise` на отказе.
+
+    Отказ применения — `JSONResponse(422)` **без** `raise`: зависимость
+    `get_db_session` коммитит транзакцию, поэтому строки журнала (попытки
+    `to_sod` + одна строка применения `from_sod`) сохраняются. Через
+    `HTTPException` это невозможно (rollback унесёт журнал).
+    """
+    _require_gip(user)
+    if await stage_repo.get(payload.release_stage_id) is None:
+        raise _not_found(
+            f"ReleaseStage {payload.release_stage_id} not found"
+        )
+    try:
+        if contract is SpineContract.K3:
+            result = await sync_service.pull_k3(payload.release_stage_id)
+        elif contract is SpineContract.K4:
+            result = await sync_service.pull_k4(payload.release_stage_id)
+        else:
+            result = await sync_service.pull_k5(payload.release_stage_id)
+    except SpineUnavailableError as err:
+        # Pull не ставится в outbox: недоступность СОД — 503, не 202.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="СОД недоступен: повторите позже",
+        ) from err
+
+    dto = _pull_result(result)
+    if result.status == PULL_STATUS_REJECTED:
+        return JSONResponse(
+            status_code=422,
+            content=dto.model_dump(mode="json"),
+        )
+    return dto
+
+
+@router.post(
+    "/spine/pull/k3",
+    response_model=SpinePullResult,
+    summary="Прочитать статусы комплектов из СОД (К3, действие ГИПа)",
+)
+async def pull_k3(
+    payload: SpinePullRequest,
+    user: CurrentUserDep,
+    sync_service: SpineSyncServiceDep,
+    stage_repo: ReleaseStageRepoDep,
+) -> Any:
+    return await _run_pull(SpineContract.K3, payload, user, sync_service, stage_repo)
+
+
+@router.post(
+    "/spine/pull/k4",
+    response_model=SpinePullResult,
+    summary="Прочитать скорость и прогноз из СОД (К4, действие ГИПа)",
+)
+async def pull_k4(
+    payload: SpinePullRequest,
+    user: CurrentUserDep,
+    sync_service: SpineSyncServiceDep,
+    stage_repo: ReleaseStageRepoDep,
+) -> Any:
+    return await _run_pull(SpineContract.K4, payload, user, sync_service, stage_repo)
+
+
+@router.post(
+    "/spine/pull/k5",
+    response_model=SpinePullResult,
+    summary="Прочитать исходы предъявлений из СОД (К5, действие ГИПа)",
+)
+async def pull_k5(
+    payload: SpinePullRequest,
+    user: CurrentUserDep,
+    sync_service: SpineSyncServiceDep,
+    stage_repo: ReleaseStageRepoDep,
+) -> Any:
+    return await _run_pull(SpineContract.K5, payload, user, sync_service, stage_repo)
+
+
+@router.get(
+    "/spine/health",
+    response_model=SpineHealthRead,
+    summary="Health-панель спайна: очередь и последние вызовы (JWT)",
+)
+async def get_spine_health(
+    user: CurrentUserDep,
+    outbox_service: SpineOutboxServiceDep,
+    log_repo: SpineCallLogRepoDep,
+) -> SpineHealthRead:
+    counts = await outbox_service.status_counts()
+    recent = await log_repo.list_recent(20)
+    errors = [
+        entry.error
+        for entry in recent
+        if entry.error
+        and entry.status in (SpineCallStatus.FAILED, SpineCallStatus.TIMEOUT)
+    ]
+    return SpineHealthRead(
+        outbox=counts,
+        last_calls=[SpineCallLogRead.model_validate(e) for e in recent],
+        errors=errors[:10],
     )

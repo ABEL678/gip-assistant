@@ -5,18 +5,18 @@
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
 **Версия:** 2.0
-**Обновлено:** 09.12.2026 (шаг 5.2: спайн-клиент, К1/К2 вниз, очередь `spine_outbox`, решения со следом, миграция `c3d4e5f6a7b8`; шаг 5.1: модели состава работ + реестр `external_id` + журнал спайна, миграция `97e9e6e85214`; fix/type-drift: `project_standards.value` JSON→JSONB, миграция `8f3c1a7d2b64`)
+**Обновлено:** 09.12.2026 (шаг 5.3: pull К3/К4/К5 — `stage_progress`, `presentation_outcomes`, `backlog_item_rfi_links`, миграция `d5f6a7b8c9d0`; шаг 5.2: спайн-клиент, К1/К2 вниз, очередь `spine_outbox`, решения со следом, миграция `c3d4e5f6a7b8`; шаг 5.1: модели состава работ + реестр `external_id` + журнал спайна, миграция `97e9e6e85214`; fix/type-drift: `project_standards.value` JSON→JSONB, миграция `8f3c1a7d2b64`)
 **СУБД:** PostgreSQL 15+
 **ORM:** SQLAlchemy 2.0 async
-**Текущая миграция:** `c3d4e5f6a7b8`
+**Текущая миграция:** `d5f6a7b8c9d0`
 
 ---
 
 ## 1. Обзор
 
-**Всего таблиц:** 45 (44 прикладных + `alembic_version`; dev-БД 09.12.2026).
+**Всего таблиц:** 48 (47 прикладных + `alembic_version`; dev-БД 09.12.2026).
 Шаг 5.1 добавил 7 таблиц состава работ и спайна (34 → 41); шаг 5.2 — 4 таблицы
-контура вниз (41 → 45).
+контура вниз (41 → 45); шаг 5.3 — 3 таблицы приёма К3/К4/К5 (45 → 48).
 
 | Группа | Таблицы |
 |--------|---------|
@@ -29,9 +29,11 @@
 | LLM | llm_settings |
 | Состав работ и спайн (шаг 5.1) | release_stages, release_stage_results, release_stage_milestones, backlog_items, backlog_item_premises, external_id_links, spine_call_log |
 | Спайн вниз и решения со следом (шаг 5.2) | management_decisions, implementation_plans, implementation_plan_items, spine_outbox |
+| Контракты вверх К3/К4/К5 (шаг 5.3) | stage_progress, presentation_outcomes, backlog_item_rfi_links |
 | Служебные | alembic_version |
 
-**Всего индексов:** 137 (40 PK + 12 UNIQUE + 85 прочих; dev-БД 09.12.2026).
+**Всего индексов:** 147 (43 PK + 15 UNIQUE + 92 прочих; dev-БД 09.12.2026).
+Шаг 5.3: +10 индексов (3 PK, 3 UNIQUE-ключа идемпотентности, 7 прочих).
 Шаг 5.1: +27 индексов на новых таблицах — 7 PK, 2 UNIQUE (включая **частичный**
 `uq_external_id_links_active ... WHERE is_active`), 18 прочих, из них 2 GIN
 (`release_stages.section_codes`, `spine_call_log.external_ids`).
@@ -599,7 +601,7 @@
 |------|-----|-------------|
 | version_num | VARCHAR(32) | PK |
 
-**Текущая версия:** `c3d4e5f6a7b8` (шаг 5.2: контур вниз, 09.12.2026).
+**Текущая версия:** `d5f6a7b8c9d0` (шаг 5.3: контракты вверх, 09.12.2026).
 
 ### 2.25. agent_logs
 
@@ -885,6 +887,93 @@ GIN `idx_spine_outbox_external_ids`, `idx_spine_outbox_decision`.
 
 ---
 
+## 2.37–2.39. Контракты вверх К3/К4/К5 (шаг 5.3, миграция `d5f6a7b8c9d0`)
+
+Направление — **pull** (решение владельца 09.12.2026): Ассистент читает СОД
+через `SpinePort`; входящего приёма нет. Таблицы — append-only снимки фактов
+СОД; замечания К5 не редактируются.
+
+### 2.37. stage_progress
+
+**Назначение:** неизменяемый снимок факта К3 (статус комплекта) или К4
+(скорость, burn-up, прогноз приёмки, отклонение от плана). История — строки
+разных `payload_version`; UI берёт последнюю по `received_at`.
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| id | UUID | да | PK |
+| release_stage_id | UUID | да | FK `release_stages` CASCADE |
+| contract | spine_contract | да | K3/K4 |
+| external_id | str(200) | да | id комплекта (К3) / id этапа (К4) |
+| increment_status | increment_status | нет | К3 |
+| status_changed_at | TIMESTAMPTZ | нет | К3 |
+| norm_hours_accepted / norm_hours_total | NUMERIC(10,2) | нет | К4 |
+| burnup | JSONB | да | `[{section_code, accepted_norm_hours, total_norm_hours}]`; default `[]` |
+| increments | JSONB | да | `[{external_id, norm_hours_accepted}]`; default `[]` |
+| backlog_item_external_ids | JSONB | да | элементы состава, покрытые комплектом; default `[]` |
+| forecast_acceptance_date / forecast_generated_at | DATE / TIMESTAMPTZ | нет | К4, факт СОД |
+| plan_deviation_norm_hours / plan_deviation_days | NUMERIC(10,2) / SMALLINT | нет | К4, факт СОД |
+| source | external_id_source | да | `sod`; default `sod` |
+| payload_version | str(50) | да | `<schema>.<hash12>` |
+| payload_hash | str(64) | нет | sha256 тела ответа |
+| raw | JSONB | да | принятый факт как есть; default `{}` |
+| received_at | TIMESTAMPTZ | да | default `now()` |
+
+**Индексы:** `uq_stage_progress_idempotency` UNIQUE (`contract`, `source`,
+`external_id`, `payload_version`); `idx_stage_progress_stage`
+(`release_stage_id`, `contract`, `received_at`); `idx_stage_progress_external`;
+`idx_stage_progress_forecast`.
+
+### 2.38. presentation_outcomes
+
+**Назначение:** протокол предъявления К5 (append-only). `remarks` — факты
+СОД как есть; `remark_actions` — учёт созданных `Task`/`Decision` (внутренние
+UUID только в БД).
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| id | UUID | да | PK |
+| release_stage_id | UUID | да | FK `release_stages` CASCADE |
+| external_id | str(200) | да | id протокола из СОД |
+| increment_external_id | str(200) | нет | предъявленный комплект |
+| outcome | presentation_outcome_status | да | accepted/accepted_with_remarks/rejected |
+| presented_at | TIMESTAMPTZ | нет | |
+| remarks | JSONB | да | `[{external_id, formulation, severity, section_code, due_date}]`; default `[]` |
+| backlog_item_external_ids | JSONB | да | элементы состава; default `[]` |
+| remark_actions | JSONB | да | `[{kind, source_key, remark_external_id, object_id, created_at}]`; default `[]` |
+| source | external_id_source | да | `sod` |
+| payload_version / payload_hash | str(50) / str(64) | да / нет | ключ идемпотентности |
+| raw | JSONB | да | тело протокола; default `{}` |
+| received_at | TIMESTAMPTZ | да | default `now()` |
+
+**Индексы:** `uq_presentation_outcomes_idempotency` UNIQUE (`source`,
+`external_id`, `payload_version`); `idx_presentation_outcomes_stage`
+(`release_stage_id`, `presented_at`); `idx_presentation_outcomes_outcome`.
+
+### 2.39. backlog_item_rfi_links
+
+**Назначение:** RFI как SLA-зависимость элемента состава работ (M:N через
+`tasks` с `is_rfi=true`). Расчёт влияния на прогноз — веха 7.
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| id | UUID | да | PK |
+| backlog_item_id | UUID | да | FK `backlog_items` CASCADE |
+| rfi_task_id | UUID | да | FK `tasks` CASCADE; `is_rfi=true` |
+| sla_type | str(20) | да | `response`/`delivery`/`escalation`; default `response` |
+| affects_forecast | BOOL | да | default `true` |
+| impact_days | SMALLINT | нет | 0–365 |
+| created_at / updated_at | TIMESTAMPTZ | да | `TimestampMixin` |
+
+**Индексы:** UNIQUE `uq_backlog_item_rfi_links_pair`
+(`backlog_item_id`, `rfi_task_id`); `idx_backlog_item_rfi_links_item`;
+`idx_backlog_item_rfi_links_rfi`.
+
+**Additive-расширение enum:** `decision_state` + значение `proposed`
+(решение владельца №4; downgrade значение не удаляет — ограничение PG).
+
+---
+
 ## 3. Enum'ы (значения)
 
 **Конвенция (волна 1 Гигиены, M2):**
@@ -908,7 +997,7 @@ GIN `idx_spine_outbox_external_ids`, `idx_spine_outbox_decision`.
 | ImportStatus | SUCCESS, PARTIAL, FAILED | import_logs.status |
 | PremiseCategory | contract, tz, customer_requirement, source_data, norm, npa, bureaucracy, internal | premises.category |
 | GoalState | plan, in_progress, achieved, cancelled | goals.state |
-| DecisionState | plan, in_progress, accepted, cancelled, replaced | decisions.state |
+| DecisionState | plan, in_progress, **proposed**, accepted, cancelled, replaced | decisions.state |
 | ActionState | plan, in_progress, done, overdue, cancelled | actions.state |
 | NormType | gost, snip, npa, xml_schema, other | norms.norm_type |
 | ChangeStatus | added, removed, changed, unchanged | changes.status |
@@ -937,6 +1026,8 @@ GIN `idx_spine_outbox_external_ids`, `idx_spine_outbox_decision`.
 | ManagementDecisionBasis | bi_slice, rule, llm_proposal | management_decisions.basis |
 | ImplementationPlanStatus | draft, ready, sent, failed | implementation_plans.status |
 | SpineOutboxStatus | pending, in_flight, sent, dead | spine_outbox.status |
+| IncrementStatus | draft, ready, presented, accepted, accepted_with_remarks, rejected | stage_progress.increment_status |
+| PresentationOutcomeStatus | accepted, accepted_with_remarks, rejected | presentation_outcomes.outcome |
 
 **Примечание по `decision_links.link_type`:** колонка получила `values_callable`,
 PG-тип `decision_link_type` приведён к меткам `sequential`/`parallel`/`nested`
@@ -1009,8 +1100,9 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `4a2e7c9f1b63` | add agent_logs (6.12e: журнал агента RFI) | 2026-12-08 |
 | `8f3c1a7d2b64` | fix pre-existing type drift: `project_standards.value` JSON→JSONB (+default); `result_goals`/`standard_goals.created_at` — только метаданные моделей (БД уже timestamptz) | 2026-12-09 |
 | `c3d4e5f6a7b8` | add spine down: `spine_outbox`, `management_decisions`, `implementation_plans`, `implementation_plan_items`; `decisions.decision_type`; `spine_external_id` этапа/вех; частичный `uq_external_id_links_idempotency` | 2026-12-09 |
+| `d5f6a7b8c9d0` | add spine up: `stage_progress`, `presentation_outcomes`, `backlog_item_rfi_links`; enum `increment_status`, `presentation_outcome_status`; additive `decision_state.proposed` | 2026-12-09 |
 
-**Голова:** `c3d4e5f6a7b8`.
+**Голова:** `d5f6a7b8c9d0`.
 
 **Шаг 5.1 (§5 плана):** миграция **ручная** (`alembic revision -m`, не autogenerate —
 autogenerate тянет pre-existing дрейф типов, см. TASKS.md §4). `upgrade` — явное

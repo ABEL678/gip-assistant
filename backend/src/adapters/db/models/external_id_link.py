@@ -45,7 +45,7 @@ class ExternalIdLinkModel(Base, TimestampMixin):
         primary_key=True,
         default=uuid.uuid4,
     )
-    object_type: Mapped[str] = mapped_column(
+    object_type: Mapped[ExternalIdObjectType] = mapped_column(
         Enum(
             ExternalIdObjectType,
             name="external_id_object_type",
@@ -58,7 +58,7 @@ class ExternalIdLinkModel(Base, TimestampMixin):
         UUID(as_uuid=True),
         nullable=False,
     )
-    source: Mapped[str] = mapped_column(
+    source: Mapped[ExternalIdSource] = mapped_column(
         Enum(
             ExternalIdSource,
             name="external_id_source",

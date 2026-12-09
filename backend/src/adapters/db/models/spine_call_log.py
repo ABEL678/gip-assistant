@@ -39,7 +39,7 @@ class SpineCallLogModel(Base, TimestampMixin):
         primary_key=True,
         default=uuid.uuid4,
     )
-    contract: Mapped[str] = mapped_column(
+    contract: Mapped[SpineContract] = mapped_column(
         Enum(
             SpineContract,
             name="spine_contract",
@@ -48,7 +48,7 @@ class SpineCallLogModel(Base, TimestampMixin):
         ),
         nullable=False,
     )
-    direction: Mapped[str] = mapped_column(
+    direction: Mapped[SpineDirection] = mapped_column(
         Enum(
             SpineDirection,
             name="spine_direction",
@@ -63,7 +63,7 @@ class SpineCallLogModel(Base, TimestampMixin):
         default=list,
         server_default=text("'[]'::jsonb"),
     )
-    status: Mapped[str] = mapped_column(
+    status: Mapped[SpineCallStatus] = mapped_column(
         Enum(
             SpineCallStatus,
             name="spine_call_status",

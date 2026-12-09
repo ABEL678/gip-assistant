@@ -11,7 +11,7 @@ from backend.src.adapters.db.models.release_stage_result import (
 )
 from backend.src.domain.entities.release_stage import ReleaseStage
 from backend.src.domain.ports.repositories import ReleaseStageRepository
-from backend.src.domain.value_objects.enums import ReleaseStageStatus, StageType
+from backend.src.domain.value_objects.enums import StageType
 
 
 class SqlAlchemyReleaseStageRepository(ReleaseStageRepository):
@@ -67,7 +67,7 @@ class SqlAlchemyReleaseStageRepository(ReleaseStageRepository):
         await self._session.flush()
         return await self.get(merged.id)
 
-    async def attach_result(self, stage_id: UUID, result_id: UUID) -> None:
+    async def add_result_link(self, stage_id: UUID, result_id: UUID) -> None:
         """Связать этап с результатом (идемпотентно, merge ассоциации)."""
         await self._session.merge(
             ReleaseStageResultModel(
@@ -96,7 +96,7 @@ class SqlAlchemyReleaseStageRepository(ReleaseStageRepository):
             project_id=model.project_id,
             name=model.name,
             stage=StageType(model.stage),
-            status=ReleaseStageStatus(model.status),
+            status=model.status,
             planned_start_date=model.planned_start_date,
             planned_end_date=model.planned_end_date,
             actual_start_date=model.actual_start_date,
@@ -114,7 +114,7 @@ class SqlAlchemyReleaseStageRepository(ReleaseStageRepository):
             project_id=domain.project_id,
             name=domain.name,
             stage=domain.stage.value,
-            status=domain.status.value,
+            status=domain.status,
             planned_start_date=domain.planned_start_date,
             planned_end_date=domain.planned_end_date,
             actual_start_date=domain.actual_start_date,

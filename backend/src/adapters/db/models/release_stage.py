@@ -40,7 +40,7 @@ class ReleaseStageModel(Base, TimestampMixin):
     # StageType в БД — строка с именем члена (EP/PP/PD/RD), как tasks.status:
     # отдельный PG-тип для стадии не вводим (план 5.1 §2).
     stage: Mapped[str] = mapped_column(String(10), nullable=False, default="PD")
-    status: Mapped[str] = mapped_column(
+    status: Mapped[ReleaseStageStatus] = mapped_column(
         Enum(
             ReleaseStageStatus,
             name="release_stage_status",

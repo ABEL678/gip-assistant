@@ -53,7 +53,7 @@ class BacklogItemModel(Base, TimestampMixin):
     )
     priority: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     order_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    state: Mapped[str] = mapped_column(
+    state: Mapped[BacklogItemState] = mapped_column(
         Enum(
             BacklogItemState,
             name="backlog_item_state",

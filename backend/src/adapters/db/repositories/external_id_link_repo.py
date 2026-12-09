@@ -1,19 +1,29 @@
 """SQLAlchemy-реализация ExternalIdLinkRepository (шаг 5.1).
 
-Идемпотентность реестра: повтор активной пары `(source, external_id)`
-не создаёт дубль — возвращается существующая запись. `try/except
-IntegrityError` стоит только на гонке (частичный UNIQUE `WHERE is_active`
-на уровне БД), это не валидация.
+Семантика идемпотентности (шаг 5.1, follow-up аудита):
+
+- активная пара `(source, external_id)` сверяется с `idempotency_key`
+  (`external_id + payload_version`, §0.3 п. 3 МАСТЕР-СПЕКИ 8.0) и
+  `(object_type, object_id)`;
+- полное совпадение — идемпотентный повтор, возвращается существующая запись;
+- расхождение — доменная `ExternalIdLinkConflictError`: старую ссылку нужно
+  явно деактивировать (`deactivate`) или заменить (`supersede`).
+
+`try/except IntegrityError` стоит только на гонке вставки (частичный UNIQUE
+`WHERE is_active` на уровне БД), это не валидация.
 """
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.src.adapters.db.models.external_id_link import ExternalIdLinkModel
-from backend.src.domain.entities.external_id_link import ExternalIdLink
+from backend.src.domain.entities.external_id_link import (
+    ExternalIdLink,
+    ExternalIdLinkConflictError,
+)
 from backend.src.domain.ports.repositories import ExternalIdLinkRepository
 from backend.src.domain.value_objects.enums import (
     ExternalIdObjectType,
@@ -44,8 +54,14 @@ class SqlAlchemyExternalIdLinkRepository(ExternalIdLinkRepository):
     async def save(self, link: ExternalIdLink) -> ExternalIdLink:
         existing = await self.get_or_none(link.source, link.external_id)
         if existing is not None:
-            # Активная пара уже зарегистрирована — игнор повтора.
-            return existing
+            if self._is_same_link(existing, link):
+                # Идемпотентный повтор: та же версия payload, тот же объект.
+                return existing
+            raise ExternalIdLinkConflictError(
+                "активная пара (source, external_id) связана с другой версией "
+                "payload или другим объектом — требуется явная деактивация "
+                "(supersede)"
+            )
 
         try:
             # SAVEPOINT: при гонке откатывается только вставка,
@@ -62,6 +78,31 @@ class SqlAlchemyExternalIdLinkRepository(ExternalIdLinkRepository):
         await self._session.flush()
         await self._session.refresh(merged)
         return self._to_domain(merged)
+
+    async def deactivate(self, link_id: UUID) -> None:
+        """Снять `is_active` со ссылки: строка остаётся историей (supersede)."""
+        await self._session.execute(
+            update(ExternalIdLinkModel)
+            .where(ExternalIdLinkModel.id == link_id)
+            .values(is_active=False)
+        )
+        await self._session.flush()
+
+    async def supersede(self, link: ExternalIdLink) -> ExternalIdLink:
+        """Явно заменить активную ссылку новой версией (деактивация + save)."""
+        existing = await self.get_or_none(link.source, link.external_id)
+        if existing is not None and not self._is_same_link(existing, link):
+            await self.deactivate(existing.id)
+        return await self.save(link)
+
+    @staticmethod
+    def _is_same_link(existing: ExternalIdLink, incoming: ExternalIdLink) -> bool:
+        """Идемпотентный повтор: та же версия payload и тот же объект."""
+        return (
+            existing.idempotency_key == incoming.idempotency_key
+            and existing.object_type == incoming.object_type
+            and existing.object_id == incoming.object_id
+        )
 
     async def list_by_object(
         self,
@@ -85,9 +126,9 @@ class SqlAlchemyExternalIdLinkRepository(ExternalIdLinkRepository):
     def _to_domain(model: ExternalIdLinkModel) -> ExternalIdLink:
         return ExternalIdLink(
             id=model.id,
-            object_type=ExternalIdObjectType(model.object_type),
+            object_type=model.object_type,
             object_id=model.object_id,
-            source=ExternalIdSource(model.source),
+            source=model.source,
             external_id=model.external_id,
             payload_version=model.payload_version,
             idempotency_key=model.idempotency_key,
@@ -101,9 +142,9 @@ class SqlAlchemyExternalIdLinkRepository(ExternalIdLinkRepository):
     def _to_model(domain: ExternalIdLink) -> ExternalIdLinkModel:
         return ExternalIdLinkModel(
             id=domain.id,
-            object_type=domain.object_type.value,
+            object_type=domain.object_type,
             object_id=domain.object_id,
-            source=domain.source.value,
+            source=domain.source,
             external_id=domain.external_id,
             payload_version=domain.payload_version,
             idempotency_key=domain.idempotency_key,

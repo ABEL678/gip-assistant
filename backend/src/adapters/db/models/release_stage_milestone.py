@@ -31,7 +31,7 @@ class ReleaseStageMilestoneModel(Base, TimestampMixin):
         nullable=False,
     )
     formulation: Mapped[str] = mapped_column(String(500), nullable=False)
-    milestone_type: Mapped[str] = mapped_column(
+    milestone_type: Mapped[MilestoneType] = mapped_column(
         Enum(
             MilestoneType,
             name="milestone_type",

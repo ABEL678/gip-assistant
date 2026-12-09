@@ -6,11 +6,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.src.adapters.db.models.spine_call_log import SpineCallLogModel
 from backend.src.domain.entities.spine_call_log import SpineCallLog
 from backend.src.domain.ports.repositories import SpineCallLogRepository
-from backend.src.domain.value_objects.enums import (
-    SpineCallStatus,
-    SpineContract,
-    SpineDirection,
-)
 
 
 class SqlAlchemySpineCallLogRepository(SpineCallLogRepository):
@@ -41,9 +36,9 @@ class SqlAlchemySpineCallLogRepository(SpineCallLogRepository):
     def _to_domain(model: SpineCallLogModel) -> SpineCallLog:
         return SpineCallLog(
             id=model.id,
-            contract=SpineContract(model.contract),
-            direction=SpineDirection(model.direction),
-            status=SpineCallStatus(model.status),
+            contract=model.contract,
+            direction=model.direction,
+            status=model.status,
             external_ids=list(model.external_ids or []),
             duration_ms=model.duration_ms,
             error=model.error,
@@ -58,9 +53,9 @@ class SqlAlchemySpineCallLogRepository(SpineCallLogRepository):
     def _to_model(domain: SpineCallLog) -> SpineCallLogModel:
         return SpineCallLogModel(
             id=domain.id,
-            contract=domain.contract.value,
-            direction=domain.direction.value,
-            status=domain.status.value,
+            contract=domain.contract,
+            direction=domain.direction,
+            status=domain.status,
             external_ids=list(domain.external_ids or []),
             duration_ms=domain.duration_ms,
             error=domain.error,

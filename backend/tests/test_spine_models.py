@@ -131,8 +131,8 @@ async def test_release_stage_result_m2m(session):
     await session.flush()
 
     repo = SqlAlchemyReleaseStageRepository(session)
-    await repo.attach_result(stage.id, result_id)
-    await repo.attach_result(stage.id, result_id)
+    await repo.add_result_link(stage.id, result_id)
+    await repo.add_result_link(stage.id, result_id)
 
     assert await repo.result_ids(stage.id) == [result_id]
 

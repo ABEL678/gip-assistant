@@ -10,6 +10,7 @@ from uuid import UUID
 
 from backend.src.domain.entities.action import Action
 from backend.src.domain.entities.agent_log import AgentLogEntry
+from backend.src.domain.entities.backlog_item import BacklogItem
 from backend.src.domain.entities.change import Change
 from backend.src.domain.entities.cross_task import CrossTask
 from backend.src.domain.entities.decision import Decision
@@ -20,6 +21,7 @@ from backend.src.domain.entities.document_type import DocumentType
 from backend.src.domain.entities.document_version import DocumentVersion
 from backend.src.domain.entities.entity import Entity
 from backend.src.domain.entities.entity_type import EntityType
+from backend.src.domain.entities.external_id_link import ExternalIdLink
 from backend.src.domain.entities.goal import Goal
 from backend.src.domain.entities.import_log import ImportLog
 from backend.src.domain.entities.llm_settings import LLMSettings
@@ -27,14 +29,20 @@ from backend.src.domain.entities.norm import Norm
 from backend.src.domain.entities.premise import Premise
 from backend.src.domain.entities.project import Project
 from backend.src.domain.entities.project_standard import ProjectStandard
+from backend.src.domain.entities.release_stage import ReleaseStage
 from backend.src.domain.entities.result import Result
 from backend.src.domain.entities.revision import Revision
 from backend.src.domain.entities.revision_decision import RevisionDecision
+from backend.src.domain.entities.spine_call_log import SpineCallLog
 from backend.src.domain.entities.stop_flag import StopFlag
 from backend.src.domain.entities.task import Task
 from backend.src.domain.entities.user import User
 from backend.src.domain.value_objects.document import LifecycleStatus
-from backend.src.domain.value_objects.enums import ProjectStandardType
+from backend.src.domain.value_objects.enums import (
+    ExternalIdObjectType,
+    ExternalIdSource,
+    ProjectStandardType,
+)
 
 
 class ProjectRepository(ABC):
@@ -634,3 +642,87 @@ class LLMSettingsRepository(ABC):
     @abstractmethod
     async def deactivate_all(self) -> None:
         """Снять is_active со всех строк (перед активацией новой)."""
+
+
+class ReleaseStageRepository(ABC):
+    """Порт репозитория релиз-этапов (ReleaseStage, шаг 5.1)."""
+
+    @abstractmethod
+    async def save(self, stage: ReleaseStage) -> ReleaseStage:
+        """Создать или обновить этап (merge по id, M:N — delete + insert)."""
+
+    @abstractmethod
+    async def get(self, stage_id: UUID) -> ReleaseStage | None:
+        """Найти этап по ID."""
+
+    @abstractmethod
+    async def list_by_project(self, project_id: UUID) -> list[ReleaseStage]:
+        """Этапы проекта, сортировка по planned_start_date, created_at."""
+
+    @abstractmethod
+    async def attach_result(self, stage_id: UUID, result_id: UUID) -> None:
+        """Связать этап с результатом (M:N, идемпотентно)."""
+
+    @abstractmethod
+    async def result_ids(self, stage_id: UUID) -> list[UUID]:
+        """UUID результатов, реализуемых этапом."""
+
+
+class BacklogItemRepository(ABC):
+    """Порт репозитория элементов состава работ (BacklogItem, шаг 5.1)."""
+
+    @abstractmethod
+    async def save(self, item: BacklogItem) -> BacklogItem:
+        """Создать или обновить элемент (merge по id, M:N — delete + insert)."""
+
+    @abstractmethod
+    async def get(self, item_id: UUID) -> BacklogItem | None:
+        """Найти элемент по ID."""
+
+    @abstractmethod
+    async def list_by_stage(self, release_stage_id: UUID) -> list[BacklogItem]:
+        """Элементы этапа, сортировка по order_index."""
+
+    @abstractmethod
+    async def premise_ids(self, item_id: UUID) -> list[UUID]:
+        """UUID вводных, из которых создан элемент."""
+
+
+class ExternalIdLinkRepository(ABC):
+    """Порт реестра соответствия внутренних объектов и external_id (шаг 5.1)."""
+
+    @abstractmethod
+    async def save(self, link: ExternalIdLink) -> ExternalIdLink:
+        """Сохранить ссылку идемпотентно.
+
+        Если активная пара `(source, external_id)` уже есть — вернуть
+        существующую запись (игнор повтора), иначе создать новую.
+        """
+
+    @abstractmethod
+    async def get_or_none(
+        self,
+        source: ExternalIdSource,
+        external_id: str,
+    ) -> ExternalIdLink | None:
+        """Активная ссылка по паре `(source, external_id)` или None."""
+
+    @abstractmethod
+    async def list_by_object(
+        self,
+        object_type: ExternalIdObjectType,
+        object_id: UUID,
+    ) -> list[ExternalIdLink]:
+        """Ссылки объекта, сортировка по created_at DESC."""
+
+
+class SpineCallLogRepository(ABC):
+    """Порт журнала вызовов спайна (SpineCallLog, шаг 5.1)."""
+
+    @abstractmethod
+    async def save(self, entry: SpineCallLog) -> SpineCallLog:
+        """Записать вызов спайна (merge по id)."""
+
+    @abstractmethod
+    async def list_recent(self, limit: int = 50) -> list[SpineCallLog]:
+        """Последние записи журнала, сортировка по created_at DESC."""

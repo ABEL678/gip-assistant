@@ -1,0 +1,215 @@
+"""Тесты реестра ExternalId: идемпотентность и частичный UNIQUE (шаг 5.1).
+
+Интеграционные (реальная БД, savepoint-изоляция). Проверяют:
+- `get_or_none` матчит только активную пару `(source, external_id)`;
+- повтор активной пары → игнор (существующая запись) либо IntegrityError
+  на прямом INSERT (частичный UNIQUE `WHERE is_active`);
+- supersede: новая версия payload выключает старую ссылку;
+- внутренние UUID не выходят в DTO обмена.
+"""
+
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+
+from backend.src.adapters.db.models.external_id_link import ExternalIdLinkModel
+from backend.src.adapters.db.models.project import Project
+from backend.src.adapters.db.repositories.external_id_link_repo import (
+    SqlAlchemyExternalIdLinkRepository,
+)
+from backend.src.adapters.db.session import AsyncSessionLocal
+from backend.src.application.dto.spine import ExternalIdLinkRead
+from backend.src.domain.entities.external_id_link import ExternalIdLink
+from backend.src.domain.value_objects.enums import (
+    ExternalIdObjectType,
+    ExternalIdSource,
+)
+
+
+@pytest.fixture
+async def session():
+    """Сессия с SAVEPOINT: данные теста откатываются."""
+    async with AsyncSessionLocal() as s:
+        async with s.begin():
+            savepoint = await s.begin_nested()
+            yield s
+            await savepoint.rollback()
+
+
+async def _seed_project(session) -> object:
+    project_id = uuid4()
+    session.add(
+        Project(
+            id=project_id,
+            name="ExternalId Test Project",
+            code=f"EXT-{uuid4().hex[:8]}",
+            stage="PD",
+        )
+    )
+    await session.flush()
+    return project_id
+
+
+def _link(
+    *,
+    external_id: str = "SOD-BI-0001",
+    payload_version: str = "k1.v1",
+    idempotency_key: str | None = None,
+    object_id: object = None,
+    object_type: ExternalIdObjectType = ExternalIdObjectType.BACKLOG_ITEM,
+    source: ExternalIdSource = ExternalIdSource.SOD,
+    is_active: bool = True,
+) -> ExternalIdLink:
+    return ExternalIdLink(
+        object_type=object_type,
+        object_id=object_id or uuid4(),
+        source=source,
+        external_id=external_id,
+        payload_version=payload_version,
+        idempotency_key=idempotency_key or f"{external_id}:{payload_version}",
+        is_active=is_active,
+    )
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_external_id_link_get_or_none(session):
+    """Нет записи → None; активная → ссылка; inactive не матчится."""
+    repo = SqlAlchemyExternalIdLinkRepository(session)
+
+    assert await repo.get_or_none(ExternalIdSource.SOD, "SOD-BI-NONE") is None
+
+    saved = await repo.save(_link(external_id="SOD-BI-0002"))
+    found = await repo.get_or_none(ExternalIdSource.SOD, "SOD-BI-0002")
+    assert found is not None
+    assert found.id == saved.id
+    assert found.external_id == "SOD-BI-0002"
+
+    await session.execute(
+        text("UPDATE external_id_links SET is_active = false WHERE id = :id"),
+        {"id": saved.id},
+    )
+    await session.flush()
+    assert await repo.get_or_none(ExternalIdSource.SOD, "SOD-BI-0002") is None
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_external_id_link_partial_unique_index(session):
+    """Повтор активной пары: repo.save — игнор, прямой INSERT — IntegrityError."""
+    repo = SqlAlchemyExternalIdLinkRepository(session)
+    object_id = uuid4()
+    first = await repo.save(
+        _link(
+            external_id="SOD-BI-1000",
+            idempotency_key="SOD-BI-1000:k1.v1",
+            object_id=object_id,
+        )
+    )
+
+    # Идемпотентность через репозиторий: возвращается существующая запись.
+    second = await repo.save(
+        _link(
+            external_id="SOD-BI-1000",
+            idempotency_key="SOD-BI-1000:k1.v1-repeat",
+        )
+    )
+    assert second.id == first.id
+    count = (
+        await session.execute(
+            text(
+                "SELECT count(*) FROM external_id_links "
+                "WHERE source = 'sod' AND external_id = 'SOD-BI-1000'"
+            )
+        )
+    ).scalar_one()
+    assert count == 1
+
+    # Частичный UNIQUE на уровне БД: прямой INSERT дубля невозможен.
+    with pytest.raises(IntegrityError):
+        async with session.begin_nested():
+            session.add(
+                ExternalIdLinkModel(
+                    object_type=ExternalIdObjectType.TASK.value,
+                    object_id=uuid4(),
+                    source=ExternalIdSource.SOD.value,
+                    external_id="SOD-BI-1000",
+                    payload_version="k1.v1",
+                    idempotency_key="SOD-BI-1000:k1.v1-direct",
+                    is_active=True,
+                )
+            )
+            await session.flush()
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_external_id_link_supersede(session):
+    """Новая версия payload: старая ссылка is_active=False, обе строки истории."""
+    repo = SqlAlchemyExternalIdLinkRepository(session)
+    project_id = await _seed_project(session)
+
+    old = await repo.save(
+        _link(
+            external_id="SOD-BI-2000",
+            payload_version="k1.v1",
+            object_id=project_id,
+        )
+    )
+
+    # Supersede: клиент помечает старую ссылку неактивной (история остаётся).
+    await session.execute(
+        text("UPDATE external_id_links SET is_active = false WHERE id = :id"),
+        {"id": old.id},
+    )
+    await session.flush()
+
+    new = await repo.save(
+        _link(
+            external_id="SOD-BI-2000",
+            payload_version="k1.v2",
+            object_id=project_id,
+        )
+    )
+
+    assert new.id != old.id
+    assert new.is_active is True
+    rows = (
+        await session.execute(
+            text(
+                "SELECT count(*), count(*) FILTER (WHERE is_active) "
+                "FROM external_id_links WHERE external_id = 'SOD-BI-2000'"
+            )
+        )
+    ).one()
+    assert rows[0] == 2
+    assert rows[1] == 1
+
+    active = await repo.get_or_none(ExternalIdSource.SOD, "SOD-BI-2000")
+    assert active is not None
+    assert active.id == new.id
+    assert active.payload_version == "k1.v2"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_external_id_link_no_uuid_export(session):
+    """DTO обмена не отдаёт внутренние UUID как идентификаторы обмена."""
+    assert "object_id" not in ExternalIdLinkRead.model_fields
+
+    repo = SqlAlchemyExternalIdLinkRepository(session)
+    object_id = uuid4()
+    saved = await repo.save(
+        _link(
+            external_id="SOD-BI-3000",
+            object_type=ExternalIdObjectType.DELIVERABLE,
+            object_id=object_id,
+            source=ExternalIdSource.ASSISTANT,
+        )
+    )
+
+    dto = ExternalIdLinkRead.model_validate(saved)
+    payload = dto.model_dump()
+    assert "object_id" not in payload
+    assert payload["external_id"] == "SOD-BI-3000"
+    assert isinstance(payload["external_id"], str)
+    assert object_id != payload["external_id"]
+    assert str(object_id) not in str(payload)

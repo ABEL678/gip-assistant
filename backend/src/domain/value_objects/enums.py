@@ -177,3 +177,74 @@ class DataSecurityLevel(StrEnum):
     GREEN = "green"  # Обезличенные/открытые данные
     YELLOW = "yellow"  # Спецификации/ВОР/сметы после обезличивания
     RED = "red"  # Полные комплекты ПД, ПДн, договоры с суммами
+
+
+class ReleaseStageStatus(StrEnum):
+    """Статус релиз-этапа (шаг 5.1, пакет 7.1)."""
+
+    PLAN = "plan"  # В плане
+    IN_PROGRESS = "in_progress"  # В работе
+    ACCEPTED = "accepted"  # Принят (приёмка/экспертиза пройдена)
+    CLOSED = "closed"  # Закрыт
+    CANCELLED = "cancelled"  # Отменён
+
+
+class MilestoneType(StrEnum):
+    """Тип вехи релиз-этапа (шаг 5.1)."""
+
+    ACCEPTANCE = "acceptance"  # Приёмка
+    EXPERTISE = "expertise"  # Экспертиза
+
+
+class BacklogItemState(StrEnum):
+    """Состояние элемента состава работ (шаг 5.1)."""
+
+    DRAFT = "draft"  # Черновик
+    READY = "ready"  # Готов к работе
+    IN_PROGRESS = "in_progress"  # В работе
+    DONE = "done"  # Завершён
+    CANCELLED = "cancelled"  # Отменён
+
+
+class ExternalIdObjectType(StrEnum):
+    """Тип внутреннего объекта в реестре external_id (шаг 5.1)."""
+
+    BACKLOG_ITEM = "backlog_item"  # Элемент состава работ
+    TASK = "task"  # Задача
+    INCREMENT = "increment"  # Инкремент (К3)
+    DELIVERABLE = "deliverable"  # Результат поставки (сущности нет — только реестр)
+    DECISION = "decision"  # Решение
+    RFI = "rfi"  # Запрос информации
+
+
+class ExternalIdSource(StrEnum):
+    """Источник идентификатора обмена (шаг 5.1)."""
+
+    SOD = "sod"  # Идентификатор присвоен СОД
+    ASSISTANT = "assistant"  # Идентификатор присвоен ассистентом
+
+
+class SpineContract(StrEnum):
+    """Контракт спайна (SPINE_CONTRACTS_K1_K5.md)."""
+
+    K1 = "K1"  # Контракт K1
+    K2 = "K2"  # Контракт K2
+    K3 = "K3"  # Контракт K3
+    K4 = "K4"  # Контракт K4
+    K5 = "K5"  # Контракт K5
+
+
+class SpineDirection(StrEnum):
+    """Направление вызова спайна (шаг 5.1)."""
+
+    TO_SOD = "to_sod"  # Ассистент → СОД
+    FROM_SOD = "from_sod"  # СОД → ассистент
+
+
+class SpineCallStatus(StrEnum):
+    """Статус вызова спайна (шаг 5.1)."""
+
+    OK = "ok"  # Успешно
+    FAILED = "failed"  # Ошибка
+    TIMEOUT = "timeout"  # Таймаут
+    SKIPPED = "skipped"  # Пропущен (идемпотентность/отключено)

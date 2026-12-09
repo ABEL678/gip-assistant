@@ -1,11 +1,15 @@
-"""Единый маппинг доменных ошибок спайна в HTTP-коды (шаг 5.2, аудит).
+"""Единый маппинг доменных ошибок спайна в HTTP-коды (5.2, аудит 5.3).
 
 Регистрируется в `main.py` и в тестовых приложениях:
 `SpinePayloadConflictError`/`ExternalIdLinkConflictError` → 409,
 `SpinePayloadRejectedError` → 400, `SpineScopeError` → 403,
 `SpineAuthError` → 502, `SpineUnavailableError` → 202 (`queued`).
-Токен в тело ответа не попадает: текст ошибки уже маскирован клиентом и
-обрезается до 500 символов.
+
+Инвариант §6.2 плана 5.3: текст исключения в тело ответа **не попадает** —
+`detail` фиксирован для каждого обработчика. Диагностический текст (уже
+маскированный клиентом спайна) пишется только в `spine_call_log`/логи.
+Причина: у подклассов `SpineAuthError`/`SpineScopeError`/… свои обработчики,
+поэтому фикс базового `SpineError` инвариант «не светить токен» не закрывает.
 """
 
 from __future__ import annotations
@@ -25,40 +29,46 @@ from backend.src.domain.ports.spine_port import (
     SpineUnavailableError,
 )
 
-_MAX_DETAIL = 500
-
-
-def _detail(exc: Exception) -> str:
-    return (str(exc) or type(exc).__name__)[:_MAX_DETAIL]
+# Фиксированные безопасные тексты: без str(exc) и без токена.
+_SPINE_DETAIL = "ошибка контура спайна"
+_SPINE_AUTH_DETAIL = "ошибка аутентификации в спайне"
+_SPINE_CONFLICT_DETAIL = "конфликт контура спайна"
+_REGISTRY_CONFLICT_DETAIL = "конфликт реестра внешних идентификаторов"
 
 
 async def _conflict(_: Request, exc: Exception) -> JSONResponse:
-    return JSONResponse(status_code=409, content={"detail": _detail(exc)})
+    return JSONResponse(status_code=409, content={"detail": _SPINE_CONFLICT_DETAIL})
+
+
+async def _registry_conflict(_: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(
+        status_code=409, content={"detail": _REGISTRY_CONFLICT_DETAIL}
+    )
 
 
 async def _rejected(_: Request, exc: Exception) -> JSONResponse:
-    return JSONResponse(status_code=400, content={"detail": _detail(exc)})
+    return JSONResponse(status_code=400, content={"detail": _SPINE_DETAIL})
 
 
 async def _forbidden(_: Request, exc: Exception) -> JSONResponse:
-    return JSONResponse(status_code=403, content={"detail": _detail(exc)})
+    return JSONResponse(status_code=403, content={"detail": _SPINE_DETAIL})
 
 
 async def _bad_gateway(_: Request, exc: Exception) -> JSONResponse:
-    return JSONResponse(status_code=502, content={"detail": _detail(exc)})
+    return JSONResponse(status_code=502, content={"detail": _SPINE_AUTH_DETAIL})
 
 
 async def _queued(_: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(
         status_code=202,
-        content={"status": "queued", "detail": _detail(exc)},
+        content={"status": "queued", "detail": _SPINE_DETAIL},
     )
 
 
 def register_spine_exception_handlers(app: FastAPI) -> None:
     """Подключить маппинг ошибок спайна/реестра к приложению."""
     app.add_exception_handler(SpinePayloadConflictError, _conflict)
-    app.add_exception_handler(ExternalIdLinkConflictError, _conflict)
+    app.add_exception_handler(ExternalIdLinkConflictError, _registry_conflict)
     app.add_exception_handler(SpinePayloadRejectedError, _rejected)
     app.add_exception_handler(SpineScopeError, _forbidden)
     app.add_exception_handler(SpineAuthError, _bad_gateway)

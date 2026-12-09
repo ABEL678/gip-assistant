@@ -84,7 +84,15 @@ class SpineOutboxService:
 
     async def process_due(self, limit: int = 10) -> OutboxProcessResult:
         result = OutboxProcessResult()
-        due = await self._outbox_repo.claim_due(limit)
+        try:
+            due = await self._outbox_repo.claim_due(limit)
+        except Exception as err:  # noqa: BLE001 - очередь не роняет запрос
+            # Ошибка выбора очереди (БД недоступна) не выходит наружу:
+            # обработка не начинается, результат возвращается (§6.3 плана).
+            result.errors.append(
+                f"claim_due {type(err).__name__}: {err}"[:200]
+            )
+            return result
         for entry in due:
             result.processed += 1
             try:

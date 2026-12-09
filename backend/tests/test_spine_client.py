@@ -265,3 +265,41 @@ async def test_backoff_jitter_within_bounds(spine_session, log_repo):
         await service.execute(_request())
     assert 0.4 <= sleeps[0] <= 0.6
     assert 0.8 <= sleeps[1] <= 1.2
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_jitter_never_exceeds_backoff_max(spine_session, log_repo):
+    """Jitter не выводит задержку выше BACKOFF_MAX (план 5.3 §6.1)."""
+    sleeps: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="boom")
+
+    def _client_with(rng) -> SpineClient:
+        return SpineClient(
+            base_url="https://sod.test",
+            api_token="secret-token",
+            scopes={"backlog:sync"},
+            max_attempts=2,
+            backoff_base_seconds=8.0,
+            backoff_max_seconds=8.0,  # база равна потолку
+            backoff_jitter=0.2,
+            rng=rng,
+            sleep=_sleep,
+            transport=httpx.MockTransport(handler),
+        )
+
+    async def _sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    service = SpineCallService(port=_client_with(lambda: 1.0), log_repo=log_repo)
+    with pytest.raises(SpineUnavailableError):
+        await service.execute(_request())
+    assert sleeps == [8.0]  # 8.0 * 1.2 = 9.6 → ограничено потолком
+    assert all(delay <= 8.0 for delay in sleeps)
+
+    sleeps.clear()
+    service = SpineCallService(port=_client_with(lambda: 0.0), log_repo=log_repo)
+    with pytest.raises(SpineUnavailableError):
+        await service.execute(_request())
+    assert sleeps == [pytest.approx(6.4)]  # 0.8 · cap

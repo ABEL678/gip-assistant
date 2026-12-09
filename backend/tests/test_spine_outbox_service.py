@@ -357,3 +357,27 @@ async def test_process_due_never_raises(bundle):
     assert stored.status == SpineOutboxStatus.PENDING
     assert stored.attempts == 1
     assert "RuntimeError" in (stored.last_error or "")
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_process_due_claim_error_never_raises():
+    """Ошибка claim_due не выходит наружу: результат с errors (план §6.3)."""
+
+    class _BrokenOutboxRepo:
+        async def claim_due(self, limit: int = 10):  # pragma: no cover - бросает
+            raise RuntimeError("db is down")
+
+    service = SpineOutboxService(
+        outbox_repo=_BrokenOutboxRepo(),
+        link_repo=object(),
+        decision_repo=object(),
+        plan_repo=object(),
+        call_service=object(),
+    )
+    result = await service.process_due()
+
+    assert result.processed == 0
+    assert result.sent == 0
+    assert result.errors
+    assert "claim_due" in result.errors[0]
+    assert "RuntimeError" in result.errors[0]

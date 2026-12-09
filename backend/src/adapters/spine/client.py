@@ -92,7 +92,13 @@ class SpineClient(SpinePort):
         return None
 
     def _backoff(self, attempt_index: int) -> float:
-        """Задержка ретрая: base·factor^n + jitter (±j доля), не выше max."""
+        """Задержка ретрая: base·factor^n, jitter (±j доля), не выше max.
+
+        Инвариант плана 5.3 §6.1: jitter применяется к уже ограниченной базе,
+        после чего итоговая задержка повторно ограничивается `backoff_max` —
+        задержка никогда не превышает `SPINE_BACKOFF_MAX_SECONDS`
+        (даже при `rng → 1.0`).
+        """
         delay = min(
             self._backoff_base * (self._backoff_factor**attempt_index),
             self._backoff_max,
@@ -100,7 +106,7 @@ class SpineClient(SpinePort):
         if self._backoff_jitter:
             noise = (self._rng() * 2.0 - 1.0) * self._backoff_jitter
             delay = delay * (1.0 + noise)
-        return max(0.0, delay)
+        return max(0.0, min(delay, self._backoff_max))
 
     async def send(self, request: SpineRequest) -> SpineResponse:
         if not self._enabled:

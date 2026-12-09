@@ -19,6 +19,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyActionRepository,
     SqlAlchemyAgentLogRepository,
     SqlAlchemyBacklogItemRepository,
+    SqlAlchemyBacklogItemRfiLinkRepository,
     SqlAlchemyChangeRepository,
     SqlAlchemyCrossTaskRepository,
     SqlAlchemyDecisionLinkRepository,
@@ -39,6 +40,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyManagementDecisionRepository,
     SqlAlchemyNormRepository,
     SqlAlchemyPremiseRepository,
+    SqlAlchemyPresentationOutcomeRepository,
     SqlAlchemyProjectRepository,
     SqlAlchemyProjectStandardRepository,
     SqlAlchemyReleaseStageMilestoneRepository,
@@ -49,6 +51,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyRfiRepository,
     SqlAlchemySpineCallLogRepository,
     SqlAlchemySpineOutboxRepository,
+    SqlAlchemyStageProgressRepository,
     SqlAlchemyStopFlagRepository,
     SqlAlchemyTaskRepository,
     SqlAlchemyUserRepository,
@@ -77,6 +80,7 @@ from backend.src.domain.ports.repositories import (
     ActionRepository,
     AgentLogRepository,
     BacklogItemRepository,
+    BacklogItemRfiLinkRepository,
     ChangeRepository,
     CrossTaskRepository,
     DecisionLinkRepository,
@@ -96,6 +100,7 @@ from backend.src.domain.ports.repositories import (
     ManagementDecisionRepository,
     NormRepository,
     PremiseRepository,
+    PresentationOutcomeRepository,
     ProjectRepository,
     ProjectStandardRepository,
     ReleaseStageMilestoneRepository,
@@ -106,6 +111,7 @@ from backend.src.domain.ports.repositories import (
     RfiRepository,
     SpineCallLogRepository,
     SpineOutboxRepository,
+    StageProgressRepository,
     StopFlagRepository,
     TaskRepository,
     UserRepository,
@@ -120,6 +126,7 @@ from backend.src.domain.ports.token_service_port import (
 from backend.src.domain.services import (
     ActionService,
     AgentLogService,
+    BacklogItemRfiLinkService,
     BacklogItemService,
     ChangeService,
     DecisionLinkService,
@@ -142,6 +149,7 @@ from backend.src.domain.services import (
     PremiseService,
     ProjectStandardService,
     ProposalProtocolService,
+    ReleaseStageViewService,
     ResultService,
     RevisionDecisionService,
     RevisionService,
@@ -871,6 +879,25 @@ def get_spine_outbox_repo(session: DbSession) -> SpineOutboxRepository:
     return SqlAlchemySpineOutboxRepository(session)
 
 
+def get_stage_progress_repo(session: DbSession) -> StageProgressRepository:
+    """Снимки фактов К3/К4 (шаг 5.3, append-only)."""
+    return SqlAlchemyStageProgressRepository(session)
+
+
+def get_presentation_outcome_repo(
+    session: DbSession,
+) -> PresentationOutcomeRepository:
+    """Протоколы предъявления К5 (шаг 5.3, append-only)."""
+    return SqlAlchemyPresentationOutcomeRepository(session)
+
+
+def get_backlog_item_rfi_link_repo(
+    session: DbSession,
+) -> BacklogItemRfiLinkRepository:
+    """SLA-зависимости «элемент состава ↔ RFI» (шаг 5.3)."""
+    return SqlAlchemyBacklogItemRfiLinkRepository(session)
+
+
 def get_external_structure_resolver(
     session: DbSession,
 ) -> ExternalStructureResolverPort:
@@ -905,6 +932,15 @@ ImplementationPlanRepoDep = Annotated[
 ]
 SpineOutboxRepoDep = Annotated[
     SpineOutboxRepository, Depends(get_spine_outbox_repo)
+]
+StageProgressRepoDep = Annotated[
+    StageProgressRepository, Depends(get_stage_progress_repo)
+]
+PresentationOutcomeRepoDep = Annotated[
+    PresentationOutcomeRepository, Depends(get_presentation_outcome_repo)
+]
+BacklogItemRfiLinkRepoDep = Annotated[
+    BacklogItemRfiLinkRepository, Depends(get_backlog_item_rfi_link_repo)
 ]
 ExternalStructureResolverDep = Annotated[
     ExternalStructureResolverPort, Depends(get_external_structure_resolver)
@@ -960,6 +996,10 @@ def get_spine_sync_service(
     call_service: SpineCallServiceDep,
     outbox_service: SpineOutboxServiceDep,
     resolver: ExternalStructureResolverDep,
+    stage_progress_repo: StageProgressRepoDep,
+    presentation_outcome_repo: PresentationOutcomeRepoDep,
+    task_repo: TaskRepoDep,
+    decision_repo: DecisionRepoDep,
 ) -> SpineSyncService:
     return SpineSyncService(
         stage_repo=stage_repo,
@@ -973,6 +1013,10 @@ def get_spine_sync_service(
         outbox_service=outbox_service,
         resolver=resolver,
         project_structures_path=settings.SPINE_PROJECT_STRUCTURES_PATH,
+        stage_progress_repo=stage_progress_repo,
+        presentation_outcome_repo=presentation_outcome_repo,
+        task_repo=task_repo,
+        decision_repo=decision_repo,
     )
 
 
@@ -1029,4 +1073,55 @@ SpineArtifactServiceDep = Annotated[
 ]
 BacklogItemServiceDep = Annotated[
     BacklogItemService, Depends(get_backlog_item_service)
+]
+
+
+# ---------- Шаг 5.3: pull К3/К4/К5 и чтение для ГИПа ----------
+
+
+def get_release_stage_view_service(
+    stage_repo: ReleaseStageRepoDep,
+    milestone_repo: ReleaseStageMilestoneRepoDep,
+    backlog_repo: BacklogItemRepoDep,
+    progress_repo: StageProgressRepoDep,
+    outcome_repo: PresentationOutcomeRepoDep,
+    decision_repo: DecisionRepoDep,
+    rfi_link_repo: BacklogItemRfiLinkRepoDep,
+    link_repo: ExternalIdLinkRepoDep,
+    task_repo: TaskRepoDep,
+) -> ReleaseStageViewService:
+    """Обзор этапа: последние снимки К3/К4, исходы К5, привязка элементов."""
+    return ReleaseStageViewService(
+        stage_repo=stage_repo,
+        milestone_repo=milestone_repo,
+        backlog_repo=backlog_repo,
+        progress_repo=progress_repo,
+        outcome_repo=outcome_repo,
+        decision_repo=decision_repo,
+        rfi_link_repo=rfi_link_repo,
+        link_repo=link_repo,
+        task_repo=task_repo,
+    )
+
+
+def get_backlog_item_rfi_link_service(
+    link_repo: BacklogItemRfiLinkRepoDep,
+    backlog_repo: BacklogItemRepoDep,
+    task_repo: TaskRepoDep,
+    progress_repo: StageProgressRepoDep,
+) -> BacklogItemRfiLinkService:
+    """SLA-зависимости RFI ↔ элемент состава (привязка — действие ГИПа)."""
+    return BacklogItemRfiLinkService(
+        link_repo=link_repo,
+        backlog_repo=backlog_repo,
+        task_repo=task_repo,
+        progress_repo=progress_repo,
+    )
+
+
+ReleaseStageViewServiceDep = Annotated[
+    ReleaseStageViewService, Depends(get_release_stage_view_service)
+]
+BacklogItemRfiLinkServiceDep = Annotated[
+    BacklogItemRfiLinkService, Depends(get_backlog_item_rfi_link_service)
 ]

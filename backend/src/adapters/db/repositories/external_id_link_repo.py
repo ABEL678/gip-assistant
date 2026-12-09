@@ -138,6 +138,26 @@ class SqlAlchemyExternalIdLinkRepository(ExternalIdLinkRepository):
         result = await self._session.execute(stmt)
         return [self._to_domain(m) for m in result.scalars().all()]
 
+    async def list_active_by_objects(
+        self,
+        object_type: ExternalIdObjectType,
+        object_ids: list[UUID],
+    ) -> list[ExternalIdLink]:
+        """Активные ссылки батчем (без N+1); пустой список → без запроса."""
+        if not object_ids:
+            return []
+        stmt = (
+            select(ExternalIdLinkModel)
+            .where(
+                ExternalIdLinkModel.object_type == object_type,
+                ExternalIdLinkModel.object_id.in_(object_ids),
+                ExternalIdLinkModel.is_active.is_(True),
+            )
+            .order_by(ExternalIdLinkModel.created_at.desc())
+        )
+        result = await self._session.execute(stmt)
+        return [self._to_domain(m) for m in result.scalars().all()]
+
     # ---------- Mapping ----------
 
     @staticmethod

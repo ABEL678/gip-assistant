@@ -44,6 +44,20 @@ class SqlAlchemyReleaseStageRepository(ReleaseStageRepository):
             stages.append(self._to_domain(model, result_ids=result_ids))
         return stages
 
+    async def get_by_spine_external_id(
+        self, external_id: str
+    ) -> ReleaseStage | None:
+        """Этап по стабильному идентификатору обмена (pull К3/К4/К5)."""
+        stmt = select(ReleaseStageModel).where(
+            ReleaseStageModel.spine_external_id == external_id
+        )
+        result = await self._session.execute(stmt)
+        model = result.scalar_one_or_none()
+        if model is None:
+            return None
+        result_ids = await self.result_ids(model.id)
+        return self._to_domain(model, result_ids=result_ids)
+
     async def save(self, stage: ReleaseStage) -> ReleaseStage:
         model = self._to_model(stage)
         merged = await self._session.merge(model)

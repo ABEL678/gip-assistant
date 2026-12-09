@@ -1,0 +1,79 @@
+"""Доменная сущность StageProgress (снимок факта К3/К4, шаг 5.3).
+
+Семантика: **неизменяемый снимок факта** конкретного контракта
+(append-only, без редактирования). История = несколько строк разных
+`payload_version`; последний снимок — по `received_at`.
+
+- К3: одна строка на комплект (`external_id` = id комплекта в СОД);
+- К4: одна строка на срез этапа (`external_id` = `spine_external_id` этапа).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+from uuid import UUID, uuid4
+
+from backend.src.domain.value_objects.enums import (
+    ExternalIdSource,
+    IncrementStatus,
+    SpineContract,
+)
+
+
+@dataclass
+class StageProgress:
+    """Снимок факта К3/К4 по релиз-этапу.
+
+    Args:
+        release_stage_id: UUID релиз-этапа (N:1).
+        contract: Контракт K3/K4.
+        external_id: id комплекта (К3) или id этапа в СОД (К4).
+        payload_version: `<schema>.<hash12>` — ключ идемпотентности.
+
+    Kwargs:
+        increment_status: Статус комплекта (только К3).
+        status_changed_at: Когда статус сменился (только К3).
+        norm_hours_accepted: Принятые нормо-часы (К4).
+        norm_hours_total: Знаменатель burn-up (К4).
+        burnup: Разделы ПП № 87 с принятыми/полными нормо-часами (К4).
+        increments: Детализация по комплектам (К4).
+        backlog_item_external_ids: Элементы состава, покрытые комплектом (К3).
+        forecast_acceptance_date: Прогноз приёмки — факт СОД (К4).
+        forecast_generated_at: Когда прогноз рассчитан в СОД (К4).
+        plan_deviation_norm_hours: Отклонение от плана, нормо-часы (К4).
+        plan_deviation_days: Отклонение от плана, дни (К4).
+        source: Источник истины (по умолчанию СОД).
+        payload_hash: sha256 канонического тела ответа.
+        raw: Принятый факт как есть.
+        received_at: Когда снимок принят.
+        id: UUID снимка.
+    """
+
+    # Обязательные (без default)
+    release_stage_id: UUID
+    contract: SpineContract
+    external_id: str
+    payload_version: str
+
+    # Опциональные (с default)
+    increment_status: IncrementStatus | None = None
+    status_changed_at: datetime | None = None
+    norm_hours_accepted: Decimal | None = None
+    norm_hours_total: Decimal | None = None
+    burnup: list[dict[str, Any]] = field(default_factory=list)
+    increments: list[dict[str, Any]] = field(default_factory=list)
+    backlog_item_external_ids: list[str] = field(default_factory=list)
+    forecast_acceptance_date: date | None = None
+    forecast_generated_at: datetime | None = None
+    plan_deviation_norm_hours: Decimal | None = None
+    plan_deviation_days: int | None = None
+    source: ExternalIdSource = ExternalIdSource.SOD
+    payload_hash: str | None = None
+    raw: dict[str, Any] = field(default_factory=dict)
+    received_at: datetime | None = None
+    id: UUID = field(default_factory=uuid4)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None

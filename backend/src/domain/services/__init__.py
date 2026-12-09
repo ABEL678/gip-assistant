@@ -2,6 +2,9 @@
 
 from backend.src.domain.services.action_service import ActionService
 from backend.src.domain.services.agent_log_service import AgentLogService
+from backend.src.domain.services.backlog_item_rfi_link_service import (
+    BacklogItemRfiLinkService,
+)
 from backend.src.domain.services.backlog_item_service import BacklogItemService
 from backend.src.domain.services.change_service import ChangeService
 from backend.src.domain.services.decision_link_service import DecisionLinkService
@@ -28,6 +31,9 @@ from backend.src.domain.services.norm_service import NormService
 from backend.src.domain.services.premise_service import PremiseService
 from backend.src.domain.services.project_standard_service import ProjectStandardService
 from backend.src.domain.services.proposal_protocol_service import ProposalProtocolService
+from backend.src.domain.services.release_stage_view_service import (
+    ReleaseStageViewService,
+)
 from backend.src.domain.services.result_service import ResultService
 from backend.src.domain.services.revision_decision_service import RevisionDecisionService
 from backend.src.domain.services.revision_service import RevisionService
@@ -50,6 +56,7 @@ __all__ = [
     "ActionService",
     "AgentLogService",
     "BacklogItemService",
+    "BacklogItemRfiLinkService",
     "ChangeService",
     "DecisionLinkService",
     "DecisionNormService",
@@ -75,6 +82,7 @@ __all__ = [
     "RfiAgentService",
     "RfiProposalService",
     "RfiService",
+    "ReleaseStageViewService",
     "ResultService",
     "RevisionDecisionService",
     "RevisionService",

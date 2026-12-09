@@ -1263,7 +1263,9 @@ result, error, evidence, created_at}]`; `action` — `run` / `list_overdue` / `e
 `409` — конфликт идемпотентности (`SpinePayloadConflictError`,
 `ExternalIdLinkConflictError`); `400` — payload отклонён СОД; `403` — нет
 scope; `502` — отказ аутентификации/базовый `SpineError`; `202`
-(`status="queued"`) — СОД недоступен, вызов в `spine_outbox`.
+(`status="queued"`) — СОД недоступен, вызов в `spine_outbox` (только для
+push К1/К2; pull К3/К4/К5 отвечает `503`). `detail` фиксирован для каждого
+кода — токен/текст исключения в тело не попадают (шаг 5.3, §6.2).
 
 ### POST /api/release-stages/{stage_id}/sync
 
@@ -1298,6 +1300,67 @@ JSONB-вхождение). Доступно любому аутентифици�
 
 Ручной разбор очереди (ГИП): `limit` (1–100), `call_key` (оживление `dead`).
 Ответ: `processed/sent/failed/dead/errors/revived`.
+
+---
+
+## 21e. Контракты вверх К3/К4/К5 и страница релиз-этапа (шаг 5.3)
+
+**Направление — PULL** (решение владельца 09.12.2026): Ассистент читает
+СОД через `SpinePort` (`GET`-пути PROVISIONAL до спеки Ф3.2:
+`/projects/{code}/increments/`, `/speed/`, `/presentations/`; схемы
+`k3-sets-v1`/`k4-speed-v1`/`k5-presentations-v1`). Входящего приёма нет:
+`/api/spine/ingest/*`, `SpineIngestTokenDep`, `SPINE_INGEST_TOKEN` не
+вводятся. Факты хранятся append-only (`stage_progress`,
+`presentation_outcomes`), замечания К5 не редактируются — из них создаются
+`Task`/`Decision(decision_type=presentation, state=proposed)`.
+
+Все эндпоинты — под `get_current_user`; pull и привязка RFI — только ГИП
+(`403` иначе). Идемпотентность — `source + external_id + payload_version`;
+повторный pull того же ответа дублей не создаёт. Отказ применения (схема,
+откат версии, чужой этап/проект) — `422` без частичной записи, с телом
+`{status:"rejected", contract, diagnostics}` и строкой `spine_call_log`.
+Недоступность СОД при pull — `503` (в очередь не ставится).
+
+### POST /api/spine/pull/k3 | k4 | k5
+
+Body: `{"release_stage_id": UUID}`. Ответ: `status` (`ok`/`duplicate`/
+`rejected`), `contract`, `accepted`, `duplicates`, `diagnostics`,
+`payload_version`, `fetched_at`; внутренние UUID не выходят. `404` — этапа
+нет; `503` — СОД недоступен; `502/403/400/409` — маппинг ошибок спайна.
+
+### GET /api/release-stages?project_id=
+
+Список релиз-этапов проекта.
+
+### GET /api/release-stages/{stage_id}/overview
+
+Агрегат страницы: `stage`, `milestones`, `backlog_items` (последний
+`increment_status`, `presentation_outcome`, `remarks_count`, `rfi_links`,
+`rfi_sla_overdue`), `progress` (снимки К3/К4), `latest_k4`, `presentations`
+(исходы К5 + `decision` + `created_tasks`), `decisions` (core Decision из
+К5), `rfi_links`, `diagnostics`. `404` — этапа нет. Правило агрегации:
+статус — последний снимок комплекта, при равенстве «худший» по шкале
+`draft < ready < presented < accepted < accepted_with_remarks < rejected`;
+исход/замечания — последний протокол по `presented_at`.
+
+### GET /api/management-decisions?release_stage_id=
+
+Панель «Решения»: `ManagementDecision` этапа (5 статусов).
+
+### GET /api/management-decisions/{decision_id}
+
+Карточка решения. `404`.
+
+### POST /api/backlog-items/{item_id}/rfi-links
+
+Привязать RFI как SLA-зависимость (ГИП). Body: `rfi_task_id`, `sla_type`
+(`response`/`delivery`/`escalation`), `affects_forecast`, `impact_days`
+(0–365). `400` — не RFI/чужой проект/неверный SLA; `403` — не ГИП.
+
+### GET /api/spine/health
+
+Health-панель: `outbox` (счётчики `pending/in_flight/sent/dead`),
+`last_calls` (последние 20 `spine_call_log`), `errors`.
 
 ---
 

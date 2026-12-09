@@ -133,6 +133,9 @@ class DecisionState(StrEnum):
     ACCEPTED = "accepted"  # Принято
     CANCELLED = "cancelled"  # Отменено
     REPLACED = "replaced"  # Заменено
+    # Additive-значение шага 5.3 (решение владельца №4): предложение системы
+    # из замечаний предъявления К5; ГИП утверждает в существующем контуре.
+    PROPOSED = "proposed"  # Предложено
 
 
 class NormType(StrEnum):
@@ -291,3 +294,22 @@ class SpineOutboxStatus(StrEnum):
     IN_FLIGHT = "in_flight"
     SENT = "sent"
     DEAD = "dead"
+
+
+class IncrementStatus(StrEnum):
+    """Статус комплекта СОД (К3, ТЗ 8.0 §3.6 Т1; шаг 5.3)."""
+
+    DRAFT = "draft"  # Черновик
+    READY = "ready"  # Готов к предъявлению
+    PRESENTED = "presented"  # Предъявлен
+    ACCEPTED = "accepted"  # Принят
+    ACCEPTED_WITH_REMARKS = "accepted_with_remarks"  # Принят с замечаниями
+    REJECTED = "rejected"  # Отклонён
+
+
+class PresentationOutcomeStatus(StrEnum):
+    """Исход протокола предъявления (К5, SPINE_CONTRACTS §6; шаг 5.3)."""
+
+    ACCEPTED = "accepted"  # Принят
+    ACCEPTED_WITH_REMARKS = "accepted_with_remarks"  # Принят с замечаниями
+    REJECTED = "rejected"  # Отклонён

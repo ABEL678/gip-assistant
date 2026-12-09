@@ -60,6 +60,26 @@ class SqlAlchemyDecisionRepository(DecisionRepository):
             )
         return decisions
 
+    async def get_by_ids(self, decision_ids: list[UUID]) -> list[Decision]:
+        """Решения по списку ID (карточки решений, созданных из К5).
+
+        Пустой список → пустой результат без запроса в БД.
+        """
+        if not decision_ids:
+            return []
+        stmt = select(DecisionModel).where(
+            DecisionModel.id.in_(decision_ids)
+        )
+        result = await self._session.execute(stmt)
+        decisions = []
+        for m in result.scalars().all():
+            goal_ids = await self._fetch_goal_ids(m.id)
+            premise_ids = await self._fetch_premise_ids(m.id)
+            decisions.append(
+                self._to_domain(m, goal_ids=goal_ids, premise_ids=premise_ids)
+            )
+        return decisions
+
     async def save(self, decision: Decision) -> Decision:
         model = self._to_model(decision)
         merged = await self._session.merge(model)

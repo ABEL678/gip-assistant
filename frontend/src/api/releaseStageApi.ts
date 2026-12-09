@@ -1,0 +1,454 @@
+import { apiClient } from "./client"
+
+// ====== Словарные типы (значения — как в backend enums) ======
+
+export type StageType = "EP" | "PP" | "PD" | "RD"
+
+export type ReleaseStageStatus =
+  | "plan"
+  | "in_progress"
+  | "accepted"
+  | "closed"
+  | "cancelled"
+
+export type MilestoneType = "acceptance" | "expertise"
+
+export type BacklogItemState =
+  | "draft"
+  | "ready"
+  | "in_progress"
+  | "done"
+  | "cancelled"
+
+export type IncrementStatus =
+  | "draft"
+  | "ready"
+  | "presented"
+  | "accepted"
+  | "accepted_with_remarks"
+  | "rejected"
+
+export type PresentationOutcomeStatus =
+  | "accepted"
+  | "accepted_with_remarks"
+  | "rejected"
+
+export type ManagementDecisionStatus =
+  | "proposed"
+  | "approved"
+  | "sent"
+  | "implemented"
+  | "verified"
+
+export type ManagementDecisionBasis = "bi_slice" | "rule" | "llm_proposal"
+
+export type DecisionType = "decision" | "presentation" | "retrospective"
+
+export type DecisionState =
+  | "plan"
+  | "in_progress"
+  | "proposed"
+  | "accepted"
+  | "cancelled"
+  | "replaced"
+
+export type SpineContract = "K1" | "K2" | "K3" | "K4" | "K5"
+
+/** Контракты, которые можно запросить через pull. */
+export type PullContract = "K3" | "K4" | "K5"
+
+export type SpineDirection = "to_sod" | "from_sod"
+
+export type SpineCallStatus = "ok" | "failed" | "timeout" | "skipped"
+
+export type SpinePullStatus = "ok" | "duplicate" | "rejected"
+
+export type SlaType = "response" | "delivery" | "escalation"
+
+export type RemarkSeverity = "blocking" | "major" | "minor"
+
+/** Decimal из backend может прийти числом или строкой. */
+export type DecimalLike = number | string
+
+export function toNumber(value: DecimalLike | null | undefined): number {
+  if (value === null || value === undefined) return 0
+  const parsed = typeof value === "number" ? value : Number(value)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+// ====== Read-модели ======
+
+export interface ReleaseStage {
+  id: string
+  project_id: string
+  name: string
+  stage: StageType
+  status: ReleaseStageStatus
+  planned_start_date: string | null
+  planned_end_date: string | null
+  actual_start_date: string | null
+  actual_end_date: string | null
+  section_codes: string[]
+  result_ids: string[]
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface ReleaseStageMilestone {
+  id: string
+  release_stage_id: string
+  formulation: string
+  milestone_type: MilestoneType
+  planned_date: string | null
+  actual_date: string | null
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface BacklogItem {
+  id: string
+  project_id: string
+  release_stage_id: string
+  formulation: string
+  estimate_norm_hours: DecimalLike
+  priority: number
+  section_code: string
+  order_index: number
+  state: BacklogItemState
+  source_decision_id: string | null
+  premise_ids: string[]
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+/** Строка элемента состава в overview: элемент + последние факты К3/К5. */
+export interface BacklogItemOverview {
+  id: string
+  formulation: string
+  section_code: string
+  estimate_norm_hours: DecimalLike
+  priority: number
+  order_index: number
+  state: BacklogItemState
+  external_id?: string | null
+  increment_external_id?: string | null
+  increment_status?: IncrementStatus | null
+  presentation_outcome?: PresentationOutcomeStatus | null
+  remarks_count?: number
+  rfi_links?: BacklogItemRfiLink[]
+  rfi_sla_overdue?: boolean
+}
+
+export interface BurnupSection {
+  section_code: string
+  accepted_norm_hours: DecimalLike
+  total_norm_hours: DecimalLike
+}
+
+export interface K4IncrementNorm {
+  external_id: string
+  norm_hours_accepted: DecimalLike
+}
+
+/** Снимок факта К3 (статус комплекта) или К4 (скорость/прогноз). */
+export interface StageProgress {
+  id: string
+  release_stage_id: string
+  contract: SpineContract
+  external_id: string
+  increment_status: IncrementStatus | null
+  status_changed_at: string | null
+  norm_hours_accepted: DecimalLike | null
+  norm_hours_total: DecimalLike | null
+  burnup: BurnupSection[]
+  increments: K4IncrementNorm[]
+  backlog_item_external_ids: string[]
+  forecast_acceptance_date: string | null
+  forecast_generated_at: string | null
+  plan_deviation_norm_hours: DecimalLike | null
+  plan_deviation_days: number | null
+  source: string
+  payload_version: string
+  received_at: string
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface PresentationRemark {
+  external_id: string
+  formulation: string
+  severity: string
+  section_code: string | null
+  due_date: string | null
+}
+
+export interface RemarkAction {
+  kind: string
+  source_key: string | null
+  remark_external_id: string | null
+  object_id: string | null
+  created_at: string | null
+}
+
+/** Минимальная карточка core Decision, созданного из К5. */
+export interface DecisionRead {
+  id: string
+  formulation: string
+  state: DecisionState
+  decision_type?: DecisionType
+  context?: string | null
+  rationale?: string | null
+  created_at?: string | null
+}
+
+export interface PresentationOutcome {
+  id: string
+  release_stage_id: string
+  external_id: string
+  increment_external_id: string | null
+  outcome: PresentationOutcomeStatus
+  presented_at: string | null
+  remarks: PresentationRemark[]
+  backlog_item_external_ids: string[]
+  source: string
+  payload_version: string
+  received_at: string
+  decision?: DecisionRead | null
+  created_tasks?: number
+}
+
+export interface ManagementDecision {
+  id: string
+  project_id: string
+  release_stage_id: string
+  formulation: string
+  rationale: string | null
+  basis: ManagementDecisionBasis
+  basis_ref: string | null
+  status: ManagementDecisionStatus
+  approved_by: string | null
+  approved_at: string | null
+  sent_at: string | null
+  implemented_at: string | null
+  verified_at: string | null
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface BacklogItemRfiLink {
+  id: string
+  backlog_item_id: string
+  rfi_task_id: string
+  sla_type: SlaType
+  affects_forecast: boolean
+  impact_days: number | null
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface ReleaseStageOverview {
+  stage: ReleaseStage
+  milestones: ReleaseStageMilestone[]
+  backlog_items: BacklogItemOverview[]
+  progress: StageProgress[]
+  latest_k4?: StageProgress | null
+  presentations: PresentationOutcome[]
+  decisions?: DecisionRead[]
+  rfi_links: BacklogItemRfiLink[]
+  diagnostics: string[]
+  forecast_source?: string
+  generated_at?: string | null
+}
+
+export interface SpineCallLog {
+  id: string
+  contract: SpineContract
+  direction: SpineDirection
+  status: SpineCallStatus
+  external_ids: string[]
+  duration_ms: number | null
+  error: string | null
+  payload_version: string | null
+  http_status: number | null
+  request_id: string | null
+  created_at: string
+  updated_at?: string | null
+}
+
+export interface SpineOutboxCounters {
+  pending: number
+  in_flight: number
+  sent: number
+  dead: number
+}
+
+export interface SpineHealth {
+  outbox: SpineOutboxCounters
+  last_calls: SpineCallLog[]
+  errors: string[]
+}
+
+export interface SpinePullResult {
+  status: SpinePullStatus
+  contract: SpineContract
+  accepted: number
+  duplicates: number
+  diagnostics: string[]
+}
+
+export interface SpineSyncResult {
+  status: string
+  k1_status: string | null
+  k2_status: string | null
+  outbox_ids: string[]
+  diagnostics: string[]
+  skipped: boolean
+}
+
+// ====== Запросы ======
+
+export interface ReleaseStageSyncRequest {
+  contracts?: SpineContract[]
+  goal_candidate?: null
+  force?: boolean
+}
+
+export interface RfiLinkCreate {
+  rfi_task_id: string
+  sla_type?: SlaType
+  affects_forecast?: boolean
+  impact_days?: number | null
+}
+
+// ====== API-клиент ======
+
+const PULL_PATHS: Record<PullContract, string> = {
+  K3: "/spine/pull/k3",
+  K4: "/spine/pull/k4",
+  K5: "/spine/pull/k5",
+}
+
+export const releaseStageApi = {
+  async fetchStages(projectId: string): Promise<ReleaseStage[]> {
+    const { data } = await apiClient.get<ReleaseStage[]>("/release-stages", {
+      params: { project_id: projectId },
+    })
+    return data
+  },
+
+  async fetchOverview(stageId: string): Promise<ReleaseStageOverview> {
+    const { data } = await apiClient.get<ReleaseStageOverview>(
+      `/release-stages/${stageId}/overview`,
+    )
+    return data
+  },
+
+  async fetchStageDecisions(stageId: string): Promise<ManagementDecision[]> {
+    const { data } = await apiClient.get<ManagementDecision[]>(
+      "/management-decisions",
+      { params: { release_stage_id: stageId } },
+    )
+    return data
+  },
+
+  async fetchDecision(decisionId: string): Promise<ManagementDecision> {
+    const { data } = await apiClient.get<ManagementDecision>(
+      `/management-decisions/${decisionId}`,
+    )
+    return data
+  },
+
+  async fetchSpineHealth(): Promise<SpineHealth> {
+    const { data } = await apiClient.get<SpineHealth>("/spine/health")
+    return data
+  },
+
+  async syncStage(
+    stageId: string,
+    payload: ReleaseStageSyncRequest = {},
+  ): Promise<SpineSyncResult> {
+    const { data } = await apiClient.post<SpineSyncResult>(
+      `/release-stages/${stageId}/sync`,
+      { contracts: ["K1", "K2"], goal_candidate: null, force: false, ...payload },
+    )
+    return data
+  },
+
+  async pullContract(
+    stageId: string,
+    contract: PullContract,
+  ): Promise<SpinePullResult> {
+    const { data } = await apiClient.post<SpinePullResult>(PULL_PATHS[contract], {
+      release_stage_id: stageId,
+    })
+    return data
+  },
+
+  async approveDecision(decisionId: string): Promise<ManagementDecision> {
+    const { data } = await apiClient.post<ManagementDecision>(
+      `/management-decisions/${decisionId}/approve`,
+    )
+    return data
+  },
+
+  async sendDecision(decisionId: string): Promise<SpineSyncResult> {
+    const { data } = await apiClient.post<SpineSyncResult>(
+      `/management-decisions/${decisionId}/send`,
+    )
+    return data
+  },
+
+  async updateDecisionStatus(
+    decisionId: string,
+    status: "implemented" | "verified",
+  ): Promise<ManagementDecision> {
+    const { data } = await apiClient.patch<ManagementDecision>(
+      `/management-decisions/${decisionId}`,
+      { status },
+    )
+    return data
+  },
+
+  async createRfiLink(
+    backlogItemId: string,
+    payload: RfiLinkCreate,
+  ): Promise<BacklogItemRfiLink> {
+    const { data } = await apiClient.post<BacklogItemRfiLink>(
+      `/backlog-items/${backlogItemId}/rfi-links`,
+      payload,
+    )
+    return data
+  },
+}
+
+const UUID_PATTERN =
+  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
+
+/** Внутренние UUID не показываются в тексте UI (план 5.3 §0 п. 4). */
+export function hideUuids(text: string): string {
+  return text.replace(UUID_PATTERN, "…")
+}
+
+/** Человекочитаемый текст ошибки HTTP без вывода внутренних идентификаторов. */
+export function describeApiError(error: unknown): string {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "response" in error &&
+    typeof (error as { response?: unknown }).response === "object"
+  ) {
+    const response = (
+      error as { response?: { data?: { detail?: unknown }; status?: number } }
+    ).response
+    const detail = response?.data?.detail
+    if (typeof detail === "string" && detail.trim()) {
+      return hideUuids(detail)
+    }
+    if (response?.status === 403) return "Действие доступно только ГИПу"
+    if (response?.status === 401) return "Требуется авторизация"
+    if (response?.status === 404) return "Запись не найдена"
+    if (response?.status) return `Ошибка запроса (${response.status})`
+  }
+  if (error instanceof Error && error.message) return hideUuids(error.message)
+  return "Неизвестная ошибка запроса"
+}

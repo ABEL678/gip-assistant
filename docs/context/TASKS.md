@@ -325,6 +325,18 @@
 
 ## 2. В работе (In Progress)
 
+**09.12.2026 — веха 5, шаг 5.3: контракты вверх К3/К4/К5 (PULL) + API + UI релиз-этапа — код готов, приёмка в работе.**
+
+- ✅ **Направление — PULL** (решение владельца 09.12.2026): `SpineSyncService.pull_k3|pull_k4|pull_k5` через `SpinePort` (GET, схемы `k3-sets-v1`/`k4-speed-v1`/`k5-presentations-v1`, пути PROVISIONAL до спеки Ф3.2). Push-ingest, `SpineIngestTokenDep`, `SPINE_INGEST_TOKEN` **не вводились**; `SPINE_CONTRACTS` не менялся.
+- ✅ **Модели и миграция `d5f6a7b8c9d0`** (`down_revision=c3d4e5f6a7b8`): `stage_progress` (append-only снимки К3/К4), `presentation_outcomes` (К5, `remarks` как есть), `backlog_item_rfi_links`; enum `increment_status`/`presentation_outcome_status`; additive `decision_state.proposed`. Up/down/up и `alembic check` — чисто.
+- ✅ **Идемпотентность и журнал:** ключ `source + external_id + payload_version`, `add_if_absent` (ON CONFLICT DO NOTHING), откат/смешение версий → 422 без частичного применения; на pull — строки HTTP-попыток (`to_sod`) + одна строка применения (`from_sod`). К5: `rejected` → `Decision(presentation, proposed)` со ссылкой на протокол, `blocking/major` → `Task`, `minor` — только факт; факты не редактируются.
+- ✅ **API:** `POST /api/spine/pull/k3|k4|k5` (JWT+GIP, 503 при недоступности СОД), чтение: `GET /api/release-stages`, `/{id}/overview` (привязка к элементам через `ExternalIdLink`, агрегация «последний/худший»), `GET /api/management-decisions`, `POST /api/backlog-items/{id}/rfi-links` (GIP), `GET /api/spine/health`.
+- ✅ **UI («НЕТ UI — НЕТ ФИЧИ»):** `ReleaseStagePage` (карточка, сводка К4, burn-up recharts, вехи, элементы со статусами К3 и RFI-SLA, исходы К5 read-only), панель «Решения» (5 статусов), health-панель; `releaseStageApi.ts` + хуки TanStack Query, словарь `spineDictionary.ts`, роут в `App.tsx`, секция «Релиз-этапы» в `ProjectPage`.
+- ✅ **Косметики 5.2 (отдельный коммит):** jitter ≤ `BACKOFF_MAX`, фиксированный `detail` без токена для всех кодов, `claim_due` в `try/except`.
+- ✅ **Seed:** `backend/scripts/seed_release_stage_demo.py` (идемпотентный демо-этап).
+- ✅ **Тесты:** 748 → **805 passed** (+57), 0 failed; `ruff check backend/` — 184 (дельта 0); `npm run build` — зелёный.
+- ⏳ **Дальше:** аудит 5.3, демо на тестовом контуре СОД, согласование PROVISIONAL путей/схем с СОД (Ф3.2/Ф3.3).
+
 **09.12.2026 — веха 5, шаг 5.2: спайн-клиент, К1/К2 вниз, решения со следом — код готов, приёмка в работе.**
 
 - ✅ **Спайн-клиент:** `SpinePort` (транспорт, stdlib), `SpineCallService` (журнал `spine_call_log` на каждую попытку, включая `SKIPPED`), `adapters/spine/client.py` (httpx, Bearer из `.env`, scopes-префлайт, ретраи с экспоненциальной задержкой и лимитом, маскирование токена). `PROVISIONAL`: пути/scopes К1/К2 вниз (`k1-backlog-v1`, `k2-frame-v1`) до Ф3-спеки СОД.
@@ -336,7 +348,7 @@
 - ✅ **Миграция `c3d4e5f6a7b8`** (`down_revision=8f3c1a7d2b64`): 4 таблицы, 5 типов, 3 additive-колонки, частичный `uq_external_id_links_idempotency`; `upgrade → downgrade → upgrade`, `alembic check` — чисто.
 - ✅ **Эндпоинты:** `POST /api/release-stages/{id}/sync`, `POST /api/management-decisions/{id}/approve|send`, `PATCH /api/management-decisions/{id}`, `GET /api/spine/call-log`, `POST /api/spine/outbox/flush`; ГИП-only на границе.
 - ✅ **Тесты:** +49 (46 новых + 3 долгов 5.1); `pytest backend/tests -q` — см. журнал §5.
-- ⏳ **Дальше:** шаг 5.3 — приём К3/К4/К5 (`/api/spine/ingest/*` под ApiToken спайна), UI релиз-этапа и health-панель.
+- ⏳ **Дальше:** шаг 5.3 закрыт 09.12.2026 (pull К3/К4/К5 + UI релиз-этапа) — см. запись выше.
 
 **09.12.2026 — веха 5, шаг 5.1: модели состава работ + реестр ExternalId + каркас журнала спайна — код готов, приёмка в работе.**
 
@@ -637,6 +649,15 @@ DecisionLink), не смешиваются с 6.11a–e.
   `…/backlog/sync/`, `…/release-stage/sync/`, scopes
   `K1→backlog:sync`, `K2→release-stage:sync`. **До прод-интеграции СОД
   определяет пути/scopes; `SPINE_CONTRACTS_K1_K5.md` правит только владелец.**
+- ⚠️ **PROVISIONAL: пути/схемы К3/К4/К5 (pull, шаг 5.3).** Схемы
+  `k3-sets-v1`/`k4-speed-v1`/`k5-presentations-v1`; GET-пути
+  `/projects/{code}/increments/`, `/speed/`, `/presentations/` — временные
+  до спеки Ф3.2/Ф3.3 СОД. Направление — **pull** (решение владельца
+  09.12.2026); push-ingest и входящий ApiToken не вводились.
+- ⚠️ **Циклы (Wave) К3 не моделируются (шаг 5.3):** `stage_progress`
+  принимает `increments`; статусы циклов — после фиксации payload Ф3.2.
+- ⚠️ **Демо-данные (шаг 5.3):** эндпоинтов создания `ReleaseStage`/
+  `BacklogItem` нет; демо — `backend/scripts/seed_release_stage_demo.py`.
 - ⚠️ **К1 вверх — сервисный уровень (шаг 5.2):** `ingest_k1_base_structures`
   регистрирует `ExternalIdLink` только для существующих `task`/`backlog_item`/
   `rfi`/`decision` (через `ExternalStructureResolverPort`). Приём 4A–4D
@@ -715,6 +736,17 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **`handledProposals` не сбрасывается при смене `projectId` (6.12d, m7):** коллизий нет (ключи содержат UUID). Сброс — если появится смена проекта внутри страницы.
 
 ## 5. Журнал (Changelog)
+
+### 09.12.2026 — шаг 5.3: контракты вверх К3/К4/К5 (pull), API и UI релиз-этапа
+
+- ✅ **Решение владельца (правка №6): PULL вместо push.** `/api/spine/ingest/*`, `SpineIngestTokenDep`, `SPINE_INGEST_TOKEN` не вводились; Ассистент читает СОД через `SpinePort`. Пути/схемы К3/К4/К5 — PROVISIONAL (до спеки Ф3.2/Ф3.3 СОД), `SPINE_CONTRACTS` не менялся.
+- ✅ **Модели/миграция:** `stage_progress`, `presentation_outcomes`, `backlog_item_rfi_links`; enum `increment_status`, `presentation_outcome_status`; additive `decision_state.proposed`; миграция `d5f6a7b8c9d0` (`down_revision=c3d4e5f6a7b8`), up/down/up и `alembic check` — чисто.
+- ✅ **Сервисы:** `pull_k3/k4/k5` (идемпотентность `source+external_id+payload_version`, откат версии → 422 без частичного применения, журнал попыток + применения), `remark_mapping` (Task/Decision proposed, факты не правятся), `BacklogItemRfiLinkService`, `ReleaseStageViewService` (привязка к элементам, агрегация «последний/худший», без своего прогноза).
+- ✅ **API:** `POST /api/spine/pull/k3|k4|k5` (JWT+GIP), чтение/health — `get_current_user`; `docs/context/API.md` §21e.
+- ✅ **UI:** `ReleaseStagePage` (сводка К4, burn-up recharts, вехи, элементы с К3/RFI-SLA, исходы К5 read-only), панель «Решения», health-панель; `releaseStageApi.ts`, `useReleaseStage`, `useManagementDecision`, `spineDictionary.ts`; роут `projects/:id/stages/:stageId` и секция в `ProjectPage`. Подписи статусов — provisional (решение №8).
+- ✅ **Косметики 5.2 (первый коммит):** jitter ≤ `BACKOFF_MAX`; фиксированный `detail` без токена для 400/403/409/502/202; `claim_due` в `try/except`.
+- ✅ **Проверки:** `pytest backend/tests -q` — **805 passed** (748 + 57), 0 failed; `ruff check backend/` — **184** (дельта 0); `npm run build` — зелёный; миграция up/down/up + `alembic check`; push не выполнялся.
+- ⚠️ **Долги:** PROVISIONAL пути/схемы к СОД до Ф3.2/Ф3.3; seed демо-данных — скрипт (эндпоинтов создания этапа/элементов нет); циклы (Wave) К3 не моделируются; аудит 5.3 — следующий шаг.
 
 ### 09.12.2026 — шаг 5.2: спайн-клиент, К1/К2 вниз, решения со следом
 
@@ -1307,12 +1339,12 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 748 (09.12.2026; шаг 5.2: +59 = 56 новых + 3 долгов 5.1) | — |
-| `ruff check backend/` | 184 (baseline 184; шаг 5.2 — новых 0) | 0 |
+| Тесты pytest (backend) | 805 (09.12.2026; шаг 5.3: +57 = 49 новых кейсов + 8 косметик 5.2) | — |
+| `ruff check backend/` | 184 (baseline 184; шаг 5.3 — новых 0) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
-| Таблиц в БД | 45 = 44 прикладных + служебная `alembic_version` (09.12.2026: шаг 5.1 +7, шаг 5.2 +4) | — |
+| Таблиц в БД | 48 = 47 прикладных + служебная `alembic_version` (09.12.2026: шаг 5.1 +7, шаг 5.2 +4, шаг 5.3 +3) | — |
 | `sa.Enum`-колонок с `values_callable` | 18 из 18 (09.12.2026: +5 enum шага 5.2) | 18 из 18 |
-| Эндпоинтов API | +6 операций шага 5.2 (OpenAPI — пересчитать при приёмке) | — |
+| Эндпоинтов API | +9 операций шага 5.3 (3 pull + 5 чтения + health; OpenAPI — пересчитать при приёмке) | — |
 | Клиентов | 0 | 1 пилот |
 | MRR | 0 ₽ | 5 000 ₽ |
 | `docs/context/` готовность | 9/9 файлов + `docs/README.md` | 9/9 |

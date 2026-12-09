@@ -10,6 +10,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
 
+from backend.src.adapters.api.access import AUTH_GUARDED
 from backend.src.adapters.api.dependencies import (
     CrossTaskRepoDep,
     MatrixServiceDep,
@@ -20,7 +21,7 @@ from backend.src.application.dto.cross_task import (
     CrossTaskUpdate,
 )
 
-router = APIRouter(prefix="/api", tags=["matrix"])
+router = APIRouter(prefix="/api", tags=["matrix"], dependencies=AUTH_GUARDED)
 
 
 @router.get(

@@ -12,13 +12,14 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 
+from backend.src.adapters.api.access import AUTH_GUARDED
 from backend.src.adapters.api.dependencies import DecisionLinkServiceDep
 from backend.src.application.dto.decision_link import (
     DecisionLinkCreate,
     DecisionLinkRead,
 )
 
-router = APIRouter(prefix="/api", tags=["decision-links"])
+router = APIRouter(prefix="/api", tags=["decision-links"], dependencies=AUTH_GUARDED)
 
 
 @router.post(

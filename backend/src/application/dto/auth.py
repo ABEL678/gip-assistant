@@ -34,6 +34,7 @@ class AuthUserRead(BaseModel):
     name: str
     email: str | None = None
     role: UserRole
+    is_admin: bool = False
 
 
 class AuthUserProfileRead(AuthUserRead):
@@ -43,8 +44,15 @@ class AuthUserProfileRead(AuthUserRead):
 
 
 class TokenRead(BaseModel):
-    """Ответ логина: access-токен и пользователь."""
+    """Ответ логина/refresh: access + refresh + пользователь."""
 
     access_token: str
+    refresh_token: str
     token_type: str = "bearer"
     user: AuthUserRead
+
+
+class RefreshRequest(BaseModel):
+    """Тело POST /api/auth/refresh и /api/auth/logout."""
+
+    refresh_token: str

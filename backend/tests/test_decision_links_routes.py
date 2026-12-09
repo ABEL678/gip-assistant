@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from backend.src.domain.value_objects.enums import DecisionLinkType
+from backend.tests.auth_test_utils import apply_auth_overrides
 
 
 def _make_link(
@@ -58,6 +59,7 @@ class TestDecisionLinksRoutes:
 
         app = FastAPI()
         app.include_router(decision_links_router)
+        apply_auth_overrides(app)
 
         app.dependency_overrides[get_decision_link_service] = lambda: mock_service
 

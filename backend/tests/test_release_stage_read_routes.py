@@ -168,7 +168,10 @@ def _app(user: User | None, overrides: dict) -> FastAPI:
     app.include_router(stages_router)
     app.include_router(spine_router)
     if user is not None:
+        from backend.src.adapters.api.access import enforce_ownership
+
         app.dependency_overrides[get_current_user] = lambda: user
+        app.dependency_overrides[enforce_ownership] = lambda: None
     for key, value in overrides.items():
         app.dependency_overrides[key] = value
     return app

@@ -6,10 +6,6 @@ from uuid import uuid4
 
 import pytest
 
-from backend.src.application.dto.validation_result import (
-    ValidationEvidence,
-    ValidationResult,
-)
 from backend.src.domain.entities.goal import Goal
 from backend.src.domain.entities.premise import Premise
 from backend.src.domain.entities.project_standard import ProjectStandard

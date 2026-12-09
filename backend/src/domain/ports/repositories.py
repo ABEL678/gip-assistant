@@ -5,7 +5,7 @@
 """
 
 from abc import ABC, abstractmethod
-from datetime import date
+from datetime import date, datetime
 from uuid import UUID
 
 from backend.src.domain.entities.action import Action
@@ -65,6 +65,11 @@ class ProjectRepository(ABC):
 
     @abstractmethod
     async def get_all(self, limit: int = 100, offset: int = 0) -> list[Project]: ...
+
+    @abstractmethod
+    async def get_by_owner(
+        self, owner_id: UUID, limit: int = 100, offset: int = 0
+    ) -> list[Project]: ...
 
     @abstractmethod
     async def save(self, project: Project) -> Project: ...
@@ -168,6 +173,27 @@ class UserRepository(ABC):
 
     @abstractmethod
     async def save(self, user: User) -> User: ...
+
+
+class RevokedTokenRepository(ABC):
+    """Список израсходованных/отозванных JWT (jti)."""
+
+    @abstractmethod
+    async def revoke_if_absent(
+        self,
+        jti: UUID,
+        user_id: UUID,
+        token_type: str,
+        expires_at: datetime,
+        reason: str | None = None,
+    ) -> bool:
+        """Атомарно занять jti. False — уже был отозван/использован."""
+
+    @abstractmethod
+    async def is_revoked(self, jti: UUID) -> bool: ...
+
+    @abstractmethod
+    async def delete_expired(self, now: datetime) -> int: ...
 
 
 class EntityTypeRepository(ABC):

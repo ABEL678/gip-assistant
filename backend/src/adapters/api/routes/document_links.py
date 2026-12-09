@@ -10,13 +10,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
 
+from backend.src.adapters.api.access import AUTH_GUARDED
 from backend.src.adapters.api.dependencies import DocumentLinkServiceDep
 from backend.src.application.dto.document_link import (
     DocumentLinkCreate,
     DocumentLinkRead,
 )
 
-router = APIRouter(prefix="/api", tags=["document-links"])
+router = APIRouter(prefix="/api", tags=["document-links"], dependencies=AUTH_GUARDED)
 
 
 # ---------- Document Links ----------

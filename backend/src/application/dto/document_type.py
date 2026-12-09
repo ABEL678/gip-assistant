@@ -11,8 +11,8 @@ class DocumentTypeBase(BaseModel):
     """Базовые поля для типов ГОСТ-документов."""
     code: str = Field(..., min_length=1, max_length=50)
     name: str = Field(..., min_length=1, max_length=200)
-    description: Optional[str] = None
-    gost_code: Optional[str] = Field(None, max_length=50)
+    description: str | None = None
+    gost_code: str | None = Field(None, max_length=50)
 
 
 class DocumentTypeCreate(DocumentTypeBase):

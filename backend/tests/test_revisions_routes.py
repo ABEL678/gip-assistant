@@ -3,7 +3,7 @@
 Используем httpx.AsyncClient + ASGITransport.
 """
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -15,6 +15,7 @@ from backend.src.domain.value_objects.enums import (
     ChangeStatus,
     RevisionDecisionType,
 )
+from backend.tests.auth_test_utils import apply_auth_overrides
 
 
 def _make_revision(
@@ -36,8 +37,8 @@ def _make_revision(
     revision.source = source
     revision.notified = notified
     revision.stop_flag = stop_flag
-    revision.created_at = created_at or datetime.now(timezone.utc)
-    revision.updated_at = updated_at or datetime.now(timezone.utc)
+    revision.created_at = created_at or datetime.now(UTC)
+    revision.updated_at = updated_at or datetime.now(UTC)
     return revision
 
 
@@ -59,8 +60,8 @@ def _make_change(
     change.status = status
     change.old_value = old_value
     change.new_value = new_value
-    change.created_at = created_at or datetime.now(timezone.utc)
-    change.updated_at = updated_at or datetime.now(timezone.utc)
+    change.created_at = created_at or datetime.now(UTC)
+    change.updated_at = updated_at or datetime.now(UTC)
     return change
 
 
@@ -80,8 +81,8 @@ def _make_decision(
     decision_obj.decision = decision
     decision_obj.decided_by = decided_by
     decision_obj.deadline = deadline
-    decision_obj.created_at = created_at or datetime.now(timezone.utc)
-    decision_obj.updated_at = updated_at or datetime.now(timezone.utc)
+    decision_obj.created_at = created_at or datetime.now(UTC)
+    decision_obj.updated_at = updated_at or datetime.now(UTC)
     return decision_obj
 
 
@@ -99,8 +100,8 @@ def _make_stop_flag(
     stop_flag.revision_id = revision_id or uuid4()
     stop_flag.reason = reason
     stop_flag.resolved = resolved
-    stop_flag.created_at = created_at or datetime.now(timezone.utc)
-    stop_flag.updated_at = updated_at or datetime.now(timezone.utc)
+    stop_flag.created_at = created_at or datetime.now(UTC)
+    stop_flag.updated_at = updated_at or datetime.now(UTC)
     return stop_flag
 
 
@@ -161,6 +162,7 @@ class TestRevisionsRoutes:
 
         app = FastAPI()
         app.include_router(revisions_router)
+        apply_auth_overrides(app)
 
         app.dependency_overrides[get_revision_service] = lambda: mock_revision_service
         app.dependency_overrides[get_change_service] = lambda: mock_change_service

@@ -17,10 +17,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
 
+from backend.src.adapters.api.access import AUTH_GUARDED
 from backend.src.adapters.api.dependencies import (
-    EntityRepoDep,
     EntityServiceDep,
-    EntityTypeRepoDep,
     EntityTypeServiceDep,
 )
 from backend.src.application.dto.entity import (
@@ -34,7 +33,7 @@ from backend.src.application.dto.entity_type import (
     EntityTypeUpdate,
 )
 
-router = APIRouter(prefix="/api", tags=["entity-types"])
+router = APIRouter(prefix="/api", tags=["entity-types"], dependencies=AUTH_GUARDED)
 
 
 # ---------- EntityType ----------

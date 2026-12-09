@@ -11,6 +11,8 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from backend.tests.auth_test_utils import apply_auth_overrides
+
 
 class TestDecisionNormsRoutes:
     """Тесты роутов DecisionNorm (связь Decision ↔ Norm)."""
@@ -35,6 +37,7 @@ class TestDecisionNormsRoutes:
 
         app = FastAPI()
         app.include_router(decision_norms_router)
+        apply_auth_overrides(app)
 
         app.dependency_overrides[get_decision_norm_service] = lambda: mock_service
 

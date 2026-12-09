@@ -17,6 +17,7 @@ class Project:
     client: str | None = None
     contract_number: str | None = None
     data_security_level: DataSecurityLevel = DataSecurityLevel.GREEN
+    owner_user_id: UUID | None = None
     id: UUID = field(default_factory=uuid4)
     created_at: datetime | None = None
     updated_at: datetime | None = None

@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 
 from backend.src.adapters.api.dependencies import (
+    AuthServiceDep,
     CurrentUserDep,
     PasswordHasherDep,
     TokenServiceDep,
@@ -20,10 +21,12 @@ from backend.src.application.dto.auth import (
     AuthUserProfileRead,
     AuthUserRead,
     LoginRequest,
+    RefreshRequest,
     RegisterRequest,
     TokenRead,
 )
 from backend.src.domain.entities.user import User
+from backend.src.domain.ports.token_service_port import InvalidTokenError
 from backend.src.domain.value_objects.enums import UserRole
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -92,12 +95,49 @@ async def login(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    access_token = token_service.create_access_token(user.id)
     return TokenRead(
-        access_token=access_token,
+        access_token=token_service.create_access_token(user.id),
+        refresh_token=token_service.create_refresh_token(user.id),
         token_type="bearer",
         user=AuthUserRead.model_validate(user, from_attributes=True),
     )
+
+
+@router.post(
+    "/refresh",
+    response_model=TokenRead,
+    summary="Обновить пару токенов (ротация refresh)",
+)
+async def refresh(
+    payload: RefreshRequest,
+    auth_service: AuthServiceDep,
+) -> TokenRead:
+    try:
+        issued = await auth_service.refresh(payload.refresh_token)
+    except InvalidTokenError as err:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=_INVALID_CREDENTIALS,
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from err
+    return TokenRead(
+        access_token=issued.access_token,
+        refresh_token=issued.refresh_token,
+        token_type="bearer",
+        user=AuthUserRead.model_validate(issued.user, from_attributes=True),
+    )
+
+
+@router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Выход с ревокацией refresh",
+)
+async def logout(
+    payload: RefreshRequest,
+    auth_service: AuthServiceDep,
+) -> None:
+    await auth_service.logout(payload.refresh_token)
 
 
 @router.get(

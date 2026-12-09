@@ -35,7 +35,8 @@ class Settings(BaseSettings):
     # --- JWT ---
     JWT_SECRET: str = "change_me"
     JWT_ALG: str = "HS256"
-    JWT_EXPIRE_MINUTES: int = 1440
+    JWT_EXPIRE_MINUTES: int = 15  # access TTL (шаг 6.1)
+    JWT_REFRESH_EXPIRE_DAYS: int = 30  # refresh TTL, ротация при каждом refresh
 
     # --- Auth / Gateway (шаг 4.3) ---
     # HS256-секрет сервисного токена gateway→backend.
@@ -46,6 +47,8 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_DIGEST_CRON: str = "0 9 * * *"
     TELEGRAM_PROXY: str = ""
+    # Шаг 6.1: команды к БД (/link, /status) и digest отключены до сервисного механизма.
+    TELEGRAM_BOT_DB_COMMANDS: bool = False
 
     # --- LLM ---
     LLM_ENCRYPTION_KEY: str = ""

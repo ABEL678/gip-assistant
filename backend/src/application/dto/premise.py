@@ -3,7 +3,7 @@
 import uuid
 from datetime import date as _date
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
@@ -20,12 +20,12 @@ class PremiseSchema(BaseModel):
 
     category: PremiseCategory
     name: str = Field(..., min_length=1, max_length=500)
-    source: Optional[str] = Field(None, max_length=500)
-    date: Optional[_date] = None
+    source: str | None = Field(None, max_length=500)
+    date: _date | None = None
     actual: bool = True
     mandatory: bool = True
-    link: Optional[str] = Field(None, max_length=1000)
-    valid_until: Optional[_date] = None
+    link: str | None = Field(None, max_length=1000)
+    valid_until: _date | None = None
     data: dict[str, PremiseDataField] = Field(default_factory=dict)
     source_goal_id: uuid.UUID | None = None
     source_document_id: uuid.UUID | None = None
@@ -61,18 +61,18 @@ class PremiseUpdate(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
-    category: Optional[PremiseCategory] = None
-    name: Optional[str] = Field(None, min_length=1, max_length=500)
-    source: Optional[str] = Field(None, max_length=500)
-    date: Optional[_date] = None
-    actual: Optional[bool] = None
-    mandatory: Optional[bool] = None
-    link: Optional[str] = Field(None, max_length=1000)
-    valid_until: Optional[_date] = None
-    data: Optional[dict[str, Any]] = None
-    source_goal_id: Optional[uuid.UUID] = None
-    source_document_id: Optional[uuid.UUID] = None
-    schema_: Optional[dict[str, Any]] = Field(
+    category: PremiseCategory | None = None
+    name: str | None = Field(None, min_length=1, max_length=500)
+    source: str | None = Field(None, max_length=500)
+    date: _date | None = None
+    actual: bool | None = None
+    mandatory: bool | None = None
+    link: str | None = Field(None, max_length=1000)
+    valid_until: _date | None = None
+    data: dict[str, Any] | None = None
+    source_goal_id: uuid.UUID | None = None
+    source_document_id: uuid.UUID | None = None
+    schema_: dict[str, Any] | None = Field(
         None,
         validation_alias=AliasChoices("schema", "field_schema"),
         serialization_alias="schema",

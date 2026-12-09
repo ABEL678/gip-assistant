@@ -2,7 +2,6 @@
 
 import uuid
 from datetime import datetime
-from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -18,19 +17,19 @@ class DocumentBase(BaseModel):
     document_name: str = Field(..., min_length=1, max_length=500)
     cipher: str = Field(..., min_length=1, max_length=500)
     document_kind: DocumentKind = DocumentKind.PD
-    doc_part_type: Optional[DocPartType] = None
+    doc_part_type: DocPartType | None = None
     document_type_id: uuid.UUID
-    base_designation: Optional[str] = Field(None, max_length=200)
-    section_code: Optional[str] = Field(None, max_length=50)
-    mark: Optional[str] = Field(None, max_length=50)
-    entity_id: Optional[uuid.UUID] = None
-    task_id: Optional[uuid.UUID] = None
+    base_designation: str | None = Field(None, max_length=200)
+    section_code: str | None = Field(None, max_length=50)
+    mark: str | None = Field(None, max_length=50)
+    entity_id: uuid.UUID | None = None
+    task_id: uuid.UUID | None = None
     lifecycle_status: LifecycleStatus = LifecycleStatus.DRAFT
-    version_parent_id: Optional[uuid.UUID] = None
-    replaces_id: Optional[uuid.UUID] = None
-    replaced_by_id: Optional[uuid.UUID] = None
-    rfi_id: Optional[uuid.UUID] = None
-    trigger_action_id: Optional[uuid.UUID] = None
+    version_parent_id: uuid.UUID | None = None
+    replaces_id: uuid.UUID | None = None
+    replaced_by_id: uuid.UUID | None = None
+    rfi_id: uuid.UUID | None = None
+    trigger_action_id: uuid.UUID | None = None
 
 
 class DocumentCreate(DocumentBase):
@@ -46,15 +45,15 @@ class DocumentUpdate(BaseModel):
     """DTO для обновления ГОСТ-документа (все поля опциональны)."""
     model_config = ConfigDict(populate_by_name=True)
 
-    document_name: Optional[str] = Field(None, min_length=1, max_length=500)
-    document_kind: Optional[DocumentKind] = None
-    doc_part_type: Optional[DocPartType] = None
-    section_code: Optional[str] = Field(None, max_length=50)
-    mark: Optional[str] = Field(None, max_length=50)
-    base_designation: Optional[str] = Field(None, max_length=200)
-    lifecycle_status: Optional[LifecycleStatus] = None
-    rfi_id: Optional[uuid.UUID] = None
-    trigger_action_id: Optional[uuid.UUID] = None
+    document_name: str | None = Field(None, min_length=1, max_length=500)
+    document_kind: DocumentKind | None = None
+    doc_part_type: DocPartType | None = None
+    section_code: str | None = Field(None, max_length=50)
+    mark: str | None = Field(None, max_length=50)
+    base_designation: str | None = Field(None, max_length=200)
+    lifecycle_status: LifecycleStatus | None = None
+    rfi_id: uuid.UUID | None = None
+    trigger_action_id: uuid.UUID | None = None
 
 
 class DocumentRead(DocumentBase):
@@ -64,11 +63,11 @@ class DocumentRead(DocumentBase):
     id: uuid.UUID
     guid: uuid.UUID
     project_id: uuid.UUID
-    current_version_id: Optional[uuid.UUID] = None
-    signed_by: Optional[uuid.UUID] = None
-    signed_at: Optional[datetime] = None
-    signature_hash: Optional[str] = None
-    signature_status: Optional[str] = None
-    created_by: Optional[uuid.UUID] = None
+    current_version_id: uuid.UUID | None = None
+    signed_by: uuid.UUID | None = None
+    signed_at: datetime | None = None
+    signature_hash: str | None = None
+    signature_status: str | None = None
+    created_by: uuid.UUID | None = None
     created_at: datetime
     updated_at: datetime

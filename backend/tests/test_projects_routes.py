@@ -12,6 +12,7 @@ from backend.src.adapters.api.dependencies import get_project_repo
 from backend.src.adapters.api.routes.projects import router
 from backend.src.domain.entities.project import Project
 from backend.src.domain.value_objects.enums import DataSecurityLevel
+from backend.tests.auth_test_utils import apply_auth_overrides
 
 
 @pytest.mark.asyncio
@@ -29,6 +30,7 @@ async def test_create_project_with_red_security_level():
 
     app = FastAPI()
     app.include_router(router)
+    apply_auth_overrides(app)
     app.dependency_overrides[get_project_repo] = lambda: repo
 
     transport = ASGITransport(app=app)

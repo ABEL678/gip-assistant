@@ -4,16 +4,16 @@
 FastAPI 0.143.x + TestClient (middleware не инициализирует AsyncExitStack).
 """
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
-import httpx
-from httpx import ASGITransport, AsyncClient
 from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 
 from backend.src.domain.value_objects.enums import ActionState
+from backend.tests.auth_test_utils import apply_auth_overrides
 
 
 def _make_action(
@@ -38,8 +38,8 @@ def _make_action(
     action.deadline = deadline
     action.responsible_id = responsible_id
     action.state = state
-    action.created_at = created_at or datetime.now(timezone.utc)
-    action.updated_at = updated_at or datetime.now(timezone.utc)
+    action.created_at = created_at or datetime.now(UTC)
+    action.updated_at = updated_at or datetime.now(UTC)
     return action
 
 
@@ -61,11 +61,12 @@ class TestActionsRoutes:
     @pytest.fixture
     async def client(self, mock_service):
         """Создаём AsyncClient с моками зависимостей."""
-        from backend.src.adapters.api.routes.actions import router as actions_router
         from backend.src.adapters.api.dependencies import get_action_service
+        from backend.src.adapters.api.routes.actions import router as actions_router
 
         app = FastAPI()
         app.include_router(actions_router)
+        apply_auth_overrides(app)
 
         def override_get_service():
             return mock_service

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from backend.src.adapters.api.dependencies import (
     LLMProviderDep,
     LLMSettingsServiceDep,
-    get_current_user,
+    require_admin,
 )
 from backend.src.application.dto.admin_llm import (
     LLMSettingsCreate,
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/api/admin/llm",
     tags=["admin-llm"],
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(require_admin)],
 )
 
 

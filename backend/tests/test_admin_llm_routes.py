@@ -121,6 +121,7 @@ async def client(settings_repo, cipher, llm_provider):
     app.dependency_overrides[get_current_user] = lambda: User(
         name="admin",
         email="admin@example.com",
+        is_admin=True,
     )
     app.dependency_overrides[get_llm_settings_repo] = lambda: settings_repo
     app.dependency_overrides[get_secret_cipher] = lambda: cipher

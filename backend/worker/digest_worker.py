@@ -10,6 +10,7 @@ from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
 from backend.src.adapters.notifications.digest import send_daily_digest
+from backend.src.config import settings
 
 logging.basicConfig(
     level=logging.INFO,
@@ -25,6 +26,11 @@ CHECK_INTERVAL = 60  # проверка раз в минуту
 
 async def run_digest_loop() -> None:
     """Основной цикл: в 09:00 МСК — отправить сводку."""
+    if not settings.TELEGRAM_BOT_DB_COMMANDS:
+        logger.warning(
+            "Digest worker отключён (TELEGRAM_BOT_DB_COMMANDS=false)"
+        )
+        return
     logger.info("Digest worker started. Target time: 09:00 MSK")
 
     last_sent_date = None

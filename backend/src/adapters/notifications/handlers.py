@@ -16,6 +16,9 @@ from backend.src.adapters.notifications.templates import (
     format_help,
     format_start_message,
 )
+from backend.src.config import settings
+
+_DB_DISABLED = "Команды к данным временно недоступны."
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +41,9 @@ async def cmd_help(message: Message) -> None:
 @router.message(Command("link"))
 async def cmd_link(message: Message) -> None:
     """Команда /link <email> — привязать Telegram к аккаунту."""
+    if not settings.TELEGRAM_BOT_DB_COMMANDS:
+        await message.answer(_DB_DISABLED)
+        return
     if message.from_user is None:
         return
 
@@ -70,6 +76,9 @@ async def cmd_link(message: Message) -> None:
 @router.message(Command("status"))
 async def cmd_status(message: Message) -> None:
     """Команда /status — текущие просрочки и дедлайны."""
+    if not settings.TELEGRAM_BOT_DB_COMMANDS:
+        await message.answer(_DB_DISABLED)
+        return
     async with AsyncSessionLocal() as session:
         task_repo = SqlAlchemyTaskRepository(session)
         overdue = await task_repo.get_overdue()

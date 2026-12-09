@@ -1,14 +1,14 @@
 # backend/src/application/dto/entity.py
 import uuid
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
 class EntityBase(BaseModel):
     """Базовые поля для сущности."""
-    data: Dict[str, Any] = Field(default_factory=dict)
+    data: dict[str, Any] = Field(default_factory=dict)
     sort_order: int = 0
 
 
@@ -23,8 +23,8 @@ class EntityCreate(EntityBase):
 
 class EntityUpdate(BaseModel):
     """DTO для обновления записи сущности."""
-    data: Optional[Dict[str, Any]] = None
-    sort_order: Optional[int] = None
+    data: dict[str, Any] | None = None
+    sort_order: int | None = None
 
 
 class EntityRead(EntityBase):

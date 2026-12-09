@@ -15,6 +15,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 
+from backend.src.adapters.api.access import AUTH_GUARDED
 from backend.src.adapters.api.dependencies import (
     RfiProposalServiceDep,
     RfiServiceDep,
@@ -28,7 +29,7 @@ from backend.src.application.dto.rfi import (
 )
 from backend.src.domain.value_objects.enums import RfiState
 
-router = APIRouter(prefix="/api", tags=["rfis"])
+router = APIRouter(prefix="/api", tags=["rfis"], dependencies=AUTH_GUARDED)
 
 
 # ---------- Proposals (ДО /{rfi_id}!) ----------

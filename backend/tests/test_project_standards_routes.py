@@ -3,7 +3,7 @@
 Используем httpx.AsyncClient + ASGITransport.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from backend.src.domain.value_objects.enums import ProjectStandardType
+from backend.tests.auth_test_utils import apply_auth_overrides
 
 
 def _make_standard(
@@ -30,8 +31,8 @@ def _make_standard(
     standard.type = type
     standard.value = value or {}
     standard.approved_by = approved_by
-    standard.created_at = created_at or datetime.now(timezone.utc)
-    standard.updated_at = updated_at or datetime.now(timezone.utc)
+    standard.created_at = created_at or datetime.now(UTC)
+    standard.updated_at = updated_at or datetime.now(UTC)
     return standard
 
 
@@ -61,6 +62,7 @@ class TestProjectStandardsRoutes:
 
         app = FastAPI()
         app.include_router(project_standards_router)
+        apply_auth_overrides(app)
 
         app.dependency_overrides[get_project_standard_service] = lambda: mock_service
 

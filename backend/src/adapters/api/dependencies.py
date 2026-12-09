@@ -48,6 +48,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyResultRepository,
     SqlAlchemyRevisionDecisionRepository,
     SqlAlchemyRevisionRepository,
+    SqlAlchemyRevokedTokenRepository,
     SqlAlchemyRfiRepository,
     SqlAlchemySpineCallLogRepository,
     SqlAlchemySpineOutboxRepository,
@@ -108,6 +109,7 @@ from backend.src.domain.ports.repositories import (
     ResultRepository,
     RevisionDecisionRepository,
     RevisionRepository,
+    RevokedTokenRepository,
     RfiRepository,
     SpineCallLogRepository,
     SpineOutboxRepository,
@@ -126,6 +128,7 @@ from backend.src.domain.ports.token_service_port import (
 from backend.src.domain.services import (
     ActionService,
     AgentLogService,
+    AuthService,
     BacklogItemRfiLinkService,
     BacklogItemService,
     ChangeService,
@@ -292,6 +295,10 @@ def get_user_repo(session: DbSession) -> UserRepository:
     return SqlAlchemyUserRepository(session)
 
 
+def get_revoked_token_repo(session: DbSession) -> RevokedTokenRepository:
+    return SqlAlchemyRevokedTokenRepository(session)
+
+
 def get_llm_settings_repo(session: DbSession) -> LLMSettingsRepository:
     return SqlAlchemyLLMSettingsRepository(session)
 
@@ -330,6 +337,9 @@ RevisionDecisionRepoDep = Annotated[
 ActionRepoDep = Annotated[ActionRepository, Depends(get_action_repo)]
 RfiRepoDep = Annotated[RfiRepository, Depends(get_rfi_repo)]
 UserRepoDep = Annotated[UserRepository, Depends(get_user_repo)]
+RevokedTokenRepoDep = Annotated[
+    RevokedTokenRepository, Depends(get_revoked_token_repo)
+]
 AgentLogRepoDep = Annotated[AgentLogRepository, Depends(get_agent_log_repo)]
 
 
@@ -378,6 +388,7 @@ def get_token_service() -> TokenServicePort:
         secret=settings.JWT_SECRET,
         alg=settings.JWT_ALG,
         expire_minutes=settings.JWT_EXPIRE_MINUTES,
+        refresh_expire_days=settings.JWT_REFRESH_EXPIRE_DAYS,
     )
 
 
@@ -447,6 +458,35 @@ CurrentUserDep = Annotated[User, Depends(get_current_user)]
 OptionalCurrentUserDep = Annotated[
     User | None, Depends(get_current_user_optional)
 ]
+
+
+async def require_admin(current_user: CurrentUserDep) -> User:
+    """403, если пользователь не администратор."""
+    if not current_user.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Требуется администратор",
+        )
+    return current_user
+
+
+AdminUserDep = Annotated[User, Depends(require_admin)]
+
+
+def get_auth_service(
+    token_service: TokenServiceDep,
+    revoked_repo: RevokedTokenRepoDep,
+    user_repo: UserRepoDep,
+) -> AuthService:
+    """Сервис refresh/logout (шаг 6.1)."""
+    return AuthService(
+        token_service=token_service,
+        revoked_repo=revoked_repo,
+        user_repo=user_repo,
+    )
+
+
+AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 
 
 # ---------- Security (сервисный токен gateway→backend, шаг 4.3) ----------

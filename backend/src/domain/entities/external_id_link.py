@@ -20,6 +20,15 @@ from backend.src.domain.value_objects.enums import (
 )
 
 
+class ExternalIdLinkConflictError(Exception):
+    """Конфликт реестра external_id (доменное правило, не ошибка БД).
+
+    Активная пара `(source, external_id)` уже связана с другим объектом или
+    другой версией payload. Новую ссылку нельзя молча подменить: требуется
+    явная деактивация старой (supersede).
+    """
+
+
 @dataclass
 class ExternalIdLink:
     """Связь внутреннего объекта с идентификатором СОД (шаг 5.1).

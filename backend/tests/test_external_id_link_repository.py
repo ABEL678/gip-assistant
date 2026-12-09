@@ -21,7 +21,10 @@ from backend.src.adapters.db.repositories.external_id_link_repo import (
 )
 from backend.src.adapters.db.session import AsyncSessionLocal
 from backend.src.application.dto.spine import ExternalIdLinkRead
-from backend.src.domain.entities.external_id_link import ExternalIdLink
+from backend.src.domain.entities.external_id_link import (
+    ExternalIdLink,
+    ExternalIdLinkConflictError,
+)
 from backend.src.domain.value_objects.enums import (
     ExternalIdObjectType,
     ExternalIdSource,
@@ -107,11 +110,12 @@ async def test_external_id_link_partial_unique_index(session):
         )
     )
 
-    # Идемпотентность через репозиторий: возвращается существующая запись.
+    # Идемпотентность через репозиторий: тот же объект и та же версия payload.
     second = await repo.save(
         _link(
             external_id="SOD-BI-1000",
-            idempotency_key="SOD-BI-1000:k1.v1-repeat",
+            idempotency_key="SOD-BI-1000:k1.v1",
+            object_id=object_id,
         )
     )
     assert second.id == first.id
@@ -143,8 +147,94 @@ async def test_external_id_link_partial_unique_index(session):
 
 
 @pytest.mark.asyncio(loop_scope="function")
+async def test_save_v2_while_v1_active_raises_conflict(session):
+    """Новая версия payload при активной v1 → ExternalIdLinkConflictError."""
+    repo = SqlAlchemyExternalIdLinkRepository(session)
+    object_id = uuid4()
+    first = await repo.save(
+        _link(
+            external_id="SOD-BI-4000",
+            payload_version="k1.v1",
+            idempotency_key="SOD-BI-4000:k1.v1",
+            object_id=object_id,
+        )
+    )
+
+    with pytest.raises(ExternalIdLinkConflictError):
+        await repo.save(
+            _link(
+                external_id="SOD-BI-4000",
+                payload_version="k1.v2",
+                idempotency_key="SOD-BI-4000:k1.v2",
+                object_id=object_id,
+            )
+        )
+
+    # Другой объект с тем же external_id — тоже конфликт доменного правила.
+    with pytest.raises(ExternalIdLinkConflictError):
+        await repo.save(
+            _link(
+                external_id="SOD-BI-4000",
+                payload_version="k1.v1",
+                idempotency_key="SOD-BI-4000:k1.v1",
+                object_id=uuid4(),
+            )
+        )
+
+    active = await repo.get_or_none(ExternalIdSource.SOD, "SOD-BI-4000")
+    assert active is not None
+    assert active.id == first.id
+    assert active.payload_version == "k1.v1"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_deactivate_then_save_new_version(session):
+    """deactivate → повторный save новой версии проходит, старая неактивна."""
+    repo = SqlAlchemyExternalIdLinkRepository(session)
+    object_id = uuid4()
+
+    old = await repo.save(
+        _link(
+            external_id="SOD-BI-5000",
+            payload_version="k1.v1",
+            idempotency_key="SOD-BI-5000:k1.v1",
+            object_id=object_id,
+        )
+    )
+    await repo.deactivate(old.id)
+
+    new = await repo.save(
+        _link(
+            external_id="SOD-BI-5000",
+            payload_version="k1.v2",
+            idempotency_key="SOD-BI-5000:k1.v2",
+            object_id=object_id,
+        )
+    )
+
+    assert new.id != old.id
+    assert new.is_active is True
+    assert new.payload_version == "k1.v2"
+
+    active = await repo.get_or_none(ExternalIdSource.SOD, "SOD-BI-5000")
+    assert active is not None
+    assert active.id == new.id
+
+    rows = (
+        await session.execute(
+            text(
+                "SELECT count(*), count(*) FILTER (WHERE is_active) "
+                "FROM external_id_links WHERE external_id = 'SOD-BI-5000'"
+            )
+        )
+    ).one()
+    assert rows[0] == 2
+    assert rows[1] == 1
+
+
+@pytest.mark.asyncio(loop_scope="function")
 async def test_external_id_link_supersede(session):
-    """Новая версия payload: старая ссылка is_active=False, обе строки истории."""
+    """Supersede: старая ссылка is_active=False, обе строки истории."""
     repo = SqlAlchemyExternalIdLinkRepository(session)
     project_id = await _seed_project(session)
 
@@ -156,14 +246,8 @@ async def test_external_id_link_supersede(session):
         )
     )
 
-    # Supersede: клиент помечает старую ссылку неактивной (история остаётся).
-    await session.execute(
-        text("UPDATE external_id_links SET is_active = false WHERE id = :id"),
-        {"id": old.id},
-    )
-    await session.flush()
-
-    new = await repo.save(
+    # Supersede — явная операция: деактивация старой + сохранение новой.
+    new = await repo.supersede(
         _link(
             external_id="SOD-BI-2000",
             payload_version="k1.v2",

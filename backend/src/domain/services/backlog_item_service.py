@@ -40,9 +40,10 @@ from backend.src.domain.value_objects.enums import (
     ReleaseStageStatus,
 )
 
-# Справочный перечень разделов проектной документации (ПП РФ № 87).
-# Используется для проверки section_code; расширяется по мере ввода разделов.
-SECTION_CODES_PP87: frozenset[str] = frozenset(
+# Справочник используемых кодов разделов (не строго перечень разделов
+# ПП РФ № 87: включает подразделы и служебные коды). Расширяется по мере
+# ввода разделов в проектах.
+SECTION_CODE_REGISTRY: frozenset[str] = frozenset(
     {
         "ПЗ",  # Пояснительная записка
         "СХ",  # Схема планировочной организации земельного участка
@@ -137,11 +138,11 @@ def validate_granularity(
                 severity="error",
             )
         )
-    elif section_code not in SECTION_CODES_PP87:
+    elif section_code not in SECTION_CODE_REGISTRY:
         issues.append(
             GranularityIssue(
                 field="section_code",
-                message=f"неизвестный раздел ПП № 87: {section_code!r}",
+                message=f"неизвестный код раздела: {section_code!r}",
                 severity="error",
             )
         )

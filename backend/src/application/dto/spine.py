@@ -65,7 +65,7 @@ class BacklogItemCreate(BaseModel):
     project_id: UUID
     release_stage_id: UUID
     formulation: str = Field(..., min_length=1, max_length=1000)
-    estimate_norm_hours: Decimal = Field(..., ge=0)
+    estimate_norm_hours: Decimal = Field(..., gt=0)
     priority: int = Field(..., ge=1, le=5)
     section_code: str = Field(..., min_length=1, max_length=20)
     order_index: int = Field(default=0, ge=0)

@@ -660,7 +660,7 @@ class ReleaseStageRepository(ABC):
         """Этапы проекта, сортировка по planned_start_date, created_at."""
 
     @abstractmethod
-    async def attach_result(self, stage_id: UUID, result_id: UUID) -> None:
+    async def add_result_link(self, stage_id: UUID, result_id: UUID) -> None:
         """Связать этап с результатом (M:N, идемпотентно)."""
 
     @abstractmethod
@@ -695,9 +695,23 @@ class ExternalIdLinkRepository(ABC):
     async def save(self, link: ExternalIdLink) -> ExternalIdLink:
         """Сохранить ссылку идемпотентно.
 
-        Если активная пара `(source, external_id)` уже есть — вернуть
-        существующую запись (игнор повтора), иначе создать новую.
+        Активная пара `(source, external_id)` сверяется с `idempotency_key`
+        (`external_id + payload_version`) и `(object_type, object_id)`:
+
+        - полное совпадение — вернуть существующую запись (идемпотентный
+          повтор);
+        - расхождение (новая версия payload или другой объект) —
+          `ExternalIdLinkConflictError`: нужна явная деактивация старой
+          ссылки (`deactivate`/`supersede`).
         """
+
+    @abstractmethod
+    async def deactivate(self, link_id: UUID) -> None:
+        """Снять `is_active` со ссылки (supersede-история: строка остаётся)."""
+
+    @abstractmethod
+    async def supersede(self, link: ExternalIdLink) -> ExternalIdLink:
+        """Явно заменить активную ссылку новой: деактивировать старую + save."""
 
     @abstractmethod
     async def get_or_none(

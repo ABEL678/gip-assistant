@@ -11,7 +11,6 @@ from backend.src.adapters.db.models.backlog_item_premise import (
 )
 from backend.src.domain.entities.backlog_item import BacklogItem
 from backend.src.domain.ports.repositories import BacklogItemRepository
-from backend.src.domain.value_objects.enums import BacklogItemState
 
 
 class SqlAlchemyBacklogItemRepository(BacklogItemRepository):
@@ -86,7 +85,7 @@ class SqlAlchemyBacklogItemRepository(BacklogItemRepository):
             estimate_norm_hours=model.estimate_norm_hours,
             priority=model.priority,
             order_index=model.order_index,
-            state=BacklogItemState(model.state),
+            state=model.state,
             section_code=model.section_code,
             source_decision_id=model.source_decision_id,
             premise_ids=premise_ids or [],
@@ -104,7 +103,7 @@ class SqlAlchemyBacklogItemRepository(BacklogItemRepository):
             estimate_norm_hours=domain.estimate_norm_hours,
             priority=domain.priority,
             order_index=domain.order_index,
-            state=domain.state.value,
+            state=domain.state,
             section_code=domain.section_code,
             source_decision_id=domain.source_decision_id,
         )

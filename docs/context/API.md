@@ -1253,6 +1253,48 @@ result, error, evidence, created_at}]`; `action` — `run` / `list_overdue` / `e
 
 ---
 
+## 21d. Спайн и решения со следом (шаг 5.2)
+
+Все эндпоинты — под `get_current_user`; действия «вниз» (`sync`, `approve`,
+`send`, `PATCH`, `flush`) — только ГИП (`403` иначе). Контракты —
+`docs/specs/SPINE_CONTRACTS_K1_K5.md` (не меняются).
+
+### POST /api/release-stages/{stage_id}/sync
+
+«Утвердить и отправить состав/рамку этапа» (К1 + К2). Body:
+`contracts` (`["K1","K2"]`), `goal_candidate` (`formulation`, `approved_by`,
+`approved_at` — только утверждённое ГИПом), `force` (оживление `dead`).
+Ответ: статусы по контрактам, `outbox_ids`, диагностика. `404` — этапа нет;
+`400` — этап отменён/кандидат цели не утверждён; `202`-семантика — отказ СОД
+переведён в `spine_outbox` (`status="queued"`).
+
+### POST /api/management-decisions/{decision_id}/approve
+
+`proposed → approved` (ГИП). `404`, `400` — неверный статус.
+
+### POST /api/management-decisions/{decision_id}/send
+
+Проверка следа (`ImplementationPlan` + элементы + план-периоды + человеко-часы
++ DoD) и передача К1 (`mode="trace"`) + К2. `400` — «решение без следа вниз не
+передаётся»; отказ СОД → очередь; `404`.
+
+### PATCH /api/management-decisions/{decision_id}
+
+Ручные переходы `implemented`/`verified` (только вперёд, ГИП). Body:
+`{"status": "implemented" | "verified"}`. `400` — переход назад/через шаг.
+
+### GET /api/spine/call-log
+
+Health: последние вызовы (`limit` ≤ 200, `contract`, `external_id` —
+JSONB-вхождение). Доступно любому аутентифицированному.
+
+### POST /api/spine/outbox/flush
+
+Ручной разбор очереди (ГИП): `limit` (1–100), `call_key` (оживление `dead`).
+Ответ: `processed/sent/failed/dead/errors/revived`.
+
+---
+
 ## 22. Эндпоинты в планах
 
 ### MVP (нед. 3) — Шаблоны

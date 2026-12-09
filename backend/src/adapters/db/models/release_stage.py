@@ -24,6 +24,12 @@ class ReleaseStageModel(Base, TimestampMixin):
             "section_codes",
             postgresql_using="gin",
         ),
+        Index(
+            "uq_release_stages_spine_external_id",
+            "spine_external_id",
+            unique=True,
+            postgresql_where=text("spine_external_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -60,4 +66,9 @@ class ReleaseStageModel(Base, TimestampMixin):
         nullable=False,
         default=list,
         server_default=text("'[]'::jsonb"),
+    )
+    # Стабильный идентификатор обмена с СОД (К2): генерируется при первом push,
+    # не производный от внутреннего UUID; имя/даты в него не входят.
+    spine_external_id: Mapped[str | None] = mapped_column(
+        String(200), nullable=True
     )

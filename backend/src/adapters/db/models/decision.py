@@ -2,12 +2,12 @@
 
 import uuid
 
-from sqlalchemy import Date, Enum, ForeignKey, Index, String, Text
+from sqlalchemy import Date, Enum, ForeignKey, Index, String, Text, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.src.adapters.db.base import Base, TimestampMixin
-from backend.src.domain.value_objects.enums import DecisionState
+from backend.src.domain.value_objects.enums import DecisionState, DecisionType
 
 
 class DecisionModel(Base, TimestampMixin):
@@ -48,4 +48,17 @@ class DecisionModel(Base, TimestampMixin):
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
+    )
+    # Тип решения (decision/presentation/retrospective). Расширение 5.2 —
+    # additive-колонка; существующий decision_state не переименовывается.
+    decision_type: Mapped[DecisionType] = mapped_column(
+        Enum(
+            DecisionType,
+            name="decision_type",
+            create_type=False,
+            values_callable=lambda e: [x.value for x in e],
+        ),
+        nullable=False,
+        default=DecisionType.DECISION,
+        server_default=text("'decision'"),
     )

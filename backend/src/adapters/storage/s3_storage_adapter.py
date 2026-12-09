@@ -59,6 +59,19 @@ class S3StorageAdapter(StoragePort):
     async def exists(self, key: str) -> bool:
         return await asyncio.to_thread(self._head, key)
 
+    def get_presigned_url(self, key: str, ttl_seconds: int) -> str:
+        """presigned GET (boto3); TTL ограничивает вызывающая сторона (≤ 900)."""
+        try:
+            return self._get_client().generate_presigned_url(
+                "get_object",
+                Params={"Bucket": self._require_bucket(), "Key": key},
+                ExpiresIn=int(ttl_seconds),
+            )
+        except (ClientError, BotoCoreError) as err:
+            raise StorageError(
+                f"Не удалось выдать presigned URL для {key!r}"
+            ) from err
+
     # ---------- Sync helpers (в asyncio.to_thread) ----------
 
     def _require_bucket(self) -> str:

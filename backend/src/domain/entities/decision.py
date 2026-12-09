@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from uuid import UUID, uuid4
 
-from backend.src.domain.value_objects.enums import DecisionState
+from backend.src.domain.value_objects.enums import DecisionState, DecisionType
 
 
 @dataclass
@@ -20,6 +20,7 @@ class Decision:
         context: Контекст.
         deadline: Срок.
         state: Состояние (по умолчанию PLAN).
+        decision_type: Тип решения (decision/presentation/retrospective).
         created_by: Кто создал.
         premise_ids: Список ID вводных, ставших источником.
         goal_ids: Список ID целей, к которым ведёт решение.
@@ -37,6 +38,7 @@ class Decision:
     context: str | None = None
     deadline: date | None = None
     state: DecisionState = DecisionState.PLAN
+    decision_type: DecisionType = DecisionType.DECISION
     created_by: UUID | None = None
     premise_ids: list[UUID] = field(default_factory=list)
     goal_ids: list[UUID] = field(default_factory=list)

@@ -3,7 +3,7 @@
 import uuid
 from datetime import date
 
-from sqlalchemy import Date, Enum, ForeignKey, Index, String
+from sqlalchemy import Date, Enum, ForeignKey, Index, String, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -18,6 +18,12 @@ class ReleaseStageMilestoneModel(Base, TimestampMixin):
     __table_args__ = (
         Index("idx_release_stage_milestones_stage", "release_stage_id"),
         Index("idx_release_stage_milestones_planned", "planned_date"),
+        Index(
+            "uq_release_stage_milestones_spine_external_id",
+            "spine_external_id",
+            unique=True,
+            postgresql_where=text("spine_external_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -42,3 +48,6 @@ class ReleaseStageMilestoneModel(Base, TimestampMixin):
     )
     planned_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     actual_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    spine_external_id: Mapped[str | None] = mapped_column(
+        String(200), nullable=True
+    )

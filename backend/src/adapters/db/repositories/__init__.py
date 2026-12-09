@@ -45,14 +45,23 @@ from backend.src.adapters.db.repositories.entity_type_repository import (
 from backend.src.adapters.db.repositories.external_id_link_repo import (
     SqlAlchemyExternalIdLinkRepository,
 )
+from backend.src.adapters.db.repositories.external_structure_resolver import (
+    SqlAlchemyExternalStructureResolver,
+)
 from backend.src.adapters.db.repositories.goal_repository import (
     SqlAlchemyGoalRepository,
+)
+from backend.src.adapters.db.repositories.implementation_plan_repo import (
+    SqlAlchemyImplementationPlanRepository,
 )
 from backend.src.adapters.db.repositories.import_log_repo import (
     SqlAlchemyImportLogRepository,
 )
 from backend.src.adapters.db.repositories.llm_settings_repository import (
     SqlAlchemyLLMSettingsRepository,
+)
+from backend.src.adapters.db.repositories.management_decision_repo import (
+    SqlAlchemyManagementDecisionRepository,
 )
 from backend.src.adapters.db.repositories.norm_repository import (
     SqlAlchemyNormRepository,
@@ -65,6 +74,9 @@ from backend.src.adapters.db.repositories.project_repo import (
 )
 from backend.src.adapters.db.repositories.project_standard_repository import (
     SqlAlchemyProjectStandardRepository,
+)
+from backend.src.adapters.db.repositories.release_stage_milestone_repo import (
+    SqlAlchemyReleaseStageMilestoneRepository,
 )
 from backend.src.adapters.db.repositories.release_stage_repo import (
     SqlAlchemyReleaseStageRepository,
@@ -83,6 +95,9 @@ from backend.src.adapters.db.repositories.rfi_repository import (
 )
 from backend.src.adapters.db.repositories.spine_call_log_repo import (
     SqlAlchemySpineCallLogRepository,
+)
+from backend.src.adapters.db.repositories.spine_outbox_repo import (
+    SqlAlchemySpineOutboxRepository,
 )
 from backend.src.adapters.db.repositories.stop_flag_repository import (
     SqlAlchemyStopFlagRepository,
@@ -110,19 +125,24 @@ __all__ = [
     "SqlAlchemyEntityRepository",
     "SqlAlchemyEntityTypeRepository",
     "SqlAlchemyExternalIdLinkRepository",
+    "SqlAlchemyExternalStructureResolver",
     "SqlAlchemyGoalRepository",
     "SqlAlchemyImportLogRepository",
+    "SqlAlchemyImplementationPlanRepository",
     "SqlAlchemyLLMSettingsRepository",
+    "SqlAlchemyManagementDecisionRepository",
     "SqlAlchemyNormRepository",
     "SqlAlchemyPremiseRepository",
     "SqlAlchemyProjectRepository",
     "SqlAlchemyProjectStandardRepository",
+    "SqlAlchemyReleaseStageMilestoneRepository",
     "SqlAlchemyReleaseStageRepository",
     "SqlAlchemyRfiRepository",
     "SqlAlchemyResultRepository",
     "SqlAlchemyRevisionDecisionRepository",
     "SqlAlchemyRevisionRepository",
     "SqlAlchemySpineCallLogRepository",
+    "SqlAlchemySpineOutboxRepository",
     "SqlAlchemyStopFlagRepository",
     "SqlAlchemyTaskRepository",
     "SqlAlchemyUserRepository",

@@ -325,6 +325,19 @@
 
 ## 2. В работе (In Progress)
 
+**09.12.2026 — веха 5, шаг 5.2: спайн-клиент, К1/К2 вниз, решения со следом — код готов, приёмка в работе.**
+
+- ✅ **Спайн-клиент:** `SpinePort` (транспорт, stdlib), `SpineCallService` (журнал `spine_call_log` на каждую попытку, включая `SKIPPED`), `adapters/spine/client.py` (httpx, Bearer из `.env`, scopes-префлайт, ретраи с экспоненциальной задержкой и лимитом, маскирование токена). `PROVISIONAL`: пути/scopes К1/К2 вниз (`k1-backlog-v1`, `k2-frame-v1`) до Ф3-спеки СОД.
+- ✅ **Очередь:** `spine_outbox` (4 статуса, дедуп `call_key`, scoped-supersede по режиму/решению, `in_flight`, `reset_dead`, `registry_updates`), `SpineOutboxService.process_due` с backoff; статусы решения/плана догоняются после доставки.
+- ✅ **К1:** вниз `push_backlog_items(mode="all"|"trace")` (стабильные `external_id`, два ключа идемпотентности, повтор без дублей, supersede, 409 при другом `payload_hash`); вверх `pull_k1_base_structures` + `ingest_k1_base_structures` (реестр `ExternalIdLink`, идемпотентно).
+- ✅ **К2:** `push_release_stage_calendar` — рамка и вехи со стабильными `spine_external_id`; кандидат цели — только утверждённый ГИПом (проверка `UserRole.GIP`); неизменная рамка → `SKIPPED` (по `last_ok`).
+- ✅ **Решения со следом:** `ManagementDecision`/`ImplementationPlan`/`ImplementationPlanItem`, 5 статусов, валидация «решение без следа вниз не передаётся», ручные `implemented/verified`, частичный успех К1/K2.
+- ✅ **Enum Decision:** `decision_type` (decision/presentation/retrospective) + additive-колонка `decisions.decision_type` (default `decision`), без переименования существующих значений.
+- ✅ **Миграция `c3d4e5f6a7b8`** (`down_revision=8f3c1a7d2b64`): 4 таблицы, 5 типов, 3 additive-колонки, частичный `uq_external_id_links_idempotency`; `upgrade → downgrade → upgrade`, `alembic check` — чисто.
+- ✅ **Эндпоинты:** `POST /api/release-stages/{id}/sync`, `POST /api/management-decisions/{id}/approve|send`, `PATCH /api/management-decisions/{id}`, `GET /api/spine/call-log`, `POST /api/spine/outbox/flush`; ГИП-only на границе.
+- ✅ **Тесты:** +49 (46 новых + 3 долгов 5.1); `pytest backend/tests -q` — см. журнал §5.
+- ⏳ **Дальше:** шаг 5.3 — приём К3/К4/К5 (`/api/spine/ingest/*` под ApiToken спайна), UI релиз-этапа и health-панель.
+
 **09.12.2026 — веха 5, шаг 5.1: модели состава работ + реестр ExternalId + каркас журнала спайна — код готов, приёмка в работе.**
 
 - ✅ **Домен:** 8 новых enum'ов (`ReleaseStageStatus`, `MilestoneType`, `BacklogItemState`, `ExternalIdObjectType`, `ExternalIdSource`, `SpineContract`, `SpineDirection`, `SpineCallStatus`), 5 сущностей (`ReleaseStage`, `ReleaseStageMilestone`, `BacklogItem` + `GranularityIssue`, `ExternalIdLink`, `SpineCallLog`), 4 новых порта (`ReleaseStageRepository`, `BacklogItemRepository`, `ExternalIdLinkRepository`, `SpineCallLogRepository`).
@@ -618,7 +631,26 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ✅ **Агент RFI (6.12e, закрыто 08.12.2026, шаг 4.2):** `RfiAgentService` (`list_overdue`, `run` — эскалация просроченных, журнал), единственная мутация — эскалация RFI через `RfiService.escalate`; границы автономии — константа `ALLOWED_ACTIONS = {list_overdue, escalate_rfi}` (расширение — только решением владельца); `AgentLog` (`agent_logs`, миграция `4a2e7c9f1b63`); 3 эндпоинта `/api/agents/rfi/*` под `get_current_user`; UI-секция `RfiAgentPanel`. Идемпотентность — по фактическому состоянию RFI (повторный запуск не эскалирует `escalated`).
 - ⚠️ **UI агента RFI требует Bearer-токен (шаг 4.2, 08.12.2026):** 3 эндпоинта защищены `get_current_user` (требование шага), а UI логина появится только в вехе 6. До этого секция «Агент RFI» в браузере получит 401, пока в `localStorage` нет валидного `gip_token` (как временная форма входа в `AdminLLMPage`). Не блокер: smoke-проверка — через Swagger/токен.
 - ⚠️ **Планировщика у агента RFI нет (шаг 4.2):** запуск только ручной (`POST /api/agents/rfi/run`). Автозапуск/cron и Telegram-напоминания — решение владельца после вехи 6 (`TASKS.md` §3, план §6).
-- ⚠️ **`pytest --parallel 4` недоступен в окружении (шаг 4.2):** `pytest-xdist` не установлен, новые зависимости без согласования не добавляются; полный suite прогнан без `--parallel` (639 passed). Поставить `pytest-xdist` — отдельным решением владельца.
+- ⚠️ **PROVISIONAL: пути/scopes К1/К2 вниз (шаг 5.2).** `SPINE_CONTRACTS_K1_K5.md`
+  фиксирует К1/К2 вниз как «планируемое (Ф3.1)». В коде используются временные
+  константы `k1-backlog-v1`/`k2-frame-v1` и пути
+  `…/backlog/sync/`, `…/release-stage/sync/`, scopes
+  `K1→backlog:sync`, `K2→release-stage:sync`. **До прод-интеграции СОД
+  определяет пути/scopes; `SPINE_CONTRACTS_K1_K5.md` правит только владелец.**
+- ⚠️ **К1 вверх — сервисный уровень (шаг 5.2):** `ingest_k1_base_structures`
+  регистрирует `ExternalIdLink` только для существующих `task`/`backlog_item`/
+  `rfi`/`decision` (через `ExternalStructureResolverPort`). Приём 4A–4D
+  (проекты/спецификации/ВОР) и HTTP-триггер `/api/spine/ingest/k1` появятся
+  вместе с потоком импорта/линковки 4A–4D; `deliverable`/`increment` —
+  `unsupported` (сущностей нет).
+- ⚠️ **Прогон тестов последовательный (шаг 5.2):** `pytest backend/tests -q`;
+  `pytest-xdist` в проекте нет, новых зависимостей не добавляли (отступление
+  от `--parallel 4` зафиксировано в плане §7/№15).
+- ℹ️ **Baseline ruff — 185**, не 184 (в документации 5.1 было 184): проверено
+  прогоном на HEAD; после шага 5.2 — 185 (дельта 0, новых замечаний нет).
+- ✅ **`alembic check` чистый (09.12.2026, шаг 5.2):** миграция
+  `c3d4e5f6a7b8`, голова БД обновлена; существующие значения enum не
+  переименовывались.
 - ℹ️ **Gateway-тесты требуют установленного пакета (шаг 4.3):** `backend/tests/test_gateway_healthz.py`, `test_gateway_tools.py`, `test_gateway_scope.py` импортируют `gip_mcp_gateway` (и `mcp==1.30.0`); без `pip install -e "gip-mcp-gateway"` падают на `ModuleNotFoundError` при сборке. Пакет установлен в dev-venv и в CI (строка в `.github/workflows/ci.yml`); skip/xfail не ставились.
 - ⚠️ **Docker-проверки шага 4.3 локально не выполнялись:** `docker compose up -d --build gateway`, `/healthz`, smoke MCP-клиентом, egress (`agent_net internal: true`), `uid=10001`/read-only FS — за координатором (в сессии docker запрещён). Проверен только YAML-разбор compose.
 - ✅ **Рантайм подтверждён (шаг 4.3):** установлены `gip-mcp-gateway` + `mcp==1.30.0`; Streamable HTTP реально доступен по `/mcp` (`FastMCP.streamable_http_app()` смонтирован в `/`), `FastMCP.list_tools()` и `mcp.session_manager.run()` (lifespan) работают — подтверждено живым MCP-клиентом (`initialize` + `list_tools` = 3 Tool), smoke через backend и тестами.
@@ -682,6 +714,19 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **`handledProposals` не сбрасывается при смене `projectId` (6.12d, m7):** коллизий нет (ключи содержат UUID). Сброс — если появится смена проекта внутри страницы.
 
 ## 5. Журнал (Changelog)
+
+### 09.12.2026 — шаг 5.2: спайн-клиент, К1/К2 вниз, решения со следом
+
+- ✅ **Спайн-клиент:** `SpinePort` (транспорт), `SpineCallService` (журнал на каждую попытку + `record_skipped`), `SpineClient` (httpx, Bearer из `.env`, scopes-префлайт, ретраи `base·2^n` + jitter с лимитом, маскирование токена). `PROVISIONAL`: пути/scopes К1/К2 вниз (`k1-backlog-v1`/`k2-frame-v1`, `K1→backlog:sync`, `K2→release-stage:sync`) — блокер-долг §4.
+- ✅ **Очередь `spine_outbox`:** 4 статуса, дедуп `call_key`, supersede по режиму/решению (включая `in_flight`), `reset_dead`, `registry_updates`; `process_due` с backoff; статусы решения/плана догоняются после доставки.
+- ✅ **К1 вниз/вверх:** `push_backlog_items(mode="all"|"trace")` (стабильные `external_id`, приоритет SOD, два ключа идемпотентности, повтор без дублей, 409 при другом `payload_hash`); `pull_k1_base_structures` + `ingest_k1_base_structures` (реестр `ExternalIdLink`, идемпотентно; `deliverable`/`increment` — `unsupported`).
+- ✅ **К2:** `push_release_stage_calendar`; стабильные `spine_external_id` этапа/вех (additive-колонки, генерируются до HTTP); кандидат цели — только утверждённый ГИПом; неизменная рамка → `SKIPPED` (`last_ok`).
+- ✅ **Решения со следом:** `ManagementDecision`/`ImplementationPlan`/`ImplementationPlanItem`; `ManagementDecisionService` (create/approve/send/mark_implemented/mark_verified); «решение без следа вниз не передаётся»; частичный успех К1/K2.
+- ✅ **Enum Decision:** `DecisionType` + `decisions.decision_type` (default `decision`), существующие значения не переименованы; маппинг `DecisionRepository`.
+- ✅ **Миграция `c3d4e5f6a7b8`:** 4 таблицы, 5 типов, 3 additive-колонки, частичный `uq_external_id_links_idempotency`; `upgrade → downgrade → upgrade`; `alembic check` — чисто.
+- ✅ **Эндпоинты:** `POST /api/release-stages/{id}/sync` («утвердить и отправить состав/рамку», ГИП), `approve`/`send`/`PATCH`, `GET /api/spine/call-log`, `POST /api/spine/outbox/flush`.
+- ✅ **Долги 5.1 закрыты:** `payload_hash` в `_is_same_link`, guard `supersede` по `object_id`, `deactivate -> bool`; 2 косметики drift-fix (TASKS.md:335, докстринг миграции `8f3c1a7d2b64` — ACCESS EXCLUSIVE).
+- ✅ **Проверки:** `pytest backend/tests -q` — **738 passed** (689 + 49: 46 новых + 3 долгов), 0 failed; `ruff check backend/` — **185** (baseline на HEAD — 185, дельта 0); миграция up/down/up; `alembic check` чисто. Новых зависимостей нет (`httpx` уже был). Push не выполнялся.
 
 ### 09.12.2026 — fix/type-drift: pre-existing дрейф типов закрыт (`alembic check` = 0)
 
@@ -1256,18 +1301,18 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 687 (09.12.2026; шаг 5.1: +15 моделей состава работ/спайна) | — |
-| `ruff check backend/` | 184 (pre-existing долг; шаг 5.1 — новых 0) | 0 |
+| Тесты pytest (backend) | 738 (09.12.2026; шаг 5.2: +49 = 46 новых + 3 долгов 5.1) | — |
+| `ruff check backend/` | 185 (baseline на HEAD 185; шаг 5.2 — новых 0) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
-| Таблиц в БД | 41 = 40 прикладных + служебная `alembic_version` (09.12.2026: шаг 5.1 +7, dev-БД/DATABASE.md §2) | — |
-| `sa.Enum`-колонок с `values_callable` | 13 из 13 (08.12.2026) | 13 из 13 |
-| Эндпоинтов API | 137 операций OpenAPI / 87 путей (+4 операции / +3 пути gateway, 09.12.2026) | — |
+| Таблиц в БД | 45 = 44 прикладных + служебная `alembic_version` (09.12.2026: шаг 5.1 +7, шаг 5.2 +4) | — |
+| `sa.Enum`-колонок с `values_callable` | 18 из 18 (09.12.2026: +5 enum шага 5.2) | 18 из 18 |
+| Эндпоинтов API | +6 операций шага 5.2 (OpenAPI — пересчитать при приёмке) | — |
 | Клиентов | 0 | 1 пилот |
 | MRR | 0 ₽ | 5 000 ₽ |
 | `docs/context/` готовность | 9/9 файлов + `docs/README.md` | 9/9 |
 | UI Уровня 1 | 100% | — |
 | UI Уровня 1.5 | 100% | — |
-| Портов репозиториев | 22 (09.12.2026: +4 — `ReleaseStage`, `BacklogItem`, `ExternalIdLink`, `SpineCallLog`) | — |
+| Портов репозиториев | 27 (09.12.2026: +4 — `ReleaseStage`, `BacklogItem`, `ExternalIdLink`, `SpineCallLog`; шаг 5.2: +5 — `ReleaseStageMilestone`, `ManagementDecision`, `ImplementationPlan`, `SpineOutbox`, `ExternalStructureResolver`) | — |
 | Репозиториев SQLAlchemy | 21 (+4 адаптера шага 5.1) | — |
 | Сервисов | 21 (+`BacklogItemService`, шаг 5.1) | — |
 | API-клиентов | 12 (+`rfiAgentApi`) | — |

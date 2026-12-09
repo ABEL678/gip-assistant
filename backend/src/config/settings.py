@@ -59,6 +59,28 @@ class Settings(BaseSettings):
     S3_ACCESS_KEY: str = ""
     S3_SECRET_KEY: str = ""
 
+    # --- Спайн: контур интеграции со Стрим-КАД (шаг 5.2) ---
+    # PROVISIONAL: пути/scopes К1/К2 вниз будут определены СОД (Ф3);
+    # до этого значения временные (блокер-долг в TASKS.md §4).
+    SPINE_ENABLED: bool = False
+    SPINE_BASE_URL: str = ""
+    SPINE_API_TOKEN: str = ""  # Bearer; только из .env, не логируется
+    SPINE_SCOPES: str = ""  # CSV; пусто = локальная проверка scope отключена
+    SPINE_TIMEOUT_SECONDS: float = 10.0
+    SPINE_MAX_ATTEMPTS: int = 3
+    SPINE_BACKOFF_BASE_SECONDS: float = 0.5
+    SPINE_BACKOFF_FACTOR: float = 2.0
+    SPINE_BACKOFF_MAX_SECONDS: float = 8.0
+    SPINE_OUTBOX_MAX_ATTEMPTS: int = 5
+    SPINE_OUTBOX_BACKOFF_BASE_SECONDS: int = 60
+    SPINE_OUTBOX_BACKOFF_MAX_SECONDS: int = 3600
+    SPINE_PROJECT_STRUCTURES_PATH: str = ""  # GET 4A–4D; пусто = pull выкл.
+
+    @property
+    def spine_scopes_set(self) -> set[str]:
+        """Ожидаемые scope токена спайна (CSV → set)."""
+        return {s.strip() for s in self.SPINE_SCOPES.split(",") if s.strip()}
+
     # --- CORS ---
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
 

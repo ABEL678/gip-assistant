@@ -29,6 +29,7 @@ from backend.src.adapters.api.routes import (
     results_router,
     revisions_router,
     rfis_router,
+    spine_router,
     tasks_router,
 )
 from backend.src.bootstrap import get_container
@@ -93,6 +94,7 @@ app.include_router(results_router)
 app.include_router(project_standards_router)
 app.include_router(revisions_router)
 app.include_router(rfis_router)
+app.include_router(spine_router)
 
 
 # ---------- System routes ----------

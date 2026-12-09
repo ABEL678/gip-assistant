@@ -500,6 +500,37 @@ psycopg2), MCP SDK `mcp==1.30.0`, FastMCP + Streamable HTTP, `GET /healthz`
   `duration_ms`, `request_id`); бизнес-записи — в `AgentLog` (внешней доставки
   уведомлений нет, Telegram отложен).
 
+### 7.7. Контур спайна (шаг 5.2)
+
+**Порт:** `domain/ports/spine_port.py` — единственный выход в СОД
+(`SpinePort.send`), транспорт без БД. **Адаптер:** `adapters/spine/client.py`
+(httpx, Bearer из `.env`, scopes-префлайт, ретраи `base·2^n` + jitter с
+лимитом, маскирование токена).
+
+**Журнал:** `domain/services/spine_call_service.py` — на каждую попытку пишет
+`spine_call_log` (контракт, направление, `external_ids`, статус, длительность,
+ошибка, `http_status`, `request_id`); пропуски без сети — `record_skipped`.
+
+**Очередь:** `spine_outbox` + `SpineOutboxService` — отказ СОД не блокирует
+производственный контур; дедуп по `call_key`, supersede по режиму/решению,
+`reset_dead`, догонка статусов решения/плана.
+
+**Синхронизация:** `SpineSyncService` — К1 вниз (`push_backlog_items`, режимы
+`all` — утверждение состава ГИПом, `trace` — элементы плана решения), К1 вверх
+(`pull`/`ingest` в `ExternalIdLink`), К2 (`push_release_stage_calendar`).
+Идемпотентность: ключ строки реестра `external_id + payload_version` (хранимая
+форма — хеш), ключ вызова `call:` + sha256 тела; внутренние UUID в payload не
+передаются.
+
+**Решения со следом:** `ManagementDecisionService` + `implementation_plans`/
+`implementation_plan_items`; «решение без следа вниз не передаётся»; статусы
+proposed → approved → sent → implemented → verified.
+
+**Артефакты:** `SpineArtifactService` — только зона `exchange`, presigned GET
+TTL ≤ 900 с, выдача журналируется.
+
+---
+
 ## 8. Что нельзя нарушать (чек-лист для ИИ)
 
 - ❌ Не импортировать FastAPI / SQLAlchemy в `domain/`.

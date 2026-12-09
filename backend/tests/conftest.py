@@ -20,6 +20,8 @@ from backend.src.domain.ports.storage_port import (
     StoragePort,
 )
 
+pytest_plugins = ("backend.tests.spine_test_utils",)
+
 
 class FakeStorageAdapter(StoragePort):
     """In-memory хранилище для тестов (замена local/S3)."""
@@ -30,6 +32,7 @@ class FakeStorageAdapter(StoragePort):
         self.saved: list[tuple[str, bytes, str | None]] = []
         self.opened: list[str] = []
         self.deleted: list[str] = []
+        self.presigned: list[tuple[str, int]] = []
 
     async def save(
         self,
@@ -54,6 +57,10 @@ class FakeStorageAdapter(StoragePort):
 
     async def exists(self, key: str) -> bool:
         return key in self.objects
+
+    def get_presigned_url(self, key: str, ttl_seconds: int) -> str:
+        self.presigned.append((key, ttl_seconds))
+        return f"https://s3.local/{key}?ttl={ttl_seconds}"
 
 
 @pytest.fixture

@@ -20,6 +20,9 @@ from backend.src.domain.services.goal_proposal_service import GoalProposalServic
 from backend.src.domain.services.goal_service import GoalService
 from backend.src.domain.services.import_service import ImportService
 from backend.src.domain.services.llm_settings_service import LLMSettingsService
+from backend.src.domain.services.management_decision_service import (
+    ManagementDecisionService,
+)
 from backend.src.domain.services.matrix_service import MatrixService
 from backend.src.domain.services.norm_service import NormService
 from backend.src.domain.services.premise_service import PremiseService
@@ -36,6 +39,10 @@ from backend.src.domain.services.rfi_proposal_service import RfiProposalService
 from backend.src.domain.services.rfi_service import RfiService
 from backend.src.domain.services.rule_based_goal_validator import RuleBasedGoalValidator
 from backend.src.domain.services.similarity_matrix_service import SimilarityMatrixService
+from backend.src.domain.services.spine_artifact_service import SpineArtifactService
+from backend.src.domain.services.spine_call_service import SpineCallService
+from backend.src.domain.services.spine_outbox_service import SpineOutboxService
+from backend.src.domain.services.spine_sync_service import SpineSyncService
 from backend.src.domain.services.stop_flag_service import StopFlagService
 from backend.src.domain.services.task_service import TaskService
 
@@ -58,6 +65,7 @@ __all__ = [
     "GoalService",
     "ImportService",
     "LLMSettingsService",
+    "ManagementDecisionService",
     "MatrixService",
     "NormService",
     "PremiseService",
@@ -72,6 +80,10 @@ __all__ = [
     "RevisionService",
     "RuleBasedGoalValidator",
     "SimilarityMatrixService",
+    "SpineArtifactService",
+    "SpineCallService",
+    "SpineOutboxService",
+    "SpineSyncService",
     "StopFlagService",
     "TaskService",
 ]

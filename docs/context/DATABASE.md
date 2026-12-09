@@ -4,18 +4,19 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически через
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
-**Версия:** 1.9
-**Обновлено:** 09.12.2026 (fix/type-drift: `project_standards.value` JSON→JSONB, миграция `8f3c1a7d2b64`; шаг 5.1: модели состава работ + реестр `external_id` + журнал спайна, миграция `97e9e6e85214`)
+**Версия:** 2.0
+**Обновлено:** 09.12.2026 (шаг 5.2: спайн-клиент, К1/К2 вниз, очередь `spine_outbox`, решения со следом, миграция `c3d4e5f6a7b8`; шаг 5.1: модели состава работ + реестр `external_id` + журнал спайна, миграция `97e9e6e85214`; fix/type-drift: `project_standards.value` JSON→JSONB, миграция `8f3c1a7d2b64`)
 **СУБД:** PostgreSQL 15+
 **ORM:** SQLAlchemy 2.0 async
-**Текущая миграция:** `8f3c1a7d2b64`
+**Текущая миграция:** `c3d4e5f6a7b8`
 
 ---
 
 ## 1. Обзор
 
-**Всего таблиц:** 41 (40 прикладных + `alembic_version`; dev-БД 09.12.2026).
-Шаг 5.1 добавляет 7 таблиц состава работ и спайна (34 → 41).
+**Всего таблиц:** 45 (44 прикладных + `alembic_version`; dev-БД 09.12.2026).
+Шаг 5.1 добавил 7 таблиц состава работ и спайна (34 → 41); шаг 5.2 — 4 таблицы
+контура вниз (41 → 45).
 
 | Группа | Таблицы |
 |--------|---------|
@@ -27,6 +28,7 @@
 | Универсальные сущности | entity_types, entities |
 | LLM | llm_settings |
 | Состав работ и спайн (шаг 5.1) | release_stages, release_stage_results, release_stage_milestones, backlog_items, backlog_item_premises, external_id_links, spine_call_log |
+| Спайн вниз и решения со следом (шаг 5.2) | management_decisions, implementation_plans, implementation_plan_items, spine_outbox |
 | Служебные | alembic_version |
 
 **Всего индексов:** 137 (40 PK + 12 UNIQUE + 85 прочих; dev-БД 09.12.2026).
@@ -597,7 +599,7 @@
 |------|-----|-------------|
 | version_num | VARCHAR(32) | PK |
 
-**Текущая версия:** `8f3c1a7d2b64` (fix pre-existing type drift: `project_standards.value` JSON→JSONB, 09.12.2026).
+**Текущая версия:** `c3d4e5f6a7b8` (шаг 5.2: контур вниз, 09.12.2026).
 
 ### 2.25. agent_logs
 
@@ -794,6 +796,95 @@
 
 ---
 
+## 2.33–2.36. Контур вниз (шаг 5.2, миграция `c3d4e5f6a7b8`)
+
+### 2.33. management_decisions
+
+**Назначение:** управленческое решение со следом. Статусы
+`proposed/approved/sent/implemented/verified`; основание
+`bi_slice/rule/llm_proposal`.
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| id | UUID | да | PK |
+| project_id | UUID | да | FK → projects (CASCADE) |
+| release_stage_id | UUID | да | FK → release_stages (CASCADE) |
+| formulation | str(1000) | да | формулировка |
+| rationale | TEXT | нет | обоснование |
+| basis | management_decision_basis | да | основание |
+| basis_ref | str(300) | нет | ссылка на BI-срез/правило/LLM |
+| status | management_decision_status | да | default `proposed` |
+| created_by / approved_by | UUID | нет | FK → users (SET NULL) |
+| approved_at / sent_at / implemented_at / verified_at | TIMESTAMPTZ | нет | метки переходов |
+| created_at / updated_at | TIMESTAMPTZ | да | `TimestampMixin` |
+
+**Индексы:** `idx_management_decisions_project`, `_stage`, `_status`.
+
+### 2.34. implementation_plans
+
+**Назначение:** версия реализационного следа решения (1:N).
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| id | UUID | да | PK |
+| management_decision_id | UUID | да | FK → management_decisions (CASCADE) |
+| version | INT | да | default 1; UNIQUE (decision, version) |
+| status | implementation_plan_status | да | default `draft` |
+| payload_version | str(50) | да | схема К1 |
+| sent_at | TIMESTAMPTZ | нет | когда передан |
+| last_error | TEXT | нет | без токенов |
+
+### 2.35. implementation_plan_items
+
+**Назначение:** строка следа: элемент состава + план-период + человеко-часы +
+DoD-критерии.
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| id | UUID | да | PK |
+| implementation_plan_id | UUID | да | FK → implementation_plans (CASCADE) |
+| backlog_item_id | UUID | да | FK → backlog_items (CASCADE); UNIQUE (план, элемент) |
+| plan_start_date / plan_end_date | DATE | да | план-период |
+| man_hours | NUMERIC(10,2) | да | человеко-часы |
+| priority | SMALLINT | нет | переопределение приоритета |
+| dod_criteria | JSONB | да | список DoD; default `[]` |
+| order_index | INT | да | default 0 |
+
+### 2.36. spine_outbox
+
+**Назначение:** очередь недоставленного. Отказ СОД не блокирует Ассистента.
+`payload`/`external_ids`/`registry_updates` — без байтов и внутренних UUID.
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| id | UUID | да | PK |
+| contract / direction | spine_contract / spine_direction | да | K1/K2, `to_sod` |
+| method / path | str(10) / str(500) | да | подготовленный запрос |
+| payload | JSONB | да | тело вызова |
+| payload_version | str(50) | да | `<schema>.<hash12>` |
+| call_key | str(200) | да | UNIQUE; ключ вызова |
+| mode | str(10) | да | `all`/`trace` (область supersede) |
+| external_ids | JSONB | да | набор обмена; default `[]` |
+| management_decision_id / implementation_plan_id | UUID | нет | FK SET NULL — догонка статусов |
+| registry_updates | JSONB | нет | per-item обновление реестра после K1 |
+| status | spine_outbox_status | да | `pending/in_flight/sent/dead`; default `pending` |
+| attempts / max_attempts | SMALLINT/INT | да | 0 / 5 |
+| next_attempt_at | TIMESTAMPTZ | нет | NULL — можно сразу |
+| last_error / last_http_status | TEXT / SMALLINT | нет | без токенов |
+| sent_at | TIMESTAMPTZ | нет | |
+
+**Индексы:** `uq_spine_outbox_call_key` (UNIQUE), `idx_spine_outbox_due`
+(`status`, `next_attempt_at`), `idx_spine_outbox_contract`,
+GIN `idx_spine_outbox_external_ids`, `idx_spine_outbox_decision`.
+
+**Изменения существующих таблиц (additive):**
+- `decisions.decision_type` — enum `decision_type`, NOT NULL, default `decision`;
+- `release_stages.spine_external_id` — str(200), nullable, частичный UNIQUE;
+- `release_stage_milestones.spine_external_id` — то же;
+- `uq_external_id_links_idempotency` стал частичным (`WHERE is_active`).
+
+---
+
 ## 3. Enum'ы (значения)
 
 **Конвенция (волна 1 Гигиены, M2):**
@@ -841,6 +932,11 @@
 | SpineContract | K1, K2, K3, K4, K5 | spine_call_log.contract |
 | SpineDirection | to_sod, from_sod | spine_call_log.direction |
 | SpineCallStatus | ok, failed, timeout, skipped | spine_call_log.status |
+| DecisionType | decision, presentation, retrospective | decisions.decision_type |
+| ManagementDecisionStatus | proposed, approved, sent, implemented, verified | management_decisions.status |
+| ManagementDecisionBasis | bi_slice, rule, llm_proposal | management_decisions.basis |
+| ImplementationPlanStatus | draft, ready, sent, failed | implementation_plans.status |
+| SpineOutboxStatus | pending, in_flight, sent, dead | spine_outbox.status |
 
 **Примечание по `decision_links.link_type`:** колонка получила `values_callable`,
 PG-тип `decision_link_type` приведён к меткам `sequential`/`parallel`/`nested`
@@ -912,8 +1008,9 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `c5a7e2f18d34` | rename document_versions.file_path → s3_key (M4) | 2026-12-08 |
 | `4a2e7c9f1b63` | add agent_logs (6.12e: журнал агента RFI) | 2026-12-08 |
 | `8f3c1a7d2b64` | fix pre-existing type drift: `project_standards.value` JSON→JSONB (+default); `result_goals`/`standard_goals.created_at` — только метаданные моделей (БД уже timestamptz) | 2026-12-09 |
+| `c3d4e5f6a7b8` | add spine down: `spine_outbox`, `management_decisions`, `implementation_plans`, `implementation_plan_items`; `decisions.decision_type`; `spine_external_id` этапа/вех; частичный `uq_external_id_links_idempotency` | 2026-12-09 |
 
-**Голова:** `8f3c1a7d2b64`.
+**Голова:** `c3d4e5f6a7b8`.
 
 **Шаг 5.1 (§5 плана):** миграция **ручная** (`alembic revision -m`, не autogenerate —
 autogenerate тянет pre-existing дрейф типов, см. TASKS.md §4). `upgrade` — явное

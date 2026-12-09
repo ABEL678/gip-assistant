@@ -103,6 +103,7 @@ class SqlAlchemyReleaseStageRepository(ReleaseStageRepository):
             actual_end_date=model.actual_end_date,
             section_codes=list(model.section_codes or []),
             result_ids=result_ids or [],
+            spine_external_id=model.spine_external_id,
             created_at=model.created_at,
             updated_at=model.updated_at,
         )
@@ -120,4 +121,5 @@ class SqlAlchemyReleaseStageRepository(ReleaseStageRepository):
             actual_start_date=domain.actual_start_date,
             actual_end_date=domain.actual_end_date,
             section_codes=list(domain.section_codes or []),
+            spine_external_id=domain.spine_external_id,
         )

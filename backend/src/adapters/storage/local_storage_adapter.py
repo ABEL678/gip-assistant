@@ -44,6 +44,13 @@ class LocalStorageAdapter(StoragePort):
     async def exists(self, key: str) -> bool:
         return await asyncio.to_thread(self._resolve(key).is_file)
 
+    def get_presigned_url(self, key: str, ttl_seconds: int) -> str:
+        """Локальный FS не умеет presigned: presigned — свойство S3-контура."""
+        raise NotImplementedError(
+            "LocalStorageAdapter не поддерживает presigned URL: "
+            "используйте S3-бэкенд или прямой роут скачивания"
+        )
+
     # ---------- Sync helpers (в asyncio.to_thread) ----------
 
     def _resolve(self, key: str) -> Path:

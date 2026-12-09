@@ -1,5 +1,56 @@
 # PROGRESS.md — отчёты подсессий
 
+## Шаг 5.2 — «Спайн-клиент, контракты вниз (К1/К2), решения со следом» (09.12.2026)
+
+Ветка: `feat/spine-down` (от `main` 8f3c1a7d2b64). Push не делался.
+
+### Сделано
+
+1. **Спайн-клиент:** `domain/ports/spine_port.py` (транспорт, stdlib),
+   `domain/services/spine_call_service.py` (журнал `spine_call_log` на каждую
+   попытку + `record_skipped`), `adapters/spine/client.py` (httpx, Bearer из
+   `.env`, scopes-префлайт без сети, ретраи `base·2^n` + jitter с лимитом,
+   маскирование токена). Новых зависимостей нет — `httpx>=0.28` уже был.
+2. **Очередь `spine_outbox`:** 4 статуса, дедуп `call_key`, scoped-supersede
+   (режим + решение, включая `in_flight`), `reset_dead`, `registry_updates`;
+   `SpineOutboxService.process_due` с backoff; после доставки догоняются
+   `ManagementDecision`/`ImplementationPlan`.
+3. **К1:** вниз `push_backlog_items(mode="all"|"trace")`; стабильные
+   `external_id` (приоритет SOD), два ключа идемпотентности (реестр и вызов),
+   повтор без дублей, supersede новой версии, 409 при другом `payload_hash`;
+   вверх `pull_k1_base_structures` + `ingest_k1_base_structures` (реестр).
+4. **К2:** `push_release_stage_calendar` — рамка/вехи со стабильными
+   `spine_external_id` (additive-колонки), кандидат цели — только утверждённый
+   ГИПом (`UserRole.GIP` + `approved_at`), неизменная рамка → `SKIPPED`.
+5. **Решения со следом:** `ManagementDecision`/`ImplementationPlan`/
+   `ImplementationPlanItem`, статусы proposed → approved → sent → implemented →
+   verified, валидация «решение без следа вниз не передаётся», частичный
+   успех К1/K2, ручные переходы под ГИПом.
+6. **Enum Decision:** `decision_type` (decision/presentation/retrospective) +
+   additive-колонка `decisions.decision_type`; существующие значения не
+   переименовывались.
+7. **Миграция `c3d4e5f6a7b8`** (`down_revision=8f3c1a7d2b64`): 4 таблицы,
+   5 enum-типов, 3 additive-колонки, частичный `uq_external_id_links_idempotency`.
+8. **Закрыты долги 5.1:** `payload_hash` в `_is_same_link`, guard `supersede`
+   по `object_id`, `deactivate -> bool`; 2 косметики drift-fix (TASKS.md:335,
+   докстринг миграции 8f3c1a7d2b64).
+9. **Docs-sync:** DATABASE.md (голова/таблицы/enums), API.md §21d,
+   ARCHITECTURE.md §7.7, TASKS.md, CONTEXT.md, `.env.example` (SPINE_*).
+
+### Верификация
+
+- `pytest backend/tests -q` — см. TASKS.md §5 (последовательный прогон,
+  `pytest-xdist` нет).
+- `ruff check backend/` — **185** (baseline на HEAD — 185; дельта 0).
+- Миграция: `upgrade → downgrade -1 → upgrade head` — ОК; `alembic check` —
+  «No new upgrade operations detected».
+
+### Открыто
+
+- **PROVISIONAL:** пути/scopes К1/К2 вниз до Ф3-спеки СОД (блокер-долг
+  TASKS.md §4); контракт `SPINE_CONTRACTS_K1_K5.md` не менялся.
+- Приём К3/К4/К5, UI релиз-этапа и health-панель — шаг 5.3.
+
 ## Шаг 4.1 — «Завершение RFI-слоя: домен, сервисы, репозитории» (08.12.2026)
 
 Ветка: `feat/rfi-pipeline-cleanup` (от `main` a3efe59). Push не делался.

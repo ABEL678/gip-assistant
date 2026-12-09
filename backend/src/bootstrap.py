@@ -10,6 +10,7 @@ from backend.src.adapters.db.repositories import (
 from backend.src.adapters.db.session import AsyncSessionLocal
 from backend.src.adapters.llm.runtime import RuntimeLLMAdapter
 from backend.src.adapters.security.fernet_cipher import FernetCipher
+from backend.src.adapters.spine.client import SpineClient
 from backend.src.adapters.storage import build_storage
 from backend.src.config import Settings, settings
 from backend.src.domain.entities.llm_settings import LLMSettings
@@ -17,6 +18,7 @@ from backend.src.domain.entities.project import Project
 from backend.src.domain.ports.ai_port import AIPort
 from backend.src.domain.ports.ai_stub import AIStub
 from backend.src.domain.ports.llm_provider import LLMProviderPort
+from backend.src.domain.ports.spine_port import SpinePort
 from backend.src.domain.ports.storage_port import StoragePort
 
 
@@ -57,6 +59,17 @@ class Container:
         # Черновики ТЗ (веха 5) — пока заглушка.
         self._ai_port: AIPort = AIStub()
         self._storage_port: StoragePort = build_storage(app_settings)
+        self._spine_port: SpinePort = SpineClient(
+            base_url=app_settings.SPINE_BASE_URL,
+            api_token=app_settings.SPINE_API_TOKEN,
+            scopes=app_settings.spine_scopes_set or None,
+            enabled=app_settings.SPINE_ENABLED,
+            timeout_seconds=app_settings.SPINE_TIMEOUT_SECONDS,
+            max_attempts=app_settings.SPINE_MAX_ATTEMPTS,
+            backoff_base_seconds=app_settings.SPINE_BACKOFF_BASE_SECONDS,
+            backoff_factor=app_settings.SPINE_BACKOFF_FACTOR,
+            backoff_max_seconds=app_settings.SPINE_BACKOFF_MAX_SECONDS,
+        )
         self._llm_provider: LLMProviderPort = RuntimeLLMAdapter(
             load_active_settings=load_active_llm_settings,
             load_api_key=load_llm_api_key,
@@ -71,6 +84,11 @@ class Container:
     def storage_port(self) -> StoragePort:
         """Хранилище файлов по settings.STORAGE_BACKEND."""
         return self._storage_port
+
+    @property
+    def spine_port(self) -> SpinePort:
+        """Транспорт спайна (СОД); журнал — в доменном SpineCallService."""
+        return self._spine_port
 
     @property
     def llm_provider(self) -> LLMProviderPort:

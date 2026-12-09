@@ -45,6 +45,8 @@ def _client(
     enabled: bool = True,
     max_attempts: int = 3,
     sleeps: list[float] | None = None,
+    jitter: float = 0.0,
+    rng=None,
 ) -> SpineClient:
     async def _sleep(delay: float) -> None:
         if sleeps is not None:
@@ -57,6 +59,8 @@ def _client(
         enabled=enabled,
         max_attempts=max_attempts,
         backoff_base_seconds=0.5,
+        backoff_jitter=jitter,
+        rng=rng,
         sleep=_sleep,
         transport=httpx.MockTransport(handler),
     )
@@ -222,3 +226,42 @@ async def test_error_masks_token(spine_session, log_repo):
     entries = await log_repo.list_recent(10)
     assert "secret-token" not in (entries[0].error or "")
     assert "***" in (entries[0].error or "")
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_backoff_jitter_within_bounds(spine_session, log_repo):
+    """Jitter: задержка в диапазоне base·2^n ±20%, не точное значение."""
+    sleeps: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="boom")
+
+    client = _client(
+        handler,
+        scopes={"backlog:sync"},
+        max_attempts=3,
+        sleeps=sleeps,
+        jitter=0.2,
+        rng=lambda: 0.0,  # нижняя граница: -20%
+    )
+    service = SpineCallService(port=client, log_repo=log_repo)
+    with pytest.raises(SpineUnavailableError):
+        await service.execute(_request())
+    assert len(sleeps) == 2
+    assert 0.4 <= sleeps[0] <= 0.6
+    assert 0.8 <= sleeps[1] <= 1.2
+
+    sleeps.clear()
+    client = _client(
+        handler,
+        scopes={"backlog:sync"},
+        max_attempts=3,
+        sleeps=sleeps,
+        jitter=0.2,
+        rng=lambda: 1.0,  # верхняя граница: +20%
+    )
+    service = SpineCallService(port=client, log_repo=log_repo)
+    with pytest.raises(SpineUnavailableError):
+        await service.execute(_request())
+    assert 0.4 <= sleeps[0] <= 0.6
+    assert 0.8 <= sleeps[1] <= 1.2

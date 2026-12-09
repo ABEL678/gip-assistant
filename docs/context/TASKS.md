@@ -646,8 +646,9 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **Прогон тестов последовательный (шаг 5.2):** `pytest backend/tests -q`;
   `pytest-xdist` в проекте нет, новых зависимостей не добавляли (отступление
   от `--parallel 4` зафиксировано в плане §7/№15).
-- ℹ️ **Baseline ruff — 185**, не 184 (в документации 5.1 было 184): проверено
-  прогоном на HEAD; после шага 5.2 — 185 (дельта 0, новых замечаний нет).
+- ✅ **Baseline ruff — 184 (проверено на `main` аудитом 5.2):** после шага 5.2
+  и правок по аудиту — 184 (дельта 0, новых замечаний нет; I001 в
+  `routes/__init__.py` исправлен).
 - ✅ **`alembic check` чистый (09.12.2026, шаг 5.2):** миграция
   `c3d4e5f6a7b8`, голова БД обновлена; существующие значения enum не
   переименовывались.
@@ -726,7 +727,12 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ✅ **Миграция `c3d4e5f6a7b8`:** 4 таблицы, 5 типов, 3 additive-колонки, частичный `uq_external_id_links_idempotency`; `upgrade → downgrade → upgrade`; `alembic check` — чисто.
 - ✅ **Эндпоинты:** `POST /api/release-stages/{id}/sync` («утвердить и отправить состав/рамку», ГИП), `approve`/`send`/`PATCH`, `GET /api/spine/call-log`, `POST /api/spine/outbox/flush`.
 - ✅ **Долги 5.1 закрыты:** `payload_hash` в `_is_same_link`, guard `supersede` по `object_id`, `deactivate -> bool`; 2 косметики drift-fix (TASKS.md:335, докстринг миграции `8f3c1a7d2b64` — ACCESS EXCLUSIVE).
-- ✅ **Проверки:** `pytest backend/tests -q` — **738 passed** (689 + 49: 46 новых + 3 долгов), 0 failed; `ruff check backend/` — **185** (baseline на HEAD — 185, дельта 0); миграция up/down/up; `alembic check` чисто. Новых зависимостей нет (`httpx` уже был). Push не выполнялся.
+- ✅ **Проверки:** `pytest backend/tests -q` — **748 passed** (689 + 59: 56 новых + 3 долгов), 0 failed; `ruff check backend/` — **184** (baseline 184, дельта 0); миграция up/down/up; `alembic check` чисто. Новых зависимостей нет (`httpx` уже был). Push не выполнялся.
+- ✅ **Правки по аудиту 5.2 (CHANGES REQUIRED) закрыты:** единый маппинг ошибок
+  `adapters/api/errors.py` (409/400/403/502/202, блокер), K2 гасит устаревшие
+  pending-строки, `process_due` не выпускает исключения, `source=sod`
+  сохраняется при доставке из outbox, jitter ±20% в ретраях, I001 и ruff 184;
+  +10 тестов (748 всего).
 
 ### 09.12.2026 — fix/type-drift: pre-existing дрейф типов закрыт (`alembic check` = 0)
 
@@ -1301,8 +1307,8 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 738 (09.12.2026; шаг 5.2: +49 = 46 новых + 3 долгов 5.1) | — |
-| `ruff check backend/` | 185 (baseline на HEAD 185; шаг 5.2 — новых 0) | 0 |
+| Тесты pytest (backend) | 748 (09.12.2026; шаг 5.2: +59 = 56 новых + 3 долгов 5.1) | — |
+| `ruff check backend/` | 184 (baseline 184; шаг 5.2 — новых 0) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
 | Таблиц в БД | 45 = 44 прикладных + служебная `alembic_version` (09.12.2026: шаг 5.1 +7, шаг 5.2 +4) | — |
 | `sa.Enum`-колонок с `values_callable` | 18 из 18 (09.12.2026: +5 enum шага 5.2) | 18 из 18 |

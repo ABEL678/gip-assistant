@@ -43,6 +43,7 @@ from backend.src.adapters.db.repositories.user_repo import (
     SqlAlchemyUserRepository,
 )
 from backend.src.domain.entities.external_id_link import (
+    ExternalIdLink,
     ExternalIdLinkConflictError,
 )
 from backend.src.domain.ports.spine_port import SpineUnavailableError
@@ -412,3 +413,61 @@ async def test_k2_outbox_delivery_logged_and_next_push_skipped(bundle):
     bundle.port.responses.clear()
     again = await bundle.sync.push_release_stage_calendar(stage.id)
     assert again.status == SpineCallStatus.SKIPPED
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_k2_new_push_supersedes_stale_pending(bundle):
+    """Успешный K2 гасит прежнюю pending-рамку (не доставляется позже)."""
+    project = await seed_project(bundle.session)
+    stage = await seed_stage(bundle.session, project.id)
+
+    bundle.port.raise_for["K2"] = SpineUnavailableError("down")
+    v1 = await bundle.sync.push_release_stage_calendar(stage.id)
+    assert v1.outbox_id is not None
+
+    bundle.port.raise_for.clear()
+    bundle.port.responses["K2"] = ok_response()
+    fresh = await bundle.stage.get(stage.id)
+    fresh.name = "Этап ПД (изменённый)"
+    await bundle.stage.save(fresh)
+    v2 = await bundle.sync.push_release_stage_calendar(stage.id)
+    assert v2.status == SpineCallStatus.OK
+
+    entry = await bundle.outbox_repo.get_by_call_key(v1.call_key)
+    assert entry.status == SpineOutboxStatus.DEAD
+
+    bundle.port.responses.clear()
+    processed = await bundle.outbox.process_due()
+    assert processed.sent == 0
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_outbox_delivery_keeps_sod_source(bundle):
+    """K1 fail → outbox → delivery: source=sod сохраняется в реестре."""
+    project, stage, item = await _seed_stage_and_item(bundle)
+    await bundle.link.save(
+        ExternalIdLink(
+            object_type=ExternalIdObjectType.BACKLOG_ITEM,
+            object_id=item.id,
+            source=ExternalIdSource.SOD,
+            external_id="SOD-BI-1",
+            payload_version="k1-backlog-v1",
+            idempotency_key="lnk:sod-bi-1",
+        )
+    )
+
+    bundle.port.raise_for["K1"] = SpineUnavailableError("down")
+    queued = await bundle.sync.push_backlog_items(stage.id, mode="all")
+    assert queued.outbox_id is not None
+
+    bundle.port.raise_for.clear()
+    bundle.port.responses["K1"] = ok_response()
+    await bundle.outbox.process_due()
+
+    links = await bundle.link.list_by_object(
+        ExternalIdObjectType.BACKLOG_ITEM, item.id
+    )
+    active = [link for link in links if link.is_active]
+    assert len(active) == 1
+    assert active[0].source == ExternalIdSource.SOD
+    assert active[0].external_id == "SOD-BI-1"

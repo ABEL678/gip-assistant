@@ -18,8 +18,19 @@ from backend.src.adapters.api.dependencies import (
     get_spine_outbox_service,
     get_spine_sync_service,
 )
+from backend.src.adapters.api.errors import register_spine_exception_handlers
 from backend.src.adapters.api.routes.spine import router
+from backend.src.domain.entities.external_id_link import (
+    ExternalIdLinkConflictError,
+)
 from backend.src.domain.entities.user import User
+from backend.src.domain.ports.spine_port import (
+    SpineAuthError,
+    SpinePayloadConflictError,
+    SpinePayloadRejectedError,
+    SpineScopeError,
+    SpineUnavailableError,
+)
 from backend.src.domain.value_objects.enums import (
     ManagementDecisionStatus,
     SpineCallStatus,
@@ -87,6 +98,59 @@ class _DecisionStub:
         raise ValueError("проверенным можно отметить только реализованное")
 
 
+class _RaisingSyncStub:
+    """Сервис синхронизации, который бросает заданную доменную ошибку."""
+
+    def __init__(self, exc: Exception) -> None:
+        self.exc = exc
+
+    async def push_backlog_items(self, stage_id, **kwargs):
+        raise self.exc
+
+    async def push_release_stage_calendar(self, stage_id, **kwargs):
+        raise self.exc
+
+
+class _StageRepoStub:
+    async def get(self, stage_id):
+        return SimpleNamespace(id=stage_id)
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        (SpinePayloadConflictError("idempotency conflict"), 409),
+        (ExternalIdLinkConflictError("registry conflict"), 409),
+        (SpinePayloadRejectedError("bad payload"), 400),
+        (SpineScopeError("forbidden"), 403),
+        (SpineAuthError("invalid token"), 502),
+        (SpineUnavailableError("timeout"), 202),
+    ],
+)
+async def test_spine_errors_mapped_not_500(exc, expected):
+    """Доменные ошибки спайна не превращаются в 500 (аудит 5.2)."""
+    gip = _user(UserRole.GIP)
+    app = _app(
+        gip,
+        {
+            get_release_stage_repo: lambda: _StageRepoStub(),
+            get_spine_sync_service: lambda: _RaisingSyncStub(exc),
+            get_management_decision_service: lambda: _DecisionStub(),
+            get_spine_call_log_repo: lambda: _LogStub(),
+            get_spine_outbox_service: lambda: _OutboxStub(),
+        },
+    )
+    async with _client(app) as client:
+        response = await client.post(
+            f"/api/release-stages/{uuid4()}/sync",
+            json={"contracts": ["K1"]},
+        )
+    assert response.status_code == expected, response.text
+    assert response.status_code != 500
+    if expected == 202:
+        assert response.json().get("status") == "queued"
+
 class _LogStub:
     async def list_recent(self, limit=50, *, contract=None, external_id=None):
         return []
@@ -110,6 +174,7 @@ def _app(user: User | None, overrides: dict | None = None) -> FastAPI:
     app.dependency_overrides.setdefault(
         get_release_stage_repo, lambda: SimpleNamespace(get=lambda *_: _async(None))
     )
+    register_spine_exception_handlers(app)
     return app
 
 

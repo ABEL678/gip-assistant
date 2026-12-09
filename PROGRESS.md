@@ -41,7 +41,7 @@
 
 - `pytest backend/tests -q` — см. TASKS.md §5 (последовательный прогон,
   `pytest-xdist` нет).
-- `ruff check backend/` — **185** (baseline на HEAD — 185; дельта 0).
+- `ruff check backend/` — **184** (baseline 184; дельта 0).
 - Миграция: `upgrade → downgrade -1 → upgrade head` — ОК; `alembic check` —
   «No new upgrade operations detected».
 

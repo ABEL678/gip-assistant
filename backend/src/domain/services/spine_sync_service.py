@@ -388,10 +388,14 @@ class SpineSyncService:
         error: str,
         force: bool,
     ) -> SpineOutboxEntry:
-        clean_updates = [
-            {k: v for k, v in update.items() if not k.startswith("_")}
-            for update in (registry_updates or [])
-        ]
+        clean_updates: list[dict[str, Any]] = []
+        for update in registry_updates or []:
+            clean = {k: v for k, v in update.items() if not k.startswith("_")}
+            # Источник ссылки сохраняется для доставки из очереди (иначе
+            # SOD-ссылка превратится в assistant — §2 п.2 плана).
+            if "_source" in update:
+                clean["source"] = update["_source"]
+            clean_updates.append(clean)
         entry = SpineOutboxEntry(
             contract=contract,
             method="POST",
@@ -528,6 +532,15 @@ class SpineSyncService:
                 skipped=True,
                 diagnostics=["спайн отключён"],
             )
+        # Успешная новая рамка гасит прежние pending-строки K2 того же
+        # режима/решения: старая версия не должна перезаписать новую.
+        await self._outbox_service.supersede_pending(
+            SpineContract.K2,
+            external_ids,
+            call_key,
+            mode="trace" if decision else "all",
+            decision_id=decision.id if decision else None,
+        )
         return K2PushResult(
             status=SpineCallStatus.OK,
             external_ids=external_ids,

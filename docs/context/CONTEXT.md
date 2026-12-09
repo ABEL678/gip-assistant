@@ -84,8 +84,8 @@ ImportLog) + пользовательские (EntityType + Entity в JSONB). П
 
 | 9. Спайн-клиент и К1/К2 вниз (шаг 5.2) | `SpinePort` + `SpineCallService` (журнал на каждую попытку) + `SpineClient` (httpx, Bearer, scopes, ретраи), очередь `spine_outbox` (дедуп, backoff, `reset_dead`, догонка статусов), К1 вниз/вверх, К2 (стабильные `spine_external_id`, кандидат цели только от ГИПа), `ManagementDecision`/`ImplementationPlan` со следом, `DecisionType`; 4 таблицы, миграция `c3d4e5f6a7b8`; 6 эндпоинтов. UI — шаг 5.3. 09.12.2026. |
 
-**Текущее состояние:** 689 + 49 = 738 тестов pytest (шаг 5.2: +46 новых +3 долгов 5.1),
-ruff 185 (baseline 185 на HEAD, новых 0), frontend: `tsc -b` зелёный (сборка бандла
+**Текущее состояние:** 689 + 59 = 748 тестов pytest (шаг 5.2: +56 новых +3 долгов 5.1),
+ruff 184 (baseline 184, новых 0), frontend: `tsc -b` зелёный (сборка бандла
 в sandbox-окружении агента блокируется `spawn EPERM`), 45 таблиц БД (44 прикладных +
 служебная `alembic_version`, голова `c3d4e5f6a7b8`; DATABASE.md §2). Слой данных LLM
 (6.14a), адаптеры (6.14b), админка LLM (6.14c-d), хранение файлов (M4), агент RFI

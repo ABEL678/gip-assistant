@@ -337,3 +337,23 @@ async def test_registry_updated_after_outbox_delivery(bundle):
         ExternalIdObjectType.BACKLOG_ITEM, item.id
     )
     assert any(link.external_id == "GIP-BI-77" for link in links)
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_process_due_never_raises(bundle):
+    """Любая ошибка разбора строки не выходит наружу (аудит 5.2)."""
+    await bundle.service.enqueue(_entry(call_key="call:boom"))
+
+    async def _boom(entry, result):
+        raise RuntimeError("unexpected boom")
+
+    bundle.service._process_one = _boom  # type: ignore[method-assign]
+    result = await bundle.service.process_due()
+
+    assert result.failed == 1
+    assert result.dead == 0
+    assert result.errors
+    stored = await bundle.outbox_repo.get_by_call_key("call:boom")
+    assert stored.status == SpineOutboxStatus.PENDING
+    assert stored.attempts == 1
+    assert "RuntimeError" in (stored.last_error or "")

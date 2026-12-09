@@ -69,6 +69,7 @@ class Container:
             backoff_base_seconds=app_settings.SPINE_BACKOFF_BASE_SECONDS,
             backoff_factor=app_settings.SPINE_BACKOFF_FACTOR,
             backoff_max_seconds=app_settings.SPINE_BACKOFF_MAX_SECONDS,
+            backoff_jitter=app_settings.SPINE_BACKOFF_JITTER,
         )
         self._llm_provider: LLMProviderPort = RuntimeLLMAdapter(
             load_active_settings=load_active_llm_settings,

@@ -87,7 +87,21 @@ class SpineOutboxService:
         due = await self._outbox_repo.claim_due(limit)
         for entry in due:
             result.processed += 1
-            await self._process_one(entry, result)
+            try:
+                await self._process_one(entry, result)
+            except Exception as err:  # noqa: BLE001 - очередь не роняет запрос
+                # Никакая ошибка разбора не выходит наружу (§1.5 плана).
+                try:
+                    await self._fail(
+                        entry,
+                        f"{type(err).__name__}: {err}",
+                        result,
+                        http_status=None,
+                    )
+                except Exception:  # noqa: BLE001 - БД недоступна: молча
+                    result.errors.append(
+                        f"outbox fail write error: {type(err).__name__}"[:200]
+                    )
         return result
 
     async def _process_one(
@@ -125,8 +139,15 @@ class SpineOutboxService:
 
         await self._outbox_repo.mark_sent(entry.id)
         result.sent += 1
-        await self._apply_registry_updates(entry)
-        await self._advance_statuses(entry)
+        # Побочные эффекты после доставки не должны ронять разбор: строка
+        # уже sent, ошибка реестра/статусов — только диагностика.
+        try:
+            await self._apply_registry_updates(entry)
+            await self._advance_statuses(entry)
+        except Exception as err:  # noqa: BLE001 - доставка уже состоялась
+            result.errors.append(
+                f"post-delivery {type(err).__name__}: {err}"[:200]
+            )
 
     async def _fail(
         self,
@@ -164,16 +185,19 @@ class SpineOutboxService:
                 payload_version = str(update["payload_version"])
                 payload_hash = update.get("payload_hash")
                 external_id = str(update["external_id"])
+                source = ExternalIdSource(
+                    str(update.get("source") or ExternalIdSource.ASSISTANT.value)
+                )
             except (KeyError, ValueError):
                 continue
             link = ExternalIdLink(
                 object_type=object_type,
                 object_id=object_id,
-                source=ExternalIdSource.ASSISTANT,
+                source=source,
                 external_id=external_id,
                 payload_version=payload_version,
                 idempotency_key=link_idempotency_key(
-                    ExternalIdSource.ASSISTANT, external_id, payload_version
+                    source, external_id, payload_version
                 ),
                 payload_hash=payload_hash,
             )

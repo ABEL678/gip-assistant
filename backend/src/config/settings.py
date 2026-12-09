@@ -71,6 +71,7 @@ class Settings(BaseSettings):
     SPINE_BACKOFF_BASE_SECONDS: float = 0.5
     SPINE_BACKOFF_FACTOR: float = 2.0
     SPINE_BACKOFF_MAX_SECONDS: float = 8.0
+    SPINE_BACKOFF_JITTER: float = 0.2  # ±20% к задержке (анти-синхронизация)
     SPINE_OUTBOX_MAX_ATTEMPTS: int = 5
     SPINE_OUTBOX_BACKOFF_BASE_SECONDS: int = 60
     SPINE_OUTBOX_BACKOFF_MAX_SECONDS: int = 3600

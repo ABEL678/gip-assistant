@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import time
 from collections.abc import Awaitable, Callable
 
@@ -52,9 +53,11 @@ class SpineClient(SpinePort):
         backoff_base_seconds: float = 0.5,
         backoff_factor: float = 2.0,
         backoff_max_seconds: float = 8.0,
+        backoff_jitter: float = 0.0,
         transport: httpx.AsyncBaseTransport | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
         monotonic: Callable[[], float] | None = None,
+        rng: Callable[[], float] | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._api_token = api_token
@@ -65,9 +68,11 @@ class SpineClient(SpinePort):
         self._backoff_base = backoff_base_seconds
         self._backoff_factor = backoff_factor
         self._backoff_max = backoff_max_seconds
+        self._backoff_jitter = max(0.0, min(float(backoff_jitter), 0.9))
         self._transport = transport
         self._sleep = sleep or asyncio.sleep
         self._monotonic = monotonic or time.monotonic
+        self._rng = rng or random.random
 
     def _sanitize(self, text: str) -> str:
         """Убрать токен из текста ошибки и обрезать длину."""
@@ -87,8 +92,15 @@ class SpineClient(SpinePort):
         return None
 
     def _backoff(self, attempt_index: int) -> float:
-        delay = self._backoff_base * (self._backoff_factor**attempt_index)
-        return min(delay, self._backoff_max)
+        """Задержка ретрая: base·factor^n + jitter (±j доля), не выше max."""
+        delay = min(
+            self._backoff_base * (self._backoff_factor**attempt_index),
+            self._backoff_max,
+        )
+        if self._backoff_jitter:
+            noise = (self._rng() * 2.0 - 1.0) * self._backoff_jitter
+            delay = delay * (1.0 + noise)
+        return max(0.0, delay)
 
     async def send(self, request: SpineRequest) -> SpineResponse:
         if not self._enabled:

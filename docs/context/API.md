@@ -1259,6 +1259,12 @@ result, error, evidence, created_at}]`; `action` — `run` / `list_overdue` / `e
 `send`, `PATCH`, `flush`) — только ГИП (`403` иначе). Контракты —
 `docs/specs/SPINE_CONTRACTS_K1_K5.md` (не меняются).
 
+**Коды ошибок спайна (единый маппинг `adapters/api/errors.py`):**
+`409` — конфликт идемпотентности (`SpinePayloadConflictError`,
+`ExternalIdLinkConflictError`); `400` — payload отклонён СОД; `403` — нет
+scope; `502` — отказ аутентификации/базовый `SpineError`; `202`
+(`status="queued"`) — СОД недоступен, вызов в `spine_outbox`.
+
 ### POST /api/release-stages/{stage_id}/sync
 
 «Утвердить и отправить состав/рамку этапа» (К1 + К2). Body:

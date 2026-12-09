@@ -4,7 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import httpx
 import pytest
+from fastapi import FastAPI
 
 from backend.src.domain.services.action_service import ActionService
 from backend.src.domain.services.document_service import DocumentService
@@ -26,6 +28,29 @@ async def test_goal_foreign_premise_rejected() -> None:
     service = GoalService(repo=repo, premise_repo=premise_repo)
     with pytest.raises(ValueError, match="другому проекту"):
         await service.create(project_id=OWN, formulation="Цель", premise_ids=[uuid4()])
+
+
+async def test_goal_foreign_premise_route_400() -> None:
+    from backend.src.adapters.api import dependencies as deps
+    from backend.src.adapters.api import routes as routes_ns
+    from backend.tests.auth_test_utils import apply_auth_overrides
+
+    repo = AsyncMock()
+    premise_repo = AsyncMock()
+    premise_repo.get_by_id.return_value = SimpleNamespace(project_id=FOREIGN)
+    service = GoalService(repo=repo, premise_repo=premise_repo)
+    app = FastAPI()
+    app.include_router(routes_ns.goals_router)
+    apply_auth_overrides(app)
+    app.dependency_overrides[deps.get_goal_service] = lambda: service
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            f"/api/projects/{OWN}/goals",
+            json={"formulation": "Цель", "premise_ids": [str(uuid4())]},
+        )
+    assert response.status_code == 400
 
 
 async def test_document_foreign_entity_rejected() -> None:

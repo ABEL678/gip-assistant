@@ -40,6 +40,36 @@ from backend.src.domain.entities.user import User
 _NOT_FOUND = "Объект не найден"
 _FORBIDDEN = "Нет доступа к проекту"
 
+# Path-параметры, для которых enforce_ownership проверяет владельца проекта.
+# Единственный источник истины: ветки ниже реагируют только на эти имена, а
+# сторожевой тест backend/tests/test_route_access_guards.py сверяет с ним
+# path-параметры всех маршрутов под AUTH_GUARDED.
+OWNERSHIP_PATH_PARAMS = frozenset(
+    {
+        "project_id",
+        "document_id",
+        "guid",
+        "version_id",
+        "revision_id",
+        "change_id",
+        "goal_id",
+        "decision_id",
+        "task_id",
+        "rfi_id",
+        "premise_id",
+        "action_id",
+        "result_id",
+        "norm_id",
+        "entity_type_id",
+        "entity_id",
+        "cross_task_id",
+        "standard_id",
+        "link_id",
+        "stage_id",
+        "item_id",
+    }
+)
+
 
 def _not_found(detail: str = _NOT_FOUND) -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
@@ -97,7 +127,13 @@ async def enforce_ownership(
 ) -> None:
     """404/403 по ресурсу из path/query; нет ресурса — пропустить."""
     path = request.url.path
-    params = request.path_params
+    # Берём только имена, для которых ниже есть ветка (OWNERSHIP_PATH_PARAMS):
+    # остальные path-параметры маршрута владельца проекта не определяют.
+    params = {
+        name: value
+        for name, value in request.path_params.items()
+        if name in OWNERSHIP_PATH_PARAMS
+    }
 
     if "project_id" in params:
         await _project(UUID(str(params["project_id"])), user, project_repo)
@@ -182,6 +218,14 @@ async def enforce_ownership(
         if task is None:
             raise _not_found()
         await _project(task.project_id, user, project_repo)
+        return
+
+    # RFI — Task с is_rfi=true (DOMAIN.md §4.6), владелец — из task.project_id.
+    if "rfi_id" in params:
+        rfi = await task_repo.get_by_id(UUID(str(params["rfi_id"])))
+        if rfi is None or not rfi.is_rfi:
+            raise _not_found()
+        await _project(rfi.project_id, user, project_repo)
         return
 
     if "premise_id" in params:
@@ -303,6 +347,11 @@ async def enforce_ownership(
     # журнал агента без project_id — только admin
     if path.startswith("/api/agents/rfi/log") and not user.is_admin:
         raise _forbidden()
+
+    # fail-open: если в маршруте нет ни одного имени из OWNERSHIP_PATH_PARAMS,
+    # guard пропускает запрос (сервисные/административные роуты без владельца).
+    # Новый path-параметр-идентификатор без ветки ловит не рантайм, а
+    # backend/tests/test_route_access_guards.py — он сверяет маршруты с набором.
 
 
 async def require_admin_on_write(

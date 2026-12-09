@@ -1055,7 +1055,10 @@ refresh-ротация, роли `is_admin`, изоляция по владел�
     {"name": "Иван", "email": "ivan@example.com", "password": "secret123"}
 
 **Ответ 201:**
-    {"id": "...", "name": "Иван", "email": "ivan@example.com", "role": "DESIGNER"}
+    {"id": "...", "name": "Иван", "email": "ivan@example.com", "role": "OBSERVER"}
+
+**Роли:** регистрация выдаёт `OBSERVER` (пакет «модель ролей», R1.1);
+набор кодов — `GIP`, `ORG_HEAD`, `GROUP_LEAD`, `ADMIN`, `OBSERVER`.
 
 **Ошибки:** 409 — email уже занят; 422 — короткий пароль / невалидный email.
 
@@ -1067,7 +1070,7 @@ refresh-ротация, роли `is_admin`, изоляция по владел�
     {"email": "ivan@example.com", "password": "secret123"}
 
 **Ответ 200:**
-    {"access_token": "<jwt>", "refresh_token": "<jwt>", "token_type": "bearer", "user": {"id": "...", "name": "Иван", "email": "ivan@example.com", "role": "DESIGNER", "is_admin": false}}
+    {"access_token": "<jwt>", "refresh_token": "<jwt>", "token_type": "bearer", "user": {"id": "...", "name": "Иван", "email": "ivan@example.com", "role": "OBSERVER", "is_admin": false}}
 
 **Ошибки:** 401 — неверный email/пароль, пустой хэш пароля (telegram-пользователь)
 или неактивный пользователь; detail всегда одинаковый.
@@ -1078,7 +1081,7 @@ refresh-ротация, роли `is_admin`, изоляция по владел�
 `Authorization: Bearer <access_token>`.
 
 **Ответ 200:**
-    {"id": "...", "name": "Иван", "email": "ivan@example.com", "role": "DESIGNER", "is_admin": false, "telegram_id": null}
+    {"id": "...", "name": "Иван", "email": "ivan@example.com", "role": "OBSERVER", "is_admin": false, "telegram_id": null}
 
 **Ошибки:** 401 — нет токена, токен недействителен/просрочен, пользователь не
 найден или `is_active = false`.

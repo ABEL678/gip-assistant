@@ -136,7 +136,7 @@ async def test_pull_k3_without_jwt_401():
 @pytest.mark.asyncio(loop_scope="function")
 async def test_pull_k4_non_gip_403():
     service = _PullStub(_result("K4"))
-    app = _app(_user(UserRole.DESIGNER), service)
+    app = _app(_user(UserRole.OBSERVER), service)
     async with _client(app) as client:
         response = await client.post(
             "/api/spine/pull/k4", json={"release_stage_id": str(uuid4())}

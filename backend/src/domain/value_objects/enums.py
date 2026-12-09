@@ -44,7 +44,9 @@ class UserRole(StrEnum):
     """Роль пользователя."""
 
     GIP = "GIP"  # Главный инженер проекта
-    DESIGNER = "DESIGNER"  # Проектировщик
+    ORG_HEAD = "ORG_HEAD"  # Руководитель организации
+    GROUP_LEAD = "GROUP_LEAD"  # Руководитель группы
+    ADMIN = "ADMIN"  # Администратор (вытесняет users.is_admin)
     OBSERVER = "OBSERVER"  # Наблюдатель
 
 

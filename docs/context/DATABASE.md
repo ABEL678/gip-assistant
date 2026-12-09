@@ -195,9 +195,13 @@
 | email | VARCHAR(200) | nullable, частичный UNIQUE | Email (уникален среди не-NULL) |
 | password_hash | VARCHAR(255) | nullable | Argon2-хеш (NULL — вход по паролю недоступен) |
 | telegram_id | BIGINT | UNIQUE, nullable | Telegram ID |
-| role | VARCHAR(10) | NOT NULL, default='DESIGNER' | GIP / DESIGNER / OBSERVER |
+| role | VARCHAR(20) | NOT NULL, default='OBSERVER' | GIP / ORG_HEAD / GROUP_LEAD / ADMIN / OBSERVER |
 | is_active | BOOLEAN | NOT NULL, default=true | Активен |
+| is_admin | BOOLEAN | NOT NULL, default=false, **deprecated** | Флаг вытеснен ролью `ADMIN` (пакет R1.1); проверки прав его не читают |
 | created_at | TIMESTAMPTZ | NOT NULL | Создано |
+
+**Ограничения:** `ck_users_role_valid` — `CHECK (role IN ('GIP', 'ORG_HEAD',
+'GROUP_LEAD', 'ADMIN', 'OBSERVER'))` (миграция `a7b8c9d0e1f2`).
 
 **Индексы:** `users_pkey` (PK); `uq_users_email` — частичный уникальный
 (`UNIQUE (email) WHERE email IS NOT NULL`, миграция `b3f7c1d94a20`, волна 2).
@@ -984,7 +988,7 @@ UUID только в БД).
   работают с `.value`, поэтому литерал-строка против enum-колонки считается дефектом.
 - Строковые колонки-«псевдоenum» (`tasks.status`, `cross_tasks.status`, `import_logs.status`,
   `users.role`, `executors.type`, `documents.lifecycle_status`, `projects.stage`) — это
-  `String`, они по-прежнему хранят значения в UPPER_CASE (`NOT_STARTED`, `DESIGNER`, `DRAFT`);
+  `String`, они по-прежнему хранят значения в UPPER_CASE (`NOT_STARTED`, `GIP`, `DRAFT`);
   конвенция `.value` на них не распространяется.
 
 | Enum | Значения | Где используется |
@@ -993,7 +997,7 @@ UUID только в БД).
 | TaskStatus | NOT_STARTED, IN_PROGRESS, REVIEW, REWORK, DONE, CANCELLED | tasks.status |
 | CrossTaskStatus | NOT_STARTED, IN_PROGRESS, WAITING_INFO, DONE, OVERDUE | cross_tasks.status |
 | ExecutorType | STAFF, CONTRACTOR | executors.type |
-| UserRole | GIP, DESIGNER, OBSERVER | users.role |
+| UserRole | GIP, ORG_HEAD, GROUP_LEAD, ADMIN, OBSERVER | users.role |
 | ImportStatus | SUCCESS, PARTIAL, FAILED | import_logs.status |
 | PremiseCategory | contract, tz, customer_requirement, source_data, norm, npa, bureaucracy, internal | premises.category |
 | GoalState | plan, in_progress, achieved, cancelled | goals.state |
@@ -1101,8 +1105,12 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `8f3c1a7d2b64` | fix pre-existing type drift: `project_standards.value` JSON→JSONB (+default); `result_goals`/`standard_goals.created_at` — только метаданные моделей (БД уже timestamptz) | 2026-12-09 |
 | `c3d4e5f6a7b8` | add spine down: `spine_outbox`, `management_decisions`, `implementation_plans`, `implementation_plan_items`; `decisions.decision_type`; `spine_external_id` этапа/вех; частичный `uq_external_id_links_idempotency` | 2026-12-09 |
 | `d5f6a7b8c9d0` | add spine up: `stage_progress`, `presentation_outcomes`, `backlog_item_rfi_links`; enum `increment_status`, `presentation_outcome_status`; additive `decision_state.proposed` | 2026-12-09 |
+| `e6a7b8c9d0e1` | add full auth: `users.is_admin`, `projects.owner_user_id`, `revoked_tokens` | 2026-12-09 |
+| `a7b8c9d0e1f2` | roles and admin (M1, пакет R1.1): `users.role` → `VARCHAR(20)`; `CHECK ck_users_role_valid` по 5 кодам; данные `DESIGNER → OBSERVER`, `is_admin → role='ADMIN'` | 2026-12-10 |
 
-**Голова:** `d5f6a7b8c9d0`.
+**Голова:** `a7b8c9d0e1f2`. Откат M1 возвращает DDL (тип, CHECK) и `is_admin`
+для `ADMIN`, но данные `DESIGNER → OBSERVER` необратимы, а `ORG_HEAD`/`GROUP_LEAD`
+схлопываются в `GIP` — подробности в докстринге ревизии и `TASKS.md` §5.
 
 **Шаг 5.1 (§5 плана):** миграция **ручная** (`alembic revision -m`, не autogenerate —
 autogenerate тянет pre-existing дрейф типов, см. TASKS.md §4). `upgrade` — явное
@@ -1169,5 +1177,7 @@ autogenerate тянет pre-existing дрейф типов, см. TASKS.md §4).
 ## 2.40. users.is_admin, projects.owner_user_id, revoked_tokens (шаг 6.1)
 
 - `users.is_admin` — boolean NOT NULL DEFAULT false; первый `role='GIP'` получает true в миграции `e6a7b8c9d0e1`.
+  **Deprecated с пакета R1.1** (миграция `a7b8c9d0e1f2`): источник истины привилегий —
+  роль `ADMIN`; колонка остаётся в схеме, но `require_admin` её не читает.
 - `projects.owner_user_id` — UUID NULL, FK `users.id` ON DELETE RESTRICT, индекс `ix_projects_owner_user_id`; legacy-проекты назначаются первому админу.
 - `revoked_tokens` — `jti` UUID PK, `user_id` FK, `token_type`, `expires_at`, `revoked_at`, `reason`; индекс `ix_revoked_tokens_expires_at`. Ротация refresh — атомарный single-use.

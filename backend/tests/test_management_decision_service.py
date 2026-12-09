@@ -162,7 +162,7 @@ async def test_status_forward_only(bundle):
     with pytest.raises(ValueError):
         await bundle.service.approve(decision.id, gip)
     with pytest.raises(PermissionError):
-        designer = await seed_user(bundle.session, UserRole.DESIGNER)
+        designer = await seed_user(bundle.session, UserRole.OBSERVER)
         await bundle.service.mark_verified(decision.id, designer)
 
 

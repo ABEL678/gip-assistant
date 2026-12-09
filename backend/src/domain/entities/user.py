@@ -12,7 +12,7 @@ class User:
     """Пользователь."""
 
     name: str
-    role: UserRole = UserRole.DESIGNER
+    role: UserRole = UserRole.OBSERVER
     email: str | None = None
     telegram_id: int | None = None
     is_active: bool = True

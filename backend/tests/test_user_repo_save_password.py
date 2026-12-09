@@ -29,7 +29,7 @@ async def test_save_keeps_existing_password_hash():
     existing = UserModel(
         id=user_id,
         name="Иван",
-        role="DESIGNER",
+        role="OBSERVER",
         email="ivan@example.com",
         is_active=True,
         password_hash=OLD_HASH,

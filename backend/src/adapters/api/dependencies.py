@@ -167,6 +167,7 @@ from backend.src.domain.services import (
     SpineSyncService,
     StopFlagService,
 )
+from backend.src.domain.value_objects.enums import UserRole
 
 # ---------- Session ----------
 
@@ -461,8 +462,12 @@ OptionalCurrentUserDep = Annotated[
 
 
 async def require_admin(current_user: CurrentUserDep) -> User:
-    """403, если пользователь не администратор."""
-    if not current_user.is_admin:
+    """403, если пользователь не администратор.
+
+    Пакет R1.1: привилегия определяется ролью `ADMIN`; флаг `users.is_admin`
+    deprecated и в проверке не участвует.
+    """
+    if current_user.role != UserRole.ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Требуется администратор",

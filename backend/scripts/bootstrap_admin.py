@@ -1,11 +1,17 @@
-"""Bootstrap администратора на чистом деплое (шаг 6.1).
+"""Bootstrap администратора на чистом деплое (шаг 6.1, пакет R1.1).
 
-Назначает существующего пользователя администратором, при --role GIP —
-доменную роль ГИПа, при --assign-legacy-projects — владельцем всех
-проектов с owner_user_id IS NULL.
+Назначает существующему пользователю роль `ADMIN`; при `--role GIP` —
+доменную роль ГИПа вместо администратора; при `--assign-legacy-projects` —
+владельцем всех проектов с `owner_user_id IS NULL`.
+
+Пакет R1.1: флаг `users.is_admin` вытеснен ролью `ADMIN` и скриптом больше
+не меняется (колонка остаётся в схеме как deprecated). Повторный запуск
+идемпотентен: роль выставляется в целевое значение, проекты — только с
+`owner_user_id IS NULL`.
 
 Использование (из корня, с активированным .venv):
-    python -m backend.scripts.bootstrap_admin --email owner@example.com --role GIP \
+    python -m backend.scripts.bootstrap_admin --email owner@example.com
+    python -m backend.scripts.bootstrap_admin --email gip@example.com --role GIP \
         --assign-legacy-projects
 """
 
@@ -34,7 +40,7 @@ class BootstrapResult:
 
     user_id: str
     promoted: bool
-    role_gip: bool
+    role: str
     assigned_projects: int
 
 
@@ -46,15 +52,16 @@ async def bootstrap_admin(
     role_gip: bool = False,
     assign_legacy_projects: bool = False,
 ) -> BootstrapResult:
-    """Идемпотентно повысить пользователя и назначить legacy-проекты."""
+    """Идемпотентно выдать роль администратора и назначить legacy-проекты."""
     user = await user_repo.get_by_email(email)
     if user is None:
         raise ValueError(f"Пользователь {email} не найден")
 
-    promoted = not user.is_admin
-    user.is_admin = True
-    if role_gip:
-        user.role = UserRole.GIP
+    # Решение D3 (R1.1): привилегия администратора — это роль ADMIN;
+    # --role GIP выдаёт роль ГИПа вместо администратора.
+    target_role = UserRole.GIP if role_gip else UserRole.ADMIN
+    promoted = user.role != target_role
+    user.role = target_role
     saved = await user_repo.save(user)
 
     assigned = 0
@@ -67,16 +74,16 @@ async def bootstrap_admin(
                 assigned += 1
 
     logger.info(
-        "bootstrap_admin: email=%s promoted=%s role_gip=%s projects=%d",
+        "bootstrap_admin: email=%s promoted=%s role=%s projects=%d",
         email,
         promoted,
-        role_gip,
+        target_role.value,
         assigned,
     )
     return BootstrapResult(
         user_id=str(saved.id),
         promoted=promoted,
-        role_gip=role_gip,
+        role=target_role.value,
         assigned_projects=assigned,
     )
 
@@ -93,7 +100,7 @@ async def _run(args: argparse.Namespace) -> None:
         await session.commit()
     print(
         f"admin={result.user_id} promoted={result.promoted} "
-        f"role_gip={result.role_gip} projects={result.assigned_projects}"
+        f"role={result.role} projects={result.assigned_projects}"
     )
 
 

@@ -116,7 +116,7 @@ class TestRegister:
         data = response.json()
         assert data["name"] == "Иван"
         assert data["email"] == "ivan@example.com"
-        assert data["role"] == "DESIGNER"
+        assert data["role"] == "OBSERVER"
         assert "id" in data
         assert "password_hash" not in data
         assert len(user_repo.users) == 1
@@ -234,7 +234,7 @@ class TestMe:
         assert data["id"] == str(stored.id)
         assert data["name"] == "Иван"
         assert data["email"] == "ivan@example.com"
-        assert data["role"] == "DESIGNER"
+        assert data["role"] == "OBSERVER"
         assert "telegram_id" in data
         assert "password_hash" not in data
 
@@ -272,7 +272,7 @@ class TestMe:
         user = User(
             name="Уволен",
             email="fired@example.com",
-            role=UserRole.DESIGNER,
+            role=UserRole.OBSERVER,
             is_active=False,
             password_hash=password_hasher.hash("secret123"),
         )

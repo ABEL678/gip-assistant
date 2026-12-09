@@ -3,7 +3,16 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Index, String, func, text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Index,
+    String,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -21,6 +30,11 @@ class User(Base):
             unique=True,
             postgresql_where=text("email IS NOT NULL"),
         ),
+        # Допустимые роли (package R1.1): проверка на уровне БД, не только в домене.
+        CheckConstraint(
+            "role IN ('GIP', 'ORG_HEAD', 'GROUP_LEAD', 'ADMIN', 'OBSERVER')",
+            name="ck_users_role_valid",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -30,10 +44,12 @@ class User(Base):
     )
     name: Mapped[str] = mapped_column(String(300), nullable=False)
     telegram_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    role: Mapped[str] = mapped_column(String(10), nullable=False, default="DESIGNER")
+    role: Mapped[str] = mapped_column(String(20), nullable=False, default="OBSERVER")
     email: Mapped[str | None] = mapped_column(String(200), nullable=True)
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Deprecated (пакет R1.1): источник истины привилегий — роль ADMIN.
+    # Колонка сохраняется в схеме до отдельной миграции удаления.
     is_admin: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

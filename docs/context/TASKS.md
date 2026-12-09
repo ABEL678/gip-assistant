@@ -6,8 +6,8 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.16
-**Обновлено:** 09.12.2026
+**Версия:** 2.17
+**Обновлено:** 10.12.2026
 **Автор:** ГИП, руководитель разработки
 
 ---
@@ -754,6 +754,37 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **`handledProposals` не сбрасывается при смене `projectId` (6.12d, m7):** коллизий нет (ключи содержат UUID). Сброс — если появится смена проекта внутри страницы.
 
 ## 5. Журнал (Changelog)
+
+### 10.12.2026 — пакет «модель ролей», R1.1: роли ORG_HEAD/GROUP_LEAD/ADMIN, удаление DESIGNER, миграция M1
+
+- ✅ `UserRole`: `DESIGNER` удалён (решение владельца D7); добавлены `ORG_HEAD`,
+  `GROUP_LEAD`, `ADMIN`. Набор ролей: `GIP`, `ORG_HEAD`, `GROUP_LEAD`, `ADMIN`, `OBSERVER`.
+- ✅ Четыре дефолта `DESIGNER` → `OBSERVER`: `adapters/db/models/user.py:47`,
+  `domain/entities/user.py:15`, `application/dto/user.py:15`, регистрация
+  `adapters/api/routes/auth.py:60`.
+- ✅ `users.role` → `VARCHAR(20)`; `CHECK ck_users_role_valid` по пяти кодам объявлен
+  в `__table_args__` модели `adapters/db/models/user.py`.
+- ✅ `require_admin` (`adapters/api/dependencies.py`) читает роль `ADMIN`; флаг
+  `users.is_admin` — **deprecated**, проверкой не используется (остальные потребители
+  флага — подзадачи R2.x, в R1.1 не переводились).
+- ✅ `scripts/bootstrap_admin.py`: выдаёт роль `ADMIN` (или `--role GIP`), остаётся
+  идемпотентным, флаг `is_admin` больше не меняет.
+- ✅ Миграция `a7b8c9d0e1f2` (M1, `down_revision=e6a7b8c9d0e1`): `ALTER` типа,
+  `CHECK` по пяти кодам, данные `DESIGNER → OBSERVER` и `is_admin → role='ADMIN'`;
+  перед `CHECK` — счётчик и отказ, если остались значения вне пяти кодов.
+- ⚠️ **Откат M1 и данные (честно):** `DESIGNER → OBSERVER` необратим — строки
+  неотличимы от исходных `OBSERVER`; `ORG_HEAD`/`GROUP_LEAD` в старом наборе
+  отсутствуют и схлопываются в `GIP`; `is_admin` восстанавливается для `ADMIN`.
+  Серверного default у `users.role` нет (default задаётся моделью), поэтому
+  `DESIGNER` как дефолт возвращается только откатом кода модели.
+- ✅ Тесты: минимальные правки под новый набор ролей (`test_auth_routes`,
+  `test_admin_llm_routes`, `test_bootstrap_admin`, `test_user_repo_save_password`,
+  `test_management_decision_service`, `test_release_stage_read_routes`, `test_spine_*`).
+  Прогоны затронутых файлов: **175 + 22 + 27 passed**, 0 failed.
+- ✅ `ruff check` затронутых файлов — 0 замечаний; `grep -rn "DESIGNER" backend/src` — 0.
+- ⏳ Ветка `refactor/roles-model` (от `main`@`6e3b910`). Push не выполнялся;
+  хеш коммита проставляется при коммите подзадачи.
+- ⏳ `alembic upgrade/downgrade` не выполнялся (нет доступа к БД) — команды у владельца.
 
 ### 09.12.2026 — шаг 6.1: полный Auth (JWT на всех роутерах, refresh, роли, изоляция)
 

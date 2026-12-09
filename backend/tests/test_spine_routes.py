@@ -210,7 +210,7 @@ async def test_endpoints_require_auth_and_gip():
             response = await client.request(method, path, json=body)
             assert response.status_code == 401, (path, response.text)
 
-    designer = _user(UserRole.DESIGNER)
+    designer = _user(UserRole.OBSERVER)
     app = _app(
         designer,
         {

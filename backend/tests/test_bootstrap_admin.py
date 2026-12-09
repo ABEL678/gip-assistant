@@ -35,7 +35,9 @@ async def test_bootstrap_promotes_and_assigns_legacy_projects() -> None:
     )
 
     assert result.promoted is True
-    assert user.is_admin is True
+    assert result.role == "GIP"
+    # Пакет R1.1: привилегия — роль ADMIN; флаг is_admin скриптом не меняется.
+    assert user.is_admin is False
     assert user.role is UserRole.GIP
     assert result.assigned_projects == 1
     assert projects[0].owner_user_id == user.id
@@ -44,7 +46,12 @@ async def test_bootstrap_promotes_and_assigns_legacy_projects() -> None:
 
 @pytest.mark.asyncio
 async def test_bootstrap_is_idempotent() -> None:
-    user = User(id=uuid4(), name="Owner", email="owner@example.com", is_admin=True)
+    user = User(
+        id=uuid4(),
+        name="Owner",
+        email="owner@example.com",
+        role=UserRole.ADMIN,
+    )
     user_repo = AsyncMock()
     user_repo.get_by_email.return_value = user
     user_repo.save.side_effect = lambda u: u

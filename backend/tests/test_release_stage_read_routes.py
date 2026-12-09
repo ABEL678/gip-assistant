@@ -215,7 +215,7 @@ async def test_read_endpoints_require_jwt():
 @pytest.mark.asyncio(loop_scope="function")
 async def test_overview_200_and_shape():
     view = _ViewServiceStub(_overview())
-    app = _app(_user(UserRole.DESIGNER), _base_overrides(view=view))
+    app = _app(_user(UserRole.OBSERVER), _base_overrides(view=view))
     async with _client(app) as client:
         response = await client.get(
             f"/api/release-stages/{uuid4()}/overview"
@@ -237,7 +237,7 @@ async def test_overview_200_and_shape():
 @pytest.mark.asyncio(loop_scope="function")
 async def test_rfi_link_post_requires_gip():
     app = _app(
-        _user(UserRole.DESIGNER),
+        _user(UserRole.OBSERVER),
         _base_overrides(),
     )
     async with _client(app) as client:

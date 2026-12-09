@@ -12,7 +12,7 @@ class UserBase(BaseModel):
     """Общие поля пользователя."""
 
     name: str = Field(..., min_length=1, max_length=300)
-    role: UserRole = UserRole.DESIGNER
+    role: UserRole = UserRole.OBSERVER
     email: EmailStr | None = None
     telegram_id: int | None = None
 

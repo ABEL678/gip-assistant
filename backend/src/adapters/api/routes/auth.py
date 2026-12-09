@@ -57,7 +57,7 @@ async def register(
     user = User(
         name=payload.name,
         email=email,
-        role=UserRole.DESIGNER,
+        role=UserRole.OBSERVER,
         password_hash=password_hasher.hash(payload.password),
     )
     try:

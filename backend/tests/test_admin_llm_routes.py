@@ -23,7 +23,7 @@ from backend.src.domain.entities.user import User
 from backend.src.domain.ports.llm_provider import LLMProviderPort
 from backend.src.domain.ports.repositories import LLMSettingsRepository
 from backend.src.domain.ports.secret_cipher import SecretCipherPort
-from backend.src.domain.value_objects.enums import LLMProvider
+from backend.src.domain.value_objects.enums import LLMProvider, UserRole
 
 
 class FakeLLMSettingsRepository(LLMSettingsRepository):
@@ -121,7 +121,7 @@ async def client(settings_repo, cipher, llm_provider):
     app.dependency_overrides[get_current_user] = lambda: User(
         name="admin",
         email="admin@example.com",
-        is_admin=True,
+        role=UserRole.ADMIN,
     )
     app.dependency_overrides[get_llm_settings_repo] = lambda: settings_repo
     app.dependency_overrides[get_secret_cipher] = lambda: cipher

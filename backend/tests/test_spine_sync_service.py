@@ -261,7 +261,7 @@ async def test_push_failure_enqueues_outbox(bundle):
 async def test_push_calendar_goal_candidate_requires_gip(bundle):
     project = await seed_project(bundle.session)
     stage = await seed_stage(bundle.session, project.id)
-    designer = await seed_user(bundle.session, UserRole.DESIGNER)
+    designer = await seed_user(bundle.session, UserRole.OBSERVER)
 
     with pytest.raises(ValueError):
         await bundle.sync.push_release_stage_calendar(

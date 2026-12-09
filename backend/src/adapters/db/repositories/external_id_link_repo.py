@@ -1,13 +1,14 @@
 """SQLAlchemy-реализация ExternalIdLinkRepository (шаг 5.1).
 
-Семантика идемпотентности (шаг 5.1, follow-up аудита):
+Семантика идемпотентности (шаг 5.1, follow-up аудита; долги закрыты в 5.2):
 
 - активная пара `(source, external_id)` сверяется с `idempotency_key`
-  (`external_id + payload_version`, §0.3 п. 3 МАСТЕР-СПЕКИ 8.0) и
-  `(object_type, object_id)`;
+  (`external_id + payload_version`, §0.3 п. 3 МАСТЕР-СПЕКИ 8.0),
+  `(object_type, object_id)` и `payload_hash` (sha256 тела);
 - полное совпадение — идемпотентный повтор, возвращается существующая запись;
 - расхождение — доменная `ExternalIdLinkConflictError`: старую ссылку нужно
-  явно деактивировать (`deactivate`) или заменить (`supersede`).
+  явно деактивировать (`deactivate`) или заменить (`supersede`). Supersede
+  допустим только для нового payload того же `object_id`.
 
 `try/except IntegrityError` стоит только на гонке вставки (частичный UNIQUE
 `WHERE is_active` на уровне БД), это не валидация.
@@ -79,29 +80,46 @@ class SqlAlchemyExternalIdLinkRepository(ExternalIdLinkRepository):
         await self._session.refresh(merged)
         return self._to_domain(merged)
 
-    async def deactivate(self, link_id: UUID) -> None:
-        """Снять `is_active` со ссылки: строка остаётся историей (supersede)."""
-        await self._session.execute(
+    async def deactivate(self, link_id: UUID) -> bool:
+        """Снять `is_active` со ссылки: строка остаётся историей (supersede).
+
+        Returns:
+            `True` — строка найдена и деактивирована, `False` — строки нет.
+        """
+        result = await self._session.execute(
             update(ExternalIdLinkModel)
             .where(ExternalIdLinkModel.id == link_id)
             .values(is_active=False)
         )
         await self._session.flush()
+        return bool(result.rowcount)
 
     async def supersede(self, link: ExternalIdLink) -> ExternalIdLink:
-        """Явно заменить активную ссылку новой версией (деактивация + save)."""
+        """Явно заменить активную ссылку новой версией (деактивация + save).
+
+        Supersede допустим только для новой версии payload **того же объекта**:
+        переназначение `external_id` другому `object_id` молча запрещено
+        (сначала `deactivate`, затем осознанная регистрация).
+        """
         existing = await self.get_or_none(link.source, link.external_id)
-        if existing is not None and not self._is_same_link(existing, link):
-            await self.deactivate(existing.id)
+        if existing is not None:
+            if existing.object_id != link.object_id:
+                raise ExternalIdLinkConflictError(
+                    "external_id закреплён за другим объектом: supersede "
+                    "допустим только для новой версии payload того же объекта"
+                )
+            if not self._is_same_link(existing, link):
+                await self.deactivate(existing.id)
         return await self.save(link)
 
     @staticmethod
     def _is_same_link(existing: ExternalIdLink, incoming: ExternalIdLink) -> bool:
-        """Идемпотентный повтор: та же версия payload и тот же объект."""
+        """Идемпотентный повтор: та же версия payload, hash и тот же объект."""
         return (
             existing.idempotency_key == incoming.idempotency_key
             and existing.object_type == incoming.object_type
             and existing.object_id == incoming.object_id
+            and existing.payload_hash == incoming.payload_hash
         )
 
     async def list_by_object(

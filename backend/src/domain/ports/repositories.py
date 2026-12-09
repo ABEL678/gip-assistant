@@ -706,8 +706,12 @@ class ExternalIdLinkRepository(ABC):
         """
 
     @abstractmethod
-    async def deactivate(self, link_id: UUID) -> None:
-        """Снять `is_active` со ссылки (supersede-история: строка остаётся)."""
+    async def deactivate(self, link_id: UUID) -> bool:
+        """Снять `is_active` со ссылки (supersede-история: строка остаётся).
+
+        Returns:
+            `True` — строка найдена и деактивирована, `False` — строки нет.
+        """
 
     @abstractmethod
     async def supersede(self, link: ExternalIdLink) -> ExternalIdLink:

@@ -35,7 +35,11 @@ class ExternalIdLink:
 
     Полиморфная схема: `object_type` + `object_id` (внутренний UUID без FK),
     `source` + `external_id` — идентификатор обмена, `idempotency_key` —
-    `external_id + payload_version` (§0.3 п. 3 МАСТЕР-СПЕКИ 8.0).
+    `external_id + payload_version` (§0.3 п. 3 МАСТЕР-СПЕКИ 8.0). Хранимая
+    форма ключа может быть хешированной (`lnk:` + sha256) — это деталь
+    реализации, семантика «external_id + версия payload» сохраняется.
+    `payload_hash` (sha256 канонического тела) входит в полное сравнение
+    идемпотентного повтора: тот же ключ при другом теле — конфликт.
 
     Активная пара `(source, external_id)` уникальна (частичный UNIQUE
     `WHERE is_active`); superseded-ссылки остаются историей с `is_active=False`.

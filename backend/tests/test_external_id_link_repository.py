@@ -64,6 +64,7 @@ def _link(
     object_type: ExternalIdObjectType = ExternalIdObjectType.BACKLOG_ITEM,
     source: ExternalIdSource = ExternalIdSource.SOD,
     is_active: bool = True,
+    payload_hash: str | None = None,
 ) -> ExternalIdLink:
     return ExternalIdLink(
         object_type=object_type,
@@ -73,6 +74,7 @@ def _link(
         payload_version=payload_version,
         idempotency_key=idempotency_key or f"{external_id}:{payload_version}",
         is_active=is_active,
+        payload_hash=payload_hash,
     )
 
 
@@ -297,3 +299,82 @@ async def test_external_id_link_no_uuid_export(session):
     assert isinstance(payload["external_id"], str)
     assert object_id != payload["external_id"]
     assert str(object_id) not in str(payload)
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_same_key_different_payload_hash_conflict(session):
+    """Долг follow-up 5.1 (а): тот же ключ, другой payload_hash — конфликт."""
+    repo = SqlAlchemyExternalIdLinkRepository(session)
+    object_id = uuid4()
+    await repo.save(
+        _link(
+            external_id="SOD-BI-6000",
+            idempotency_key="SOD-BI-6000:k1.v1",
+            object_id=object_id,
+            payload_hash="a" * 64,
+        )
+    )
+
+    with pytest.raises(ExternalIdLinkConflictError):
+        await repo.save(
+            _link(
+                external_id="SOD-BI-6000",
+                idempotency_key="SOD-BI-6000:k1.v1",
+                object_id=object_id,
+                payload_hash="b" * 64,
+            )
+        )
+
+    # Идемпотентный повтор с тем же hash — по-прежнему без конфликта.
+    same = await repo.save(
+        _link(
+            external_id="SOD-BI-6000",
+            idempotency_key="SOD-BI-6000:k1.v1",
+            object_id=object_id,
+            payload_hash="a" * 64,
+        )
+    )
+    assert same.external_id == "SOD-BI-6000"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_supersede_other_object_conflict(session):
+    """Долг follow-up 5.1 (б): supersede на другой object_id — отказ."""
+    repo = SqlAlchemyExternalIdLinkRepository(session)
+    first_object = uuid4()
+    await repo.save(
+        _link(
+            external_id="SOD-BI-7000",
+            payload_version="k1.v1",
+            object_id=first_object,
+        )
+    )
+
+    with pytest.raises(ExternalIdLinkConflictError):
+        await repo.supersede(
+            _link(
+                external_id="SOD-BI-7000",
+                payload_version="k1.v2",
+                object_id=uuid4(),
+            )
+        )
+
+    # Старая ссылка осталась активной — деактивации не было.
+    active = await repo.get_or_none(ExternalIdSource.SOD, "SOD-BI-7000")
+    assert active is not None
+    assert active.object_id == first_object
+    assert active.payload_version == "k1.v1"
+    assert active.is_active is True
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_deactivate_returns_bool(session):
+    """Долг follow-up 5.1 (в): deactivate сообщает, найдена ли строка."""
+    repo = SqlAlchemyExternalIdLinkRepository(session)
+    saved = await repo.save(_link(external_id="SOD-BI-8000"))
+
+    assert await repo.deactivate(saved.id) is True
+    assert await repo.deactivate(uuid4()) is False
+
+    active = await repo.get_or_none(ExternalIdSource.SOD, "SOD-BI-8000")
+    assert active is None

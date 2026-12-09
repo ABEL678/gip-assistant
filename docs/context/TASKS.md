@@ -763,7 +763,7 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ✅ 20 роутеров (117 операций) + `agents`/`release_stages`/`spine` под JWT/owner; `/api/ai/ping` защищён.
 - ✅ UI: `LoginPage`, регистрация, `AuthContext`, single-flight refresh, `ProtectedRoute`, logout, подписи.
 - ✅ Telegram: `/link`, `/status`, digest-воркер отключены флагом (остаток — `TASKS.md` §3).
-- ✅ Тесты: 810 → **1014 passed** (+204: 401 по 117 операциям, 200 по 20 роутерам, 403/404, refresh/logout, bootstrap, fail-fast, cross-project refs); `ruff check backend/` — **23** (baseline 184; `ruff --fix` включён в 6.1, логика не менялась; регресс `application/dto/revision.py` найден и откачен).
+- ✅ Тесты: 810 → **1015 passed** (+205: 401 по 117 операциям, 200 по 20 роутерам, 403/404, refresh/logout, bootstrap, fail-fast, cross-project refs); `ruff check backend/` — **23** (baseline 184; `ruff --fix` включён в 6.1, логика не менялась; регресс `application/dto/revision.py` найден и откачен).
 - ⚠️ `npm run build`: `tsc -b` зелёный, Vite падает `spawn EPERM` в песочнице — проверить в обычной консоли.
 - ⏳ Отложено: email-подтверждение (до пилота), cookie-refresh (до снятия инварианта), Telegram-сервис.
 

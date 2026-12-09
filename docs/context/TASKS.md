@@ -440,6 +440,11 @@
 
 ## 3. Дальше (Next)
 
+- ⏳ **Email-подтверждение** — задача до старта пилота (6.1a); самостоятельный сброс пароля — до снятия инварианта публичного контура.
+- ⏳ **Refresh в httpOnly-cookie** — до снятия инварианта публичного контура (ТЗ 8.0 §2.6); остаточный XSS-риск localStorage.
+- ⏳ **Telegram-бот**: сервисный механизм (JWT scope `telegram:bot`, привязка к проекту) — после пилота; в 6.1 команды к БД отключены.
+- ⏳ **Сброс пароля на пилоте** — вручную администратором.
+
 **6.12d (UI RFI) — ЗАКРЫТА и проверена вручную (27.10.2026).**
 - Создание RFI из формы работает (причина — Goal, срок, состояние).
 - Карточка RFI отображает бейдж, причину, срок, связи.
@@ -736,6 +741,18 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **`handledProposals` не сбрасывается при смене `projectId` (6.12d, m7):** коллизий нет (ключи содержат UUID). Сброс — если появится смена проекта внутри страницы.
 
 ## 5. Журнал (Changelog)
+
+### 09.12.2026 — шаг 6.1: полный Auth (JWT на всех роутерах, refresh, роли, изоляция)
+
+- ✅ Миграция `e6a7b8c9d0e1`: `users.is_admin`, `projects.owner_user_id`, `revoked_tokens`; backfill первого ГИПа и legacy-проектов.
+- ✅ Refresh/logout: access 15 мин, refresh 30 дней, атомарная single-use ротация; `revoked_tokens`.
+- ✅ `require_admin` (`/api/admin/llm/*`, мутации `document_types`), изоляция по владельцу проекта (403/404), admin видит всё.
+- ✅ 20 роутеров (117 операций) + `agents`/`release_stages`/`spine` под JWT/owner; `/api/ai/ping` защищён.
+- ✅ UI: `LoginPage`, регистрация, `AuthContext`, single-flight refresh, `ProtectedRoute`, logout, подписи.
+- ✅ Telegram: `/link`, `/status`, digest-воркер отключены флагом (остаток — `TASKS.md` §3).
+- ✅ Тесты: 810 → **835 passed** (+25 новых: 401 по 20 роутерам, refresh/policy/admin/openapi); `ruff check backend/` — 19 (baseline 184; пре-существующие 12 не трогались).
+- ⚠️ `npm run build`: `tsc -b` зелёный, Vite падает `spawn EPERM` в песочнице — проверить в обычной консоли.
+- ⏳ Отложено: email-подтверждение (до пилота), cookie-refresh (до снятия инварианта), Telegram-сервис.
 
 ### 09.12.2026 — шаг 5.3: контракты вверх К3/К4/К5 (pull), API и UI релиз-этапа
 

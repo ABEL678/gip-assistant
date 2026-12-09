@@ -21,8 +21,15 @@ from backend.src.adapters.db.models.executor import Executor
 from backend.src.adapters.db.models.external_id_link import ExternalIdLinkModel
 from backend.src.adapters.db.models.goal import GoalModel
 from backend.src.adapters.db.models.goal_premise import GoalPremiseModel
+from backend.src.adapters.db.models.implementation_plan import (
+    ImplementationPlanItemModel,
+    ImplementationPlanModel,
+)
 from backend.src.adapters.db.models.import_log import ImportLog
 from backend.src.adapters.db.models.llm_settings import LLMSettingsModel
+from backend.src.adapters.db.models.management_decision import (
+    ManagementDecisionModel,
+)
 from backend.src.adapters.db.models.norm import NormModel
 from backend.src.adapters.db.models.premise import PremiseModel
 from backend.src.adapters.db.models.project import Project
@@ -37,6 +44,7 @@ from backend.src.adapters.db.models.result_goal import ResultGoalModel
 from backend.src.adapters.db.models.revision import RevisionModel
 from backend.src.adapters.db.models.revision_decision import RevisionDecisionModel
 from backend.src.adapters.db.models.spine_call_log import SpineCallLogModel
+from backend.src.adapters.db.models.spine_outbox import SpineOutboxModel
 from backend.src.adapters.db.models.standard_goal import StandardGoalModel
 from backend.src.adapters.db.models.stop_flag import StopFlagModel
 from backend.src.adapters.db.models.task import Task
@@ -66,7 +74,10 @@ __all__ = [
     "GoalModel",
     "GoalPremiseModel",
     "ImportLog",
+    "ImplementationPlanItemModel",
+    "ImplementationPlanModel",
     "LLMSettingsModel",
+    "ManagementDecisionModel",
     "NormModel",
     "PremiseModel",
     "Project",
@@ -79,6 +90,7 @@ __all__ = [
     "ResultGoalModel",
     "ResultModel",
     "SpineCallLogModel",
+    "SpineOutboxModel",
     "StandardGoalModel",
     "StopFlagModel",
     "Task",

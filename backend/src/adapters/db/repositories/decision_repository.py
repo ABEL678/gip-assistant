@@ -10,7 +10,7 @@ from backend.src.adapters.db.models.decision_goal import DecisionGoalModel
 from backend.src.adapters.db.models.decision_premise import DecisionPremiseModel
 from backend.src.domain.entities.decision import Decision
 from backend.src.domain.ports.repositories import DecisionRepository
-from backend.src.domain.value_objects.enums import DecisionState
+from backend.src.domain.value_objects.enums import DecisionState, DecisionType
 
 
 class SqlAlchemyDecisionRepository(DecisionRepository):
@@ -119,6 +119,11 @@ class SqlAlchemyDecisionRepository(DecisionRepository):
             context=model.context,
             deadline=model.deadline,
             state=DecisionState(model.state),
+            decision_type=(
+                DecisionType(model.decision_type)
+                if model.decision_type
+                else DecisionType.DECISION
+            ),
             created_by=model.created_by,
             premise_ids=premise_ids or [],
             goal_ids=goal_ids or [],
@@ -136,5 +141,6 @@ class SqlAlchemyDecisionRepository(DecisionRepository):
             context=domain.context,
             deadline=domain.deadline,
             state=domain.state.value,
+            decision_type=domain.decision_type,
             created_by=domain.created_by,
         )

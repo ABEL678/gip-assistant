@@ -31,6 +31,8 @@ class ReleaseStage:
         actual_end_date: Фактическая дата окончания.
         section_codes: Разделы ПП № 87, покрываемые этапом.
         result_ids: UUID результатов, реализуемых этапом (M:N).
+        spine_external_id: Стабильный идентификатор обмена с СОД (К2),
+            генерируется один раз при первом push; не производный от UUID.
         id: UUID этапа.
         created_at: Дата создания.
         updated_at: Дата обновления.
@@ -47,6 +49,7 @@ class ReleaseStage:
     actual_end_date: date | None = None
     section_codes: list[str] = field(default_factory=list)
     result_ids: list[UUID] = field(default_factory=list)
+    spine_external_id: str | None = None
     id: UUID = field(default_factory=uuid4)
     created_at: datetime | None = None
     updated_at: datetime | None = None

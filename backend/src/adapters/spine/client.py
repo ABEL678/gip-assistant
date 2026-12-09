@@ -1,0 +1,240 @@
+"""Адаптер спайна (СОД) на httpx — шаг 5.2.
+
+Только транспорт: не пишет БД и журнал (журнал — `SpineCallService`).
+Никаких прямых HTTP-вызовов СОД мимо `SpinePort` (МАСТЕР-СПЕКА §0.3 п. 1).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+import time
+from collections.abc import Awaitable, Callable
+
+import httpx
+
+from backend.src.domain.ports.spine_port import (
+    SpineAttempt,
+    SpinePort,
+    SpineRequest,
+    SpineResponse,
+)
+from backend.src.domain.value_objects.enums import (
+    SpineCallStatus,
+    SpineContract,
+)
+
+logger = logging.getLogger(__name__)
+
+# PROVISIONAL: scope'ы К1/К2 вниз в действующем протоколе СПАЙНА отсутствуют.
+# До Ф3/прод-интеграции СОД значения временные (блокер-долг TASKS.md §4).
+PROVISIONAL_CONTRACT_SCOPES: dict[SpineContract, str] = {
+    SpineContract.K1: "backlog:sync",
+    SpineContract.K2: "release-stage:sync",
+}
+
+_MAX_ERROR_LEN = 500
+_MAX_BODY_CHARS = 2000
+
+
+class SpineClient(SpinePort):
+    """HTTP-клиент СОД: Bearer, scopes-префлайт, ретраи с лимитом."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        api_token: str,
+        scopes: set[str] | None = None,
+        enabled: bool = True,
+        timeout_seconds: float = 10.0,
+        max_attempts: int = 3,
+        backoff_base_seconds: float = 0.5,
+        backoff_factor: float = 2.0,
+        backoff_max_seconds: float = 8.0,
+        backoff_jitter: float = 0.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+        sleep: Callable[[float], Awaitable[None]] | None = None,
+        monotonic: Callable[[], float] | None = None,
+        rng: Callable[[], float] | None = None,
+    ) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._api_token = api_token
+        self._scopes = scopes
+        self._enabled = enabled
+        self._timeout = timeout_seconds
+        self._max_attempts = max(1, max_attempts)
+        self._backoff_base = backoff_base_seconds
+        self._backoff_factor = backoff_factor
+        self._backoff_max = backoff_max_seconds
+        self._backoff_jitter = max(0.0, min(float(backoff_jitter), 0.9))
+        self._transport = transport
+        self._sleep = sleep or asyncio.sleep
+        self._monotonic = monotonic or time.monotonic
+        self._rng = rng or random.random
+
+    def _sanitize(self, text: str) -> str:
+        """Убрать токен из текста ошибки и обрезать длину."""
+        if self._api_token:
+            text = text.replace(self._api_token, "***")
+        return text[:_MAX_ERROR_LEN]
+
+    def _scope_preflight(self, contract: SpineContract) -> str | None:
+        """Вернуть причину пропуска, если scope отсутствует (пусто = off)."""
+        if self._scopes is None:
+            return None
+        required = PROVISIONAL_CONTRACT_SCOPES.get(contract)
+        if required is None:
+            return None
+        if required not in self._scopes:
+            return f"scope required: {required}"
+        return None
+
+    def _backoff(self, attempt_index: int) -> float:
+        """Задержка ретрая: base·factor^n + jitter (±j доля), не выше max."""
+        delay = min(
+            self._backoff_base * (self._backoff_factor**attempt_index),
+            self._backoff_max,
+        )
+        if self._backoff_jitter:
+            noise = (self._rng() * 2.0 - 1.0) * self._backoff_jitter
+            delay = delay * (1.0 + noise)
+        return max(0.0, delay)
+
+    async def send(self, request: SpineRequest) -> SpineResponse:
+        if not self._enabled:
+            return self._skipped("spine disabled")
+        if not self._api_token:
+            return self._skipped("api token not configured")
+        scope_reason = self._scope_preflight(request.contract)
+        if scope_reason is not None:
+            return self._skipped(scope_reason)
+
+        headers = {
+            "Authorization": f"Bearer {self._api_token}",
+            "Content-Type": "application/json",
+            "Idempotency-Key": request.call_key,
+            "X-Request-Id": request.request_id,
+        }
+        url = f"{self._base_url}{request.path}"
+        attempts: list[SpineAttempt] = []
+        last_error: str | None = None
+        last_http: int | None = None
+        last_status = SpineCallStatus.FAILED
+
+        for attempt_index in range(self._max_attempts):
+            if attempt_index:
+                await self._sleep(self._backoff(attempt_index - 1))
+            started = self._monotonic()
+            try:
+                async with httpx.AsyncClient(
+                    transport=self._transport,
+                    timeout=self._timeout,
+                ) as client:
+                    response = await client.request(
+                        request.method,
+                        url,
+                        json=request.payload,
+                        headers=headers,
+                    )
+            except httpx.TimeoutException as err:
+                duration = int((self._monotonic() - started) * 1000)
+                last_status = SpineCallStatus.TIMEOUT
+                last_error = self._sanitize(f"timeout: {err}")
+                attempts.append(
+                    SpineAttempt(
+                        status=SpineCallStatus.TIMEOUT,
+                        http_status=None,
+                        duration_ms=duration,
+                        error=last_error,
+                    )
+                )
+                continue
+            except httpx.HTTPError as err:
+                duration = int((self._monotonic() - started) * 1000)
+                last_status = SpineCallStatus.FAILED
+                last_error = self._sanitize(f"transport: {err}")
+                attempts.append(
+                    SpineAttempt(
+                        status=SpineCallStatus.FAILED,
+                        http_status=None,
+                        duration_ms=duration,
+                        error=last_error,
+                    )
+                )
+                continue
+
+            duration = int((self._monotonic() - started) * 1000)
+            status_code = response.status_code
+            last_http = status_code
+            body = self._parse_body(response.text)
+
+            if 200 <= status_code < 300:
+                attempts.append(
+                    SpineAttempt(
+                        status=SpineCallStatus.OK,
+                        http_status=status_code,
+                        duration_ms=duration,
+                    )
+                )
+                return SpineResponse(
+                    final_status=SpineCallStatus.OK,
+                    http_status=status_code,
+                    body=body,
+                    error=None,
+                    attempts=attempts,
+                )
+
+            last_error = self._sanitize(
+                f"HTTP {status_code}: {response.text}"
+            )
+            retryable = status_code == 429 or status_code >= 500
+            attempts.append(
+                SpineAttempt(
+                    status=SpineCallStatus.FAILED,
+                    http_status=status_code,
+                    duration_ms=duration,
+                    error=last_error,
+                )
+            )
+            last_status = SpineCallStatus.FAILED
+            if not retryable:
+                break
+
+        return SpineResponse(
+            final_status=last_status,
+            http_status=last_http,
+            body=None,
+            error=last_error or "spine call failed",
+            attempts=attempts,
+        )
+
+    @staticmethod
+    def _parse_body(text: str) -> dict | None:
+        if not text:
+            return None
+        try:
+            import json
+
+            parsed = json.loads(text)
+        except ValueError:
+            return {"raw": text[:_MAX_BODY_CHARS]}
+        return parsed if isinstance(parsed, dict) else {"raw": text[:_MAX_BODY_CHARS]}
+
+    @staticmethod
+    def _skipped(reason: str) -> SpineResponse:
+        return SpineResponse(
+            final_status=SpineCallStatus.SKIPPED,
+            http_status=None,
+            body=None,
+            error=None,
+            attempts=[
+                SpineAttempt(
+                    status=SpineCallStatus.SKIPPED,
+                    http_status=None,
+                    duration_ms=0,
+                    skipped_reason=reason,
+                )
+            ],
+        )

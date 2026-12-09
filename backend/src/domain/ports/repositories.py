@@ -23,17 +23,24 @@ from backend.src.domain.entities.entity import Entity
 from backend.src.domain.entities.entity_type import EntityType
 from backend.src.domain.entities.external_id_link import ExternalIdLink
 from backend.src.domain.entities.goal import Goal
+from backend.src.domain.entities.implementation_plan import (
+    ImplementationPlan,
+    ImplementationPlanItem,
+)
 from backend.src.domain.entities.import_log import ImportLog
 from backend.src.domain.entities.llm_settings import LLMSettings
+from backend.src.domain.entities.management_decision import ManagementDecision
 from backend.src.domain.entities.norm import Norm
 from backend.src.domain.entities.premise import Premise
 from backend.src.domain.entities.project import Project
 from backend.src.domain.entities.project_standard import ProjectStandard
 from backend.src.domain.entities.release_stage import ReleaseStage
+from backend.src.domain.entities.release_stage_milestone import ReleaseStageMilestone
 from backend.src.domain.entities.result import Result
 from backend.src.domain.entities.revision import Revision
 from backend.src.domain.entities.revision_decision import RevisionDecision
 from backend.src.domain.entities.spine_call_log import SpineCallLog
+from backend.src.domain.entities.spine_outbox import SpineOutboxEntry
 from backend.src.domain.entities.stop_flag import StopFlag
 from backend.src.domain.entities.task import Task
 from backend.src.domain.entities.user import User
@@ -41,7 +48,9 @@ from backend.src.domain.value_objects.document import LifecycleStatus
 from backend.src.domain.value_objects.enums import (
     ExternalIdObjectType,
     ExternalIdSource,
+    ManagementDecisionStatus,
     ProjectStandardType,
+    SpineContract,
 )
 
 
@@ -706,8 +715,12 @@ class ExternalIdLinkRepository(ABC):
         """
 
     @abstractmethod
-    async def deactivate(self, link_id: UUID) -> None:
-        """Снять `is_active` со ссылки (supersede-история: строка остаётся)."""
+    async def deactivate(self, link_id: UUID) -> bool:
+        """Снять `is_active` со ссылки (supersede-история: строка остаётся).
+
+        Returns:
+            `True` — строка найдена и деактивирована, `False` — строки нет.
+        """
 
     @abstractmethod
     async def supersede(self, link: ExternalIdLink) -> ExternalIdLink:
@@ -738,5 +751,156 @@ class SpineCallLogRepository(ABC):
         """Записать вызов спайна (merge по id)."""
 
     @abstractmethod
-    async def list_recent(self, limit: int = 50) -> list[SpineCallLog]:
-        """Последние записи журнала, сортировка по created_at DESC."""
+    async def list_recent(
+        self,
+        limit: int = 50,
+        *,
+        contract: SpineContract | None = None,
+        external_id: str | None = None,
+    ) -> list[SpineCallLog]:
+        """Последние записи журнала, сортировка по created_at DESC.
+
+        `external_id` фильтрует по JSONB-вхождению в `external_ids`.
+        """
+
+    @abstractmethod
+    async def last_ok(
+        self,
+        contract: SpineContract,
+        external_id: str,
+    ) -> SpineCallLog | None:
+        """Последняя успешная запись контракта с данным external_id."""
+
+
+class ReleaseStageMilestoneRepository(ABC):
+    """Порт репозитория вех этапа (шаг 5.2, закрывает пробел 5.1)."""
+
+    @abstractmethod
+    async def save(self, milestone: ReleaseStageMilestone) -> ReleaseStageMilestone:
+        """Создать или обновить веху (merge по id)."""
+
+    @abstractmethod
+    async def get(self, milestone_id: UUID) -> ReleaseStageMilestone | None:
+        """Найти веху по ID."""
+
+    @abstractmethod
+    async def list_by_stage(
+        self, release_stage_id: UUID
+    ) -> list[ReleaseStageMilestone]:
+        """Вехи этапа, сортировка по planned_date, created_at."""
+
+
+class ManagementDecisionRepository(ABC):
+    """Порт репозитория решений со следом (шаг 5.2)."""
+
+    @abstractmethod
+    async def save(self, decision: ManagementDecision) -> ManagementDecision:
+        """Создать или обновить решение (merge по id)."""
+
+    @abstractmethod
+    async def get(self, decision_id: UUID) -> ManagementDecision | None:
+        """Найти решение по ID."""
+
+    @abstractmethod
+    async def list_by_project(self, project_id: UUID) -> list[ManagementDecision]:
+        """Решения проекта, сортировка по created_at DESC."""
+
+    @abstractmethod
+    async def list_by_stage(
+        self, release_stage_id: UUID
+    ) -> list[ManagementDecision]:
+        """Решения этапа, сортировка по created_at DESC."""
+
+    @abstractmethod
+    async def list_by_status(
+        self, status: ManagementDecisionStatus
+    ) -> list[ManagementDecision]:
+        """Решения в статусе."""
+
+
+class ImplementationPlanRepository(ABC):
+    """Порт репозитория реализационных планов (шаг 5.2)."""
+
+    @abstractmethod
+    async def save(self, plan: ImplementationPlan) -> ImplementationPlan:
+        """Создать или обновить план (merge по id, items — delete+insert)."""
+
+    @abstractmethod
+    async def get(self, plan_id: UUID) -> ImplementationPlan | None:
+        """Найти план по ID (со строками)."""
+
+    @abstractmethod
+    async def list_by_decision(
+        self, decision_id: UUID
+    ) -> list[ImplementationPlan]:
+        """Планы решения, сортировка по version DESC."""
+
+    @abstractmethod
+    async def active_for_decision(
+        self, decision_id: UUID
+    ) -> ImplementationPlan | None:
+        """Активный план: последняя версия в статусе draft/ready/sent."""
+
+    @abstractmethod
+    async def save_item(self, item: ImplementationPlanItem) -> ImplementationPlanItem:
+        """Создать или обновить строку плана (merge по id)."""
+
+    @abstractmethod
+    async def list_items(self, plan_id: UUID) -> list[ImplementationPlanItem]:
+        """Строки плана, сортировка по order_index, created_at."""
+
+    @abstractmethod
+    async def delete_items(self, plan_id: UUID) -> None:
+        """Удалить строки плана (перед пересборкой)."""
+
+
+class SpineOutboxRepository(ABC):
+    """Порт очереди недоставленного (шаг 5.2)."""
+
+    @abstractmethod
+    async def add(self, entry: SpineOutboxEntry) -> SpineOutboxEntry:
+        """Идемпотентно поставить строку по `call_key` (см. семантику §1.5)."""
+
+    @abstractmethod
+    async def get_by_call_key(self, call_key: str) -> SpineOutboxEntry | None:
+        """Строка очереди по ключу вызова."""
+
+    @abstractmethod
+    async def claim_due(self, limit: int = 10) -> list[SpineOutboxEntry]:
+        """Взять до `limit` готовых строк (pending, next_attempt_at <= now)."""
+
+    @abstractmethod
+    async def mark_sent(self, outbox_id: UUID) -> None:
+        """Пометить строку доставленной."""
+
+    @abstractmethod
+    async def mark_failed(
+        self,
+        outbox_id: UUID,
+        *,
+        error: str,
+        http_status: int | None,
+        next_attempt_at,
+        dead: bool,
+    ) -> None:
+        """Учесть неудачный разбор: attempts++, backoff или dead."""
+
+    @abstractmethod
+    async def supersede_pending(
+        self,
+        contract: SpineContract,
+        external_ids: list[str],
+        keep_call_key: str,
+        *,
+        mode: str,
+        decision_id: UUID | None,
+    ) -> int:
+        """Погасить устаревшие pending/in_flight того же режима/решения."""
+
+    @abstractmethod
+    async def reset_dead(self, call_key: str) -> bool:
+        """Оживить `dead`-строку: pending, attempts=0."""
+
+    @abstractmethod
+    async def count_by_status(self) -> dict[str, int]:
+        """Счётчики строк по статусам (health)."""

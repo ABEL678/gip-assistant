@@ -1,4 +1,4 @@
-"""SQLAlchemy-реализация SpineCallLogRepository (шаг 5.1)."""
+"""SQLAlchemy-реализация SpineCallLogRepository (шаг 5.1, фильтры 5.2)."""
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.src.adapters.db.models.spine_call_log import SpineCallLogModel
 from backend.src.domain.entities.spine_call_log import SpineCallLog
 from backend.src.domain.ports.repositories import SpineCallLogRepository
+from backend.src.domain.value_objects.enums import SpineCallStatus, SpineContract
 
 
 class SqlAlchemySpineCallLogRepository(SpineCallLogRepository):
@@ -21,14 +22,43 @@ class SqlAlchemySpineCallLogRepository(SpineCallLogRepository):
         await self._session.refresh(merged)
         return self._to_domain(merged)
 
-    async def list_recent(self, limit: int = 50) -> list[SpineCallLog]:
-        stmt = (
-            select(SpineCallLogModel)
-            .order_by(SpineCallLogModel.created_at.desc())
-            .limit(limit)
-        )
+    async def list_recent(
+        self,
+        limit: int = 50,
+        *,
+        contract: SpineContract | None = None,
+        external_id: str | None = None,
+    ) -> list[SpineCallLog]:
+        stmt = select(SpineCallLogModel)
+        if contract is not None:
+            stmt = stmt.where(SpineCallLogModel.contract == contract)
+        if external_id is not None:
+            # JSONB-вхождение: журнал хранит массив external_ids (без UUID).
+            stmt = stmt.where(
+                SpineCallLogModel.external_ids.contains([external_id])
+            )
+        stmt = stmt.order_by(SpineCallLogModel.created_at.desc()).limit(limit)
         result = await self._session.execute(stmt)
         return [self._to_domain(m) for m in result.scalars().all()]
+
+    async def last_ok(
+        self,
+        contract: SpineContract,
+        external_id: str,
+    ) -> SpineCallLog | None:
+        stmt = (
+            select(SpineCallLogModel)
+            .where(
+                SpineCallLogModel.contract == contract,
+                SpineCallLogModel.status == SpineCallStatus.OK,
+                SpineCallLogModel.external_ids.contains([external_id]),
+            )
+            .order_by(SpineCallLogModel.created_at.desc())
+            .limit(1)
+        )
+        result = await self._session.execute(stmt)
+        model = result.scalar_one_or_none()
+        return self._to_domain(model) if model is not None else None
 
     # ---------- Mapping ----------
 

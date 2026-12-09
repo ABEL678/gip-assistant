@@ -39,6 +39,7 @@ from backend.src.adapters.api.routes.projects import router as projects_router
 from backend.src.adapters.api.routes.results import router as results_router
 from backend.src.adapters.api.routes.revisions import router as revisions_router
 from backend.src.adapters.api.routes.rfis import router as rfis_router
+from backend.src.adapters.api.routes.spine import router as spine_router
 from backend.src.adapters.api.routes.tasks import router as tasks_router
 
 __all__ = [
@@ -65,5 +66,6 @@ __all__ = [
     "revisions_router",
     "results_router",
     "rfis_router",
+    "spine_router",
     "tasks_router",
 ]

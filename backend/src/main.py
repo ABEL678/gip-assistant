@@ -5,6 +5,7 @@ import logging
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi_offline import FastAPIOffline
 
+from backend.src.adapters.api.errors import register_spine_exception_handlers
 from backend.src.adapters.api.routes import (
     actions_router,
     admin_llm_router,
@@ -29,6 +30,7 @@ from backend.src.adapters.api.routes import (
     results_router,
     revisions_router,
     rfis_router,
+    spine_router,
     tasks_router,
 )
 from backend.src.bootstrap import get_container
@@ -93,6 +95,10 @@ app.include_router(results_router)
 app.include_router(project_standards_router)
 app.include_router(revisions_router)
 app.include_router(rfis_router)
+app.include_router(spine_router)
+
+# Единый маппинг доменных ошибок спайна (409/400/403/502/202).
+register_spine_exception_handlers(app)
 
 
 # ---------- System routes ----------

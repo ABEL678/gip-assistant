@@ -35,6 +35,7 @@ class ExternalIdLinkModel(Base, TimestampMixin):
             "source",
             "idempotency_key",
             unique=True,
+            postgresql_where=text("is_active"),
         ),
         Index("idx_external_id_links_object", "object_type", "object_id"),
         Index("idx_external_id_links_external", "external_id"),

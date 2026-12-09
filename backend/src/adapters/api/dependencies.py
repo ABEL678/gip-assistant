@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.src.adapters.db.repositories import (
     SqlAlchemyActionRepository,
     SqlAlchemyAgentLogRepository,
+    SqlAlchemyBacklogItemRepository,
     SqlAlchemyChangeRepository,
     SqlAlchemyCrossTaskRepository,
     SqlAlchemyDecisionLinkRepository,
@@ -29,17 +30,25 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyDocumentVersionRepository,
     SqlAlchemyEntityRepository,
     SqlAlchemyEntityTypeRepository,
+    SqlAlchemyExternalIdLinkRepository,
+    SqlAlchemyExternalStructureResolver,
     SqlAlchemyGoalRepository,
+    SqlAlchemyImplementationPlanRepository,
     SqlAlchemyImportLogRepository,
     SqlAlchemyLLMSettingsRepository,
+    SqlAlchemyManagementDecisionRepository,
     SqlAlchemyNormRepository,
     SqlAlchemyPremiseRepository,
     SqlAlchemyProjectRepository,
     SqlAlchemyProjectStandardRepository,
+    SqlAlchemyReleaseStageMilestoneRepository,
+    SqlAlchemyReleaseStageRepository,
     SqlAlchemyResultRepository,
     SqlAlchemyRevisionDecisionRepository,
     SqlAlchemyRevisionRepository,
     SqlAlchemyRfiRepository,
+    SqlAlchemySpineCallLogRepository,
+    SqlAlchemySpineOutboxRepository,
     SqlAlchemyStopFlagRepository,
     SqlAlchemyTaskRepository,
     SqlAlchemyUserRepository,
@@ -58,12 +67,16 @@ from backend.src.adapters.security.jose_token_service import JoseTokenService
 from backend.src.bootstrap import get_container
 from backend.src.config import Settings, get_settings, settings
 from backend.src.domain.entities.user import User
+from backend.src.domain.ports.external_structure_resolver import (
+    ExternalStructureResolverPort,
+)
 from backend.src.domain.ports.goal_validator import GoalValidatorService
 from backend.src.domain.ports.llm_provider import LLMProviderPort
 from backend.src.domain.ports.password_hasher_port import PasswordHasherPort
 from backend.src.domain.ports.repositories import (
     ActionRepository,
     AgentLogRepository,
+    BacklogItemRepository,
     ChangeRepository,
     CrossTaskRepository,
     DecisionLinkRepository,
@@ -75,22 +88,30 @@ from backend.src.domain.ports.repositories import (
     DocumentVersionRepository,
     EntityRepository,
     EntityTypeRepository,
+    ExternalIdLinkRepository,
     GoalRepository,
+    ImplementationPlanRepository,
     ImportLogRepository,
     LLMSettingsRepository,
+    ManagementDecisionRepository,
     NormRepository,
     PremiseRepository,
     ProjectRepository,
     ProjectStandardRepository,
+    ReleaseStageMilestoneRepository,
+    ReleaseStageRepository,
     ResultRepository,
     RevisionDecisionRepository,
     RevisionRepository,
     RfiRepository,
+    SpineCallLogRepository,
+    SpineOutboxRepository,
     StopFlagRepository,
     TaskRepository,
     UserRepository,
 )
 from backend.src.domain.ports.secret_cipher import SecretCipherPort
+from backend.src.domain.ports.spine_port import SpinePort
 from backend.src.domain.ports.storage_port import StoragePort
 from backend.src.domain.ports.token_service_port import (
     InvalidTokenError,
@@ -99,6 +120,7 @@ from backend.src.domain.ports.token_service_port import (
 from backend.src.domain.services import (
     ActionService,
     AgentLogService,
+    BacklogItemService,
     ChangeService,
     DecisionLinkService,
     DecisionNormService,
@@ -114,6 +136,7 @@ from backend.src.domain.services import (
     GoalService,
     ImportService,
     LLMSettingsService,
+    ManagementDecisionService,
     MatrixService,
     NormService,
     PremiseService,
@@ -127,6 +150,10 @@ from backend.src.domain.services import (
     RfiService,
     RuleBasedGoalValidator,
     SimilarityMatrixService,
+    SpineArtifactService,
+    SpineCallService,
+    SpineOutboxService,
+    SpineSyncService,
     StopFlagService,
 )
 
@@ -801,4 +828,205 @@ RfiAgentServiceDep = Annotated[
 ]
 AgentLogServiceDep = Annotated[
     AgentLogService, Depends(get_agent_log_service)
+]
+
+# ---------- Спайн (шаг 5.2) ----------
+
+
+def get_release_stage_repo(session: DbSession) -> ReleaseStageRepository:
+    return SqlAlchemyReleaseStageRepository(session)
+
+
+def get_release_stage_milestone_repo(
+    session: DbSession,
+) -> ReleaseStageMilestoneRepository:
+    return SqlAlchemyReleaseStageMilestoneRepository(session)
+
+
+def get_backlog_item_repo(session: DbSession) -> BacklogItemRepository:
+    return SqlAlchemyBacklogItemRepository(session)
+
+
+def get_external_id_link_repo(session: DbSession) -> ExternalIdLinkRepository:
+    return SqlAlchemyExternalIdLinkRepository(session)
+
+
+def get_spine_call_log_repo(session: DbSession) -> SpineCallLogRepository:
+    return SqlAlchemySpineCallLogRepository(session)
+
+
+def get_management_decision_repo(
+    session: DbSession,
+) -> ManagementDecisionRepository:
+    return SqlAlchemyManagementDecisionRepository(session)
+
+
+def get_implementation_plan_repo(
+    session: DbSession,
+) -> ImplementationPlanRepository:
+    return SqlAlchemyImplementationPlanRepository(session)
+
+
+def get_spine_outbox_repo(session: DbSession) -> SpineOutboxRepository:
+    return SqlAlchemySpineOutboxRepository(session)
+
+
+def get_external_structure_resolver(
+    session: DbSession,
+) -> ExternalStructureResolverPort:
+    return SqlAlchemyExternalStructureResolver(session)
+
+
+def get_spine_port() -> SpinePort:
+    """Транспорт спайна из Composition Root (синглтон, без сессии)."""
+    return get_container().spine_port
+
+
+ReleaseStageRepoDep = Annotated[
+    ReleaseStageRepository, Depends(get_release_stage_repo)
+]
+ReleaseStageMilestoneRepoDep = Annotated[
+    ReleaseStageMilestoneRepository, Depends(get_release_stage_milestone_repo)
+]
+BacklogItemRepoDep = Annotated[
+    BacklogItemRepository, Depends(get_backlog_item_repo)
+]
+ExternalIdLinkRepoDep = Annotated[
+    ExternalIdLinkRepository, Depends(get_external_id_link_repo)
+]
+SpineCallLogRepoDep = Annotated[
+    SpineCallLogRepository, Depends(get_spine_call_log_repo)
+]
+ManagementDecisionRepoDep = Annotated[
+    ManagementDecisionRepository, Depends(get_management_decision_repo)
+]
+ImplementationPlanRepoDep = Annotated[
+    ImplementationPlanRepository, Depends(get_implementation_plan_repo)
+]
+SpineOutboxRepoDep = Annotated[
+    SpineOutboxRepository, Depends(get_spine_outbox_repo)
+]
+ExternalStructureResolverDep = Annotated[
+    ExternalStructureResolverPort, Depends(get_external_structure_resolver)
+]
+SpinePortDep = Annotated[SpinePort, Depends(get_spine_port)]
+
+
+def get_spine_call_service(
+    log_repo: SpineCallLogRepoDep,
+    spine_port: SpinePortDep,
+) -> SpineCallService:
+    """Журналирование вызовов — на запрос (репозиторий запросной сессии)."""
+    return SpineCallService(port=spine_port, log_repo=log_repo)
+
+
+SpineCallServiceDep = Annotated[
+    SpineCallService, Depends(get_spine_call_service)
+]
+
+
+def get_spine_outbox_service(
+    outbox_repo: SpineOutboxRepoDep,
+    link_repo: ExternalIdLinkRepoDep,
+    decision_repo: ManagementDecisionRepoDep,
+    plan_repo: ImplementationPlanRepoDep,
+    call_service: SpineCallServiceDep,
+) -> SpineOutboxService:
+    return SpineOutboxService(
+        outbox_repo=outbox_repo,
+        link_repo=link_repo,
+        decision_repo=decision_repo,
+        plan_repo=plan_repo,
+        call_service=call_service,
+        max_attempts=settings.SPINE_OUTBOX_MAX_ATTEMPTS,
+        backoff_base_seconds=settings.SPINE_OUTBOX_BACKOFF_BASE_SECONDS,
+        backoff_max_seconds=settings.SPINE_OUTBOX_BACKOFF_MAX_SECONDS,
+    )
+
+
+SpineOutboxServiceDep = Annotated[
+    SpineOutboxService, Depends(get_spine_outbox_service)
+]
+
+
+def get_spine_sync_service(
+    stage_repo: ReleaseStageRepoDep,
+    milestone_repo: ReleaseStageMilestoneRepoDep,
+    project_repo: ProjectRepoDep,
+    backlog_repo: BacklogItemRepoDep,
+    link_repo: ExternalIdLinkRepoDep,
+    log_repo: SpineCallLogRepoDep,
+    user_repo: UserRepoDep,
+    call_service: SpineCallServiceDep,
+    outbox_service: SpineOutboxServiceDep,
+    resolver: ExternalStructureResolverDep,
+) -> SpineSyncService:
+    return SpineSyncService(
+        stage_repo=stage_repo,
+        milestone_repo=milestone_repo,
+        project_repo=project_repo,
+        backlog_repo=backlog_repo,
+        link_repo=link_repo,
+        log_repo=log_repo,
+        user_repo=user_repo,
+        call_service=call_service,
+        outbox_service=outbox_service,
+        resolver=resolver,
+        project_structures_path=settings.SPINE_PROJECT_STRUCTURES_PATH,
+    )
+
+
+SpineSyncServiceDep = Annotated[
+    SpineSyncService, Depends(get_spine_sync_service)
+]
+
+
+def get_management_decision_service(
+    decision_repo: ManagementDecisionRepoDep,
+    plan_repo: ImplementationPlanRepoDep,
+    backlog_repo: BacklogItemRepoDep,
+    stage_repo: ReleaseStageRepoDep,
+    sync_service: SpineSyncServiceDep,
+) -> ManagementDecisionService:
+    return ManagementDecisionService(
+        decision_repo=decision_repo,
+        plan_repo=plan_repo,
+        backlog_repo=backlog_repo,
+        stage_repo=stage_repo,
+        sync_service=sync_service,
+    )
+
+
+def get_spine_artifact_service(
+    log_repo: SpineCallLogRepoDep,
+    storage_port: StoragePortDep,
+) -> SpineArtifactService:
+    return SpineArtifactService(
+        storage_port=storage_port, log_repo=log_repo
+    )
+
+
+def get_backlog_item_service(
+    backlog_repo: BacklogItemRepoDep,
+    stage_repo: ReleaseStageRepoDep,
+    premise_repo: PremiseRepoDep,
+    decision_repo: DecisionRepoDep,
+) -> BacklogItemService:
+    """Сервис 5.1, регистрируется в DI для панели решений/5.3."""
+    return BacklogItemService(
+        backlog_repo=backlog_repo,
+        stage_repo=stage_repo,
+        premise_repo=premise_repo,
+        decision_repo=decision_repo,
+    )
+
+
+ManagementDecisionServiceDep = Annotated[
+    ManagementDecisionService, Depends(get_management_decision_service)
+]
+SpineArtifactServiceDep = Annotated[
+    SpineArtifactService, Depends(get_spine_artifact_service)
+]
+BacklogItemServiceDep = Annotated[
+    BacklogItemService, Depends(get_backlog_item_service)
 ]

@@ -48,3 +48,15 @@ class StoragePort(ABC):
     @abstractmethod
     async def exists(self, key: str) -> bool:
         """Есть ли объект по ключу."""
+
+    @abstractmethod
+    def get_presigned_url(self, key: str, ttl_seconds: int) -> str:
+        """Сгенерировать presigned GET-URL (S3-контур).
+
+        Args:
+            key: Ключ объекта (зона `exchange` для спайна).
+            ttl_seconds: Срок жизни; вызывающая сторона ограничивает ≤ 900 с.
+
+        Raises:
+            NotImplementedError: бэкенд не поддерживает presigned (local).
+        """

@@ -248,3 +248,46 @@ class SpineCallStatus(StrEnum):
     FAILED = "failed"  # Ошибка
     TIMEOUT = "timeout"  # Таймаут
     SKIPPED = "skipped"  # Пропущен (идемпотентность/отключено)
+
+class DecisionType(StrEnum):
+    """Тип управленческого решения (шаг 5.2, пакет 7.2)."""
+
+    DECISION = "decision"  # Обычное решение
+    PRESENTATION = "presentation"  # Решение по предъявлению
+    RETROSPECTIVE = "retrospective"  # Ретроспективное решение
+
+
+class ManagementDecisionStatus(StrEnum):
+    """Статус решения со следом (шаг 5.2)."""
+
+    PROPOSED = "proposed"  # Предложено
+    APPROVED = "approved"  # Утверждено ГИПом
+    SENT = "sent"  # Передано в СОД
+    IMPLEMENTED = "implemented"  # Реализовано
+    VERIFIED = "verified"  # Проверено
+
+
+class ManagementDecisionBasis(StrEnum):
+    """Основание управленческого решения (шаг 5.2)."""
+
+    BI_SLICE = "bi_slice"  # BI-срез
+    RULE = "rule"  # Правило
+    LLM_PROPOSAL = "llm_proposal"  # LLM-предложение
+
+
+class ImplementationPlanStatus(StrEnum):
+    """Статус передачи реализационного следа (шаг 5.2)."""
+
+    DRAFT = "draft"
+    READY = "ready"
+    SENT = "sent"
+    FAILED = "failed"
+
+
+class SpineOutboxStatus(StrEnum):
+    """Статус строки очереди недоставленного (шаг 5.2)."""
+
+    PENDING = "pending"
+    IN_FLIGHT = "in_flight"
+    SENT = "sent"
+    DEAD = "dead"

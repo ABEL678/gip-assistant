@@ -4,17 +4,18 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически через
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
-**Версия:** 1.8
-**Обновлено:** 08.12.2026 (волна 1 Гигиены: enum-конвенция `.value` + `values_callable`, метки 4 PG-enum типов переименованы в lowercase, миграция `b7c1e9a4d3f8`)
+**Версия:** 1.9
+**Обновлено:** 09.12.2026 (шаг 5.1: модели состава работ + реестр `external_id` + журнал спайна, миграция `97e9e6e85214`)
 **СУБД:** PostgreSQL 15+
 **ORM:** SQLAlchemy 2.0 async
-**Текущая миграция:** `b7c1e9a4d3f8`
+**Текущая миграция:** `97e9e6e85214`
 
 ---
 
 ## 1. Обзор
 
-**Всего таблиц:** 28 (6.14a добавляет `llm_settings`).
+**Всего таблиц:** 41 (40 прикладных + `alembic_version`; dev-БД 09.12.2026).
+Шаг 5.1 добавляет 7 таблиц состава работ и спайна (34 → 41).
 
 | Группа | Таблицы |
 |--------|---------|
@@ -25,9 +26,13 @@
 | Импорт | import_logs |
 | Универсальные сущности | entity_types, entities |
 | LLM | llm_settings |
+| Состав работ и спайн (шаг 5.1) | release_stages, release_stage_results, release_stage_milestones, backlog_items, backlog_item_premises, external_id_links, spine_call_log |
 | Служебные | alembic_version |
 
-**Всего индексов:** 49 (18 PK + 3 UNIQUE + 28 дополнительных).
+**Всего индексов:** 137 (40 PK + 12 UNIQUE + 85 прочих; dev-БД 09.12.2026).
+Шаг 5.1: +27 индексов на новых таблицах — 7 PK, 2 UNIQUE (включая **частичный**
+`uq_external_id_links_active ... WHERE is_active`), 18 прочих, из них 2 GIN
+(`release_stages.section_codes`, `spine_call_log.external_ids`).
 6.14a: +1 PK (`llm_settings`) +1 partial unique (`idx_llm_settings_active`).
 +4 partial-индекса в tasks (6.12a) + 1 в actions + 1 в documents.
 После 6.8a: +3 таблицы (premises, goals, goal_premises) и +1 индекс (idx_goals_verification_status).
@@ -592,7 +597,7 @@
 |------|-----|-------------|
 | version_num | VARCHAR(32) | PK |
 
-**Текущая версия:** `4a2e7c9f1b63` (add agent_logs, 08.12.2026).
+**Текущая версия:** `97e9e6e85214` (add spine models, 09.12.2026).
 
 ### 2.25. agent_logs
 
@@ -627,6 +632,165 @@
 (образ без драйверов БД), а tool `send_notification` пишет в существующую
 `agent_logs` (`action="notify"`) через уже существующий `AgentLogRepository.save`
 (новый тонкий `AgentLogService.record` — доменный сервис, без схемы БД).
+
+### 2.26. release_stages
+
+**Назначение:** релиз-этап договора — владелец календаря (К2), покрытие разделов
+ПП № 87 (шаг 5.1, пакет 7.1).
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| id | UUID | да | PK, `uuid4` в приложении |
+| project_id | UUID | да | FK → `projects.id` (CASCADE), периметр |
+| name | str(300) | да | название этапа договора |
+| stage | VARCHAR(10) | да | стадия ПД/РД — строкой с именем члена `StageType` (`PD`), как `tasks.status`; отдельный PG-тип не вводится |
+| status | release_stage_status | да | PG enum: `plan`/`in_progress`/`accepted`/`closed`/`cancelled`; server_default `plan` |
+| planned_start_date, planned_end_date | DATE | нет | плановая рамка (К2) |
+| actual_start_date, actual_end_date | DATE | нет | факт |
+| section_codes | JSONB (`list[str]`) | да | разделы ПП № 87; server_default `'[]'::jsonb` |
+| created_at, updated_at | TIMESTAMPTZ | да | `TimestampMixin` |
+
+**Индексы:**
+
+- `release_stages_pkey` (PK);
+- `idx_release_stages_project` — (`project_id`);
+- `idx_release_stages_status` — (`status`);
+- `idx_release_stages_stage` — (`stage`);
+- `idx_release_stages_sections` — GIN (`section_codes`) для «этапы, покрывающие раздел X».
+
+**Миграция:** `97e9e6e85214` (09.12.2026).
+
+### 2.27. release_stage_results
+
+**Назначение:** M:N `ReleaseStage` ↔ `Result` — какие результаты реализует этап
+(этап — владелец календаря, направление задаёт `Result`, К2).
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| release_stage_id | UUID | да | PK (составной), FK → `release_stages.id` (CASCADE) |
+| result_id | UUID | да | PK (составной), FK → `results.id` (CASCADE) |
+| created_at | TIMESTAMPTZ | да | server_default `now()` |
+
+**Индексы:** `release_stage_results_pkey` (PK), `idx_release_stage_results_result`
+(`result_id`) — обратный запрос «этапы результата».
+
+**Миграция:** `97e9e6e85214` (09.12.2026).
+
+### 2.28. release_stage_milestones
+
+**Назначение:** веха релиз-этапа — приёмка или экспертиза (шаг 5.1).
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| id | UUID | да | PK |
+| release_stage_id | UUID | да | FK → `release_stages.id` (CASCADE), N:1 |
+| formulation | str(500) | да | формулировка вехи |
+| milestone_type | milestone_type | да | PG enum: `acceptance` / `expertise` |
+| planned_date | DATE | нет | плановая дата |
+| actual_date | DATE | нет | факт; NULL — веха не наступила |
+| created_at, updated_at | TIMESTAMPTZ | да | `TimestampMixin` |
+
+**Индексы:** `release_stage_milestones_pkey` (PK),
+`idx_release_stage_milestones_stage` (`release_stage_id`),
+`idx_release_stage_milestones_planned` (`planned_date`).
+
+**Миграция:** `97e9e6e85214` (09.12.2026).
+
+### 2.29. backlog_items
+
+**Назначение:** элемент состава работ — след решения вниз (шаг 5.1, пакет 7.1).
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| id | UUID | да | PK |
+| project_id | UUID | да | FK → `projects.id` (CASCADE), периметр |
+| release_stage_id | UUID | да | FK → `release_stages.id` (CASCADE), N:1 |
+| formulation | str(1000) | да | формулировка элемента |
+| estimate_norm_hours | NUMERIC(10,2) | да | оценка в нормо-часах |
+| priority | SMALLINT | да | приоритет 1–5 |
+| order_index | INTEGER | да | порядок в составе (default 0) |
+| state | backlog_item_state | да | PG enum: `draft`/`ready`/`in_progress`/`done`/`cancelled`; server_default `draft` |
+| section_code | str(20) | да | раздел ПП № 87 |
+| source_decision_id | UUID | нет | FK → `decisions.id` (SET NULL) — решение-источник |
+| created_at, updated_at | TIMESTAMPTZ | да | `TimestampMixin` |
+
+**Индексы:** `backlog_items_pkey` (PK), `idx_backlog_items_stage`,
+`idx_backlog_items_project`, `idx_backlog_items_state`,
+`idx_backlog_items_stage_order` (`release_stage_id`, `order_index`),
+`idx_backlog_items_section` (`section_code`).
+
+**Миграция:** `97e9e6e85214` (09.12.2026).
+
+### 2.30. backlog_item_premises
+
+**Назначение:** M:N `BacklogItem` ↔ `Premise` — «вводная → элемент» (шаг 5.1).
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| backlog_item_id | UUID | да | PK (составной), FK → `backlog_items.id` (CASCADE) |
+| premise_id | UUID | да | PK (составной), FK → `premises.id` (CASCADE) |
+| created_at | TIMESTAMPTZ | да | server_default `now()` |
+
+**Индексы:** `backlog_item_premises_pkey` (PK),
+`idx_backlog_item_premises_premise` (`premise_id`) — «какие элементы созданы из вводной».
+
+**Миграция:** `97e9e6e85214` (09.12.2026).
+
+### 2.31. external_id_links
+
+**Назначение:** реестр соответствия внутренних объектов и идентификаторов обмена
+с СОД (полиморфный, шаг 5.1). Полиморфизм: `object_type` + `object_id` **без FK**
+(целостность — сервисом). `object_id` — внутренний UUID, **не сериализуется**
+как идентификатор обмена (К1–К5, §4 плана).
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| id | UUID | да | PK |
+| object_type | external_id_object_type | да | PG enum: `backlog_item`/`task`/`increment`/`deliverable`/`decision`/`rfi` |
+| object_id | UUID | да | внутренний UUID объекта, без FK |
+| source | external_id_source | да | PG enum: `sod` / `assistant` |
+| external_id | str(200) | да | идентификатор обмена (никогда не внутренний UUID) |
+| payload_version | str(50) | да | версия схемы payload (К1/K2/…) |
+| idempotency_key | str(200) | да | `external_id + payload_version` |
+| is_active | bool | да | default `true`; superseded-ссылки — история |
+| payload_hash | str(64) | нет | sha256 тела payload |
+| created_at, updated_at | TIMESTAMPTZ | да | `TimestampMixin` |
+
+**Индексы:**
+
+- `external_id_links_pkey` (PK);
+- `uq_external_id_links_active` — **частичный** UNIQUE (`source`, `external_id`)
+  `WHERE is_active` (история версий не конфликтует);
+- `uq_external_id_links_idempotency` — UNIQUE (`source`, `idempotency_key`);
+- `idx_external_id_links_object` — (`object_type`, `object_id`);
+- `idx_external_id_links_external` — (`external_id`).
+
+**Миграция:** `97e9e6e85214` (09.12.2026).
+
+### 2.32. spine_call_log
+
+**Назначение:** каркас журнала вызовов спайна (К1–К5, шаг 5.1). `external_ids` —
+только идентификаторы обмена, внутренние UUID не пишутся.
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| id | UUID | да | PK |
+| contract | spine_contract | да | PG enum: `K1`…`K5` |
+| direction | spine_direction | да | PG enum: `to_sod` / `from_sod` |
+| external_ids | JSONB (`list[str]`) | да | набор external_id вызова; server_default `'[]'::jsonb` |
+| status | spine_call_status | да | PG enum: `ok`/`failed`/`timeout`/`skipped` |
+| duration_ms | INTEGER | нет | длительность вызова |
+| error | TEXT | нет | текст ошибки (без токенов) |
+| payload_version | str(50) | нет | версия схемы payload |
+| http_status | SMALLINT | нет | код ответа СОД |
+| request_id | str(64) | нет | корреляция с логами |
+| created_at, updated_at | TIMESTAMPTZ | да | `TimestampMixin` |
+
+**Индексы:** `spine_call_log_pkey` (PK), `idx_spine_call_log_external_ids` — GIN
+(`external_ids`), `idx_spine_call_log_contract` (`contract`, `created_at`),
+`idx_spine_call_log_status` (`status`).
+
+**Миграция:** `97e9e6e85214` (09.12.2026).
 
 ---
 
@@ -669,6 +833,14 @@
 | RfiState | open, sent, answered, registered, closed, escalated | tasks.rfi_state |
 | LLMProvider | qwen, openai_compatible | llm_settings.provider |
 | DataSecurityLevel | green, yellow, red | projects.data_security_level |
+| ReleaseStageStatus | plan, in_progress, accepted, closed, cancelled | release_stages.status |
+| MilestoneType | acceptance, expertise | release_stage_milestones.milestone_type |
+| BacklogItemState | draft, ready, in_progress, done, cancelled | backlog_items.state |
+| ExternalIdObjectType | backlog_item, task, increment, deliverable, decision, rfi | external_id_links.object_type |
+| ExternalIdSource | sod, assistant | external_id_links.source |
+| SpineContract | K1, K2, K3, K4, K5 | spine_call_log.contract |
+| SpineDirection | to_sod, from_sod | spine_call_log.direction |
+| SpineCallStatus | ok, failed, timeout, skipped | spine_call_log.status |
 
 **Примечание по `decision_links.link_type`:** колонка получила `values_callable`,
 PG-тип `decision_link_type` приведён к меткам `sequential`/`parallel`/`nested`
@@ -739,8 +911,16 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `b3f7c1d94a20` | add users.password_hash + partial unique index on users.email (M3) | 2026-12-08 |
 | `c5a7e2f18d34` | rename document_versions.file_path → s3_key (M4) | 2026-12-08 |
 | `4a2e7c9f1b63` | add agent_logs (6.12e: журнал агента RFI) | 2026-12-08 |
+| `97e9e6e85214` | add spine models (release stage, backlog item, external id link, spine call log) — 7 таблиц + 8 enum-типов | 2026-12-09 |
 
-**Голова:** `4a2e7c9f1b63`.
+**Голова:** `97e9e6e85214`.
+
+**Шаг 5.1 (§5 плана):** миграция **ручная** (`alembic revision -m`, не autogenerate —
+autogenerate тянет pre-existing дрейф типов, см. TASKS.md §4). `upgrade` — явное
+создание 8 enum-типов + `CREATE` 7 новых таблиц и их индексов; `downgrade` — `DROP`
+таблиц в обратном порядке + `DROP` типов. Ни одного `ALTER`/`DROP` по существующим
+таблицам. Проверено: `upgrade head → downgrade -1 → upgrade head`, между шагами —
+7 таблиц / 8 типов созданы и удалены.
 
 **Правка по аудиту 08.12.2026:** таблица цепочки дополнена с 10 до 18 миграций (сверена с `down_revision` в файлах `backend/alembic/versions/`); порядок `686491cea3fd` / `de7ac71d9ae0` исправлен по фактической цепочке.
 

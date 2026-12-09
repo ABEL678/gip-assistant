@@ -80,19 +80,27 @@ ImportLog) + пользовательские (EntityType + Entity в JSONB). П
 | 5. LLM-админка | 6.14a: `llm_settings` (Fernet-ключ), `Project.data_security_level`, репозиторий/сервис; миграция `65999c8dbf97`. 6.14b: `QwenAdapter`, `OpenAICompatibleAdapter`, `RuntimeLLMAdapter` (TTL, светофор, `aclose`); +39 тестов. 27.10.2026. 6.14c-d (M5): 7 роутов `/api/admin/llm/*`, `llm_provider` в bootstrap, `AdminLLMPage`. 08.12.2026. |
 | 6. Хранилище файлов (M4) | `StoragePort` + адаптеры local/S3 (boto3, `asyncio.to_thread`); `document_versions.file_path → s3_key` (миграция `c5a7e2f18d34`); загрузка версии — multipart, скачивание — `StreamingResponse`; скрипт разового переноса `backend/scripts/migrate_files_to_s3.py`. 08.12.2026. |
 | 7. Агент RFI (6.12e) | `RfiAgentService`: поиск просроченных RFI и эскалация через существующий `RfiService` (единственная мутация), журнал `AgentLog` (`agent_logs`, миграция `4a2e7c9f1b63`); границы автономии — константа сервиса; 3 эндпоинта `/api/agents/rfi/*` под `get_current_user`; UI-секция «Агент RFI» на странице RFI. Запуск — только ручной, gateway (`gip-mcp-gateway`) — шаг 4.3. 08.12.2026. |
+| 8. Модели состава работ и спайна (шаг 5.1) | 8 enum'ов + 5 доменных сущностей (`ReleaseStage`, `ReleaseStageMilestone`, `BacklogItem`/`GranularityIssue`, `ExternalIdLink`, `SpineCallLog`), 4 порта и 4 репозитория, 7 таблиц (миграция `97e9e6e85214`: `release_stages`, `release_stage_results`, `release_stage_milestones`, `backlog_items`, `backlog_item_premises`, `external_id_links`, `spine_call_log`), DTO `spine.py` и `BacklogItemService` («действующая вводная» / `ACCEPTED`-решение → элемент, валидатор гранулярности DOMAIN §3.8). Эндпоинтов/UI нет — модельный шаг (UI — 5.2/5.3). 09.12.2026. |
 
-**Текущее состояние:** 639 тестов pytest, ruff 184 (pre-existing долг, шаг 4.2 — новых 0),
+**Текущее состояние:** 687 тестов pytest, ruff 184 (pre-existing долг, шаг 5.1 — новых 0),
 frontend: `tsc -b` зелёный (сборка бандла в sandbox-окружении агента блокируется `spawn EPERM`),
-24 таблицы БД + служебная `alembic_version` (DATABASE.md §2). Слой данных LLM (6.14a),
-адаптеры (6.14b), админка LLM (6.14c-d), хранение файлов (M4) и агент RFI (6.12e) готовы.
-Веха 4 закрывается после 6.12f (`gip-mcp-gateway`, шаг 4.3).
+41 таблица БД (40 прикладных + служебная `alembic_version`, голова `97e9e6e85214`; DATABASE.md §2). Слой данных LLM (6.14a),
+адаптеры (6.14b), админка LLM (6.14c-d), хранение файлов (M4), агент RFI (6.12e) и модели
+состава работ/спайна (шаг 5.1) готовы.
+Веха 4 закрывается после приёмки 6.12f (`gip-mcp-gateway`, шаг 4.3).
 
 ---
 
 ## 5. Что в работе / следующий шаг
 
 **Следующий шаг:** 6.12f / шаг 4.3 — `gip-mcp-gateway` (MCP-протокол, фиксированный
-набор Tools, AgentLog из gateway). Агент RFI (6.12e) закрыт 08.12.2026 (шаг 4.2).
+набор Tools, AgentLog из gateway): код готов 09.12.2026, приёмка в работе. Агент RFI
+(6.12e) закрыт 08.12.2026 (шаг 4.2).
+
+**Шаг 5.1 (09.12.2026):** модели состава работ + реестр `ExternalId` + каркас журнала
+спайна — код и миграция `97e9e6e85214` готовы, +15 тестов. Дальше по вехе 5 — шаг 5.2
+(контракты К1–К5, идемпотентность обмена) и 5.3 (UI релиз-этапа). `alembic check` даёт
+3 pre-existing расхождения существующих таблиц (TASKS.md §4) — нужен отдельный шаг.
 
 **Волна 3 (08.12.2026):** слой S3 (M4) — порт `StoragePort`, адаптеры local/S3,
 `document_versions.s3_key`, multipart-загрузка и скачивание версий; админка LLM (M5) —

@@ -6,8 +6,8 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.15
-**Обновлено:** 08.12.2026
+**Версия:** 2.16
+**Обновлено:** 09.12.2026
 **Автор:** ГИП, руководитель разработки
 
 ---
@@ -325,6 +325,16 @@
 
 ## 2. В работе (In Progress)
 
+**09.12.2026 — веха 5, шаг 5.1: модели состава работ + реестр ExternalId + каркас журнала спайна — код готов, приёмка в работе.**
+
+- ✅ **Домен:** 8 новых enum'ов (`ReleaseStageStatus`, `MilestoneType`, `BacklogItemState`, `ExternalIdObjectType`, `ExternalIdSource`, `SpineContract`, `SpineDirection`, `SpineCallStatus`), 5 сущностей (`ReleaseStage`, `ReleaseStageMilestone`, `BacklogItem` + `GranularityIssue`, `ExternalIdLink`, `SpineCallLog`), 4 новых порта (`ReleaseStageRepository`, `BacklogItemRepository`, `ExternalIdLinkRepository`, `SpineCallLogRepository`).
+- ✅ **БД:** миграция `97e9e6e85214` (ручная, `down_revision="4a2e7c9f1b63"`): 7 таблиц (`release_stages`, `release_stage_results`, `release_stage_milestones`, `backlog_items`, `backlog_item_premises`, `external_id_links`, `spine_call_log`) + 8 PG-enum типов; индексы — в `__table_args__` (включая частичный `uq_external_id_links_active WHERE is_active` и 2 GIN).
+- ✅ **Репозитории:** `SqlAlchemyReleaseStageRepository`, `SqlAlchemyBacklogItemRepository`, `SqlAlchemyExternalIdLinkRepository` (идемпотентность: `get_or_none` → игнор активной пары, `IntegrityError` на гонке → перечитать), `SqlAlchemySpineCallLogRepository`.
+- ✅ **Приложение:** DTO `application/dto/spine.py` (`ExternalIdLinkRead` без `object_id` — внутренние UUID не сериализуются как идентификаторы обмена), `BacklogItemService` (`create_from_premise` по `actual=True`, `create_from_decision` строго `ACCEPTED`) + чистая `validate_granularity` (DOMAIN §3.8). Эндпоинтов/UI нет — см. §3.
+- ✅ **Тесты:** 672 → **687 passed** (+15: `test_spine_models.py` 6, `test_backlog_item_service.py` 5, `test_external_id_link_repository.py` 4), 0 failed. `ruff check backend/` — **184** (дельта 0). Миграция: `upgrade head → downgrade -1 → upgrade head` — ОК (между шагами 7 таблиц/8 типов создаются и удаляются).
+- ⚠️ **`alembic check` не «чисто» — исключительно pre-existing дрейф (§4):** после шага 5.1 остаются только 3 документированных расхождения (`project_standards.value`, `result_goals.created_at`, `standard_goals.created_at`); новых таблиц/типов в отчёте `check` нет. Проверено контрольным прогоном на ревизии `4a2e7c9f1b63` — те же 3 записи присутствуют без миграции 5.1. Требует решения владельца: чинить модели существующих таблиц отдельной задачей (правка моделей без миграции) или принять как долг.
+- ⏳ **Дальше:** шаг 5.2 (контракты К1–К5, идемпотентность обмена, очередь ретраев) и 5.3 (UI релиз-этапа) — точка входа `BacklogItemService` появится там.
+
 **09.12.2026 — веха 4, шаг 4.3: `gip-mcp-gateway` (6.12f) — код готов, приёмка в работе.**
 
 - ✅ **Backend-поверхность:** новая внутренняя поверхность `/api/agent-gateway/*` (4 эндпоинта, только проксирование в `RfiService`/`RfiAgentService`/`AgentLogService`), сервисный токен gateway (JWT HS256 `issue_gateway_token`/`verify_gateway_token`, `GATEWAY_TOKEN_SECRET`), DI `get_gateway_principal` + `require_gateway_scope` (401/403), тонкий `AgentLogService.record` вместо правки `RfiService`/`RfiAgentService`. `ACTION_NOTIFY` — только на уровне gateway-профиля.
@@ -562,6 +572,17 @@
 
 Ссылка: `docs/tasks/4.3_plan.md` §6; `docs/context/TASKS.md` §5 (журнал 09.12.2026).
 
+**Исключение из «НЕТ UI — НЕТ ФИЧИ» (шаг 5.1 / веха 5).**
+
+> Шаг 5.1 «Модели состава работ + реестр ExternalId» — модельный (инфраструктурный).
+> Пользовательского UI нет по замыслу: слой данных для контрактов К1–К5 и страницы
+> релиз-этапа, которые делаются в 5.2/5.3 (веха 5, пакеты 7.1/7.2 спеки 8.0).
+> Приёмка заменена на: миграция up/down/up, тесты маппинга и persist, идемпотентность
+> `external_id_links`, валидатор «вводная → элемент». UI-требование восстанавливается
+> в 5.2/5.3 (страница релиз-этапа, health-панель спайна).
+
+Ссылка: `docs/tasks/5.1_plan.md` §8; `docs/context/TASKS.md` §5 (журнал 09.12.2026).
+
 ### Очередь после вехи 3 (доработка вехи 1)
 
 Новые требования, зафиксированные в Дорожной карте 7.0
@@ -591,6 +612,8 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 **Известные ограничения (не блокеры):**
 
+- ⚠️ **`alembic check` не даёт «No new upgrade operations detected» из-за pre-existing дрейфа (подтверждено 09.12.2026, шаг 5.1):** после `97e9e6e85214` остаются ровно 3 расхождения — `project_standards.value` (JSON → JSONB), `result_goals.created_at` / `standard_goals.created_at` (TIMESTAMP → DateTime); новых — 0 (7 таблиц шага 5.1 в отчёт не попадают). Контрольный прогон `check` на ревизии `4a2e7c9f1b63` (файл миграции временно убран) показал **те же 3 записи** — они не следствие шага 5.1. **Требуется разрешение владельца: отдельная миграция (ALTER трёх существующих таблиц) до 5.2**; в 5.1 запрещено менять существующие сущности, поэтому правка не делалась. Кандидат: отдельная задача «fix pre-existing type drift».
+- ⚠️ **`ExternalIdLink` — supersede в шаге 5.1 без API порта (09.12.2026):** порт умеет `save`/`get_or_none`/`list_by_object`; выключение старой ссылки (`is_active=False`) при новой версии payload — обязанность вызывающего контура обмена (шаг 5.2). `save` не «перетирает» активную пару, а возвращает существующую запись (идемпотентность) — это осознанное поведение шага, не дефект.
 - ✅ **Агент RFI (6.12e, закрыто 08.12.2026, шаг 4.2):** `RfiAgentService` (`list_overdue`, `run` — эскалация просроченных, журнал), единственная мутация — эскалация RFI через `RfiService.escalate`; границы автономии — константа `ALLOWED_ACTIONS = {list_overdue, escalate_rfi}` (расширение — только решением владельца); `AgentLog` (`agent_logs`, миграция `4a2e7c9f1b63`); 3 эндпоинта `/api/agents/rfi/*` под `get_current_user`; UI-секция `RfiAgentPanel`. Идемпотентность — по фактическому состоянию RFI (повторный запуск не эскалирует `escalated`).
 - ⚠️ **UI агента RFI требует Bearer-токен (шаг 4.2, 08.12.2026):** 3 эндпоинта защищены `get_current_user` (требование шага), а UI логина появится только в вехе 6. До этого секция «Агент RFI» в браузере получит 401, пока в `localStorage` нет валидного `gip_token` (как временная форма входа в `AdminLLMPage`). Не блокер: smoke-проверка — через Swagger/токен.
 - ⚠️ **Планировщика у агента RFI нет (шаг 4.2):** запуск только ручной (`POST /api/agents/rfi/run`). Автозапуск/cron и Telegram-напоминания — решение владельца после вехи 6 (`TASKS.md` §3, план §6).
@@ -657,6 +680,19 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **`handledProposals` не сбрасывается при смене `projectId` (6.12d, m7):** коллизий нет (ключи содержат UUID). Сброс — если появится смена проекта внутри страницы.
 
 ## 5. Журнал (Changelog)
+
+### 09.12.2026 — шаг 5.1: модели состава работ, реестр ExternalId, каркас журнала спайна
+
+- ✅ **Enum'ы (8):** `ReleaseStageStatus` (plan/in_progress/accepted/closed/cancelled, без `draft` — правка №3 владельца), `MilestoneType` (acceptance/expertise), `BacklogItemState` (draft/ready/in_progress/done/cancelled), `ExternalIdObjectType` (backlog_item/task/increment/deliverable/decision/rfi), `ExternalIdSource` (sod/assistant), `SpineContract` (K1…K5), `SpineDirection` (to_sod/from_sod), `SpineCallStatus` (ok/failed/timeout/skipped) — `domain/value_objects/enums.py`, значения — lowercase.
+- ✅ **Домен:** `ReleaseStage` (плюс `result_ids` M:N), `ReleaseStageMilestone`, `BacklogItem` + `GranularityIssue(field, message, severity)`, `ExternalIdLink`, `SpineCallLog` — датаклассы, без fastapi/sqlalchemy/pydantic; правило «внутренние UUID не сериализуются как идентификаторы обмена» — в докстрингах `external_id_link.py` и `spine_call_log.py`.
+- ✅ **Порты (4 новых):** `ReleaseStageRepository` (`save`, `get`, `list_by_project`, `attach_result`, `result_ids`), `BacklogItemRepository` (`save`, `get`, `list_by_stage`, `premise_ids`), `ExternalIdLinkRepository` (`save`, `get_or_none(source, external_id)` — только активная, `list_by_object`), `SpineCallLogRepository` (`save`, `list_recent`).
+- ✅ **Модели (7) + миграция `97e9e6e85214` (ручная):** `release_stages`, `release_stage_results` (M:N ↔ results), `release_stage_milestones`, `backlog_items`, `backlog_item_premises` (M:N ↔ premises), `external_id_links` (полиморфный `object_type` + `object_id` без FK), `spine_call_log`; 8 enum-типов создаются явно, `downgrade` симметричен (DROP таблиц в обратном порядке + DROP типов). `stage` — `String(10)` с именами членов `StageType` (как `tasks.status`, отдельный PG-тип не вводится). Индексы — в `__table_args__`: GIN на `release_stages.section_codes` и `spine_call_log.external_ids`, частичный `uq_external_id_links_active (source, external_id) WHERE is_active`, `uq_external_id_links_idempotency`.
+- ✅ **Репозитории (4):** `_to_domain`/`_to_model`, `save` через `session.merge()` + `refresh`, M:N — delete+insert, `attach_result` — merge ассоциации; `ExternalIdLinkRepository.save`: `get_or_none` → игнор активной пары, иначе SAVEPOINT + `try/except IntegrityError` (только гонка) → перечитать `get_or_none` и вернуть.
+- ✅ **DTO/сервис:** `application/dto/spine.py` (`ReleaseStageCreate/Read`, `ReleaseStageMilestoneCreate/Read`, `BacklogItemCreate/Read`, `ExternalIdLinkRead` без `object_id`, `SpineCallLogRead`); `BacklogItemService.create_from_premise` (критерий «действующая вводная»: `premise.actual is True`; формальное поле утверждения — решение 7.x, `Premise` не менялась) и `create_from_decision` (строго `DecisionState.ACCEPTED`), проверки проекта/статуса этапа — `ValueError`; `validate_granularity` по DOMAIN §3.8 (ошибки: формулировка < 10 симв., оценка ≤ 0, раздел вне справочного перечня ПП № 87, приоритет вне 1–5, `order_index < 0`; предупреждение: > 1200 н/ч — «делить (критерий 5 — срок)»). Предупреждения возвращаются в `BacklogItem.granularity_warnings` (транзиентное поле домена, в БД не пишется) — сигнатура методов осталась как в плане (`-> BacklogItem`).
+- ✅ **Тесты (+15):** `test_spine_models.py` (6: persist/read, M:N этап↔результат, вехи, элемент состава, M:N вводные, JSONB+GIN журнала), `test_backlog_item_service.py` (5), `test_external_id_link_repository.py` (4: `get_or_none`, частичный UNIQUE + идемпотентность, supersede, `test_external_id_link_no_uuid_export`). Все — интеграционные на реальной БД с savepoint-откатом, без зависимости от демо-данных.
+- ✅ **Метрики:** 672 → **687 passed**, 0 failed; `ruff check backend/` — **184** (дельта 0, новые файлы чистые); миграция `upgrade head → downgrade -1 → upgrade head` — 3 успешных шага, между шагами проверено наличие/удаление 7 таблиц и 8 enum-типов. Голова БД — `97e9e6e85214`.
+- ⚠️ **`alembic check`:** новых операций по шагу 5.1 нет; остаются 3 pre-existing расхождения существующих таблиц — §4 (нужно решение владельца, правка моделей без миграции).
+- ℹ️ Коммит и push **не выполнялись** (ветка `feat/spine-models`, по указанию координатора). Новых зависимостей, эндпоинтов, UI и изменений существующих сущностей нет.
 
 ### 09.12.2026 — шаг 4.3: `gip-mcp-gateway` (6.12f) — MCP-шлюз агентов, фиксированные Tool, песочница
 
@@ -1212,10 +1248,10 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 672 (09.12.2026; шаг 4.3, +15 роутов + 18 gateway) | — |
-| `ruff check backend/` | 184 (pre-existing долг; шаг 4.3 — новых 0) | 0 |
+| Тесты pytest (backend) | 687 (09.12.2026; шаг 5.1: +15 моделей состава работ/спайна) | — |
+| `ruff check backend/` | 184 (pre-existing долг; шаг 5.1 — новых 0) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
-| Таблиц в БД | 24 + служебная `alembic_version` (DATABASE.md §2, 09.12.2026: шаг 4.3 — без изменений) | — |
+| Таблиц в БД | 41 = 40 прикладных + служебная `alembic_version` (09.12.2026: шаг 5.1 +7, dev-БД/DATABASE.md §2) | — |
 | `sa.Enum`-колонок с `values_callable` | 13 из 13 (08.12.2026) | 13 из 13 |
 | Эндпоинтов API | 137 операций OpenAPI / 87 путей (+4 операции / +3 пути gateway, 09.12.2026) | — |
 | Клиентов | 0 | 1 пилот |
@@ -1223,18 +1259,19 @@ DecisionLink), не смешиваются с 6.11a–e.
 | `docs/context/` готовность | 9/9 файлов + `docs/README.md` | 9/9 |
 | UI Уровня 1 | 100% | — |
 | UI Уровня 1.5 | 100% | — |
-| Портов репозиториев | 18 (08.12.2026: +`AgentLogRepository`) | — |
-| Репозиториев SQLAlchemy | 17 (+`SqlAlchemyAgentLogRepository`) | — |
-| Сервисов | 20 (+`AgentLogService`, шаг 4.3) | — |
+| Портов репозиториев | 22 (09.12.2026: +4 — `ReleaseStage`, `BacklogItem`, `ExternalIdLink`, `SpineCallLog`) | — |
+| Репозиториев SQLAlchemy | 21 (+4 адаптера шага 5.1) | — |
+| Сервисов | 21 (+`BacklogItemService`, шаг 5.1) | — |
 | API-клиентов | 12 (+`rfiAgentApi`) | — |
 | Хуков TanStack Query | 56 (+3: `useRfiAgent*`) | — |
 | **DOMAIN.md** | **v1.1** | — |
-| **Таблиц в БД** | **24 + alembic_version (сверено с DATABASE.md §2)** | — |
+| **Таблиц в БД** | **41 = 40 прикладных + alembic_version (сверено с DATABASE.md §2, 09.12.2026)** | — |
 | **React Flow страницы** | **3** (canvas-demo, timeline-demo, skeleton-demo) | — |
 | **Новых сущностей (Goal/Decision/Action/Norm/RFI)** | **2** | **5** |
 | **Агентов** | **1** (`rfi_agent`, шаг 4.2) | **5** |
 | **UI вехи 3** | **100%** | — |
 | **Веха 4 6.12a–e** | **ЗАКРЫТЫ**; **6.12f** — код готов 09.12.2026, приёмка в работе (install + docker) | — |
+| **Веха 5, шаг 5.1** | **код готов 09.12.2026** (7 таблиц, 8 enum, +15 тестов); шаг 5.2 — следующий | — |
 
 ---
 

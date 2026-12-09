@@ -2,6 +2,8 @@
 
 from backend.src.adapters.db.models.action import ActionModel
 from backend.src.adapters.db.models.agent_log import AgentLogModel
+from backend.src.adapters.db.models.backlog_item import BacklogItemModel
+from backend.src.adapters.db.models.backlog_item_premise import BacklogItemPremiseModel
 from backend.src.adapters.db.models.change import ChangeModel
 from backend.src.adapters.db.models.cross_task import CrossTask
 from backend.src.adapters.db.models.decision import DecisionModel
@@ -16,6 +18,7 @@ from backend.src.adapters.db.models.document_version import DocumentVersionModel
 from backend.src.adapters.db.models.entity import EntityModel
 from backend.src.adapters.db.models.entity_type import EntityTypeModel
 from backend.src.adapters.db.models.executor import Executor
+from backend.src.adapters.db.models.external_id_link import ExternalIdLinkModel
 from backend.src.adapters.db.models.goal import GoalModel
 from backend.src.adapters.db.models.goal_premise import GoalPremiseModel
 from backend.src.adapters.db.models.import_log import ImportLog
@@ -24,10 +27,16 @@ from backend.src.adapters.db.models.norm import NormModel
 from backend.src.adapters.db.models.premise import PremiseModel
 from backend.src.adapters.db.models.project import Project
 from backend.src.adapters.db.models.project_standard import ProjectStandardModel
+from backend.src.adapters.db.models.release_stage import ReleaseStageModel
+from backend.src.adapters.db.models.release_stage_milestone import (
+    ReleaseStageMilestoneModel,
+)
+from backend.src.adapters.db.models.release_stage_result import ReleaseStageResultModel
 from backend.src.adapters.db.models.result import ResultModel
 from backend.src.adapters.db.models.result_goal import ResultGoalModel
 from backend.src.adapters.db.models.revision import RevisionModel
 from backend.src.adapters.db.models.revision_decision import RevisionDecisionModel
+from backend.src.adapters.db.models.spine_call_log import SpineCallLogModel
 from backend.src.adapters.db.models.standard_goal import StandardGoalModel
 from backend.src.adapters.db.models.stop_flag import StopFlagModel
 from backend.src.adapters.db.models.task import Task
@@ -37,6 +46,8 @@ from backend.src.adapters.db.models.user import User
 __all__ = [
     "ActionModel",
     "AgentLogModel",
+    "BacklogItemModel",
+    "BacklogItemPremiseModel",
     "ChangeModel",
     "CrossTask",
     "DecisionGoalModel",
@@ -51,6 +62,7 @@ __all__ = [
     "EntityModel",
     "EntityTypeModel",
     "Executor",
+    "ExternalIdLinkModel",
     "GoalModel",
     "GoalPremiseModel",
     "ImportLog",
@@ -59,10 +71,14 @@ __all__ = [
     "PremiseModel",
     "Project",
     "ProjectStandardModel",
+    "ReleaseStageMilestoneModel",
+    "ReleaseStageModel",
+    "ReleaseStageResultModel",
     "RevisionDecisionModel",
     "RevisionModel",
     "ResultGoalModel",
     "ResultModel",
+    "SpineCallLogModel",
     "StandardGoalModel",
     "StopFlagModel",
     "Task",

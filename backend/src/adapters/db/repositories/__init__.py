@@ -6,6 +6,9 @@ from backend.src.adapters.db.repositories.action_repository import (
 from backend.src.adapters.db.repositories.agent_log_repository import (
     SqlAlchemyAgentLogRepository,
 )
+from backend.src.adapters.db.repositories.backlog_item_repo import (
+    SqlAlchemyBacklogItemRepository,
+)
 from backend.src.adapters.db.repositories.change_repository import (
     SqlAlchemyChangeRepository,
 )
@@ -39,6 +42,9 @@ from backend.src.adapters.db.repositories.entity_repository import (
 from backend.src.adapters.db.repositories.entity_type_repository import (
     SqlAlchemyEntityTypeRepository,
 )
+from backend.src.adapters.db.repositories.external_id_link_repo import (
+    SqlAlchemyExternalIdLinkRepository,
+)
 from backend.src.adapters.db.repositories.goal_repository import (
     SqlAlchemyGoalRepository,
 )
@@ -60,6 +66,9 @@ from backend.src.adapters.db.repositories.project_repo import (
 from backend.src.adapters.db.repositories.project_standard_repository import (
     SqlAlchemyProjectStandardRepository,
 )
+from backend.src.adapters.db.repositories.release_stage_repo import (
+    SqlAlchemyReleaseStageRepository,
+)
 from backend.src.adapters.db.repositories.result_repository import (
     SqlAlchemyResultRepository,
 )
@@ -71,6 +80,9 @@ from backend.src.adapters.db.repositories.revision_repository import (
 )
 from backend.src.adapters.db.repositories.rfi_repository import (
     SqlAlchemyRfiRepository,
+)
+from backend.src.adapters.db.repositories.spine_call_log_repo import (
+    SqlAlchemySpineCallLogRepository,
 )
 from backend.src.adapters.db.repositories.stop_flag_repository import (
     SqlAlchemyStopFlagRepository,
@@ -85,6 +97,7 @@ from backend.src.adapters.db.repositories.user_repo import (
 __all__ = [
     "SqlAlchemyActionRepository",
     "SqlAlchemyAgentLogRepository",
+    "SqlAlchemyBacklogItemRepository",
     "SqlAlchemyChangeRepository",
     "SqlAlchemyCrossTaskRepository",
     "SqlAlchemyDecisionLinkRepository",
@@ -96,6 +109,7 @@ __all__ = [
     "SqlAlchemyDocumentVersionRepository",
     "SqlAlchemyEntityRepository",
     "SqlAlchemyEntityTypeRepository",
+    "SqlAlchemyExternalIdLinkRepository",
     "SqlAlchemyGoalRepository",
     "SqlAlchemyImportLogRepository",
     "SqlAlchemyLLMSettingsRepository",
@@ -103,10 +117,12 @@ __all__ = [
     "SqlAlchemyPremiseRepository",
     "SqlAlchemyProjectRepository",
     "SqlAlchemyProjectStandardRepository",
+    "SqlAlchemyReleaseStageRepository",
     "SqlAlchemyRfiRepository",
     "SqlAlchemyResultRepository",
     "SqlAlchemyRevisionDecisionRepository",
     "SqlAlchemyRevisionRepository",
+    "SqlAlchemySpineCallLogRepository",
     "SqlAlchemyStopFlagRepository",
     "SqlAlchemyTaskRepository",
     "SqlAlchemyUserRepository",

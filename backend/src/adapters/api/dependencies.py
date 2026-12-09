@@ -598,11 +598,15 @@ def get_document_service(
     document_repo: DocumentRepoDep,
     document_type_repo: DocumentTypeRepoDep,
     task_repo: TaskRepoDep,
+    entity_repo: EntityRepoDep,
+    action_repo: ActionRepoDep,
 ) -> DocumentService:
     return DocumentService(
         repo=document_repo,
         document_type_repo=document_type_repo,
         task_repo=task_repo,
+        entity_repo=entity_repo,
+        action_repo=action_repo,
     )
 
 
@@ -663,8 +667,9 @@ def get_decision_service(
 
 def get_norm_service(
     norm_repo: NormRepoDep,
+    document_repo: DocumentRepoDep,
 ) -> NormService:
-    return NormService(repo=norm_repo)
+    return NormService(repo=norm_repo, document_repo=document_repo)
 
 
 def get_decision_link_service(
@@ -737,8 +742,11 @@ def get_result_service(
 
 def get_project_standard_service(
     standard_repo: ProjectStandardRepoDep,
+    premise_repo: PremiseRepoDep,
 ) -> ProjectStandardService:
-    return ProjectStandardService(repo=standard_repo)
+    return ProjectStandardService(
+        repo=standard_repo, premise_repo=premise_repo
+    )
 
 
 def get_revision_service(
@@ -749,8 +757,9 @@ def get_revision_service(
 
 def get_action_service(
     action_repo: ActionRepoDep,
+    task_repo: TaskRepoDep,
 ) -> ActionService:
-    return ActionService(repo=action_repo)
+    return ActionService(repo=action_repo, task_repo=task_repo)
 
 
 def get_change_service(

@@ -60,8 +60,14 @@ async def _project(project_id: UUID, user: User, repo) -> Project:
     return project
 
 
-async def _entity_project(project_id, user: User, repo) -> None:
-    await _project(project_id, user, repo)
+def _query_uuid(value: str, name: str) -> UUID:
+    try:
+        return UUID(value)
+    except ValueError as err:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{name}: некорректный UUID",
+        ) from err
 
 
 async def enforce_ownership(
@@ -279,12 +285,16 @@ async def enforce_ownership(
     # query-параметры (списки агентов и релиз-этапов)
     project_id = request.query_params.get("project_id")
     if project_id:
-        await _project(UUID(project_id), user, project_repo)
+        await _project(
+            _query_uuid(project_id, "project_id"), user, project_repo
+        )
         return
 
     release_stage_id = request.query_params.get("release_stage_id")
     if release_stage_id:
-        stage = await stage_repo.get(UUID(release_stage_id))
+        stage = await stage_repo.get(
+            _query_uuid(release_stage_id, "release_stage_id")
+        )
         if stage is None:
             raise _not_found()
         await _project(stage.project_id, user, project_repo)

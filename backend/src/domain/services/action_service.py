@@ -5,7 +5,10 @@ from datetime import date
 from uuid import UUID
 
 from backend.src.domain.entities.action import Action
-from backend.src.domain.ports.repositories import ActionRepository
+from backend.src.domain.ports.repositories import (
+    ActionRepository,
+    TaskRepository,
+)
 from backend.src.domain.value_objects.enums import ActionState
 
 logger = logging.getLogger(__name__)
@@ -14,8 +17,13 @@ logger = logging.getLogger(__name__)
 class ActionService:
     """Сервис работы с действиями (Action)."""
 
-    def __init__(self, repo: ActionRepository) -> None:
+    def __init__(
+        self,
+        repo: ActionRepository,
+        task_repo: TaskRepository | None = None,
+    ) -> None:
         self._repo = repo
+        self._task_repo = task_repo
 
     async def get_by_id(self, action_id: UUID) -> Action | None:
         """Найти действие по ID.
@@ -78,6 +86,8 @@ class ActionService:
         if not formulation:
             raise ValueError("Формулировка действия не может быть пустой")
 
+        await self._validate_task(project_id, task_id)
+
         action = Action(
             project_id=project_id,
             formulation=formulation,
@@ -118,6 +128,7 @@ class ActionService:
             action.formulation = formulation
 
         if task_id is not None:
+            await self._validate_task(action.project_id, task_id)
             action.task_id = task_id
 
         if measurable_result is not None:
@@ -133,6 +144,17 @@ class ActionService:
             action.state = state
 
         return await self._repo.save(action)
+
+    async def _validate_task(
+        self, project_id: UUID, task_id: UUID | None
+    ) -> None:
+        if task_id is None or self._task_repo is None:
+            return
+        task = await self._task_repo.get_by_id(task_id)
+        if task is None:
+            raise ValueError(f"Task {task_id} не найден")
+        if UUID(str(task.project_id)) != UUID(str(project_id)):
+            raise ValueError(f"Task {task_id} принадлежит другому проекту")
 
     async def delete(self, action_id: UUID) -> None:
         """Удалить действие.

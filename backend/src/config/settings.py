@@ -3,6 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Корень проекта: settings.py → config/ → src/ → backend/ → gip-assistant/
@@ -36,7 +37,9 @@ class Settings(BaseSettings):
     JWT_SECRET: str = "change_me"
     JWT_ALG: str = "HS256"
     JWT_EXPIRE_MINUTES: int = 15  # access TTL (шаг 6.1)
-    JWT_REFRESH_EXPIRE_DAYS: int = 30  # refresh TTL, ротация при каждом refresh
+    JWT_REFRESH_EXPIRE_DAYS: int = Field(
+        default=30, gt=0
+    )  # refresh TTL, ротация при каждом refresh
 
     # --- Auth / Gateway (шаг 4.3) ---
     # HS256-секрет сервисного токена gateway→backend.
@@ -109,6 +112,20 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+
+WEAK_JWT_SECRETS = {"", "change_me", "CHANGE_ME_RANDOM_64_CHARS"}
+
+
+def validate_jwt_secret(app_env: str, secret: str) -> None:
+    """Fail-fast: в prod секрет не должен быть плейсхолдером/коротким."""
+    if app_env != "prod":
+        return
+    if secret in WEAK_JWT_SECRETS or len(secret) < 32:
+        raise RuntimeError(
+            "JWT_SECRET не настроен: задайте секрет длиной >= 32 символов "
+            "для APP_ENV=prod"
+        )
 
 
 @lru_cache

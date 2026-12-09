@@ -1,3 +1,8 @@
-from backend.src.config.settings import Settings, get_settings, settings
+from backend.src.config.settings import (
+    Settings,
+    get_settings,
+    settings,
+    validate_jwt_secret,
+)
 
-__all__ = ["Settings", "get_settings", "settings"]
+__all__ = ["Settings", "get_settings", "settings", "validate_jwt_secret"]

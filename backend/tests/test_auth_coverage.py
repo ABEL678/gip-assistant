@@ -46,6 +46,38 @@ ROUTES = [
 ]
 
 
+def _collect_operations() -> list[tuple[str, str]]:
+    """Все route-операции 20 роутеров (117): method + шаблон пути."""
+    from backend.src.adapters.api import routes as routes_ns
+
+    operations = []
+    for name, _ in ROUTES:
+        for route in getattr(routes_ns, f"{name}_router").routes:
+            path = getattr(route, "path", "")
+            methods = getattr(route, "methods", None)
+            if not path.startswith("/api/") or not methods:
+                continue
+            for method in sorted(methods - {"HEAD", "OPTIONS"}):
+                operations.append((method, path))
+    return operations
+
+
+ROUTE_OPERATIONS = _collect_operations()
+
+
+def _path_url(template: str) -> str:
+    url = template
+    url = url.replace("{code}", "CODE")
+    for token in ("{id}", "{guid}", "{project_id}", "{document_id}"):
+        url = url.replace(token, str(uuid4()))
+    # Остальные path-параметры — UUID.
+    while "{" in url:
+        start = url.index("{")
+        end = url.index("}", start)
+        url = url[:start] + str(uuid4()) + url[end + 1 :]
+    return url
+
+
 def _app_no_auth() -> FastAPI:
     from backend.src.adapters.api import routes as routes_ns
     from backend.src.adapters.api.dependencies import get_db_session
@@ -59,6 +91,20 @@ def _app_no_auth() -> FastAPI:
 
     app.dependency_overrides[get_db_session] = _empty
     return app
+
+
+def test_collected_117_operations() -> None:
+    assert len(ROUTE_OPERATIONS) == 117
+
+
+@pytest.mark.parametrize("method,path", ROUTE_OPERATIONS)
+async def test_every_operation_requires_token(method: str, path: str) -> None:
+    app = _app_no_auth()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.request(method, _path_url(path))
+    assert response.status_code == 401, (method, path, response.text)
 
 
 @pytest.mark.parametrize("name,path", ROUTES)

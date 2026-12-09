@@ -117,7 +117,7 @@ async def refresh(
     except InvalidTokenError as err:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=_INVALID_CREDENTIALS,
+            detail="Требуется повторный вход",
             headers={"WWW-Authenticate": "Bearer"},
         ) from err
     return TokenRead(

@@ -57,6 +57,10 @@ class GoalService:
                     raise ValueError(
                         f"Вводная {pid} не найдена для связи с целью"
                     )
+                if UUID(str(premise.project_id)) != UUID(str(project_id)):
+                    raise ValueError(
+                        f"Вводная {pid} принадлежит другому проекту"
+                    )
 
         goal = Goal(
             project_id=project_id,
@@ -90,6 +94,10 @@ class GoalService:
                 if premise is None:
                     raise ValueError(
                         f"Вводная {pid} не найдена для связи с целью"
+                    )
+                if UUID(str(premise.project_id)) != UUID(str(goal.project_id)):
+                    raise ValueError(
+                        f"Вводная {pid} принадлежит другому проекту"
                     )
 
         for key, value in kwargs.items():

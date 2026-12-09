@@ -36,6 +36,7 @@ from backend.src.adapters.api.routes import (
     tasks_router,
 )
 from backend.src.bootstrap import get_container
+from backend.src.config import validate_jwt_secret
 
 logging.basicConfig(
     level=logging.INFO,
@@ -47,15 +48,7 @@ settings = container.settings
 
 # Fail-fast: в prod нельзя стартовать с плейсхолдером/коротким секретом JWT.
 # В dev (APP_ENV != "prod") старт не блокируется.
-_WEAK_JWT_SECRETS = {"", "change_me", "CHANGE_ME_RANDOM_64_CHARS"}
-if settings.APP_ENV == "prod" and (
-    settings.JWT_SECRET in _WEAK_JWT_SECRETS
-    or len(settings.JWT_SECRET) < 32
-):
-    raise RuntimeError(
-        "JWT_SECRET не настроен: задайте секрет длиной >= 32 символов "
-        "для APP_ENV=prod"
-    )
+validate_jwt_secret(settings.APP_ENV, settings.JWT_SECRET)
 
 app = FastAPIOffline(
     title=settings.APP_NAME,

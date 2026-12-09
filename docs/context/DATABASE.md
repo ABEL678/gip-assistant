@@ -5,10 +5,10 @@
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
 **Версия:** 1.9
-**Обновлено:** 09.12.2026 (шаг 5.1: модели состава работ + реестр `external_id` + журнал спайна, миграция `97e9e6e85214`)
+**Обновлено:** 09.12.2026 (fix/type-drift: `project_standards.value` JSON→JSONB, миграция `8f3c1a7d2b64`; шаг 5.1: модели состава работ + реестр `external_id` + журнал спайна, миграция `97e9e6e85214`)
 **СУБД:** PostgreSQL 15+
 **ORM:** SQLAlchemy 2.0 async
-**Текущая миграция:** `97e9e6e85214`
+**Текущая миграция:** `8f3c1a7d2b64`
 
 ---
 
@@ -597,7 +597,7 @@
 |------|-----|-------------|
 | version_num | VARCHAR(32) | PK |
 
-**Текущая версия:** `97e9e6e85214` (add spine models, 09.12.2026).
+**Текущая версия:** `8f3c1a7d2b64` (fix pre-existing type drift: `project_standards.value` JSON→JSONB, 09.12.2026).
 
 ### 2.25. agent_logs
 
@@ -911,9 +911,9 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `b3f7c1d94a20` | add users.password_hash + partial unique index on users.email (M3) | 2026-12-08 |
 | `c5a7e2f18d34` | rename document_versions.file_path → s3_key (M4) | 2026-12-08 |
 | `4a2e7c9f1b63` | add agent_logs (6.12e: журнал агента RFI) | 2026-12-08 |
-| `97e9e6e85214` | add spine models (release stage, backlog item, external id link, spine call log) — 7 таблиц + 8 enum-типов | 2026-12-09 |
+| `8f3c1a7d2b64` | fix pre-existing type drift: `project_standards.value` JSON→JSONB (+default); `result_goals`/`standard_goals.created_at` — только метаданные моделей (БД уже timestamptz) | 2026-12-09 |
 
-**Голова:** `97e9e6e85214`.
+**Голова:** `8f3c1a7d2b64`.
 
 **Шаг 5.1 (§5 плана):** миграция **ручная** (`alembic revision -m`, не autogenerate —
 autogenerate тянет pre-existing дрейф типов, см. TASKS.md §4). `upgrade` — явное

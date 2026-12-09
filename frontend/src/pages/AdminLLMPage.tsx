@@ -1,6 +1,5 @@
 import { useState } from "react"
 import axios from "axios"
-import { useMutation } from "@tanstack/react-query"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -23,8 +22,8 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { type LLMProviderName, type LLMSettingsRead } from "@/api/adminLlmApi"
-import { login } from "@/api/authApi"
-import { clearStoredToken, getStoredToken } from "@/api/client"
+import { AUTH_LABELS } from "@/api/authDictionary"
+import { useAuth } from "@/auth/AuthContext"
 import {
   useCreateLlmSettings,
   useLlmProviders,
@@ -45,71 +44,6 @@ function formatDate(value: string | null): string {
 
 function isUnauthorized(error: unknown): boolean {
   return axios.isAxiosError(error) && error.response?.status === 401
-}
-
-/**
- * Временная мини-форма входа (до полноценного UI логина вехи 6):
- * email/password → POST /api/auth/login → токен в localStorage "gip_token".
- */
-function AdminLoginForm({ onSuccess }: { onSuccess: () => void }) {
-  const [email, setEmail] = useState("")
-  const [password, setPassword] = useState("")
-
-  const mutation = useMutation({
-    mutationFn: () => login(email.trim(), password),
-    onSuccess: () => onSuccess(),
-  })
-
-  return (
-    <div className="mx-auto max-w-sm py-12">
-      <Card>
-        <CardHeader>
-          <CardTitle>Вход в админку LLM</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form
-            className="space-y-4"
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (email.trim() && password) {
-                mutation.mutate()
-              }
-            }}
-          >
-            <div>
-              <Label>Email</Label>
-              <Input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@example.com"
-                autoComplete="username"
-              />
-            </div>
-            <div>
-              <Label>Пароль</Label>
-              <Input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-              />
-            </div>
-
-            {mutation.isError && (
-              <Alert variant="destructive">
-                <AlertDescription>Неверный email или пароль</AlertDescription>
-              </Alert>
-            )}
-
-            <Button type="submit" disabled={mutation.isPending}>
-              {mutation.isPending ? "Вход..." : "Войти"}
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-    </div>
-  )
 }
 
 function StatusCard() {
@@ -426,22 +360,10 @@ function ProvidersTable({
   )
 }
 
-export function AdminLLMPage() {
-  const [hasToken, setHasToken] = useState(() => Boolean(getStoredToken()))
+function AdminLlmContent() {
   const [form, setForm] = useState<SettingsFormState>(EMPTY_FORM)
 
   const providersQuery = useLlmProviders()
-
-  if (!hasToken || isUnauthorized(providersQuery.error)) {
-    return (
-      <AdminLoginForm
-        onSuccess={() => {
-          setHasToken(true)
-          void providersQuery.refetch()
-        }}
-      />
-    )
-  }
 
   const handleEdit = (row: LLMSettingsRead) => {
     setForm({
@@ -458,16 +380,6 @@ export function AdminLLMPage() {
     <div className="mx-auto max-w-4xl space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Админка LLM</h1>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            clearStoredToken()
-            setHasToken(false)
-          }}
-        >
-          Выйти
-        </Button>
       </div>
 
       <StatusCard />
@@ -491,4 +403,22 @@ export function AdminLLMPage() {
       <SettingsForm form={form} setForm={setForm} />
     </div>
   )
+}
+
+/**
+ * Админка LLM. Доступ — только `is_admin` (глобальная сессия).
+ * Штатный guard — AdminRoute; здесь дублирующая проверка на 403.
+ */
+export function AdminLLMPage() {
+  const { isAdmin } = useAuth()
+
+  if (!isAdmin) {
+    return (
+      <Alert variant="destructive">
+        <AlertDescription>{AUTH_LABELS.adminRequired}</AlertDescription>
+      </Alert>
+    )
+  }
+
+  return <AdminLlmContent />
 }

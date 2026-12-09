@@ -1,18 +1,41 @@
-import axios from "axios"
+import axios, { type InternalAxiosRequestConfig } from "axios"
+import {
+  clearSessionStorage,
+  getAccessToken,
+  getRefreshToken,
+  refreshSession,
+} from "@/auth/session"
 
-/** Ключ токена в localStorage (каркас Auth, веха 6). */
-export const TOKEN_STORAGE_KEY = "gip_token"
+/**
+ * HTTP-клиент приложения (план 6.1 §6.3).
+ *
+ * - request: Bearer access-токен из памяти (не из localStorage);
+ * - response 401: single-flight refresh и один повтор исходного запроса;
+ *   если refresh не удался — очистка сессии и переход на /login.
+ * - 403 не редиректит: страницы показывают «Нет доступа».
+ */
 
-export function getStoredToken(): string | null {
-  return localStorage.getItem(TOKEN_STORAGE_KEY)
+const AUTH_ENDPOINTS = ["/auth/login", "/auth/register", "/auth/refresh", "/auth/logout"]
+
+interface RetriableRequestConfig extends InternalAxiosRequestConfig {
+  _retry?: boolean
 }
 
-export function setStoredToken(token: string): void {
-  localStorage.setItem(TOKEN_STORAGE_KEY, token)
+function isAuthEndpoint(url: string | undefined): boolean {
+  if (!url) return false
+  const path = url.split("?")[0]
+  return AUTH_ENDPOINTS.some((endpoint) => path.startsWith(endpoint))
 }
 
-export function clearStoredToken(): void {
-  localStorage.removeItem(TOKEN_STORAGE_KEY)
+let redirectingToLogin = false
+
+/** Локальная очистка + переход на /login (если уже не там). */
+function handleSessionExpired(): void {
+  clearSessionStorage()
+  if (redirectingToLogin) return
+  if (window.location.pathname === "/login") return
+  redirectingToLogin = true
+  window.location.assign("/login")
 }
 
 export const apiClient = axios.create({
@@ -24,19 +47,19 @@ export const apiClient = axios.create({
   //   - multipart/form-data с boundary для FormData
 })
 
-// Request: Bearer-токен из localStorage, если он есть.
+// Request: Bearer access-токен из памяти, если он есть.
 apiClient.interceptors.request.use((config) => {
-  const token = getStoredToken()
+  const token = getAccessToken()
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
   return config
 })
 
-// Response: лог ошибок + сброс протухшего токена на 401.
+// Response: лог ошибок, refresh + повтор на 401, иначе — выход на /login.
 apiClient.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
     console.error(
       "[API Error]",
       error.config?.method?.toUpperCase(),
@@ -46,10 +69,25 @@ apiClient.interceptors.response.use(
       error.message,
     )
 
-    if (error.response?.status === 401) {
-      clearStoredToken()
+    const config = error.config as RetriableRequestConfig | undefined
+    const status = error.response?.status
+
+    if (status !== 401 || !config || isAuthEndpoint(config.url)) {
+      return Promise.reject(error)
     }
 
+    if (!config._retry && getRefreshToken()) {
+      config._retry = true
+      try {
+        const data = await refreshSession()
+        config.headers.Authorization = `Bearer ${data.access_token}`
+        return await apiClient(config)
+      } catch {
+        // refresh не удался — сессия недействительна.
+      }
+    }
+
+    handleSessionExpired()
     return Promise.reject(error)
   },
 )

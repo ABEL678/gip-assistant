@@ -18,6 +18,7 @@ from fastapi import (
     status,
 )
 
+from backend.src.adapters.api.access import AUTH_GUARDED
 from backend.src.adapters.api.dependencies import (
     ImportLogRepoDep,
     ImportServiceDep,
@@ -30,7 +31,7 @@ from backend.src.application.dto.import_log import (
     ImportPreview,
 )
 
-router = APIRouter(prefix="/api/projects", tags=["import"])
+router = APIRouter(prefix="/api/projects", tags=["import"], dependencies=AUTH_GUARDED)
 
 
 @router.post(

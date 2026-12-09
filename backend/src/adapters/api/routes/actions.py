@@ -12,6 +12,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
 
+from backend.src.adapters.api.access import AUTH_GUARDED
 from backend.src.adapters.api.dependencies import ActionServiceDep
 from backend.src.application.dto.action import (
     ActionCreate,
@@ -19,7 +20,7 @@ from backend.src.application.dto.action import (
     ActionUpdate,
 )
 
-router = APIRouter(prefix="/api", tags=["actions"])
+router = APIRouter(prefix="/api", tags=["actions"], dependencies=AUTH_GUARDED)
 
 
 @router.post(

@@ -1,10 +1,9 @@
 # backend/src/application/dto/entity_type.py
 import uuid
 from datetime import datetime
-from typing import Any, List, Optional
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
-from pydantic import AliasChoices
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 class FieldDefinition(BaseModel):
@@ -13,14 +12,14 @@ class FieldDefinition(BaseModel):
     label: str = Field(..., min_length=1, max_length=100)
     type: str  # text / number / date / select / multiselect / boolean / textarea / url / email
     required: bool = False
-    options: Optional[List[str]] = None
-    default: Optional[Any] = None
-    description: Optional[str] = None
+    options: list[str] | None = None
+    default: Any | None = None
+    description: str | None = None
 
 
 class EntityTypeSchema(BaseModel):
     """Схема типа сущности (набор полей)."""
-    fields: List[FieldDefinition] = Field(default_factory=list)
+    fields: list[FieldDefinition] = Field(default_factory=list)
 
 
 class EntityTypeBase(BaseModel):
@@ -30,7 +29,7 @@ class EntityTypeBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     icon: str = "📄"
     color: str = "gray"
-    description: Optional[str] = None
+    description: str | None = None
     schema_: EntityTypeSchema = Field(
         ...,
         validation_alias=AliasChoices("schema", "field_schema"),
@@ -51,16 +50,16 @@ class EntityTypeUpdate(BaseModel):
     """DTO для обновления типа сущности (все поля опциональны)."""
     model_config = ConfigDict(populate_by_name=True)
 
-    name: Optional[str] = Field(None, min_length=1, max_length=200)
-    icon: Optional[str] = None
-    color: Optional[str] = None
-    description: Optional[str] = None
-    schema_: Optional[EntityTypeSchema] = Field(
+    name: str | None = Field(None, min_length=1, max_length=200)
+    icon: str | None = None
+    color: str | None = None
+    description: str | None = None
+    schema_: EntityTypeSchema | None = Field(
         None,
         validation_alias=AliasChoices("schema", "field_schema"),
         serialization_alias="schema",
     )
-    sort_order: Optional[int] = None
+    sort_order: int | None = None
 
 
 class EntityTypeRead(EntityTypeBase):

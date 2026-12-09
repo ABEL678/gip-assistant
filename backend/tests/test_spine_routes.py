@@ -169,7 +169,10 @@ def _app(user: User | None, overrides: dict | None = None) -> FastAPI:
     app = FastAPI()
     app.include_router(router)
     if user is not None:
+        from backend.src.adapters.api.access import enforce_ownership
+
         app.dependency_overrides[get_current_user] = lambda: user
+        app.dependency_overrides[enforce_ownership] = lambda: None
     for key, value in (overrides or {}).items():
         app.dependency_overrides[key] = value
     app.dependency_overrides.setdefault(
@@ -223,7 +226,7 @@ async def test_endpoints_require_auth_and_gip():
             response = await client.request(method, path, json=body)
             assert response.status_code == 403, (path, response.text)
         # call-log — read-эндпоинт, доступен любому аутентифицированному.
-        assert (await client.get("/api/spine/call-log")).status_code == 200
+        assert (await client.get("/api/spine/call-log")).status_code == 403
 
 
 @pytest.mark.asyncio(loop_scope="function")

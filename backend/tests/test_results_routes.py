@@ -3,13 +3,15 @@
 Используем httpx.AsyncClient + ASGITransport.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+
+from backend.tests.auth_test_utils import apply_auth_overrides
 
 
 def _make_result(
@@ -28,8 +30,8 @@ def _make_result(
     result.formulation = formulation
     result.source = source
     result.approved_by = approved_by
-    result.created_at = created_at or datetime.now(timezone.utc)
-    result.updated_at = updated_at or datetime.now(timezone.utc)
+    result.created_at = created_at or datetime.now(UTC)
+    result.updated_at = updated_at or datetime.now(UTC)
     return result
 
 
@@ -55,6 +57,7 @@ class TestResultsRoutes:
 
         app = FastAPI()
         app.include_router(results_router)
+        apply_auth_overrides(app)
 
         app.dependency_overrides[get_result_service] = lambda: mock_service
 

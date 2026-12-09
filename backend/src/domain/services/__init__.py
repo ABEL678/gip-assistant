@@ -2,6 +2,7 @@
 
 from backend.src.domain.services.action_service import ActionService
 from backend.src.domain.services.agent_log_service import AgentLogService
+from backend.src.domain.services.auth_service import AuthService
 from backend.src.domain.services.backlog_item_rfi_link_service import (
     BacklogItemRfiLinkService,
 )
@@ -55,6 +56,7 @@ from backend.src.domain.services.task_service import TaskService
 __all__ = [
     "ActionService",
     "AgentLogService",
+    "AuthService",
     "BacklogItemService",
     "BacklogItemRfiLinkService",
     "ChangeService",

@@ -18,6 +18,7 @@ from backend.src.application.dto.validation_result import (
     ValidationResult,
 )
 from backend.src.domain.value_objects.enums import GoalState, PremiseCategory, VerificationStatus
+from backend.tests.auth_test_utils import apply_auth_overrides
 
 
 def _make_goal(
@@ -178,6 +179,7 @@ class TestGoalsRoutes:
 
         app = FastAPI()
         app.include_router(goals_router)
+        apply_auth_overrides(app)
 
         # Мокируем зависимости
         app.dependency_overrides[get_goal_service] = lambda: mock_goal_service
@@ -533,13 +535,24 @@ class TestGoalPremiseIdsIntegration:
         from backend.src.adapters.db.repositories.project_repo import (
             SqlAlchemyProjectRepository,
         )
+        from backend.src.adapters.db.repositories.user_repo import (
+            SqlAlchemyUserRepository,
+        )
+        from backend.src.domain.entities.user import User
         from backend.src.domain.services.goal_service import GoalService
         from backend.src.domain.services.premise_service import PremiseService
 
+        auth_user = await SqlAlchemyUserRepository(db_session).save(
+            User(name="Test", email="goals-e2e@example.com")
+        )
+
         app = FastAPI()
         app.include_router(projects_router)
+        apply_auth_overrides(app)
         app.include_router(premises_router)
+        apply_auth_overrides(app)
         app.include_router(goals_router)
+        apply_auth_overrides(app, auth_user)
 
         # Переопределяем сессию на нашу тестовую
         async def _get_db():

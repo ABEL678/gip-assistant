@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import Enum, String, text
+from sqlalchemy import Enum, ForeignKey, Index, String, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -14,6 +14,9 @@ class Project(Base, TimestampMixin):
     """Проект (см. ТЗ 3.0, раздел 4.3)."""
 
     __tablename__ = "projects"
+    __table_args__ = (
+        Index("ix_projects_owner_user_id", "owner_user_id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -25,6 +28,11 @@ class Project(Base, TimestampMixin):
     stage: Mapped[str] = mapped_column(String(10), nullable=False, default="PD")
     client: Mapped[str | None] = mapped_column(String(300), nullable=True)
     contract_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
     data_security_level: Mapped[DataSecurityLevel] = mapped_column(
         Enum(
             DataSecurityLevel,

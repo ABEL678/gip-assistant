@@ -11,13 +11,13 @@ GET  /api/agents/rfi/log       — журнал AgentLog
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy.exc import IntegrityError
 
+from backend.src.adapters.api.access import AUTH_GUARDED
 from backend.src.adapters.api.dependencies import (
     CurrentUserDep,
     RfiAgentServiceDep,
-    get_current_user,
 )
 from backend.src.application.dto.agent import (
     AgentLogRead,
@@ -27,9 +27,10 @@ from backend.src.application.dto.agent import (
 )
 from backend.src.domain.services.rfi_agent_service import RfiAgentService
 
-router = APIRouter(    prefix="/api/agents",
+router = APIRouter(
+    prefix="/api/agents",
     tags=["agents"],
-    dependencies=[Depends(get_current_user)],
+    dependencies=AUTH_GUARDED,
 )
 
 

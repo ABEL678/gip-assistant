@@ -1,12 +1,23 @@
-import { Link, Outlet, useLocation } from "react-router-dom"
+import { Link, Outlet, useLocation, useNavigate } from "react-router-dom"
 import { Building2 } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { AUTH_LABELS, getRoleLabel } from "@/api/authDictionary"
+import { useAuth } from "@/auth/AuthContext"
 
 export function Layout() {
   const location = useLocation()
+  const navigate = useNavigate()
+  const { user, isAdmin, logout } = useAuth()
 
   const navItems = [
     { to: "/", label: "Проекты" },
+    ...(isAdmin ? [{ to: "/admin/llm", label: AUTH_LABELS.adminLink }] : []),
   ]
+
+  const handleLogout = async () => {
+    await logout()
+    navigate("/login", { replace: true })
+  }
 
   return (
     <div className="min-h-screen bg-background">
@@ -37,6 +48,18 @@ export function Layout() {
               )
             })}
           </nav>
+          <div className="ml-auto flex items-center gap-3 text-sm">
+            {user && (
+              <span className="text-muted-foreground">
+                <span className="text-foreground">{user.name}</span>
+                {" · "}
+                {getRoleLabel(user.role)}
+              </span>
+            )}
+            <Button variant="outline" size="sm" onClick={handleLogout}>
+              {AUTH_LABELS.logout}
+            </Button>
+          </div>
         </div>
       </header>
       <main className="container mx-auto px-4 py-6">

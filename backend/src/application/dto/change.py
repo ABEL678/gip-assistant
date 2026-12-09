@@ -2,7 +2,6 @@
 
 import uuid
 from datetime import datetime
-from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -14,8 +13,8 @@ class ChangeSchema(BaseModel):
 
     revision_id: uuid.UUID
     field: str = Field(..., min_length=1, max_length=200)
-    old_value: Optional[str] = Field(None, max_length=1000)
-    new_value: Optional[str] = Field(None, max_length=1000)
+    old_value: str | None = Field(None, max_length=1000)
+    new_value: str | None = Field(None, max_length=1000)
     status: ChangeStatus
 
 
@@ -26,10 +25,10 @@ class ChangeCreate(ChangeSchema):
 class ChangeUpdate(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    field: Optional[str] = Field(None, min_length=1, max_length=200)
-    old_value: Optional[str] = Field(None, max_length=1000)
-    new_value: Optional[str] = Field(None, max_length=1000)
-    status: Optional[ChangeStatus] = None
+    field: str | None = Field(None, min_length=1, max_length=200)
+    old_value: str | None = Field(None, max_length=1000)
+    new_value: str | None = Field(None, max_length=1000)
+    status: ChangeStatus | None = None
 
 
 class ChangeRead(ChangeSchema):

@@ -10,8 +10,12 @@ DELETE /api/document-types/{id}             — удалить тип
 
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
+from backend.src.adapters.api.access import (
+    AUTH_GUARDED,
+    require_admin_on_write,
+)
 from backend.src.adapters.api.dependencies import DocumentTypeServiceDep
 from backend.src.application.dto.document_type import (
     DocumentTypeCreate,
@@ -19,7 +23,11 @@ from backend.src.application.dto.document_type import (
     DocumentTypeUpdate,
 )
 
-router = APIRouter(prefix="/api", tags=["document-types"])
+router = APIRouter(
+    prefix="/api",
+    tags=["document-types"],
+    dependencies=[*AUTH_GUARDED, Depends(require_admin_on_write)],
+)
 
 
 # ---------- Document Types ----------

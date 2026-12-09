@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from backend.src.domain.value_objects.enums import PremiseCategory
+from backend.tests.auth_test_utils import apply_auth_overrides
 
 
 def _make_premise(
@@ -78,6 +79,7 @@ class TestPremisesRoutes:
 
         app = FastAPI()
         app.include_router(premises_router)
+        apply_auth_overrides(app)
 
         # Мокируем зависимости: сервис — AsyncMock, хранилище — in-memory fake
         def override_get_service():

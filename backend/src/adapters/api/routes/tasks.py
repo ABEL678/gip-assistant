@@ -11,6 +11,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
 
+from backend.src.adapters.api.access import AUTH_GUARDED
 from backend.src.adapters.api.dependencies import CrossTaskRepoDep, TaskRepoDep
 from backend.src.application.dto.task import (
     CrossTaskTaskRead,
@@ -18,7 +19,7 @@ from backend.src.application.dto.task import (
     TaskUpdate,
 )
 
-router = APIRouter(prefix="/api", tags=["tasks"])
+router = APIRouter(prefix="/api", tags=["tasks"], dependencies=AUTH_GUARDED)
 
 
 @router.get(

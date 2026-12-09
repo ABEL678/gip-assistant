@@ -2,7 +2,6 @@
 
 import uuid
 from datetime import date, datetime
-from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -15,12 +14,12 @@ class GoalSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
     formulation: str = Field(..., min_length=1, max_length=1000)
-    deadline: Optional[date] = None
-    responsible_id: Optional[uuid.UUID] = None
-    priority: Optional[int] = None
+    deadline: date | None = None
+    responsible_id: uuid.UUID | None = None
+    priority: int | None = None
     state: GoalState = GoalState.PLAN
     verification_status: VerificationStatus = VerificationStatus.REQUIRES_CHECK
-    created_by: Optional[uuid.UUID] = None
+    created_by: uuid.UUID | None = None
     premise_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
@@ -38,13 +37,13 @@ class GoalUpdate(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
-    formulation: Optional[str] = Field(None, min_length=1, max_length=1000)
-    deadline: Optional[date] = None
-    responsible_id: Optional[uuid.UUID] = None
-    priority: Optional[int] = None
-    state: Optional[GoalState] = None
-    created_by: Optional[uuid.UUID] = None
-    premise_ids: Optional[list[uuid.UUID]] = None
+    formulation: str | None = Field(None, min_length=1, max_length=1000)
+    deadline: date | None = None
+    responsible_id: uuid.UUID | None = None
+    priority: int | None = None
+    state: GoalState | None = None
+    created_by: uuid.UUID | None = None
+    premise_ids: list[uuid.UUID] | None = None
 
 
 class GoalRead(GoalSchema):
@@ -68,8 +67,8 @@ class GoalProposal(BaseModel):
 
     id: uuid.UUID
     formulation: str
-    deadline: Optional[date] = None
-    priority: Optional[int] = None
+    deadline: date | None = None
+    priority: int | None = None
     premise_ids: list[uuid.UUID] = Field(default_factory=list)
     verification_status: VerificationStatus = VerificationStatus.REQUIRES_CHECK
     rule: str  # название правила: "договор_срок", "тз_требование", ...
@@ -87,6 +86,6 @@ class GoalProposalApprove(BaseModel):
     """
 
     formulation: str = Field(..., min_length=1, max_length=1000)
-    deadline: Optional[date] = None
-    priority: Optional[int] = None
+    deadline: date | None = None
+    priority: int | None = None
     premise_ids: list[uuid.UUID] = Field(default_factory=list)

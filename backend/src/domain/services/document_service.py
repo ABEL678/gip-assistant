@@ -8,8 +8,10 @@ from uuid import UUID
 
 from backend.src.domain.entities.document import Document
 from backend.src.domain.ports.repositories import (
+    ActionRepository,
     DocumentRepository,
     DocumentTypeRepository,
+    EntityRepository,
     TaskRepository,
 )
 from backend.src.domain.value_objects.document import (
@@ -29,10 +31,14 @@ class DocumentService:
         repo: DocumentRepository,
         document_type_repo: DocumentTypeRepository,
         task_repo: TaskRepository,
+        entity_repo: EntityRepository | None = None,
+        action_repo: ActionRepository | None = None,
     ) -> None:
         self._repo = repo
         self._document_type_repo = document_type_repo
         self._task_repo = task_repo
+        self._entity_repo = entity_repo
+        self._action_repo = action_repo
 
     async def create(
         self,
@@ -73,6 +79,16 @@ class DocumentService:
                     f"Task {rfi_id} принадлежит другому проекту"
                 )
 
+        await self._validate_refs(
+            project_id,
+            entity_id=entity_id,
+            task_id=task_id,
+            version_parent_id=version_parent_id,
+            replaces_id=replaces_id,
+            replaced_by_id=replaced_by_id,
+            trigger_action_id=trigger_action_id,
+        )
+
         document = Document(
             project_id=project_id,
             document_type_id=document_type_id,
@@ -93,6 +109,55 @@ class DocumentService:
             trigger_action_id=trigger_action_id,
         )
         return await self._repo.save(document)
+
+    async def _validate_refs(
+        self,
+        project_id: UUID,
+        *,
+        entity_id: UUID | None,
+        task_id: UUID | None,
+        version_parent_id: UUID | None,
+        replaces_id: UUID | None,
+        replaced_by_id: UUID | None,
+        trigger_action_id: UUID | None,
+    ) -> None:
+        """Ссылки в payload должны принадлежать тому же проекту (6.1)."""
+        if entity_id is not None and self._entity_repo is not None:
+            entity = await self._entity_repo.get_by_id(entity_id)
+            if entity is None:
+                raise ValueError(f"Сущность {entity_id} не найдена")
+            self._ensure_project(entity.project_id, project_id, "Сущность")
+
+        if task_id is not None:
+            task = await self._task_repo.get_by_id(task_id)
+            if task is None:
+                raise ValueError(f"Task {task_id} не найден")
+            self._ensure_project(task.project_id, project_id, "Task")
+
+        if trigger_action_id is not None and self._action_repo is not None:
+            action = await self._action_repo.get_by_id(trigger_action_id)
+            if action is None:
+                raise ValueError(f"Action {trigger_action_id} не найден")
+            self._ensure_project(action.project_id, project_id, "Action")
+
+        for label, doc_id in (
+            ("version_parent_id", version_parent_id),
+            ("replaces_id", replaces_id),
+            ("replaced_by_id", replaced_by_id),
+        ):
+            if doc_id is None:
+                continue
+            related = await self._repo.get_by_id(doc_id)
+            if related is None:
+                raise ValueError(f"Документ {doc_id} не найден ({label})")
+            self._ensure_project(
+                related.project_id, project_id, f"Документ {doc_id}"
+            )
+
+    @staticmethod
+    def _ensure_project(actual, expected, label: str) -> None:
+        if UUID(str(actual)) != UUID(str(expected)):
+            raise ValueError(f"{label} принадлежит другому проекту")
 
     async def get_by_id(self, id: UUID) -> Document | None:
         return await self._repo.get_by_id(id)

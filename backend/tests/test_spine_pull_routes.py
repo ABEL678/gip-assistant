@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import httpx
@@ -12,6 +13,7 @@ from fastapi import FastAPI
 
 from backend.src.adapters.api.dependencies import (
     get_current_user,
+    get_project_repo,
     get_release_stage_repo,
     get_spine_sync_service,
 )
@@ -79,15 +81,34 @@ class _PullStub:
 class _StageStub:
     """Этап существует: pull-роут проверяет 404 до вызова сервиса."""
 
+    def __init__(self) -> None:
+        self.project_id = uuid4()
+
     async def get(self, stage_id):
-        return object()
+        return SimpleNamespace(project_id=self.project_id)
+
+
+class _ProjectRepoStub:
+    def __init__(self, owner_id: UUID) -> None:
+        self.owner_id = owner_id
+
+    async def get_by_id(self, project_id):
+        return SimpleNamespace(
+            id=project_id, owner_user_id=self.owner_id
+        )
 
 
 def _app(user: User | None, service: _PullStub) -> FastAPI:
     app = FastAPI()
     app.include_router(router)
     if user is not None:
+        from backend.src.adapters.api.access import enforce_ownership
+
         app.dependency_overrides[get_current_user] = lambda: user
+        app.dependency_overrides[enforce_ownership] = lambda: None
+        app.dependency_overrides[get_project_repo] = lambda: _ProjectRepoStub(
+            user.id
+        )
     app.dependency_overrides[get_spine_sync_service] = lambda: service
     app.dependency_overrides[get_release_stage_repo] = lambda: _StageStub()
     register_spine_exception_handlers(app)

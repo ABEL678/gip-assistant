@@ -13,6 +13,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
+from backend.src.adapters.api.access import AUTH_GUARDED
 from backend.src.adapters.api.dependencies import (
     BacklogItemRfiLinkServiceDep,
     CurrentUserDep,
@@ -44,7 +45,11 @@ from backend.src.domain.value_objects.release_stage_overview import (
     RfiLinkView,
 )
 
-router = APIRouter(prefix="/api", tags=["release-stages"])
+router = APIRouter(
+    prefix="/api",
+    tags=["release-stages"],
+    dependencies=AUTH_GUARDED,
+)
 
 
 def _require_gip(user: User) -> None:

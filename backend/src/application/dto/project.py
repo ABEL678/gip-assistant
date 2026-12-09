@@ -41,5 +41,6 @@ class ProjectRead(ProjectBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    owner_user_id: uuid.UUID | None = None
     created_at: datetime
     updated_at: datetime

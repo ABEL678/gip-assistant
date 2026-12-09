@@ -24,7 +24,25 @@ class SqlAlchemyProjectRepository(ProjectRepository):
         return self._to_domain(model) if model else None
 
     async def get_all(self, limit: int = 100, offset: int = 0) -> list[Project]:
-        stmt = select(ProjectModel).limit(limit).offset(offset)
+        stmt = (
+            select(ProjectModel)
+            .order_by(ProjectModel.created_at)
+            .limit(limit)
+            .offset(offset)
+        )
+        result = await self._session.execute(stmt)
+        return [self._to_domain(m) for m in result.scalars().all()]
+
+    async def get_by_owner(
+        self, owner_id: UUID, limit: int = 100, offset: int = 0
+    ) -> list[Project]:
+        stmt = (
+            select(ProjectModel)
+            .where(ProjectModel.owner_user_id == owner_id)
+            .order_by(ProjectModel.created_at)
+            .limit(limit)
+            .offset(offset)
+        )
         result = await self._session.execute(stmt)
         return [self._to_domain(m) for m in result.scalars().all()]
 
@@ -51,6 +69,7 @@ class SqlAlchemyProjectRepository(ProjectRepository):
             stage=model.stage,
             client=model.client,
             contract_number=model.contract_number,
+            owner_user_id=model.owner_user_id,
             data_security_level=DataSecurityLevel(model.data_security_level),
             created_at=model.created_at,
             updated_at=model.updated_at,
@@ -65,5 +84,6 @@ class SqlAlchemyProjectRepository(ProjectRepository):
             stage=domain.stage,
             client=domain.client,
             contract_number=domain.contract_number,
+            owner_user_id=domain.owner_user_id,
             data_security_level=domain.data_security_level.value,
         )

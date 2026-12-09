@@ -4,7 +4,10 @@ import logging
 from uuid import UUID
 
 from backend.src.domain.entities.norm import Norm
-from backend.src.domain.ports.repositories import NormRepository
+from backend.src.domain.ports.repositories import (
+    DocumentRepository,
+    NormRepository,
+)
 from backend.src.domain.value_objects.enums import NormType
 
 logger = logging.getLogger(__name__)
@@ -13,8 +16,13 @@ logger = logging.getLogger(__name__)
 class NormService:
     """Сервис работы с нормативными документами (Norm)."""
 
-    def __init__(self, repo: NormRepository) -> None:
+    def __init__(
+        self,
+        repo: NormRepository,
+        document_repo: DocumentRepository | None = None,
+    ) -> None:
         self._repo = repo
+        self._document_repo = document_repo
 
     async def get(self, norm_id: UUID) -> Norm | None:
         """Найти норму по ID."""
@@ -57,6 +65,8 @@ class NormService:
                 f"Норма с обозначением {code} уже существует в проекте"
             )
 
+        await self._validate_document(project_id, kwargs.get("document_id"))
+
         norm = Norm(
             project_id=project_id,
             code=code,
@@ -95,11 +105,29 @@ class NormService:
                 )
             kwargs["code"] = code
 
+        if "document_id" in kwargs:
+            await self._validate_document(
+                norm.project_id, kwargs["document_id"]
+            )
+
         for key, value in kwargs.items():
             if value is not None and hasattr(norm, key):
                 setattr(norm, key, value)
 
         return await self._repo.save(norm)
+
+    async def _validate_document(
+        self, project_id: UUID, document_id: UUID | None
+    ) -> None:
+        if document_id is None or self._document_repo is None:
+            return
+        document = await self._document_repo.get_by_id(document_id)
+        if document is None:
+            raise ValueError(f"Документ {document_id} не найден")
+        if UUID(str(document.project_id)) != UUID(str(project_id)):
+            raise ValueError(
+                f"Документ {document_id} принадлежит другому проекту"
+            )
 
     async def delete(self, norm_id: UUID) -> None:
         """Удалить норму.

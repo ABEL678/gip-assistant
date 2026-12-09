@@ -62,11 +62,13 @@ def user() -> User:
 @pytest.fixture
 async def client(mock_service, user):
     """Клиент с подменёнными зависимостями (auth → фейковый пользователь)."""
+    from backend.src.adapters.api.access import enforce_ownership
     from backend.src.adapters.api.dependencies import get_rfi_agent_service
 
     app = FastAPI()
     app.include_router(agents_router)
     app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[enforce_ownership] = lambda: None
     app.dependency_overrides[get_rfi_agent_service] = lambda: mock_service
 
     transport = ASGITransport(app=app)

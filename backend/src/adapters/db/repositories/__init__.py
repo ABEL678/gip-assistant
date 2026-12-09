@@ -96,6 +96,9 @@ from backend.src.adapters.db.repositories.revision_decision_repository import (
 from backend.src.adapters.db.repositories.revision_repository import (
     SqlAlchemyRevisionRepository,
 )
+from backend.src.adapters.db.repositories.revoked_token_repo import (
+    SqlAlchemyRevokedTokenRepository,
+)
 from backend.src.adapters.db.repositories.rfi_repository import (
     SqlAlchemyRfiRepository,
 )
@@ -150,6 +153,7 @@ __all__ = [
     "SqlAlchemyReleaseStageRepository",
     "SqlAlchemyRfiRepository",
     "SqlAlchemyResultRepository",
+    "SqlAlchemyRevokedTokenRepository",
     "SqlAlchemyRevisionDecisionRepository",
     "SqlAlchemyRevisionRepository",
     "SqlAlchemySpineCallLogRepository",

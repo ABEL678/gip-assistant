@@ -4,18 +4,18 @@
 FastAPI 0.143.x + TestClient (middleware не инициализирует AsyncExitStack).
 """
 
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
-import httpx
-from httpx import ASGITransport, AsyncClient
 from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 
+from backend.src.application.dto.rfi import RfiProposal
 from backend.src.domain.entities.task import Task
 from backend.src.domain.value_objects.enums import RfiState, TaskStatus
-from backend.src.application.dto.rfi import RfiProposal
+from backend.tests.auth_test_utils import apply_auth_overrides
 
 
 def _make_task(
@@ -56,8 +56,8 @@ def _make_task(
         premise_ids=premise_ids or [],
         sort_order=sort_order,
         source=source,
-        created_at=created_at or datetime.now(timezone.utc),
-        updated_at=updated_at or datetime.now(timezone.utc),
+        created_at=created_at or datetime.now(UTC),
+        updated_at=updated_at or datetime.now(UTC),
     )
 
 
@@ -109,14 +109,15 @@ class TestRfisRoutes:
     @pytest.fixture
     async def client(self, mock_rfi_service, mock_proposal_service):
         """Создаём AsyncClient с моками зависимостей."""
-        from backend.src.adapters.api.routes.rfis import router as rfis_router
         from backend.src.adapters.api.dependencies import (
-            get_rfi_service,
             get_rfi_proposal_service,
+            get_rfi_service,
         )
+        from backend.src.adapters.api.routes.rfis import router as rfis_router
 
         app = FastAPI()
         app.include_router(rfis_router)
+        apply_auth_overrides(app)
 
         def override_get_rfi_service():
             return mock_rfi_service
@@ -494,6 +495,7 @@ def _dedup_client(decision_repo, rfi_repo):
 
     app = FastAPI()
     app.include_router(rfis_router)
+    apply_auth_overrides(app)
     service = RfiProposalService(
         decision_repo=decision_repo, rfi_repo=rfi_repo
     )

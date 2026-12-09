@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from backend.src.domain.value_objects.enums import DecisionState
+from backend.tests.auth_test_utils import apply_auth_overrides
 
 
 def _make_decision(
@@ -84,6 +85,7 @@ class TestDecisionsRoutes:
 
         app = FastAPI()
         app.include_router(decisions_router)
+        apply_auth_overrides(app)
 
         app.dependency_overrides[get_decision_service] = lambda: mock_service
         app.dependency_overrides[get_decision_proposal_service] = (

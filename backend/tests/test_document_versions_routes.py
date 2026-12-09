@@ -19,6 +19,7 @@ from backend.src.domain.entities.document import Document
 from backend.src.domain.entities.document_version import DocumentVersion
 from backend.src.domain.ports.storage_port import StorageObjectNotFoundError
 from backend.src.domain.services.document_version_service import DocumentVersionService
+from backend.tests.auth_test_utils import apply_auth_overrides
 
 
 def _with_uploaded_at(version: DocumentVersion) -> DocumentVersion:
@@ -62,6 +63,7 @@ def service(version_repo, document_repo, fake_storage) -> DocumentVersionService
 async def client(service):
     app = FastAPI()
     app.include_router(versions_router)
+    apply_auth_overrides(app)
     app.dependency_overrides[get_document_version_service] = lambda: service
 
     transport = ASGITransport(app=app)

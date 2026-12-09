@@ -1166,3 +1166,8 @@ autogenerate тянет pre-existing дрейф типов, см. TASKS.md §4).
 ---
 
 **Конец DATABASE.md.**
+## 2.40. users.is_admin, projects.owner_user_id, revoked_tokens (шаг 6.1)
+
+- `users.is_admin` — boolean NOT NULL DEFAULT false; первый `role='GIP'` получает true в миграции `e6a7b8c9d0e1`.
+- `projects.owner_user_id` — UUID NULL, FK `users.id` ON DELETE RESTRICT, индекс `ix_projects_owner_user_id`; legacy-проекты назначаются первому админу.
+- `revoked_tokens` — `jti` UUID PK, `user_id` FK, `token_type`, `expires_at`, `revoked_at`, `reason`; индекс `ix_revoked_tokens_expires_at`. Ротация refresh — атомарный single-use.

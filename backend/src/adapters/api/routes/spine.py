@@ -13,9 +13,11 @@ from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from backend.src.adapters.api.access import AUTH_GUARDED
 from backend.src.adapters.api.dependencies import (
     CurrentUserDep,
     ManagementDecisionServiceDep,
+    ProjectRepoDep,
     ReleaseStageRepoDep,
     SpineCallLogRepoDep,
     SpineOutboxServiceDep,
@@ -43,7 +45,11 @@ from backend.src.domain.value_objects.enums import (
 from backend.src.domain.value_objects.spine import GoalCandidate
 from backend.src.domain.value_objects.spine_pull import PULL_STATUS_REJECTED
 
-router = APIRouter(prefix="/api", tags=["spine"])
+router = APIRouter(
+    prefix="/api",
+    tags=["spine"],
+    dependencies=AUTH_GUARDED,
+)
 
 
 class OutboxFlushRequest(BaseModel):
@@ -67,6 +73,25 @@ def _require_gip(user: User) -> None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="действие доступно только ГИПу",
+        )
+
+
+def _require_gip_or_admin(user: User) -> None:
+    if user.role != UserRole.GIP and not user.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="действие доступно только ГИПу или администратору",
+        )
+
+
+async def _ensure_stage_access(stage, user: User, project_repo) -> None:
+    project = await project_repo.get_by_id(stage.project_id)
+    if project is None:
+        raise _not_found(f"Project {stage.project_id} not found")
+    if not user.is_admin and project.owner_user_id != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Нет доступа к проекту",
         )
 
 
@@ -235,6 +260,7 @@ async def get_spine_call_log(
     contract: SpineContract | None = None,
     external_id: str | None = None,
 ) -> list[SpineCallLogRead]:
+    _require_gip_or_admin(user)
     entries = await log_repo.list_recent(
         min(max(limit, 1), 200),
         contract=contract,
@@ -290,6 +316,7 @@ async def _run_pull(
     user: User,
     sync_service: Any,
     stage_repo: Any,
+    project_repo: Any,
 ) -> SpinePullResult | JSONResponse:
     """Выполнить pull и отдать 200/422 без `raise` на отказе.
 
@@ -299,10 +326,12 @@ async def _run_pull(
     `HTTPException` это невозможно (rollback унесёт журнал).
     """
     _require_gip(user)
-    if await stage_repo.get(payload.release_stage_id) is None:
+    stage = await stage_repo.get(payload.release_stage_id)
+    if stage is None:
         raise _not_found(
             f"ReleaseStage {payload.release_stage_id} not found"
         )
+    await _ensure_stage_access(stage, user, project_repo)
     try:
         if contract is SpineContract.K3:
             result = await sync_service.pull_k3(payload.release_stage_id)
@@ -336,8 +365,16 @@ async def pull_k3(
     user: CurrentUserDep,
     sync_service: SpineSyncServiceDep,
     stage_repo: ReleaseStageRepoDep,
+    project_repo: ProjectRepoDep,
 ) -> Any:
-    return await _run_pull(SpineContract.K3, payload, user, sync_service, stage_repo)
+    return await _run_pull(
+        SpineContract.K3,
+        payload,
+        user,
+        sync_service,
+        stage_repo,
+        project_repo,
+    )
 
 
 @router.post(
@@ -350,8 +387,16 @@ async def pull_k4(
     user: CurrentUserDep,
     sync_service: SpineSyncServiceDep,
     stage_repo: ReleaseStageRepoDep,
+    project_repo: ProjectRepoDep,
 ) -> Any:
-    return await _run_pull(SpineContract.K4, payload, user, sync_service, stage_repo)
+    return await _run_pull(
+        SpineContract.K4,
+        payload,
+        user,
+        sync_service,
+        stage_repo,
+        project_repo,
+    )
 
 
 @router.post(
@@ -364,8 +409,16 @@ async def pull_k5(
     user: CurrentUserDep,
     sync_service: SpineSyncServiceDep,
     stage_repo: ReleaseStageRepoDep,
+    project_repo: ProjectRepoDep,
 ) -> Any:
-    return await _run_pull(SpineContract.K5, payload, user, sync_service, stage_repo)
+    return await _run_pull(
+        SpineContract.K5,
+        payload,
+        user,
+        sync_service,
+        stage_repo,
+        project_repo,
+    )
 
 
 @router.get(
@@ -378,6 +431,7 @@ async def get_spine_health(
     outbox_service: SpineOutboxServiceDep,
     log_repo: SpineCallLogRepoDep,
 ) -> SpineHealthRead:
+    _require_gip_or_admin(user)
     counts = await outbox_service.status_counts()
     recent = await log_repo.list_recent(20)
     errors = [

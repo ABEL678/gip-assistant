@@ -1039,11 +1039,12 @@ RFI по ID. — 200: `RfiRead`; 404.
 
 ## 10. Аутентификация
 
-**Статус: каркас (волна 2, 08.12.2026).** JWT (HS256) + Argon2. Реализованы
-только регистрация, логин и профиль текущего пользователя.
-
-**Каркас: остальные эндпоинты публичны до вехи 6** (полный перевод на Auth —
-вместе с UI логина). Защищён только `GET /api/auth/me`.
+**Статус: полный Auth (шаг 6.1, 09.12.2026).** JWT (HS256) + Argon2,
+refresh-ротация, роли `is_admin`, изоляция по владельцу проекта.
+**Все бизнес-эндпоинты требуют `Authorization: Bearer <access_token>`**;
+без токена — 401. Без Bearer работают только `POST /api/auth/register|login`
+(и `refresh|logout`, принимающие refresh-токен в теле), а также
+`GET /api/health`, `GET /api/version`.
 
 ### POST /api/auth/register
 
@@ -1060,13 +1061,13 @@ RFI по ID. — 200: `RfiRead`; 404.
 
 ### POST /api/auth/login
 
-**Описание:** вход по email и паролю, выдаёт JWT access-токен.
+**Описание:** вход по email и паролю, выдаёт пару access + refresh.
 
 **Тело:**
     {"email": "ivan@example.com", "password": "secret123"}
 
 **Ответ 200:**
-    {"access_token": "<jwt>", "token_type": "bearer", "user": {"id": "...", "name": "Иван", "email": "ivan@example.com", "role": "DESIGNER"}}
+    {"access_token": "<jwt>", "refresh_token": "<jwt>", "token_type": "bearer", "user": {"id": "...", "name": "Иван", "email": "ivan@example.com", "role": "DESIGNER", "is_admin": false}}
 
 **Ошибки:** 401 — неверный email/пароль, пустой хэш пароля (telegram-пользователь)
 или неактивный пользователь; detail всегда одинаковый.
@@ -1077,22 +1078,32 @@ RFI по ID. — 200: `RfiRead`; 404.
 `Authorization: Bearer <access_token>`.
 
 **Ответ 200:**
-    {"id": "...", "name": "Иван", "email": "ivan@example.com", "role": "DESIGNER", "telegram_id": null}
+    {"id": "...", "name": "Иван", "email": "ivan@example.com", "role": "DESIGNER", "is_admin": false, "telegram_id": null}
 
 **Ошибки:** 401 — нет токена, токен недействителен/просрочен, пользователь не
 найден или `is_active = false`.
 
-**Модель токена:** payload `{"sub": "<user_id>", "iat": ..., "exp": ..., "type": "access"}`;
-TTL — `JWT_EXPIRE_MINUTES` (default 1440), алгоритм — `JWT_ALG` (HS256), секрет —
-`JWT_SECRET`. В prod при `JWT_SECRET == "change_me"` приложение не стартует
-(fail-fast в `main.py`).
+**Модель токена:** access — `{"sub": "<user_id>", "jti": ..., "iat": ..., "exp": ..., "type": "access"}`,
+TTL **15 минут** (`JWT_EXPIRE_MINUTES`); refresh — `type=refresh`,
+TTL **30 дней** (`JWT_REFRESH_EXPIRE_DAYS`), одноразовый (ротация).
+Алгоритм — `JWT_ALG` (HS256), секрет — `JWT_SECRET`. В prod при пустом
+секрете, плейсхолдере (`change_me`/`CHANGE_ME_RANDOM_64_CHARS`) или длине
+< 32 символов приложение не стартует (fail-fast в `main.py`).
 
-**Не входит в каркас (веха 6):** refresh-токены, роли/permissions, подтверждение
-email, сброс пароля, перевод существующих эндпоинтов на `get_current_user`,
-изоляция данных по `user_id`.
+### POST /api/auth/refresh
 
-**Сейчас защищены токеном только `GET /api/auth/me`, `/api/admin/llm/*` (§21a) и
-`/api/agents/*` (§21b); остальные эндпоинты публичны** (однопользовательский режим разработки).
+**Описание:** обмен refresh-токена на новую пару; старый refresh одноразовый
+(атомарная ротация). Тело: `{"refresh_token": "..."}`. Ответ 200 — как у
+login, с новым `refresh_token`. 401 — битый/просроченный/использованный токен
+(detail «Требуется повторный вход»).
+
+### POST /api/auth/logout
+
+**Описание:** ревокация refresh-токена. Тело: `{"refresh_token": "..."}`.
+Ответ всегда 204 (идемпотентно), в т.ч. для невалидного/просроченного токена —
+без oracle.
+
+**Не входит в 6.1:** подтверждение email, сброс пароля (см. `TASKS.md` §3).
 
 **Инвариант (веха 6, правка по аудиту 08.12.2026):** публичный контур не открывается до ввода Auth — деплой держится во внутреннем периметре (закрытый контур, Swagger не публикуется). После ввода Auth (JWT + Argon2) — изоляция данных по `user_id` (MASTER_SPEC_8_0 §2.6).
 
@@ -1100,8 +1111,9 @@ email, сброс пароля, перевод существующих эндп
 
 ## 21a. Admin LLM (админка 6.14c-d)
 
-Все эндпоинты требуют Bearer-токен (`get_current_user`) — без токена 401.
-Plaintext API-ключ не возвращается никогда: только `api_key_last4`.
+Все эндпоинты требуют Bearer-токен **и** `is_admin=true` (`require_admin`):
+без токена 401, member — 403. Plaintext API-ключ не возвращается никогда:
+только `api_key_last4`.
 
 ### GET /api/admin/llm/status
 

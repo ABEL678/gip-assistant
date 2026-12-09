@@ -5,7 +5,6 @@ from uuid import uuid4
 
 import pytest
 
-from backend.src.application.dto.protocol_summary import ProtocolSummary
 from backend.src.application.dto.validation_result import ValidationResult
 from backend.src.domain.entities.goal import Goal
 from backend.src.domain.ports.goal_validator import GoalValidatorService

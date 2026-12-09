@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import StreamingResponse
 
+from backend.src.adapters.api.access import AUTH_GUARDED
 from backend.src.adapters.api.dependencies import PremiseServiceDep, StoragePortDep
 from backend.src.application.dto.premise import (
     PremiseCreate,
@@ -36,7 +37,7 @@ logger = logging.getLogger(__name__)
 _MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024
 _CHUNK_SIZE = 64 * 1024
 
-router = APIRouter(prefix="/api", tags=["premises"])
+router = APIRouter(prefix="/api", tags=["premises"], dependencies=AUTH_GUARDED)
 
 
 def build_premise_object_key(project_id: UUID, file_name: str) -> str:

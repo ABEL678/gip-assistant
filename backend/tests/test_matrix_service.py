@@ -1,13 +1,12 @@
 """Тесты MatrixService."""
 
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
-from unittest.mock import AsyncMock
 
 from backend.src.domain.entities.task import Task
 from backend.src.domain.services.matrix_service import MatrixService
-from backend.src.domain.value_objects.enums import CrossTaskStatus, TaskStatus
 
 
 @pytest.fixture

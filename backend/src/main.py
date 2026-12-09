@@ -5,6 +5,7 @@ import logging
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi_offline import FastAPIOffline
 
+from backend.src.adapters.api.dependencies import CurrentUserDep
 from backend.src.adapters.api.errors import register_spine_exception_handlers
 from backend.src.adapters.api.routes import (
     actions_router,
@@ -35,6 +36,7 @@ from backend.src.adapters.api.routes import (
     tasks_router,
 )
 from backend.src.bootstrap import get_container
+from backend.src.config import validate_jwt_secret
 
 logging.basicConfig(
     level=logging.INFO,
@@ -44,12 +46,9 @@ logging.basicConfig(
 container = get_container()
 settings = container.settings
 
-# Fail-fast: в prod нельзя стартовать с дефолтным секретом JWT.
+# Fail-fast: в prod нельзя стартовать с плейсхолдером/коротким секретом JWT.
 # В dev (APP_ENV != "prod") старт не блокируется.
-if settings.APP_ENV == "prod" and settings.JWT_SECRET == "change_me":
-    raise RuntimeError(
-        "JWT_SECRET не настроен: задайте непустой секрет для APP_ENV=prod"
-    )
+validate_jwt_secret(settings.APP_ENV, settings.JWT_SECRET)
 
 app = FastAPIOffline(
     title=settings.APP_NAME,
@@ -123,8 +122,8 @@ async def version() -> dict:
 
 
 @app.get("/api/ai/ping", tags=["system"])
-async def ai_ping() -> dict:
-    """Проверка AI-порта (в MVP — заглушка)."""
+async def ai_ping(_current_user: CurrentUserDep) -> dict:
+    """Проверка AI-порта (в MVP — заглушка). Требует JWT."""
     draft = await container.ai_port.generate_tz_draft(
         wishes=["тест"],
         project_context="test",

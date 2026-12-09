@@ -75,6 +75,19 @@
 | 3 | MVP-2 (согласования, тома, финансы) | ⏳ |
 | 4 | MVP-3 (LLM-ассистент) | ⏳ |
 
+## Развёртывание с нуля: администратор
+
+После `alembic upgrade head` назначьте администратора (иначе approve/send/sync/pull
+недоступны и проекты некому видеть):
+
+    cd backend
+    ..\.venv\Scripts\activate
+    python -m backend.scripts.bootstrap_admin --email owner@example.com --role GIP --assign-legacy-projects
+
+Скрипт идемпотентен: повышает `is_admin`, при `--role GIP` ставит доменную
+роль ГИПа, при `--assign-legacy-projects` назначает владельцем все проекты с
+`owner_user_id IS NULL`.
+
 **Тесты:** 520 passed (pytest, 08.12.2026).
 **Таблиц в БД:** 23 + служебная `alembic_version` (см. `docs/context/DATABASE.md`).
 **Эндпоинтов API:** 119 (116 в роутерах + 3 системных, сверено с кодом 08.12.2026).

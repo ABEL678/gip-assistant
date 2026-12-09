@@ -2,7 +2,6 @@
 
 import uuid
 from datetime import datetime
-from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -22,8 +21,8 @@ class StopFlagCreate(StopFlagSchema):
 class StopFlagUpdate(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    reason: Optional[str] = Field(None, min_length=1, max_length=1000)
-    resolved: Optional[bool] = None
+    reason: str | None = Field(None, min_length=1, max_length=1000)
+    resolved: bool | None = None
 
 
 class StopFlagRead(StopFlagSchema):

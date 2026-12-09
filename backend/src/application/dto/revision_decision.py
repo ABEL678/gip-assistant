@@ -2,7 +2,6 @@
 
 import uuid
 from datetime import date, datetime
-from typing import Optional
 
 from pydantic import BaseModel, ConfigDict
 
@@ -14,8 +13,8 @@ class RevisionDecisionSchema(BaseModel):
 
     change_id: uuid.UUID
     decision: RevisionDecisionType
-    decided_by: Optional[uuid.UUID] = None
-    deadline: Optional[date] = None
+    decided_by: uuid.UUID | None = None
+    deadline: date | None = None
 
 
 class RevisionDecisionCreate(RevisionDecisionSchema):
@@ -25,9 +24,9 @@ class RevisionDecisionCreate(RevisionDecisionSchema):
 class RevisionDecisionUpdate(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    decision: Optional[RevisionDecisionType] = None
-    decided_by: Optional[uuid.UUID] = None
-    deadline: Optional[date] = None
+    decision: RevisionDecisionType | None = None
+    decided_by: uuid.UUID | None = None
+    deadline: date | None = None
 
 
 class RevisionDecisionRead(RevisionDecisionSchema):

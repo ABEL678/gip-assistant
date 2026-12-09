@@ -6,7 +6,6 @@ from uuid import uuid4
 
 import pytest
 
-from backend.src.domain.entities.goal_proposal import GoalProposal
 from backend.src.domain.entities.premise import Premise
 from backend.src.domain.services.goal_proposal_service import GoalProposalService
 from backend.src.domain.value_objects.enums import PremiseCategory

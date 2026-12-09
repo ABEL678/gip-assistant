@@ -6,7 +6,6 @@
 
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Optional
 from uuid import UUID
 
 
@@ -27,8 +26,8 @@ class GoalProposal:
 
     formulation: str
     rule: str  # "договор_срок", "тз_требование", ...
-    deadline: Optional[date] = None
-    priority: Optional[int] = None
+    deadline: date | None = None
+    priority: int | None = None
     premise_ids: list[UUID] = field(default_factory=list)
     confidence: float = 1.0
-    id: Optional[UUID] = None  # генерируется в сервисе для UI key
+    id: UUID | None = None  # генерируется в сервисе для UI key

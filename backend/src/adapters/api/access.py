@@ -1,0 +1,322 @@
+"""Проверка владельца проекта на границе API (шаг 6.1).
+
+Один router-level guard `enforce_ownership` читает path/query-параметры
+маршрута и проверяет владельца соответствующего проекта. Это единая точка
+изоляции: сервисы остаются без знания о текущем пользователе.
+"""
+
+from uuid import UUID
+
+from fastapi import Depends, HTTPException, Request, status
+
+from backend.src.adapters.api.dependencies import (
+    ActionRepoDep,
+    BacklogItemRepoDep,
+    ChangeRepoDep,
+    CrossTaskRepoDep,
+    CurrentUserDep,
+    DecisionLinkRepoDep,
+    DecisionRepoDep,
+    DocumentLinkRepoDep,
+    DocumentRepoDep,
+    DocumentVersionRepoDep,
+    EntityRepoDep,
+    EntityTypeRepoDep,
+    GoalRepoDep,
+    ManagementDecisionRepoDep,
+    NormRepoDep,
+    PremiseRepoDep,
+    ProjectRepoDep,
+    ProjectStandardRepoDep,
+    ReleaseStageRepoDep,
+    ResultRepoDep,
+    RevisionRepoDep,
+    TaskRepoDep,
+    get_current_user,
+)
+from backend.src.domain.entities.project import Project
+from backend.src.domain.entities.user import User
+
+_NOT_FOUND = "Объект не найден"
+_FORBIDDEN = "Нет доступа к проекту"
+
+
+def _not_found(detail: str = _NOT_FOUND) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
+
+
+def _forbidden() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN, detail=_FORBIDDEN
+    )
+
+
+async def _project(project_id: UUID, user: User, repo) -> Project:
+    project = await repo.get_by_id(project_id)
+    if project is None:
+        raise _not_found(f"Project {project_id} not found")
+    if not user.is_admin and project.owner_user_id != user.id:
+        raise _forbidden()
+    return project
+
+
+def _query_uuid(value: str, name: str) -> UUID:
+    try:
+        return UUID(value)
+    except ValueError as err:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{name}: некорректный UUID",
+        ) from err
+
+
+async def enforce_ownership(
+    request: Request,
+    user: CurrentUserDep,
+    project_repo: ProjectRepoDep,
+    document_repo: DocumentRepoDep,
+    version_repo: DocumentVersionRepoDep,
+    revision_repo: RevisionRepoDep,
+    change_repo: ChangeRepoDep,
+    goal_repo: GoalRepoDep,
+    decision_repo: DecisionRepoDep,
+    management_repo: ManagementDecisionRepoDep,
+    task_repo: TaskRepoDep,
+    premise_repo: PremiseRepoDep,
+    action_repo: ActionRepoDep,
+    result_repo: ResultRepoDep,
+    norm_repo: NormRepoDep,
+    entity_type_repo: EntityTypeRepoDep,
+    entity_repo: EntityRepoDep,
+    cross_task_repo: CrossTaskRepoDep,
+    standard_repo: ProjectStandardRepoDep,
+    document_link_repo: DocumentLinkRepoDep,
+    decision_link_repo: DecisionLinkRepoDep,
+    stage_repo: ReleaseStageRepoDep,
+    backlog_repo: BacklogItemRepoDep,
+) -> None:
+    """404/403 по ресурсу из path/query; нет ресурса — пропустить."""
+    path = request.url.path
+    params = request.path_params
+
+    if "project_id" in params:
+        await _project(UUID(str(params["project_id"])), user, project_repo)
+        return
+
+    if "document_id" in params:
+        document = await document_repo.get_by_id(
+            UUID(str(params["document_id"]))
+        )
+        if document is None:
+            raise _not_found()
+        await _project(document.project_id, user, project_repo)
+        return
+
+    if "guid" in params:
+        document = await document_repo.get_by_guid(UUID(str(params["guid"])))
+        if document is None:
+            raise _not_found()
+        await _project(document.project_id, user, project_repo)
+        return
+
+    if "version_id" in params:
+        version = await version_repo.get_by_id(
+            UUID(str(params["version_id"]))
+        )
+        if version is None:
+            raise _not_found()
+        document = await document_repo.get_by_id(version.document_id)
+        if document is None:
+            raise _not_found()
+        await _project(document.project_id, user, project_repo)
+        return
+
+    if "revision_id" in params:
+        revision = await revision_repo.get_by_id(
+            UUID(str(params["revision_id"]))
+        )
+        if revision is None:
+            raise _not_found()
+        document = await document_repo.get_by_id(revision.document_id)
+        if document is None:
+            raise _not_found()
+        await _project(document.project_id, user, project_repo)
+        return
+
+    if "change_id" in params:
+        change = await change_repo.get_by_id(UUID(str(params["change_id"])))
+        if change is None:
+            raise _not_found()
+        revision = await revision_repo.get_by_id(change.revision_id)
+        if revision is None:
+            raise _not_found()
+        document = await document_repo.get_by_id(revision.document_id)
+        if document is None:
+            raise _not_found()
+        await _project(document.project_id, user, project_repo)
+        return
+
+    if "goal_id" in params:
+        goal = await goal_repo.get_by_id(UUID(str(params["goal_id"])))
+        if goal is None:
+            raise _not_found()
+        await _project(goal.project_id, user, project_repo)
+        return
+
+    if "decision_id" in params:
+        decision_id = UUID(str(params["decision_id"]))
+        if path.startswith("/api/management-decisions"):
+            decision = await management_repo.get(decision_id)
+            if decision is None:
+                raise _not_found()
+            await _project(decision.project_id, user, project_repo)
+        else:
+            decision = await decision_repo.get_by_id(decision_id)
+            if decision is None:
+                raise _not_found()
+            await _project(decision.project_id, user, project_repo)
+        return
+
+    if "task_id" in params:
+        task = await task_repo.get_by_id(UUID(str(params["task_id"])))
+        if task is None:
+            raise _not_found()
+        await _project(task.project_id, user, project_repo)
+        return
+
+    if "premise_id" in params:
+        premise = await premise_repo.get_by_id(
+            UUID(str(params["premise_id"]))
+        )
+        if premise is None:
+            raise _not_found()
+        await _project(premise.project_id, user, project_repo)
+        return
+
+    if "action_id" in params:
+        action = await action_repo.get_by_id(UUID(str(params["action_id"])))
+        if action is None:
+            raise _not_found()
+        await _project(action.project_id, user, project_repo)
+        return
+
+    if "result_id" in params:
+        result = await result_repo.get_by_id(UUID(str(params["result_id"])))
+        if result is None:
+            raise _not_found()
+        await _project(result.project_id, user, project_repo)
+        return
+
+    if "norm_id" in params:
+        norm = await norm_repo.get_by_id(UUID(str(params["norm_id"])))
+        if norm is None:
+            raise _not_found()
+        await _project(norm.project_id, user, project_repo)
+        return
+
+    if "entity_type_id" in params:
+        entity_type = await entity_type_repo.get_by_id(
+            UUID(str(params["entity_type_id"]))
+        )
+        if entity_type is None:
+            raise _not_found()
+        await _project(entity_type.project_id, user, project_repo)
+        return
+
+    if "entity_id" in params:
+        entity = await entity_repo.get_by_id(UUID(str(params["entity_id"])))
+        if entity is None:
+            raise _not_found()
+        await _project(entity.project_id, user, project_repo)
+        return
+
+    if "cross_task_id" in params:
+        cross_task = await cross_task_repo.get_by_id(
+            UUID(str(params["cross_task_id"]))
+        )
+        if cross_task is None:
+            raise _not_found()
+        await _project(cross_task.project_id, user, project_repo)
+        return
+
+    if "standard_id" in params:
+        standard = await standard_repo.get_by_id(
+            UUID(str(params["standard_id"]))
+        )
+        if standard is None:
+            raise _not_found()
+        premise = await premise_repo.get_by_id(standard.premise_id)
+        if premise is None:
+            raise _not_found()
+        await _project(premise.project_id, user, project_repo)
+        return
+
+    if "link_id" in params:
+        link_id = UUID(str(params["link_id"]))
+        if path.startswith("/api/document-links"):
+            link = await document_link_repo.get_by_id(link_id)
+            if link is None:
+                raise _not_found()
+            document = await document_repo.get_by_id(link.source_document_id)
+            if document is None:
+                raise _not_found()
+            await _project(document.project_id, user, project_repo)
+        else:
+            link = await decision_link_repo.get_by_id(link_id)
+            if link is None:
+                raise _not_found()
+            await _project(link.project_id, user, project_repo)
+        return
+
+    if "stage_id" in params:
+        stage = await stage_repo.get(UUID(str(params["stage_id"])))
+        if stage is None:
+            raise _not_found()
+        await _project(stage.project_id, user, project_repo)
+        return
+
+    if "item_id" in params:
+        item = await backlog_repo.get(UUID(str(params["item_id"])))
+        if item is None:
+            raise _not_found()
+        await _project(item.project_id, user, project_repo)
+        return
+
+    # query-параметры (списки агентов и релиз-этапов)
+    project_id = request.query_params.get("project_id")
+    if project_id:
+        await _project(
+            _query_uuid(project_id, "project_id"), user, project_repo
+        )
+        return
+
+    release_stage_id = request.query_params.get("release_stage_id")
+    if release_stage_id:
+        stage = await stage_repo.get(
+            _query_uuid(release_stage_id, "release_stage_id")
+        )
+        if stage is None:
+            raise _not_found()
+        await _project(stage.project_id, user, project_repo)
+        return
+
+    # журнал агента без project_id — только admin
+    if path.startswith("/api/agents/rfi/log") and not user.is_admin:
+        raise _forbidden()
+
+
+async def require_admin_on_write(
+    request: Request, user: CurrentUserDep
+) -> None:
+    """Для глобального справочника: чтение — JWT, запись — admin."""
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not user.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Требуется администратор",
+        )
+
+
+AUTH_GUARDED = [
+    Depends(get_current_user),
+    Depends(enforce_ownership),
+]

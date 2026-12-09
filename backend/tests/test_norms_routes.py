@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from backend.src.domain.value_objects.enums import NormType
+from backend.tests.auth_test_utils import apply_auth_overrides
 
 
 def _make_norm(
@@ -57,6 +58,7 @@ class TestNormsRoutes:
 
         app = FastAPI()
         app.include_router(norms_router)
+        apply_auth_overrides(app)
 
         app.dependency_overrides[get_norm_service] = lambda: mock_service
 

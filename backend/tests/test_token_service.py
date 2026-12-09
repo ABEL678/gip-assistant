@@ -1,5 +1,6 @@
 """Тесты JWT-сервиса токенов (каркас Auth, веха 6)."""
 
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -101,3 +102,25 @@ def test_garbage_token_rejected(token_service: JoseTokenService):
     """Мусор вместо токена — InvalidTokenError."""
     with pytest.raises(InvalidTokenError):
         token_service.decode_access_token("not-a-jwt")
+
+
+def test_create_and_decode_refresh(token_service: JoseTokenService):
+    user_id = uuid4()
+    claims = token_service.decode_refresh_token(
+        token_service.create_refresh_token(user_id)
+    )
+    assert claims.user_id == user_id
+    assert claims.jti is not None
+    assert claims.expires_at > datetime.now(UTC)
+
+
+def test_access_token_is_not_refresh(token_service: JoseTokenService):
+    token = token_service.create_access_token(uuid4())
+    with pytest.raises(InvalidTokenError):
+        token_service.decode_refresh_token(token)
+
+
+def test_refresh_token_is_not_access(token_service: JoseTokenService):
+    token = token_service.create_refresh_token(uuid4())
+    with pytest.raises(InvalidTokenError):
+        token_service.decode_access_token(token)

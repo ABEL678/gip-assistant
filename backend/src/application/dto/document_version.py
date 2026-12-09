@@ -6,7 +6,6 @@
 
 import uuid
 from datetime import datetime
-from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -19,9 +18,9 @@ class DocumentVersionBase(BaseModel):
     file_name: str = Field(..., min_length=1, max_length=500)
     hash_sha256: str = Field(..., min_length=64, max_length=64)
     format_original: str = Field(..., min_length=1, max_length=20)
-    format_archive: Optional[str] = Field(None, max_length=20)
+    format_archive: str | None = Field(None, max_length=20)
     size_bytes: int = Field(..., ge=0)
-    change_number: Optional[int] = Field(None, ge=0)
+    change_number: int | None = Field(None, ge=0)
 
 
 class DocumentVersionRead(DocumentVersionBase):
@@ -32,5 +31,5 @@ class DocumentVersionRead(DocumentVersionBase):
     id: uuid.UUID
     document_id: uuid.UUID
     is_current: bool
-    uploaded_by: Optional[uuid.UUID] = None
+    uploaded_by: uuid.UUID | None = None
     uploaded_at: datetime

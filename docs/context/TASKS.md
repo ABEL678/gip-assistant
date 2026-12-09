@@ -325,6 +325,14 @@
 
 ## 2. В работе (In Progress)
 
+**09.12.2026 — шаг 6.1 «Полный Auth» — код готов, идёт аудит/приёмка.**
+
+- ✅ Миграция `e6a7b8c9d0e1`: `users.is_admin`, `projects.owner_user_id`, `revoked_tokens`.
+- ✅ 20 роутеров (117 операций) + `agents`/`release_stages`/`spine` под JWT/owner; `/api/ai/ping` защищён.
+- ✅ Refresh/logout (15 мин/30 дней, атомарная ротация), `require_admin`, изоляция, UI логина.
+- ✅ Cross-project ссылки закрыты (goal/document/action/norm/project_standard); `bootstrap_admin.py`.
+- ⏳ Осталось: аудит кода, `npm run build` в обычной консоли, ручной smoke.
+
 **09.12.2026 — веха 5, шаг 5.3: контракты вверх К3/К4/К5 (PULL) + API + UI релиз-этапа — код готов, приёмка в работе.**
 
 - ✅ **Направление — PULL** (решение владельца 09.12.2026): `SpineSyncService.pull_k3|pull_k4|pull_k5` через `SpinePort` (GET, схемы `k3-sets-v1`/`k4-speed-v1`/`k5-presentations-v1`, пути PROVISIONAL до спеки Ф3.2). Push-ingest, `SpineIngestTokenDep`, `SPINE_INGEST_TOKEN` **не вводились**; `SPINE_CONTRACTS` не менялся.
@@ -439,6 +447,11 @@
   - Следующий шаг — 6.14c (DTO, DI, роуты, тесты роутов).
 
 ## 3. Дальше (Next)
+
+- ⏳ **Email-подтверждение** — задача до старта пилота (6.1a); самостоятельный сброс пароля — до снятия инварианта публичного контура.
+- ⏳ **Refresh в httpOnly-cookie** — до снятия инварианта публичного контура (ТЗ 8.0 §2.6); остаточный XSS-риск localStorage.
+- ⏳ **Telegram-бот**: сервисный механизм (JWT scope `telegram:bot`, привязка к проекту) — после пилота; в 6.1 команды к БД отключены.
+- ⏳ **Сброс пароля на пилоте** — вручную администратором.
 
 **6.12d (UI RFI) — ЗАКРЫТА и проверена вручную (27.10.2026).**
 - Создание RFI из формы работает (причина — Goal, срок, состояние).
@@ -633,6 +646,11 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 4. Блокеры (Blockers)
 
+- ⚠️ **6.1: последовательный прогон** — `pytest-xdist` нет, `--parallel 4` невыполним; прогон `pytest backend/tests -q` (как в 5.2).
+- ⚠️ **6.1: access-токен не проверяется по `revoked_tokens`** — logout ревокирует только refresh; остаточное окно access TTL 15 мин.
+- ⚠️ **6.1: multi-tab refresh** — single-flight только в пределах вкладки; межвкладочная синхронизация (BroadcastChannel) — `TASKS.md` §3.
+- ⚠️ **6.1: массовый `ruff --fix`** включён в коммит 6.1 (127 файлов, формат/импорты/аннотации); логика не менялась, регресс `application/dto/revision.py` найден и откачен. Вынос в отдельный `chore(ruff)` — после приёмки.
+
 **На 22.10.2026 — блокеров нет.**
 
 **Известные ограничения (не блокеры):**
@@ -736,6 +754,18 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **`handledProposals` не сбрасывается при смене `projectId` (6.12d, m7):** коллизий нет (ключи содержат UUID). Сброс — если появится смена проекта внутри страницы.
 
 ## 5. Журнал (Changelog)
+
+### 09.12.2026 — шаг 6.1: полный Auth (JWT на всех роутерах, refresh, роли, изоляция)
+
+- ✅ Миграция `e6a7b8c9d0e1`: `users.is_admin`, `projects.owner_user_id`, `revoked_tokens`; backfill первого ГИПа и legacy-проектов.
+- ✅ Refresh/logout: access 15 мин, refresh 30 дней, атомарная single-use ротация; `revoked_tokens`.
+- ✅ `require_admin` (`/api/admin/llm/*`, мутации `document_types`), изоляция по владельцу проекта (403/404), admin видит всё.
+- ✅ 20 роутеров (117 операций) + `agents`/`release_stages`/`spine` под JWT/owner; `/api/ai/ping` защищён.
+- ✅ UI: `LoginPage`, регистрация, `AuthContext`, single-flight refresh, `ProtectedRoute`, logout, подписи.
+- ✅ Telegram: `/link`, `/status`, digest-воркер отключены флагом (остаток — `TASKS.md` §3).
+- ✅ Тесты: 810 → **1015 passed** (+205: 401 по 117 операциям, 200 по 20 роутерам, 403/404, refresh/logout, bootstrap, fail-fast, cross-project refs); `ruff check backend/` — **23** (baseline 184; `ruff --fix` включён в 6.1, логика не менялась; регресс `application/dto/revision.py` найден и откачен).
+- ⚠️ `npm run build`: `tsc -b` зелёный, Vite падает `spawn EPERM` в песочнице — проверить в обычной консоли.
+- ⏳ Отложено: email-подтверждение (до пилота), cookie-refresh (до снятия инварианта), Telegram-сервис.
 
 ### 09.12.2026 — шаг 5.3: контракты вверх К3/К4/К5 (pull), API и UI релиз-этапа
 

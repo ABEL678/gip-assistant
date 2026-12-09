@@ -12,6 +12,7 @@ from backend.src.adapters.db.repositories import (
 from backend.src.adapters.db.session import AsyncSessionLocal
 from backend.src.adapters.notifications.telegram_bot import send_message
 from backend.src.adapters.notifications.templates import format_digest
+from backend.src.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,9 @@ async def send_daily_digest() -> int:
     Returns:
         Количество отправленных сообщений.
     """
+    if not settings.TELEGRAM_BOT_DB_COMMANDS:
+        logger.warning("Telegram digest отключён (TELEGRAM_BOT_DB_COMMANDS=false)")
+        return 0
     sent = 0
 
     async with AsyncSessionLocal() as session:

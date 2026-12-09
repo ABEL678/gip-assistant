@@ -58,5 +58,9 @@ class ReleaseStageOverview:
     latest_k4: StageProgress | None = None
     outcomes: list[PresentationOutcome] = field(default_factory=list)
     decisions: list[Decision] = field(default_factory=list)
+    # К5: решение и число Task по протоколу — из реестра/всех версий, а не из
+    # `remark_actions` конкретной строки (новая версия протокола их не хранит).
+    presentation_decisions: dict[str, Decision] = field(default_factory=dict)
+    presentation_task_counts: dict[str, int] = field(default_factory=dict)
     rfi_links: list[BacklogItemRfiLink] = field(default_factory=list)
     diagnostics: list[str] = field(default_factory=list)

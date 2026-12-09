@@ -381,3 +381,9 @@ async def test_process_due_claim_error_never_raises():
     assert result.errors
     assert "claim_due" in result.errors[0]
     assert "RuntimeError" in result.errors[0]
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_count_by_status_has_all_keys_on_empty(bundle):
+    """Пустая очередь: health-панель получает все четыре ключа с нулями."""
+    counts = await bundle.outbox_repo.count_by_status()
+    assert counts == {"pending": 0, "in_flight": 0, "sent": 0, "dead": 0}

@@ -108,20 +108,14 @@ def _decision_ref(action: dict[str, Any]) -> UUID | None:
 
 def _outcome_read(
     outcome: PresentationOutcome,
-    decisions: dict[UUID, Any],
+    protocol_decisions: dict[str, Any],
+    protocol_task_counts: dict[str, int],
 ) -> PresentationOutcomeRead:
     dto = PresentationOutcomeRead.model_validate(outcome)
-    decision = None
-    tasks = 0
-    for action in outcome.remark_actions or []:
-        if not isinstance(action, dict):
-            continue
-        if action.get("kind") == "decision":
-            decision_id = _decision_ref(action)
-            if decision_id is not None:
-                decision = decisions.get(decision_id)
-        elif action.get("kind") == "task":
-            tasks += 1
+    # Решение — из реестра по external_id протокола (не из remark_actions
+    # строки): новая версия протокола действий не хранит.
+    decision = protocol_decisions.get(outcome.external_id)
+    tasks = protocol_task_counts.get(outcome.external_id, 0)
     return dto.model_copy(
         update={
             "decision": (
@@ -135,12 +129,13 @@ def _outcome_read(
 
 
 def _overview_read(overview: ReleaseStageOverview) -> ReleaseStageOverviewRead:
-    decisions = {d.id: d for d in overview.decisions}
     latest_k4 = (
         StageProgressRead.model_validate(overview.latest_k4)
         if overview.latest_k4 is not None
         else None
     )
+    protocol_decisions = dict(overview.presentation_decisions)
+    protocol_task_counts = dict(overview.presentation_task_counts)
     return ReleaseStageOverviewRead(
         stage=ReleaseStageRead.model_validate(overview.stage),
         milestones=[
@@ -153,7 +148,9 @@ def _overview_read(overview: ReleaseStageOverview) -> ReleaseStageOverviewRead:
         ],
         latest_k4=latest_k4,
         presentations=[
-            _outcome_read(outcome, decisions)
+            _outcome_read(
+                outcome, protocol_decisions, protocol_task_counts
+            )
             for outcome in overview.outcomes
         ],
         decisions=[

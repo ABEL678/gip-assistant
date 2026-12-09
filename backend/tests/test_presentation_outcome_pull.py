@@ -332,6 +332,53 @@ async def test_k5_two_protocols_same_increment(spine_session):
 
 
 @pytest.mark.asyncio(loop_scope="function")
+async def test_k5_reversion_keeps_decision_visible(spine_session):
+    """v2 того же протокола: Decision/счётчик задач не теряются в read-модели."""
+    from backend.src.domain.services.release_stage_view_service import (
+        ReleaseStageViewService,
+    )
+
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    sod.bodies["/presentations/"] = k5_body(
+        project.code,
+        "stage-ext-1",
+        presentations=[_presentation(outcome="rejected", remarks=[])],
+    )
+    await bundle.sync.pull_k5(stage.id)
+
+    sod.bodies["/presentations/"] = k5_body(
+        project.code,
+        "stage-ext-1",
+        presentations=[
+            _presentation(
+                outcome="rejected",
+                presented_at="2026-06-05T10:00:00+00:00",
+                remarks=[],
+            )
+        ],
+    )
+    second = await bundle.sync.pull_k5(stage.id)
+    assert second.accepted == 1
+
+    view = ReleaseStageViewService(
+        stage_repo=bundle.stage_repo,
+        milestone_repo=bundle.milestone_repo,
+        backlog_repo=bundle.backlog_repo,
+        progress_repo=bundle.progress_repo,
+        outcome_repo=bundle.outcome_repo,
+        decision_repo=bundle.decision_repo,
+        rfi_link_repo=bundle.rfi_link_repo,
+        link_repo=bundle.link_repo,
+        task_repo=bundle.task_repo,
+    )
+    overview = await view.build_overview(stage.id)
+    assert "PR-1" in overview.presentation_decisions
+    assert overview.presentation_decisions["PR-1"].state is DecisionState.PROPOSED
+
+
+@pytest.mark.asyncio(loop_scope="function")
 async def test_k5_version_downgrade_rejected_without_partial(spine_session):
     """Откат версии К5 (хранимая v2, приходит v1) — 422 без записи фактов."""
     from datetime import UTC, datetime

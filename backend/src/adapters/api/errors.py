@@ -58,6 +58,11 @@ async def _bad_gateway(_: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(status_code=502, content={"detail": _SPINE_AUTH_DETAIL})
 
 
+async def _spine_generic(_: Request, exc: Exception) -> JSONResponse:
+    """Базовый `SpineError`/неизвестный сбой контура: нейтральный detail."""
+    return JSONResponse(status_code=502, content={"detail": _SPINE_DETAIL})
+
+
 async def _queued(_: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(
         status_code=202,
@@ -73,4 +78,4 @@ def register_spine_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(SpineScopeError, _forbidden)
     app.add_exception_handler(SpineAuthError, _bad_gateway)
     app.add_exception_handler(SpineUnavailableError, _queued)
-    app.add_exception_handler(SpineError, _bad_gateway)
+    app.add_exception_handler(SpineError, _spine_generic)

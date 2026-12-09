@@ -777,7 +777,6 @@ class SpineSyncService:
             if reason is not None:
                 return await self._rejected_k3(start, reason)
 
-        digest = payload_digest(start.body)
         received_at = datetime.now(UTC)
         raw_by_id = {
             str(item.get("external_id")): item
@@ -787,11 +786,16 @@ class SpineSyncService:
         accepted = 0
         duplicates = 0
         for fact in facts:
+            # Версия и хеш — на факт: инкрементальный ответ не должен
+            # переотправлять неизменные комплекты под новым ключом.
+            raw_fact = dict(raw_by_id.get(fact.external_id) or {})
+            fact_version = message_payload_version(start.schema, raw_fact)
+            fact_hash = payload_digest(raw_fact)
             if await self._progress_repo.exists(
                 contract,
                 ExternalIdSource.SOD,
                 fact.external_id,
-                start.payload_version or "",
+                fact_version,
             ):
                 duplicates += 1
                 continue
@@ -806,9 +810,9 @@ class SpineSyncService:
                         fact.backlog_item_external_ids
                     ),
                     source=ExternalIdSource.SOD,
-                    payload_version=start.payload_version or start.schema,
-                    payload_hash=digest,
-                    raw=dict(raw_by_id.get(fact.external_id) or {}),
+                    payload_version=fact_version,
+                    payload_hash=fact_hash,
+                    raw=raw_fact,
                     received_at=received_at,
                 )
             )
@@ -962,7 +966,6 @@ class SpineSyncService:
             )
 
         payload_version = start.payload_version or start.schema
-        digest = payload_digest(start.body)
         received_at = datetime.now(UTC)
         raw_by_id = {
             str(item.get("external_id")): item
@@ -972,19 +975,24 @@ class SpineSyncService:
         accepted = 0
         duplicates = 0
         for presentation in presentations:
+            raw_protocol = dict(raw_by_id.get(presentation.external_id) or {})
+            # Версия/хеш — на протокол, а не на всё тело ответа.
+            protocol_version = message_payload_version(
+                start.schema, raw_protocol
+            )
+            protocol_hash = payload_digest(raw_protocol)
             if await self._outcome_repo.exists(
                 ExternalIdSource.SOD,
                 presentation.external_id,
-                payload_version,
+                protocol_version,
             ):
                 duplicates += 1
                 continue
             backlog_refs = list(presentation.backlog_item_external_ids)
             if not backlog_refs:
                 backlog_refs = await self._derive_backlog_refs(
-                    release_stage_id, presentation
+                    release_stage_id, presentation, diagnostics
                 )
-            raw_protocol = dict(raw_by_id.get(presentation.external_id) or {})
             outcome_id = uuid.uuid4()
             # Сначала факт (append-only), затем материализация и учёт в той же
             # транзакции: при гонке add_if_absent вернёт False и Task/Decision
@@ -1003,8 +1011,8 @@ class SpineSyncService:
                     backlog_item_external_ids=backlog_refs,
                     remark_actions=[],
                     source=ExternalIdSource.SOD,
-                    payload_version=payload_version,
-                    payload_hash=digest,
+                    payload_version=protocol_version,
+                    payload_hash=protocol_hash,
                     raw=raw_protocol,
                     received_at=received_at,
                 )
@@ -1025,7 +1033,7 @@ class SpineSyncService:
                 project_id=stage.project_id,
                 presentation=presentation,
                 actions=mapping.actions,
-                payload_version=payload_version,
+                payload_version=protocol_version,
             )
             await self._outcome_repo.set_remark_actions(outcome_id, actions)
             existing_actions.extend(actions)
@@ -1225,12 +1233,16 @@ class SpineSyncService:
 
     @staticmethod
     def _pull_status(accepted: int, duplicates: int) -> str:
-        if accepted == 0 and duplicates:
+        if accepted == 0:
+            # Пустой список фактов или всё уже принято — не «ok с нулём».
             return PULL_STATUS_DUPLICATE
         return PULL_STATUS_OK
 
     async def _derive_backlog_refs(
-        self, release_stage_id: uuid.UUID, presentation: K5Presentation
+        self,
+        release_stage_id: uuid.UUID,
+        presentation: K5Presentation,
+        diagnostics: list[str],
     ) -> list[str]:
         """Элементы состава комплекта из последнего К3-снимка (если есть)."""
         if not presentation.increment_external_id:
@@ -1244,6 +1256,10 @@ class SpineSyncService:
             if row.external_id == presentation.increment_external_id
         ]
         if not latest:
+            diagnostics.append(
+                f"комплект {presentation.increment_external_id}: снимок К3 "
+                "не найден — привязка к элементам не определена"
+            )
             return []
         return list(latest[-1].backlog_item_external_ids)
 

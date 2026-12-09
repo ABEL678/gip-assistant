@@ -85,7 +85,7 @@ ImportLog) + пользовательские (EntityType + Entity в JSONB). П
 | 9. Спайн-клиент и К1/К2 вниз (шаг 5.2) | `SpinePort` + `SpineCallService` (журнал на каждую попытку) + `SpineClient` (httpx, Bearer, scopes, ретраи), очередь `spine_outbox` (дедуп, backoff, `reset_dead`, догонка статусов), К1 вниз/вверх, К2 (стабильные `spine_external_id`, кандидат цели только от ГИПа), `ManagementDecision`/`ImplementationPlan` со следом, `DecisionType`; 4 таблицы, миграция `c3d4e5f6a7b8`; 6 эндпоинтов. 09.12.2026. |
 | 10. Контракты вверх К3/К4/К5 (шаг 5.3, PULL) | `pull_k3/k4/k5` через `SpinePort` (схемы `k3-sets-v1`/`k4-speed-v1`/`k5-presentations-v1`, PROVISIONAL), идемпотентность `source+external_id+payload_version`, отказ при откате версий (422, без частичной записи), `stage_progress`/`presentation_outcomes`/`backlog_item_rfi_links` (миграция `d5f6a7b8c9d0`), замечания → `Task`/`Decision(presentation, proposed)` без правки фактов, страница `ReleaseStagePage` с burn-up/исходами/решениями/health. 09.12.2026. |
 
-**Текущее состояние:** 805 тестов pytest (шаг 5.3: +57), ruff 184 (baseline 184,
+**Текущее состояние:** 810 тестов pytest (шаг 5.3: +62), ruff 184 (baseline 184,
 новых 0), frontend `npm run build` зелёный, 48 таблиц БД (47 прикладных +
 служебная `alembic_version`, голова `d5f6a7b8c9d0`; DATABASE.md §2). Слой данных LLM
 (6.14a), адаптеры (6.14b), админка LLM (6.14c-d), хранение файлов (M4), агент RFI
@@ -99,7 +99,7 @@ ImportLog) + пользовательские (EntityType + Entity в JSONB). П
 
 **Шаг 5.3 (09.12.2026, PULL):** контракты вверх К3/К4/К5, модели приёма,
 pull-роуты, страница релиз-этапа, панель «Решения» и health-панель спайна —
-код и миграция `d5f6a7b8c9d0` готовы, +57 тестов, `npm run build` зелёный.
+код и миграция `d5f6a7b8c9d0` готовы, +62 теста, `npm run build` зелёный.
 **Следующее:** аудит 5.3 и демо на тестовом контуре СОД.
 **PROVISIONAL:** пути/схемы К3/К4/К5 к СОД — до спеки Ф3.2/Ф3.3 (TASKS.md §4);
 циклы (Wave) К3 не моделируются; push-ingest не вводился.

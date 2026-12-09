@@ -127,8 +127,49 @@ async def test_k3_new_version_keeps_history_and_latest_wins(spine_session):
     latest = await bundle.progress_repo.latest_version(
         stage.id, SpineContract.K3, "INC-1"
     )
-    assert latest == result.payload_version
+    assert latest is not None
     assert latest.startswith("k3-sets-v1.")
+    assert latest == rows[-1].payload_version
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_k3_incremental_response_does_not_duplicate_unchanged(
+    spine_session,
+):
+    """Ответ +1 новый факт: старый не дублируется, accepted растёт на 1."""
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    sod.bodies["/increments/"] = k3_body(project.code, "stage-ext-1")
+    first = await bundle.sync.pull_k3(stage.id)
+    assert first.accepted == 1
+
+    sod.bodies["/increments/"] = k3_body(
+        project.code,
+        "stage-ext-1",
+        increments=[
+            {
+                "external_id": "INC-1",
+                "status": "accepted",
+                "status_changed_at": "2026-05-01T10:00:00+00:00",
+                "backlog_item_external_ids": ["BI-1"],
+            },
+            {
+                "external_id": "INC-2",
+                "status": "ready",
+                "status_changed_at": "2026-05-02T10:00:00+00:00",
+                "backlog_item_external_ids": ["BI-2"],
+            },
+        ],
+    )
+    second = await bundle.sync.pull_k3(stage.id)
+
+    assert second.accepted == 1
+    assert second.duplicates == 1
+    rows = await bundle.progress_repo.list_by_stage(
+        stage.id, contract=SpineContract.K3
+    )
+    assert [row.external_id for row in rows].count("INC-1") == 1
 
 
 @pytest.mark.asyncio(loop_scope="function")
@@ -320,3 +361,18 @@ async def test_k3_valid_decimal_and_dates_accepted(spine_session):
     assert k4_row.norm_hours_accepted == Decimal("120.50")
     assert k4_row.plan_deviation_days == -2
     assert k4_row.forecast_acceptance_date.isoformat() == "2026-07-15"
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_k3_empty_increments_status_duplicate(spine_session):
+    """Пустой список фактов — не «ok с нулём», а duplicate."""
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    sod.bodies["/increments/"] = k3_body(
+        project.code, "stage-ext-1", increments=[]
+    )
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == "duplicate"
+    assert result.accepted == 0

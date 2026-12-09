@@ -329,12 +329,12 @@
 
 - ✅ **Направление — PULL** (решение владельца 09.12.2026): `SpineSyncService.pull_k3|pull_k4|pull_k5` через `SpinePort` (GET, схемы `k3-sets-v1`/`k4-speed-v1`/`k5-presentations-v1`, пути PROVISIONAL до спеки Ф3.2). Push-ingest, `SpineIngestTokenDep`, `SPINE_INGEST_TOKEN` **не вводились**; `SPINE_CONTRACTS` не менялся.
 - ✅ **Модели и миграция `d5f6a7b8c9d0`** (`down_revision=c3d4e5f6a7b8`): `stage_progress` (append-only снимки К3/К4), `presentation_outcomes` (К5, `remarks` как есть), `backlog_item_rfi_links`; enum `increment_status`/`presentation_outcome_status`; additive `decision_state.proposed`. Up/down/up и `alembic check` — чисто.
-- ✅ **Идемпотентность и журнал:** ключ `source + external_id + payload_version`, `add_if_absent` (ON CONFLICT DO NOTHING), откат/смешение версий → 422 без частичного применения; на pull — строки HTTP-попыток (`to_sod`) + одна строка применения (`from_sod`). К5: `rejected` → `Decision(presentation, proposed)` со ссылкой на протокол, `blocking/major` → `Task`, `minor` — только факт; факты не редактируются.
+- ✅ **Идемпотентность и журнал:** ключ `source + external_id + payload_version` (версия считается **на факт** — `schema + hash(fact)`), `add_if_absent` (ON CONFLICT DO NOTHING), откат/смешение версий → 422 без частичного применения; **критерий журнала (уточнён 09.12.2026):** pull — одна строка на HTTP-вызов (`to_sod`, по строке на попытку) + одна строка применения (`from_sod`); ingest — одна строка на сообщение (не реализуется). Направление проставляется явно. К5: `rejected` → `Decision(presentation, proposed)` со ссылкой на протокол, `blocking/major` → `Task`, `minor` — только факт; факты не редактируются.
 - ✅ **API:** `POST /api/spine/pull/k3|k4|k5` (JWT+GIP, 503 при недоступности СОД), чтение: `GET /api/release-stages`, `/{id}/overview` (привязка к элементам через `ExternalIdLink`, агрегация «последний/худший»), `GET /api/management-decisions`, `POST /api/backlog-items/{id}/rfi-links` (GIP), `GET /api/spine/health`.
 - ✅ **UI («НЕТ UI — НЕТ ФИЧИ»):** `ReleaseStagePage` (карточка, сводка К4, burn-up recharts, вехи, элементы со статусами К3 и RFI-SLA, исходы К5 read-only), панель «Решения» (5 статусов), health-панель; `releaseStageApi.ts` + хуки TanStack Query, словарь `spineDictionary.ts`, роут в `App.tsx`, секция «Релиз-этапы» в `ProjectPage`.
 - ✅ **Косметики 5.2 (отдельный коммит):** jitter ≤ `BACKOFF_MAX`, фиксированный `detail` без токена для всех кодов, `claim_due` в `try/except`.
 - ✅ **Seed:** `backend/scripts/seed_release_stage_demo.py` (идемпотентный демо-этап).
-- ✅ **Тесты:** 748 → **805 passed** (+57), 0 failed; `ruff check backend/` — 184 (дельта 0); `npm run build` — зелёный.
+- ✅ **Тесты:** 748 → **810 passed** (+57), 0 failed; `ruff check backend/` — 184 (дельта 0); `npm run build` — зелёный.
 - ⏳ **Дальше:** аудит 5.3, демо на тестовом контуре СОД, согласование PROVISIONAL путей/схем с СОД (Ф3.2/Ф3.3).
 
 **09.12.2026 — веха 5, шаг 5.2: спайн-клиент, К1/К2 вниз, решения со следом — код готов, приёмка в работе.**
@@ -745,7 +745,8 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ✅ **API:** `POST /api/spine/pull/k3|k4|k5` (JWT+GIP), чтение/health — `get_current_user`; `docs/context/API.md` §21e.
 - ✅ **UI:** `ReleaseStagePage` (сводка К4, burn-up recharts, вехи, элементы с К3/RFI-SLA, исходы К5 read-only), панель «Решения», health-панель; `releaseStageApi.ts`, `useReleaseStage`, `useManagementDecision`, `spineDictionary.ts`; роут `projects/:id/stages/:stageId` и секция в `ProjectPage`. Подписи статусов — provisional (решение №8).
 - ✅ **Косметики 5.2 (первый коммит):** jitter ≤ `BACKOFF_MAX`; фиксированный `detail` без токена для 400/403/409/502/202; `claim_due` в `try/except`.
-- ✅ **Проверки:** `pytest backend/tests -q` — **805 passed** (748 + 57), 0 failed; `ruff check backend/` — **184** (дельта 0); `npm run build` — зелёный; миграция up/down/up + `alembic check`; push не выполнялся.
+- ✅ **Проверки:** `pytest backend/tests -q` — **810 passed** (748 + 62), 0 failed; `ruff check backend/` — **184** (дельта 0); `npm run build` — зелёный; миграция up/down/up + `alembic check`; push не выполнялся.
+- ✅ **Правки по аудиту 5.3:** уточнена формулировка критерия журнала (pull: одна строка на HTTP-вызов `to_sod` + одна строка применения `from_sod`; ingest: одна строка на сообщение); версия/хеш считаются **на факт** (инкрементальный ответ не дублирует неизменные); решение/счётчик задач К5 резолвятся по реестру `ExternalIdLink` (новая версия протокола не теряет след); нейтральный `detail` для общего `SpineError`; пустой список фактов → `duplicate`; health-счётчики с нулями; диагностика отсутствия К3-снимка.
 - ⚠️ **Долги:** PROVISIONAL пути/схемы к СОД до Ф3.2/Ф3.3; seed демо-данных — скрипт (эндпоинтов создания этапа/элементов нет); циклы (Wave) К3 не моделируются; аудит 5.3 — следующий шаг.
 
 ### 09.12.2026 — шаг 5.2: спайн-клиент, К1/К2 вниз, решения со следом

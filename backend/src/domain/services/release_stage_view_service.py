@@ -20,6 +20,7 @@ from datetime import date, datetime
 from uuid import UUID
 
 from backend.src.domain.entities.backlog_item_rfi_link import BacklogItemRfiLink
+from backend.src.domain.entities.decision import Decision
 from backend.src.domain.entities.presentation_outcome import PresentationOutcome
 from backend.src.domain.entities.stage_progress import StageProgress
 from backend.src.domain.ports.repositories import (
@@ -35,6 +36,7 @@ from backend.src.domain.ports.repositories import (
 )
 from backend.src.domain.value_objects.enums import (
     ExternalIdObjectType,
+    ExternalIdSource,
     IncrementStatus,
     SpineContract,
 )
@@ -196,6 +198,41 @@ class ReleaseStageViewService:
             )
 
         decisions = await self._decisions_for(outcomes)
+        # К5: решение по протоколу — из реестра (`ExternalIdLink`), счётчик
+        # задач — по actions всех версий протокола; новая версия строки
+        # `remark_actions` не несёт, но панель не должна терять след.
+        task_counts: dict[str, int] = {}
+        for outcome in outcomes:
+            tasks = sum(
+                1
+                for action in (outcome.remark_actions or [])
+                if isinstance(action, dict) and action.get("kind") == "task"
+            )
+            if tasks:
+                task_counts[outcome.external_id] = (
+                    task_counts.get(outcome.external_id, 0) + tasks
+                )
+
+        decision_id_by_protocol: dict[str, UUID] = {}
+        for outcome in outcomes:
+            link = await self._link_repo.get_or_none(
+                ExternalIdSource.SOD, outcome.external_id
+            )
+            if link is not None and link.object_type == ExternalIdObjectType.DECISION:
+                decision_id_by_protocol[outcome.external_id] = link.object_id
+        decision_by_protocol: dict[str, Decision] = {}
+        if decision_id_by_protocol:
+            loaded = {
+                decision.id: decision
+                for decision in await self._decision_repo.get_by_ids(
+                    list(dict.fromkeys(decision_id_by_protocol.values()))
+                )
+            }
+            decision_by_protocol = {
+                protocol: loaded[decision_id]
+                for protocol, decision_id in decision_id_by_protocol.items()
+                if decision_id in loaded
+            }
 
         return ReleaseStageOverview(
             stage=stage,
@@ -205,6 +242,8 @@ class ReleaseStageViewService:
             latest_k4=latest_k4,
             outcomes=outcomes,
             decisions=decisions,
+            presentation_decisions=decision_by_protocol,
+            presentation_task_counts=task_counts,
             rfi_links=rfi_links,
             diagnostics=list(dict.fromkeys(diagnostics)),
         )

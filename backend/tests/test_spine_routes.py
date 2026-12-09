@@ -26,6 +26,7 @@ from backend.src.domain.entities.external_id_link import (
 from backend.src.domain.entities.user import User
 from backend.src.domain.ports.spine_port import (
     SpineAuthError,
+    SpineError,
     SpinePayloadConflictError,
     SpinePayloadRejectedError,
     SpineScopeError,
@@ -303,7 +304,7 @@ _FIXED_DETAILS = {
     409: {"конфликт контура спайна", "конфликт реестра внешних идентификаторов"},
     400: {"ошибка контура спайна"},
     403: {"ошибка контура спайна"},
-    502: {"ошибка аутентификации в спайне"},
+    502: {"ошибка аутентификации в спайне", "ошибка контура спайна"},
     202: {"ошибка контура спайна"},
 }
 
@@ -317,6 +318,7 @@ _FIXED_DETAILS = {
         (SpinePayloadRejectedError(f"bad payload {_TOKEN}"), 400),
         (SpineScopeError(f"forbidden {_TOKEN}"), 403),
         (SpineAuthError(f"invalid token {_TOKEN}"), 502),
+        (SpineError(f"generic {_TOKEN}"), 502),
         (SpineUnavailableError(f"timeout {_TOKEN}"), 202),
     ],
 )

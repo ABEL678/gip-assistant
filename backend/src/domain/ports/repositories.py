@@ -35,6 +35,7 @@ from backend.src.domain.entities.norm import Norm
 from backend.src.domain.entities.premise import Premise
 from backend.src.domain.entities.presentation_outcome import PresentationOutcome
 from backend.src.domain.entities.project import Project
+from backend.src.domain.entities.project_member import ProjectMember
 from backend.src.domain.entities.project_standard import ProjectStandard
 from backend.src.domain.entities.release_stage import ReleaseStage
 from backend.src.domain.entities.release_stage_milestone import ReleaseStageMilestone
@@ -173,6 +174,37 @@ class UserRepository(ABC):
 
     @abstractmethod
     async def save(self, user: User) -> User: ...
+
+
+class ProjectMemberRepository(ABC):
+    """Репозиторий членства пользователей в проектах (`project_members`).
+
+    Введён подзадачей R1.2: таблица и backfill владельцев. Проверка доступа
+    пока остаётся в `access.enforce_ownership` (подзадача R3.1).
+    """
+
+    @abstractmethod
+    async def get_by_id(self, member_id: UUID) -> ProjectMember | None: ...
+
+    @abstractmethod
+    async def get_by_project(self, project_id: UUID) -> list[ProjectMember]:
+        """Все участники проекта."""
+        ...
+
+    @abstractmethod
+    async def get_by_project_and_user(
+        self,
+        project_id: UUID,
+        user_id: UUID,
+    ) -> ProjectMember | None:
+        """Членство конкретного пользователя в проекте (`UNIQUE(project, user)`)."""
+        ...
+
+    @abstractmethod
+    async def save(self, member: ProjectMember) -> ProjectMember: ...
+
+    @abstractmethod
+    async def delete(self, member_id: UUID) -> None: ...
 
 
 class RevokedTokenRepository(ABC):

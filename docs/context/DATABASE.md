@@ -4,19 +4,22 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически через
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
-**Версия:** 2.0
-**Обновлено:** 09.12.2026 (шаг 5.3: pull К3/К4/К5 — `stage_progress`, `presentation_outcomes`, `backlog_item_rfi_links`, миграция `d5f6a7b8c9d0`; шаг 5.2: спайн-клиент, К1/К2 вниз, очередь `spine_outbox`, решения со следом, миграция `c3d4e5f6a7b8`; шаг 5.1: модели состава работ + реестр `external_id` + журнал спайна, миграция `97e9e6e85214`; fix/type-drift: `project_standards.value` JSON→JSONB, миграция `8f3c1a7d2b64`)
+**Версия:** 2.1
+**Обновлено:** 10.12.2026 (пакет «модель ролей», R1.2: `organizations`, `project_members`, `organization_id` у `users`/`projects`, backfill владельцев, миграция `b8c9d0e1f2a3`; ранее — 09.12.2026, шаг 5.3: pull К3/К4/К5 — `stage_progress`, `presentation_outcomes`, `backlog_item_rfi_links`, миграция `d5f6a7b8c9d0`; шаг 5.2: спайн-клиент, К1/К2 вниз, очередь `spine_outbox`, решения со следом, миграция `c3d4e5f6a7b8`; шаг 5.1: модели состава работ + реестр `external_id` + журнал спайна, миграция `97e9e6e85214`; fix/type-drift: `project_standards.value` JSON→JSONB, миграция `8f3c1a7d2b64`)
 **СУБД:** PostgreSQL 15+
 **ORM:** SQLAlchemy 2.0 async
-**Текущая миграция:** `d5f6a7b8c9d0`
+**Текущая миграция:** `b8c9d0e1f2a3`
 
 ---
 
 ## 1. Обзор
 
-**Всего таблиц:** 48 (47 прикладных + `alembic_version`; dev-БД 09.12.2026).
+**Всего таблиц:** 51 (50 прикладных + `alembic_version`; dev-БД 10.12.2026).
+Пакет «модель ролей» R1.2 добавил 2 таблицы (49 → 51): `organizations`,
+`project_members`.
 Шаг 5.1 добавил 7 таблиц состава работ и спайна (34 → 41); шаг 5.2 — 4 таблицы
-контура вниз (41 → 45); шаг 5.3 — 3 таблицы приёма К3/К4/К5 (45 → 48).
+контура вниз (41 → 45); шаг 5.3 — 3 таблицы приёма К3/К4/К5 (45 → 48);
+шаг 6.1 — `revoked_tokens` (48 → 49).
 
 | Группа | Таблицы |
 |--------|---------|
@@ -24,6 +27,7 @@
 | Вводные и цели | premises, goals, goal_premises |
 | Решения | decisions, decision_goals, decision_premises, **norms, decision_links, decision_norms** |
 | Пользователи | users, executors |
+| **Организации и членство (R1.2)** | **organizations, project_members** |
 | Импорт | import_logs |
 | Универсальные сущности | entity_types, entities |
 | LLM | llm_settings |
@@ -32,7 +36,11 @@
 | Контракты вверх К3/К4/К5 (шаг 5.3) | stage_progress, presentation_outcomes, backlog_item_rfi_links |
 | Служебные | alembic_version |
 
-**Всего индексов:** 147 (43 PK + 15 UNIQUE + 92 прочих; dev-БД 09.12.2026).
+**Всего индексов:** 180 (50 PK + 23 UNIQUE + 107 прочих; dev-БД 10.12.2026).
+R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
+`uq_project_members_project_user`, `uq_project_members_id_project`,
+`uq_project_members_one_gip` (частичный UNIQUE), `ix_project_members_user_id`,
+`ix_users_organization_id`, `ix_projects_organization_id`.
 Шаг 5.3: +10 индексов (3 PK, 3 UNIQUE-ключа идемпотентности, 7 прочих).
 Шаг 5.1: +27 индексов на новых таблицах — 7 PK, 2 UNIQUE (включая **частичный**
 `uq_external_id_links_active ... WHERE is_active`), 18 прочих, из них 2 GIN
@@ -66,13 +74,17 @@
 | stage | VARCHAR(10) | NOT NULL, default='PD' | Стадия (EP/PP/PD/RD) |
 | client | VARCHAR(300) | nullable | Заказчик |
 | contract_number | VARCHAR(100) | nullable | № договора |
+| owner_user_id | UUID | nullable, **deprecated**, FK → users.id ON DELETE RESTRICT | Владелец проекта; вытесняется членством `project_members(role_in_project='gip')` (решение D2), но пока продолжает писаться (П-1) |
+| organization_id | UUID | nullable, FK → organizations.id ON DELETE RESTRICT | Организация-заказчик работ (R1.2, D1); проверками прав пока не читается |
 | data_security_level | data_security_level | NOT NULL, default='green' | enum green/yellow/red (светофор для LLM) |
 | created_at | TIMESTAMPTZ | NOT NULL, default=now() | Создано |
 | updated_at | TIMESTAMPTZ | NOT NULL, default=now() | Обновлено |
 
-**Индексы:** `projects_pkey` (PK).
+**Индексы:** `projects_pkey` (PK), `ix_projects_owner_user_id`,
+`ix_projects_organization_id` (R1.2).
 
-**FK (обратные):** от `tasks`, `cross_tasks`, `entity_types`, `entities`, `import_logs`.
+**FK (обратные):** от `tasks`, `cross_tasks`, `entity_types`, `entities`, `import_logs`,
+`project_members` (ON DELETE CASCADE — удаление проекта убирает членство).
 
 ### 2.2. tasks
 
@@ -193,6 +205,7 @@
 | id | UUID | PK, default=uuid4 | ID |
 | name | VARCHAR(300) | NOT NULL | Имя |
 | email | VARCHAR(200) | nullable, частичный UNIQUE | Email (уникален среди не-NULL) |
+| organization_id | UUID | nullable, FK → organizations.id ON DELETE RESTRICT | Организация сотрудника (R1.2, D1) — область действия `ORG_HEAD` следующих шагов |
 | password_hash | VARCHAR(255) | nullable | Argon2-хеш (NULL — вход по паролю недоступен) |
 | telegram_id | BIGINT | UNIQUE, nullable | Telegram ID |
 | role | VARCHAR(20) | NOT NULL, default='OBSERVER' | GIP / ORG_HEAD / GROUP_LEAD / ADMIN / OBSERVER |
@@ -204,8 +217,12 @@
 'GROUP_LEAD', 'ADMIN', 'OBSERVER'))` (миграция `a7b8c9d0e1f2`).
 
 **Индексы:** `users_pkey` (PK); `uq_users_email` — частичный уникальный
-(`UNIQUE (email) WHERE email IS NOT NULL`, миграция `b3f7c1d94a20`, волна 2).
+(`UNIQUE (email) WHERE email IS NOT NULL`, миграция `b3f7c1d94a20`, волна 2);
+`ix_users_organization_id` (R1.2, миграция `b8c9d0e1f2a3`).
 `password_hash` хранит только Argon2-хеш; пароль в БД и логах не хранится.
+
+**FK (обратные):** от `projects.owner_user_id` (RESTRICT), `project_members.user_id`
+(CASCADE — удаление пользователя убирает членство).
 
 ### 2.7. import_logs
 
@@ -1107,10 +1124,14 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `d5f6a7b8c9d0` | add spine up: `stage_progress`, `presentation_outcomes`, `backlog_item_rfi_links`; enum `increment_status`, `presentation_outcome_status`; additive `decision_state.proposed` | 2026-12-09 |
 | `e6a7b8c9d0e1` | add full auth: `users.is_admin`, `projects.owner_user_id`, `revoked_tokens` | 2026-12-09 |
 | `a7b8c9d0e1f2` | roles and admin (M1, пакет R1.1): `users.role` → `VARCHAR(20)`; `CHECK ck_users_role_valid` по 5 кодам; данные `DESIGNER → OBSERVER`, `is_admin → role='ADMIN'` | 2026-12-10 |
+| `b8c9d0e1f2a3` | orgs and membership (M2, пакет R1.2): `organizations`; `users.organization_id`, `projects.organization_id` (FK RESTRICT + индексы); `project_members`; backfill `owner_user_id → project_members(role='gip')` | 2026-12-10 |
 
-**Голова:** `a7b8c9d0e1f2`. Откат M1 возвращает DDL (тип, CHECK) и `is_admin`
+**Голова:** `b8c9d0e1f2a3`. Откат M1 возвращает DDL (тип, CHECK) и `is_admin`
 для `ADMIN`, но данные `DESIGNER → OBSERVER` необратимы, а `ORG_HEAD`/`GROUP_LEAD`
 схлопываются в `GIP` — подробности в докстринге ревизии и `TASKS.md` §5.
+Откат M2 удаляет `project_members`, обе колонки `organization_id` и
+`organizations`; `owner_user_id` миграцией не менялся, поэтому повторный
+`upgrade` восстановит членства из владельцев.
 
 **Шаг 5.1 (§5 плана):** миграция **ручная** (`alembic revision -m`, не autogenerate —
 autogenerate тянет pre-existing дрейф типов, см. TASKS.md §4). `upgrade` — явное
@@ -1180,4 +1201,72 @@ autogenerate тянет pre-existing дрейф типов, см. TASKS.md §4).
   **Deprecated с пакета R1.1** (миграция `a7b8c9d0e1f2`): источник истины привилегий —
   роль `ADMIN`; колонка остаётся в схеме, но `require_admin` её не читает.
 - `projects.owner_user_id` — UUID NULL, FK `users.id` ON DELETE RESTRICT, индекс `ix_projects_owner_user_id`; legacy-проекты назначаются первому админу.
+  **Deprecated с пакета R1.2** (решение D2): источник истины — членство
+  `project_members(role_in_project='gip')`; колонка пока продолжает писаться (П-1).
 - `revoked_tokens` — `jti` UUID PK, `user_id` FK, `token_type`, `expires_at`, `revoked_at`, `reason`; индекс `ix_revoked_tokens_expires_at`. Ротация refresh — атомарный single-use.
+
+## 2.41. organizations, project_members, organization_id (R1.2, миграция `b8c9d0e1f2a3`)
+
+Пакет «модель ролей», подзадача R1.2. Решения владельца: D1 (1b —
+`organizations` + FK у пользователей и проектов; в пакете только схема, без
+UI-справочника) и D2 (2c — членство параллельно с `owner_user_id`).
+
+### organizations
+
+**Назначение:** организация (справочник, UI — вне этого пакета).
+
+| Поле | Тип | Ограничения | Описание |
+|------|-----|-------------|----------|
+| id | UUID | PK, default=uuid4 | ID |
+| name | VARCHAR(255) | NOT NULL | Название |
+| created_at | TIMESTAMPTZ | NOT NULL, default=now() | Создано |
+
+**Индексы:** `organizations_pkey` (PK).
+
+**FK (обратные):** от `users.organization_id`, `projects.organization_id`
+(оба `ON DELETE RESTRICT`: организацию с живыми пользователями или проектами
+удалить нельзя — иначе они остались бы без области действия).
+
+### project_members
+
+**Назначение:** членство пользователя в проекте. Параллельно с
+`projects.owner_user_id` (deprecated, см. §2.1): владелец пишется и в колонку,
+и строкой `role_in_project='gip'` (правило П-1 пакета). Проверки доступа пока
+не переведены на членство — это подзадача R3.1.
+
+| Поле | Тип | Ограничения | Описание |
+|------|-----|-------------|----------|
+| id | UUID | PK, default=uuid4 | ID |
+| project_id | UUID | NOT NULL, FK → projects.id ON DELETE CASCADE | Проект |
+| user_id | UUID | NOT NULL, FK → users.id ON DELETE CASCADE | Пользователь |
+| role_in_project | VARCHAR(20) | NOT NULL, default='observer' | `gip` / `group_lead` / `observer` |
+| created_at | TIMESTAMPTZ | NOT NULL, default=now() | Создано |
+| updated_at | TIMESTAMPTZ | NOT NULL, default=now() | Обновлено |
+
+**Ограничения:**
+
+- `uq_project_members_project_user` — `UNIQUE(project_id, user_id)`: пользователь
+  в проекте ровно один раз;
+- `uq_project_members_id_project` — технический `UNIQUE(id, project_id)` для
+  составных FK следующих шагов (раздел и участник — из одного проекта);
+- `uq_project_members_one_gip` — частичный `UNIQUE (project_id)
+  WHERE role_in_project = 'gip'`: у проекта не более одного ГИПа;
+- `ck_project_members_role_valid` — `CHECK (role_in_project IN ('gip',
+  'group_lead', 'observer'))`.
+
+**Индексы:** `project_members_pkey` (PK), `ix_project_members_user_id`,
+`uq_project_members_project_user`, `uq_project_members_id_project`,
+`uq_project_members_one_gip` (частичный UNIQUE).
+
+**Backfill (M2).** Все проекты с `owner_user_id IS NOT NULL` получили строку
+`('gip')`; счётчики пишутся в лог миграции, при расхождении
+«владелец без членства» `upgrade` падает. Проекты без владельца членства не
+получают — после R2.3 они доступны только `ADMIN`/`ORG_HEAD`.
+
+**Откат M2.** `downgrade` удаляет `project_members`, обе колонки
+`organization_id` и `organizations`. Данные членства теряются, но
+`owner_user_id` миграцией не менялся — повторный `upgrade` восстановит
+членства из владельцев.
+
+**Колонки `section_codes` в членстве нет** (отличие от v2 плана): дисциплины
+участника — join-таблица `project_member_sections` в подзадаче R1.4.

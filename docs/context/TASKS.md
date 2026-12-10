@@ -755,6 +755,56 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 10.12.2026 — пакет «модель ролей», R1.2: организации, членство в проекте, backfill владельцев, миграция M2
+
+- ✅ Новая таблица `organizations` (`adapters/db/models/organization.py`):
+  `id UUID PK`, `name VARCHAR(255) NOT NULL`, `created_at TIMESTAMPTZ NOT NULL`.
+  Решение D1 (1b): в пакете только схема, UI-справочника нет.
+- ✅ `users.organization_id` и `projects.organization_id` — `UUID NULL`,
+  FK → `organizations.id` `ON DELETE RESTRICT`, индексы
+  `ix_users_organization_id` / `ix_projects_organization_id`. Домен и
+  репозитории (`domain/entities/user.py`, `project.py`, `user_repo.py`,
+  `project_repo.py`) получили поле в маппинге — иначе `merge()` в `save()`
+  затирал бы колонку NULL'ом.
+- ✅ Новая таблица `project_members` (`adapters/db/models/project_member.py`):
+  `id`, `project_id` (CASCADE), `user_id` (CASCADE),
+  `role_in_project VARCHAR(20) NOT NULL` (`gip`/`group_lead`/`observer`),
+  `created_at`, `updated_at`; `UNIQUE(project_id, user_id)`, технический
+  `UNIQUE(id, project_id)` для составных FK следующих шагов, частичный
+  `UNIQUE(project_id) WHERE role_in_project='gip'`, индекс `(user_id)`.
+  Колонки `section_codes` **нет** — дисциплины будут join-таблицей (R1.4).
+- ✅ Домен/порт/адаптер: `ProjectMemberRole` (`domain/value_objects/enums.py`),
+  сущность `ProjectMember`, порт `ProjectMemberRepository`
+  (`domain/ports/repositories.py`), `SqlAlchemyProjectMemberRepository`,
+  DI `get_project_member_repo` / `ProjectMemberRepoDep`.
+- ✅ Миграция **M2** `b8c9d0e1f2a3` (`down_revision=a7b8c9d0e1f2`): DDL трёх
+  объектов + backfill `projects.owner_user_id → project_members(role='gip')`,
+  счётчики в лог и отказ, если остались владельцы без членства или число
+  ГИПов не совпало с числом владельцев. `projects.owner_user_id` не меняется
+  (П-1); колонка — **deprecated** (D2).
+- ✅ **Проверка на живой БД (`gip_assistant`, 7 шагов):** `current`
+  `a7b8c9d0e1f2` → `upgrade head` ок → `alembic check` — «No new upgrade
+  operations detected» → данные → `downgrade -1` ок (таблицы и колонки
+  удалены, 25 проектов/владельцы целы) → `upgrade head` ок повторно →
+  `current` = `b8c9d0e1f2a3`.
+- ✅ **Backfill:** в dev-БД на момент шага было **0 проектов с
+  `owner_user_id`** — backfill создал 0 строк. Проверка механики выполнена на
+  2 проектах с временно назначенным владельцем: создано 2 членства, `gip`=2,
+  владельцев=2, сирот=0; затем данные возвращены в исходное состояние
+  (`owner_user_id = NULL`, 2 строки членства удалены). Итог: 25 проектов,
+  0 владельцев, 0 членств.
+- ✅ Тесты: новый `tests/test_project_members.py` — 8 passed (UNIQUE
+  «проект+пользователь», «один `gip` на проект», наличие технического
+  `UNIQUE(id, project_id)` в БД, каскад при удалении проекта и пользователя,
+  `RESTRICT` организации, backfill-инвариант «нет владельца без членства»,
+  round-trip репозитория). Полный прогон: **1048 → 1056 passed**, 0 failed;
+  6 пре-существующих ERROR в `test_storage_adapters.py` — sandbox запрещает
+  запись в `backend/uploads/` (были и до изменения, к R1.2 отношения не имеют).
+- ✅ `ruff check --no-cache` затронутых файлов — 0 замечаний.
+- ⚠️ `adapters/api/access.py` **не менялся**: изоляция остаётся на
+  `owner_user_id` до подзадачи R3.1 (правка гварда в R1.2 не требовалась).
+- ⏳ Ветка `refactor/roles-model`; push не выполнялся (по правилу свода).
+
 ### 10.12.2026 — пакет «модель ролей», R1.1: роли ORG_HEAD/GROUP_LEAD/ADMIN, удаление DESIGNER, миграция M1
 
 - ✅ `UserRole`: `DESIGNER` удалён (решение владельца D7); добавлены `ORG_HEAD`,
@@ -1401,10 +1451,10 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 805 (09.12.2026; шаг 5.3: +57 = 49 новых кейсов + 8 косметик 5.2) | — |
+| Тесты pytest (backend) | 1056 (10.12.2026, полный прогон: 1056 passed, 0 failed; 6 ERROR в `test_storage_adapters.py` — sandbox без записи в `backend/uploads/`) | — |
 | `ruff check backend/` | 184 (baseline 184; шаг 5.3 — новых 0) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
-| Таблиц в БД | 48 = 47 прикладных + служебная `alembic_version` (09.12.2026: шаг 5.1 +7, шаг 5.2 +4, шаг 5.3 +3) | — |
+| Таблиц в БД | 51 = 50 прикладных + служебная `alembic_version` (10.12.2026; R1.2: +2 — `organizations`, `project_members`) | — |
 | `sa.Enum`-колонок с `values_callable` | 18 из 18 (09.12.2026: +5 enum шага 5.2) | 18 из 18 |
 | Эндпоинтов API | +9 операций шага 5.3 (3 pull + 5 чтения + health; OpenAPI — пересчитать при приёмке) | — |
 | Клиентов | 0 | 1 пилот |
@@ -1412,8 +1462,8 @@ DecisionLink), не смешиваются с 6.11a–e.
 | `docs/context/` готовность | 9/9 файлов + `docs/README.md` | 9/9 |
 | UI Уровня 1 | 100% | — |
 | UI Уровня 1.5 | 100% | — |
-| Портов репозиториев | 27 (09.12.2026: +4 — `ReleaseStage`, `BacklogItem`, `ExternalIdLink`, `SpineCallLog`; шаг 5.2: +5 — `ReleaseStageMilestone`, `ManagementDecision`, `ImplementationPlan`, `SpineOutbox`, `ExternalStructureResolver`) | — |
-| Репозиториев SQLAlchemy | 21 (+4 адаптера шага 5.1) | — |
+| Портов репозиториев | 40 (сверено `grep` 10.12.2026; R1.2: +1 — `ProjectMemberRepository`) | — |
+| Репозиториев SQLAlchemy | 40 классов `SqlAlchemy*Repository` (10.12.2026; R1.2: +1 — `SqlAlchemyProjectMemberRepository`) | — |
 | Сервисов | 21 (+`BacklogItemService`, шаг 5.1) | — |
 | API-клиентов | 12 (+`rfiAgentApi`) | — |
 | Хуков TanStack Query | 56 (+3: `useRfiAgent*`) | — |

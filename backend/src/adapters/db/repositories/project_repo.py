@@ -70,6 +70,7 @@ class SqlAlchemyProjectRepository(ProjectRepository):
             client=model.client,
             contract_number=model.contract_number,
             owner_user_id=model.owner_user_id,
+            organization_id=model.organization_id,
             data_security_level=DataSecurityLevel(model.data_security_level),
             created_at=model.created_at,
             updated_at=model.updated_at,
@@ -85,5 +86,6 @@ class SqlAlchemyProjectRepository(ProjectRepository):
             client=domain.client,
             contract_number=domain.contract_number,
             owner_user_id=domain.owner_user_id,
+            organization_id=domain.organization_id,
             data_security_level=domain.data_security_level.value,
         )

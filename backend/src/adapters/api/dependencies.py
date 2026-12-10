@@ -41,6 +41,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyNormRepository,
     SqlAlchemyPremiseRepository,
     SqlAlchemyPresentationOutcomeRepository,
+    SqlAlchemyProjectMemberRepository,
     SqlAlchemyProjectRepository,
     SqlAlchemyProjectStandardRepository,
     SqlAlchemyReleaseStageMilestoneRepository,
@@ -102,6 +103,7 @@ from backend.src.domain.ports.repositories import (
     NormRepository,
     PremiseRepository,
     PresentationOutcomeRepository,
+    ProjectMemberRepository,
     ProjectRepository,
     ProjectStandardRepository,
     ReleaseStageMilestoneRepository,
@@ -196,6 +198,10 @@ DbSession = Annotated[AsyncSession, Depends(get_db_session)]
 
 def get_project_repo(session: DbSession) -> ProjectRepository:
     return SqlAlchemyProjectRepository(session)
+
+
+def get_project_member_repo(session: DbSession) -> ProjectMemberRepository:
+    return SqlAlchemyProjectMemberRepository(session)
 
 
 def get_task_repo(session: DbSession) -> TaskRepository:
@@ -309,6 +315,9 @@ def get_agent_log_repo(session: DbSession) -> AgentLogRepository:
 
 
 ProjectRepoDep = Annotated[ProjectRepository, Depends(get_project_repo)]
+ProjectMemberRepoDep = Annotated[
+    ProjectMemberRepository, Depends(get_project_member_repo)
+]
 TaskRepoDep = Annotated[TaskRepository, Depends(get_task_repo)]
 CrossTaskRepoDep = Annotated[CrossTaskRepository, Depends(get_cross_task_repo)]
 ImportLogRepoDep = Annotated[ImportLogRepository, Depends(get_import_log_repo)]

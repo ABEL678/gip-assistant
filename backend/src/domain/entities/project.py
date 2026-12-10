@@ -18,6 +18,8 @@ class Project:
     contract_number: str | None = None
     data_security_level: DataSecurityLevel = DataSecurityLevel.GREEN
     owner_user_id: UUID | None = None
+    # Организация-заказчик работ (пакет R1.2). None — организация не задана.
+    organization_id: UUID | None = None
     id: UUID = field(default_factory=uuid4)
     created_at: datetime | None = None
     updated_at: datetime | None = None

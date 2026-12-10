@@ -50,6 +50,19 @@ class UserRole(StrEnum):
     OBSERVER = "OBSERVER"  # Наблюдатель
 
 
+class ProjectMemberRole(StrEnum):
+    """Роль пользователя в проекте (членство, `project_members`).
+
+    Глобальная роль (`UserRole`) отвечает за область по всей системе, роль в
+    проекте — только за конкретный проект. `ORG_HEAD` и `ADMIN` в членстве не
+    нуждаются: их доступ вычисляется глобальной ролью.
+    """
+
+    GIP = "gip"  # ГИП проекта
+    GROUP_LEAD = "group_lead"  # Руководитель группы (дисциплины — следующий шаг)
+    OBSERVER = "observer"  # Наблюдатель: чтение проекта
+
+
 class ImportStatus(StrEnum):
     """Статус импорта Excel."""
 

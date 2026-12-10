@@ -16,6 +16,7 @@ class Project(Base, TimestampMixin):
     __tablename__ = "projects"
     __table_args__ = (
         Index("ix_projects_owner_user_id", "owner_user_id"),
+        Index("ix_projects_organization_id", "organization_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -31,6 +32,13 @@ class Project(Base, TimestampMixin):
     owner_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    # Организация-заказчик работ по проекту (пакет R1.2, решение D1).
+    # Пока не читается проверками прав: область ORG_HEAD — следующий шаг.
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
         nullable=True,
     )
     data_security_level: Mapped[DataSecurityLevel] = mapped_column(

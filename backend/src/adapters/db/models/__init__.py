@@ -34,11 +34,13 @@ from backend.src.adapters.db.models.management_decision import (
     ManagementDecisionModel,
 )
 from backend.src.adapters.db.models.norm import NormModel
+from backend.src.adapters.db.models.organization import Organization
 from backend.src.adapters.db.models.premise import PremiseModel
 from backend.src.adapters.db.models.presentation_outcome import (
     PresentationOutcomeModel,
 )
 from backend.src.adapters.db.models.project import Project
+from backend.src.adapters.db.models.project_member import ProjectMember
 from backend.src.adapters.db.models.project_standard import ProjectStandardModel
 from backend.src.adapters.db.models.release_stage import ReleaseStageModel
 from backend.src.adapters.db.models.release_stage_milestone import (
@@ -88,9 +90,11 @@ __all__ = [
     "LLMSettingsModel",
     "ManagementDecisionModel",
     "NormModel",
+    "Organization",
     "PremiseModel",
     "PresentationOutcomeModel",
     "Project",
+    "ProjectMember",
     "ProjectStandardModel",
     "ReleaseStageMilestoneModel",
     "ReleaseStageModel",

@@ -68,6 +68,7 @@ class SqlAlchemyUserRepository(UserRepository):
             telegram_id=model.telegram_id,
             is_active=model.is_active,
             is_admin=model.is_admin,
+            organization_id=model.organization_id,
             created_at=model.created_at,
             password_hash=model.password_hash,
         )
@@ -82,5 +83,6 @@ class SqlAlchemyUserRepository(UserRepository):
             telegram_id=domain.telegram_id,
             is_active=domain.is_active,
             is_admin=domain.is_admin,
+            organization_id=domain.organization_id,
             password_hash=domain.password_hash,
         )

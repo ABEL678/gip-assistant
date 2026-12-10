@@ -8,6 +8,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    ForeignKey,
     Index,
     String,
     func,
@@ -35,6 +36,7 @@ class User(Base):
             "role IN ('GIP', 'ORG_HEAD', 'GROUP_LEAD', 'ADMIN', 'OBSERVER')",
             name="ck_users_role_valid",
         ),
+        Index("ix_users_organization_id", "organization_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -46,6 +48,13 @@ class User(Base):
     telegram_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     role: Mapped[str] = mapped_column(String(20), nullable=False, default="OBSERVER")
     email: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # Организация сотрудника (пакет R1.2, решение D1). RESTRICT: организацию с
+    # живыми пользователями удалить нельзя — они остались бы без области прав.
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     # Deprecated (пакет R1.1): источник истины привилегий — роль ADMIN.

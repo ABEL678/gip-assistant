@@ -24,6 +24,26 @@ class SqlAlchemyProjectMemberRepository(ProjectMemberRepository):
         model = result.scalar_one_or_none()
         return self._to_domain(model) if model else None
 
+    async def get_by_id_and_project(
+        self,
+        member_id: UUID,
+        project_id: UUID,
+    ) -> ProjectMember | None:
+        """Членство по id **и** проекту (аудит безопасности F-2).
+
+        Условие `project_id` стоит в самом запросе, а не в вызывающем коде:
+        иначе мутация по `member_id` из запроса адресовала бы объект чужого
+        проекта. `None` возвращается и когда членства нет, и когда оно другого
+        проекта — различение дало бы оракул существования (роуты отвечают 404).
+        """
+        stmt = select(ProjectMemberModel).where(
+            ProjectMemberModel.id == member_id,
+            ProjectMemberModel.project_id == project_id,
+        )
+        result = await self._session.execute(stmt)
+        model = result.scalar_one_or_none()
+        return self._to_domain(model) if model else None
+
     async def get_by_project(self, project_id: UUID) -> list[ProjectMember]:
         stmt = (
             select(ProjectMemberModel)

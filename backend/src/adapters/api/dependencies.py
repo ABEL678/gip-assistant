@@ -1163,9 +1163,18 @@ def get_project_section_service(
 def get_project_service(
     project_repo: ProjectRepoDep,
     member_repo: ProjectMemberRepoDep,
+    user_repo: UserRepoDep,
 ) -> ProjectService:
-    """Сервис проекта: создание и смена владельца с двойной записью (П-1)."""
-    return ProjectService(project_repo=project_repo, member_repo=member_repo)
+    """Сервис проекта: создание и смена владельца с двойной записью (П-1).
+
+    `user_repo` нужен смене владельца: целевого пользователя проверяем до
+    записи (аудит F-1) — иначе несуществующий UUID падает `IntegrityError` (500).
+    """
+    return ProjectService(
+        project_repo=project_repo,
+        member_repo=member_repo,
+        user_repo=user_repo,
+    )
 
 
 def get_project_member_service(

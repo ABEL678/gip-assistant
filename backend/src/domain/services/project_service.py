@@ -28,24 +28,65 @@
 оставляет след того, что человек в проекте был. Понижение выполняется
 **до** выдачи `gip` новому владельцу, иначе частичный UNIQUE отвергнет вставку.
 
-Домен без I/O: всё через порты `ProjectRepository` и `ProjectMemberRepository`.
+**Смена владельца — привилегированная операция** (аудит безопасности F-1).
+`change_owner` принимает актора и проверяет право менять состав проекта
+**внутри домена**, а не оставляет это гварду `enforce_ownership`: до R3.1
+гвард owner-only, и его достаточно, но в день перевода изоляции на членство
+(правило П-3) участник проекта — включая `observer` — иначе сменил бы
+владельца на себя. Правило (матрица плана `plan_roles_v3.md` §3.2, операция
+`MEMBERS`; ужесточение для передачи владения — см. `_ensure_can_change_owner`):
+`ADMIN` (роль или deprecated-флаг), текущий владелец, участник с ролью `gip`,
+а для проекта **без владельца** — глобальная роль `GIP`/`ORG_HEAD`
+(легаси-путь `bootstrap_admin --assign-legacy-projects`).
+
+Домен без I/O: всё через порты `ProjectRepository`, `ProjectMemberRepository`
+и `UserRepository`.
 """
 
 from __future__ import annotations
 
 from uuid import UUID
 
-from backend.src.domain.entities.project import Project, ProjectNotFoundError
+from backend.src.domain.entities.project import (
+    Project,
+    ProjectNotFoundError,
+    ProjectOwnerChangeDeniedError,
+    ProjectOwnerInactiveError,
+    ProjectOwnerNotFoundError,
+    ProjectOwnerRequiredError,
+)
 from backend.src.domain.entities.project_member import ProjectMember
+from backend.src.domain.entities.user import User
 from backend.src.domain.ports.repositories import (
     ProjectMemberRepository,
     ProjectRepository,
+    UserRepository,
 )
 from backend.src.domain.value_objects.enums import (
     DataSecurityLevel,
     ProjectMemberRole,
     StageType,
+    UserRole,
 )
+
+
+def _is_admin(actor: User) -> bool:
+    """Администратор: роль `ADMIN` (решение D3) либо deprecated-флаг `is_admin`.
+
+    Флаг — совместимость до R3.1/F-5: пока часть рантайм-проверок (`access.py`,
+    `project_access.py`) читает флаг, а не роль, администратор без флага
+    получил бы 403 на смене владельца. После перевода проверок на роль
+    (R3.1, находка F-5) ветку с флагом убрать.
+    """
+    return actor.role is UserRole.ADMIN or actor.is_admin
+
+
+#: Глобальные роли, которым разрешено назначить владельца **безвладельному**
+#: проекту (легаси-проекты `owner_user_id IS NULL`, `bootstrap_admin
+#: --assign-legacy-projects`). Согласовано с матрицей плана §3.2: `CREATE` (E1)
+#: есть у `GIP`/`ORG_HEAD`/`ADMIN`; `GROUP_LEAD`/`OBSERVER` — нет, иначе любой
+#: наблюдатель присвоил бы себе бесхозный проект.
+_OWNERLESS_PROJECT_CLAIM_ROLES = frozenset({UserRole.GIP, UserRole.ORG_HEAD})
 
 
 class ProjectService:
@@ -55,9 +96,11 @@ class ProjectService:
         self,
         project_repo: ProjectRepository,
         member_repo: ProjectMemberRepository,
+        user_repo: UserRepository,
     ) -> None:
         self._project_repo = project_repo
         self._member_repo = member_repo
+        self._user_repo = user_repo
 
     # ---------- Создание ----------
 
@@ -120,7 +163,9 @@ class ProjectService:
     async def change_owner(
         self,
         project_id: UUID,
-        new_owner_id: UUID | None,
+        new_owner_id: UUID,
+        *,
+        actor: User,
     ) -> Project:
         """Сменить владельца проекта, сохранив инвариант П-1.
 
@@ -131,11 +176,20 @@ class ProjectService:
 
         Args:
             project_id: Проект.
-            new_owner_id: Новый владелец; `None` — снять владельца (членство
-                прежнего понижается до `observer`).
+            new_owner_id: Новый владелец. Обязателен: проект без владельца
+                запрещён (`ProjectOwnerRequiredError`) — такой проект не имеет
+                `gip`-членства и после R3.1 (П-3) стал бы невидим всем, кроме
+                администратора, а прежний владелец сохранил бы чтение.
+            actor: Кто выполняет операцию. Право проверяется доменным
+                правилом `_ensure_can_change_owner` (аудит F-1), а не роутом.
 
         Raises:
             ProjectNotFoundError: проекта нет.
+            ProjectOwnerChangeDeniedError: у актора нет права менять состав
+                проекта (403).
+            ProjectOwnerRequiredError: `new_owner_id` не передан (409).
+            ProjectOwnerNotFoundError: целевого пользователя нет (404).
+            ProjectOwnerInactiveError: целевой пользователь деактивирован (409).
 
         Returns:
             Сохранённый проект с новым `owner_user_id`.
@@ -143,6 +197,17 @@ class ProjectService:
         project = await self._project_repo.get_by_id(project_id)
         if project is None:
             raise ProjectNotFoundError(f"проект не найден: {project_id}")
+
+        # Право проверяется до любых чтений/записей о цели: чужой актор не
+        # должен узнать даже, существует ли переданный `new_owner_id`.
+        await self._ensure_can_change_owner(project, actor)
+
+        if new_owner_id is None:
+            raise ProjectOwnerRequiredError(
+                f"проект {project_id} нельзя оставить без владельца: "
+                "проект без `gip`-членства недоступен участникам"
+            )
+        await self._validate_new_owner(project_id, new_owner_id)
 
         previous_owner_id = project.owner_user_id
         if previous_owner_id == new_owner_id:
@@ -160,6 +225,88 @@ class ProjectService:
         return saved
 
     # ---------- Внутренние операции ----------
+
+    async def _ensure_can_change_owner(self, project: Project, actor: User) -> None:
+        """Проверить право актора менять владельца/состав проекта (F-1).
+
+        Правило (матрица плана §3.2, операция `MEMBERS`; `ADMIN` — все
+        проекты). Разрешено:
+
+        1. администратор платформы (`ADMIN` или deprecated-флаг);
+        2. текущий владелец проекта — он передаёт своё;
+        3. участник проекта с ролью `gip` — ГИП проекта;
+        4. для проекта **без владельца** — глобальная роль `GIP`/`ORG_HEAD`
+           (легаси-путь `bootstrap_admin --assign-legacy-projects`; `CREATE`
+           (E1) по матрице у них есть, у `GROUP_LEAD`/`OBSERVER` — нет).
+
+        `GROUP_LEAD` и `OBSERVER` не проходят сознательно, хотя матрица §3.2
+        даёт `GROUP_LEAD` операцию `MEMBERS`: смена владельца выдаёт роль `gip`
+        (и колонку `owner_user_id`), то есть это повышение в правах. Разрешить
+        её роли ниже `gip` — воспроизвести сценарий 1 из аудита F-1
+        («участник делает себя владельцем»); сужение `MEMBERS` до «состав без
+        владельца» и полноценный `can()` — R3.2.
+
+        Область `ORG_HEAD` по организации здесь не реализуется: проверки прав
+        живут в `access.py` и переписываются в R3.1 (F-5), второй источник
+        политики только разошёлся бы с первым.
+
+        Raises:
+            ProjectOwnerChangeDeniedError: ни одно условие не выполнено.
+        """
+        if _is_admin(actor):
+            return
+
+        if project.owner_user_id is not None and project.owner_user_id == actor.id:
+            return
+
+        membership = await self._member_repo.get_by_project_and_user(
+            project_id=project.id, user_id=actor.id
+        )
+        if (
+            membership is not None
+            and membership.role_in_project is ProjectMemberRole.GIP
+        ):
+            return
+
+        if (
+            project.owner_user_id is None
+            and actor.role in _OWNERLESS_PROJECT_CLAIM_ROLES
+        ):
+            return
+
+        raise ProjectOwnerChangeDeniedError(
+            f"пользователь {actor.id} не может менять владельца проекта "
+            f"{project.id}: нужен ADMIN, текущий владелец или роль gip проекта"
+        )
+
+    async def _validate_new_owner(
+        self,
+        project_id: UUID,
+        new_owner_id: UUID,
+    ) -> None:
+        """Проверить целевого владельца до записи (F-1, сценарий 2).
+
+        Несуществующий `new_owner_id` раньше доходил до `upsert` и падал
+        `IntegrityError` (500) вместо 404; деактивированный пользователь
+        сделал бы проект неуправляемым.
+
+        Raises:
+            ProjectOwnerNotFoundError: пользователя нет (404).
+            ProjectOwnerInactiveError: пользователь деактивирован (409).
+        """
+        new_owner = await self._user_repo.get_by_id(new_owner_id)
+        if new_owner is None:
+            raise ProjectOwnerNotFoundError(
+                f"пользователь {new_owner_id} не найден: "
+                f"владельцем проекта {project_id} может стать только "
+                "существующий пользователь"
+            )
+        if not new_owner.is_active:
+            raise ProjectOwnerInactiveError(
+                f"пользователь {new_owner_id} деактивирован: "
+                f"передача ему проекта {project_id} сделала бы проект "
+                "неуправляемым"
+            )
 
     async def _write_owner_membership(self, project: Project) -> None:
         """Идемпотентно записать членство владельца `gip` (правило П-1)."""

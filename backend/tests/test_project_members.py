@@ -27,11 +27,21 @@ from backend.src.adapters.db.repositories.project_member_repo import (
 from backend.src.adapters.db.repositories.project_repo import (
     SqlAlchemyProjectRepository,
 )
+from backend.src.adapters.db.repositories.user_repo import (
+    SqlAlchemyUserRepository,
+)
 from backend.src.adapters.db.session import AsyncSessionLocal
-from backend.src.domain.entities.project import ProjectNotFoundError
+from backend.src.domain.entities.project import (
+    ProjectNotFoundError,
+    ProjectOwnerChangeDeniedError,
+    ProjectOwnerInactiveError,
+    ProjectOwnerNotFoundError,
+    ProjectOwnerRequiredError,
+)
 from backend.src.domain.entities.project_member import ProjectMember
+from backend.src.domain.entities.user import User
 from backend.src.domain.services.project_service import ProjectService
-from backend.src.domain.value_objects.enums import ProjectMemberRole
+from backend.src.domain.value_objects.enums import ProjectMemberRole, UserRole
 
 #: Инвариант П-1: у проекта с непустым владельцем есть членство **этого же**
 #: пользователя с ролью `gip`. Обратное неверно: членство без владельца
@@ -356,7 +366,22 @@ def _service(session) -> ProjectService:
     return ProjectService(
         project_repo=SqlAlchemyProjectRepository(session),
         member_repo=SqlAlchemyProjectMemberRepository(session),
+        user_repo=SqlAlchemyUserRepository(session),
     )
+
+
+def _actor(
+    user_id: UUID,
+    role: UserRole = UserRole.OBSERVER,
+    *,
+    is_admin: bool = False,
+) -> User:
+    """Актор операции (доменная сущность: сервис не грузит актора из БД).
+
+    Роль `OBSERVER` по умолчанию — «самый слабый» актор; тесты, где право есть,
+    явно передают `ADMIN`/`GIP` или опираются на владение/членство.
+    """
+    return User(id=user_id, name="Актор", role=role, is_admin=is_admin)
 
 
 async def _owner_invariant_violations() -> int:
@@ -409,8 +434,8 @@ async def test_create_project_membership_is_idempotent(
     # и прямой upsert членства — ни один не должен создать вторую строку.
     async with AsyncSessionLocal() as session:
         service = _service(session)
-        await service.change_owner(project.id, owner_id)
-        await service.change_owner(project.id, owner_id)
+        await service.change_owner(project.id, owner_id, actor=_actor(owner_id))
+        await service.change_owner(project.id, owner_id, actor=_actor(owner_id))
         await SqlAlchemyProjectMemberRepository(session).upsert(
             ProjectMember(
                 project_id=project.id,
@@ -492,6 +517,62 @@ async def test_create_project_without_owner_creates_no_membership(
     assert total == 0
 
 
+async def test_create_project_rolls_back_when_membership_write_fails(
+    gate_ctx: dict[str, list[UUID]],
+) -> None:
+    """Атомарность П-1: исключение при записи членства ⇒ проекта в БД нет (P-5).
+
+    Приёмочный аудит P-5/MAJOR-5: атомарность «проект + членство в одной
+    транзакции» держалась только на устройстве `get_db_session`, ни один тест
+    не падал, если сервис начнёт глотать ошибку членства. Здесь репозиторий
+    членства бросает `RuntimeError`: сервис обязан пробросить исключение, а
+    после отката в БД не должно остаться ни проекта, ни членства. Мутация
+    «обернуть `_write_owner_membership` в `try/except: pass`» роняет этот тест.
+    """
+    owner_id = await _make_user(gate_ctx)
+    code = f"P1RB-{uuid4()}"
+
+    class _FailingMemberRepo:
+        """Обёртка репозитория членства: `upsert` падает (членство не записалось)."""
+
+        def __init__(self, inner) -> None:
+            self._inner = inner
+
+        async def upsert(self, member):  # noqa: ANN001, ANN201
+            raise RuntimeError("запись членства упала (модель отказа П-1)")
+
+        def __getattr__(self, name: str):
+            return getattr(self._inner, name)
+
+    async with AsyncSessionLocal() as session:
+        service = ProjectService(
+            project_repo=SqlAlchemyProjectRepository(session),
+            member_repo=_FailingMemberRepo(
+                SqlAlchemyProjectMemberRepository(session)
+            ),
+            user_repo=SqlAlchemyUserRepository(session),
+        )
+        with pytest.raises(RuntimeError, match="членства"):
+            await service.create_project(
+                name="Проект с упавшим членством",
+                code=code,
+                owner_user_id=owner_id,
+            )
+        await session.rollback()
+
+    async with AsyncSessionLocal() as session:
+        project = await session.scalar(
+            select(ProjectModel).where(ProjectModel.code == code)
+        )
+        memberships = await session.scalar(
+            select(func.count())
+            .select_from(ProjectMemberModel)
+            .where(ProjectMemberModel.user_id == owner_id)
+        )
+    assert project is None, "исключение обязано откатить INSERT проекта (П-1)"
+    assert memberships == 0
+
+
 async def test_owner_membership_invariant_holds() -> None:
     """Инвариант П-1 на всей БД: владелец ⇒ членство `gip` этого пользователя.
 
@@ -528,7 +609,9 @@ async def test_change_owner_demotes_previous_gip(
 
     async with AsyncSessionLocal() as session:
         service = _service(session)
-        updated = await service.change_owner(project.id, second_owner)
+        updated = await service.change_owner(
+            project.id, second_owner, actor=_actor(first_owner)
+        )
         await session.commit()
 
         assert updated.owner_user_id == second_owner
@@ -554,10 +637,17 @@ async def test_change_owner_demotes_previous_gip(
     assert await _owner_invariant_violations() == 0
 
 
-async def test_change_owner_to_none_demotes_and_clears(
+async def test_change_owner_to_none_is_rejected(
     gate_ctx: dict[str, list[UUID]],
 ) -> None:
-    """Снятие владельца: `owner_user_id = NULL`, прежний `gip` → `observer`."""
+    """Проект нельзя оставить без владельца — явное решение по F-1.
+
+    `new_owner_id=None` запрещён: проект без `owner_user_id` не получает
+    `gip`-членства, после R3.1 (П-3 «нет членства — нет доступа») он стал бы
+    невидим всем, кроме администратора, а прежний владелец, понижённый до
+    `observer`, сохранил бы чтение. Состояние проверяется как «не изменилось»:
+    и колонка, и членство `gip` остаются на месте.
+    """
     owner_id = await _make_user(gate_ctx)
 
     async with AsyncSessionLocal() as session:
@@ -572,16 +662,20 @@ async def test_change_owner_to_none_demotes_and_clears(
 
     async with AsyncSessionLocal() as session:
         service = _service(session)
-        updated = await service.change_owner(project.id, None)
-        await session.commit()
-        assert updated.owner_user_id is None
+        with pytest.raises(ProjectOwnerRequiredError, match="без владельца"):
+            await service.change_owner(project.id, None, actor=_actor(owner_id))
+        await session.rollback()
 
     async with AsyncSessionLocal() as session:
+        stored = await SqlAlchemyProjectRepository(session).get_by_id(project.id)
         member = await SqlAlchemyProjectMemberRepository(
             session
         ).get_by_project_and_user(project.id, owner_id)
+
+    assert stored is not None
+    assert stored.owner_user_id == owner_id, "владелец не должен сниматься"
     assert member is not None
-    assert member.role_in_project is ProjectMemberRole.OBSERVER
+    assert member.role_in_project is ProjectMemberRole.GIP
 
 
 async def test_change_owner_unknown_project_raises(
@@ -591,4 +685,248 @@ async def test_change_owner_unknown_project_raises(
     owner_id = await _make_user(gate_ctx)
     async with AsyncSessionLocal() as session:
         with pytest.raises(ProjectNotFoundError):
-            await _service(session).change_owner(uuid4(), owner_id)
+            await _service(session).change_owner(
+                uuid4(), owner_id, actor=_actor(owner_id)
+            )
+
+
+# ---------- F-1: право менять владельца и валидация цели ----------
+
+
+async def _project_with_owner(
+    ctx: dict[str, list[UUID]],
+    owner_id: UUID | None,
+    name: str = "Проект F-1",
+) -> UUID:
+    """Проект, созданный штатным путём (П-1), с записью id в teardown."""
+    async with AsyncSessionLocal() as session:
+        project = await _service(session).create_project(
+            name=name, code=f"F1-{uuid4()}", owner_user_id=owner_id
+        )
+        await session.commit()
+        ctx["project_ids"].append(project.id)
+        return project.id
+
+
+async def _add_member(
+    project_id: UUID,
+    user_id: UUID,
+    role: ProjectMemberRole,
+) -> None:
+    async with AsyncSessionLocal() as session:
+        await SqlAlchemyProjectMemberRepository(session).upsert(
+            ProjectMember(
+                project_id=project_id,
+                user_id=user_id,
+                role_in_project=role,
+            )
+        )
+        await session.commit()
+
+
+async def test_observer_member_cannot_change_owner(
+    gate_ctx: dict[str, list[UUID]],
+) -> None:
+    """`observer` проекта не может сменить владельца (аудит F-1, сценарий 1).
+
+    До правки это выродилось бы в самоэскалацию: гвард R3.1 станет
+    membership-based, а сервис прав не проверял — любой участник сделал бы
+    себя владельцем через `PATCH /owner`.
+    """
+    owner_id = await _make_user(gate_ctx)
+    observer_id = await _make_user(gate_ctx)
+    project_id = await _project_with_owner(gate_ctx, owner_id)
+    await _add_member(project_id, observer_id, ProjectMemberRole.OBSERVER)
+
+    async with AsyncSessionLocal() as session:
+        with pytest.raises(ProjectOwnerChangeDeniedError):
+            await _service(session).change_owner(
+                project_id, observer_id, actor=_actor(observer_id)
+            )
+        await session.rollback()
+
+    await _assert_owner_unchanged(project_id, owner_id)
+
+
+async def test_group_lead_member_cannot_change_owner(
+    gate_ctx: dict[str, list[UUID]],
+) -> None:
+    """`group_lead` (участник, не ГИП) не может сменить владельца.
+
+    Матрица §3.2 даёт `GROUP_LEAD` операцию `MEMBERS`, но передача владения
+    выдаёт роль `gip` — это повышение; правило ужесточено сознательно до
+    полного `can()` в R3.2 (обоснование — docstring сервиса).
+    """
+    owner_id = await _make_user(gate_ctx)
+    lead_id = await _make_user(gate_ctx)
+    project_id = await _project_with_owner(gate_ctx, owner_id)
+    await _add_member(project_id, lead_id, ProjectMemberRole.GROUP_LEAD)
+
+    async with AsyncSessionLocal() as session:
+        with pytest.raises(ProjectOwnerChangeDeniedError):
+            await _service(session).change_owner(
+                project_id, lead_id, actor=_actor(lead_id, UserRole.GROUP_LEAD)
+            )
+        await session.rollback()
+
+    await _assert_owner_unchanged(project_id, owner_id)
+
+
+async def test_project_admin_can_change_owner(
+    gate_ctx: dict[str, list[UUID]],
+) -> None:
+    """Администратор (роль `ADMIN`) может сменить владельца чужого проекта."""
+    owner_id = await _make_user(gate_ctx)
+    new_owner_id = await _make_user(gate_ctx)
+    admin_id = await _make_user(gate_ctx)
+    project_id = await _project_with_owner(gate_ctx, owner_id)
+
+    async with AsyncSessionLocal() as session:
+        updated = await _service(session).change_owner(
+            project_id, new_owner_id, actor=_actor(admin_id, UserRole.ADMIN)
+        )
+        await session.commit()
+        assert updated.owner_user_id == new_owner_id
+
+    await _assert_owner_unchanged(project_id, new_owner_id)
+
+
+async def test_deprecated_admin_flag_still_allows_change(
+    gate_ctx: dict[str, list[UUID]],
+) -> None:
+    """Совместимость F-5: флаг `is_admin` пока равнозначен роли `ADMIN`.
+
+    Пока часть рантайм-проверок (`access.py`, `project_access.py`) читает флаг,
+    администратор без роли должен сохранять право; ветка уйдёт вместе с F-5 в
+    R3.1.
+    """
+    owner_id = await _make_user(gate_ctx)
+    new_owner_id = await _make_user(gate_ctx)
+    flag_admin_id = await _make_user(gate_ctx)
+    project_id = await _project_with_owner(gate_ctx, owner_id)
+
+    async with AsyncSessionLocal() as session:
+        await _service(session).change_owner(
+            project_id,
+            new_owner_id,
+            actor=_actor(flag_admin_id, UserRole.OBSERVER, is_admin=True),
+        )
+        await session.commit()
+
+    await _assert_owner_unchanged(project_id, new_owner_id)
+
+
+async def test_project_gip_member_can_restore_owner_column(
+    gate_ctx: dict[str, list[UUID]],
+) -> None:
+    """Участник с ролью `gip` проходит проверку даже при пустой колонке.
+
+    Моделируется рассогласованное (легаси) состояние: `gip`-членство есть, а
+    `owner_user_id` потерян. Право ГИПа проекта не должно зависеть от
+    deprecated-колонки — иначе восстановить инвариант П-1 некому, кроме
+    администратора. Восстановление идёт идемпотентным путём (владелец = актор):
+    передать проект третьему лицу из такого состояния нельзя — вторую строку
+    `gip` отвергнет `uq_project_members_one_gip` (известная находка m-6,
+    лечится отдельно).
+    """
+    gip_id = await _make_user(gate_ctx)
+    project_id = await _project_with_owner(gate_ctx, gip_id)
+
+    async with AsyncSessionLocal() as session:
+        project = await SqlAlchemyProjectRepository(session).get_by_id(project_id)
+        assert project is not None
+        project.owner_user_id = None
+        await SqlAlchemyProjectRepository(session).save(project)
+        await session.commit()
+
+    async with AsyncSessionLocal() as session:
+        restored = await _service(session).change_owner(
+            project_id, gip_id, actor=_actor(gip_id)
+        )
+        await session.commit()
+        assert restored.owner_user_id == gip_id
+
+    await _assert_owner_unchanged(project_id, gip_id)
+
+
+async def test_ownerless_project_can_be_claimed_by_gip_role(
+    gate_ctx: dict[str, list[UUID]],
+) -> None:
+    """Безвладельный проект назначает ГИП/ORG_HEAD/ADMIN, но не наблюдатель.
+
+    Легаси-путь `bootstrap_admin --assign-legacy-projects`: у такого проекта нет
+    ни владельца, ни членства, поэтому право определяется глобальной ролью
+    (`CREATE` (E1) по матрице §3.2). `OBSERVER` не должен присвоить бесхозный
+    проект, иначе 25 легаси-проектов достались бы любому зарегистрированному.
+    """
+    gip_id = await _make_user(gate_ctx)
+    observer_id = await _make_user(gate_ctx)
+    project_id = await _project_with_owner(gate_ctx, None, "Проект без владельца F-1")
+
+    async with AsyncSessionLocal() as session:
+        with pytest.raises(ProjectOwnerChangeDeniedError):
+            await _service(session).change_owner(
+                project_id, observer_id, actor=_actor(observer_id)
+            )
+        await session.rollback()
+    await _assert_owner_unchanged(project_id, None)
+
+    async with AsyncSessionLocal() as session:
+        updated = await _service(session).change_owner(
+            project_id, gip_id, actor=_actor(gip_id, UserRole.GIP)
+        )
+        await session.commit()
+        assert updated.owner_user_id == gip_id
+
+    await _assert_owner_unchanged(project_id, gip_id)
+
+
+async def test_change_owner_validates_target_user(
+    gate_ctx: dict[str, list[UUID]],
+) -> None:
+    """Целевой владелец проверяется до записи: 404 вместо `IntegrityError`.
+
+    Сценарий 2 аудита F-1: несуществующий UUID доходил до `upsert` и падал
+    `IntegrityError` (500); деактивированная учётка сделала бы проект
+    неуправляемым.
+    """
+    owner_id = await _make_user(gate_ctx)
+    admin_id = await _make_user(gate_ctx)
+    project_id = await _project_with_owner(gate_ctx, owner_id)
+
+    async with AsyncSessionLocal() as session:
+        service = _service(session)
+        with pytest.raises(ProjectOwnerNotFoundError, match="не найден"):
+            await service.change_owner(
+                project_id, uuid4(), actor=_actor(admin_id, UserRole.ADMIN)
+            )
+        await session.rollback()
+
+    inactive_id = await _make_user(gate_ctx)
+    async with AsyncSessionLocal() as session:
+        stored = await SqlAlchemyUserRepository(session).get_by_id(inactive_id)
+        assert stored is not None
+        stored.is_active = False
+        await SqlAlchemyUserRepository(session).save(stored)
+        await session.commit()
+
+    async with AsyncSessionLocal() as session:
+        with pytest.raises(ProjectOwnerInactiveError, match="деактивирован"):
+            await _service(session).change_owner(
+                project_id, inactive_id, actor=_actor(admin_id, UserRole.ADMIN)
+            )
+        await session.rollback()
+
+    await _assert_owner_unchanged(project_id, owner_id)
+
+
+async def _assert_owner_unchanged(
+    project_id: UUID,
+    expected_owner_id: UUID | None,
+) -> None:
+    """Владелец в БД равен ожидаемому (после отказа операция не пишет)."""
+    async with AsyncSessionLocal() as session:
+        stored = await SqlAlchemyProjectRepository(session).get_by_id(project_id)
+    assert stored is not None
+    assert stored.owner_user_id == expected_owner_id
+

@@ -44,7 +44,11 @@ def _app(
     app.dependency_overrides[get_project_repo] = lambda: repo
     app.dependency_overrides[get_project_section_repo] = lambda: section_repo
     app.dependency_overrides[get_project_service] = lambda: ProjectService(
-        project_repo=repo, member_repo=member_repo
+        project_repo=repo,
+        member_repo=member_repo,
+        # Созданию проекта репозиторий пользователей не нужен: он появился в
+        # сервисе для проверки цели смены владельца (аудит F-1).
+        user_repo=AsyncMock(),
     )
     return app
 

@@ -7,6 +7,13 @@
 
 Правила сервиса:
 
+- **Членство только своего проекта** (аудит безопасности F-2). Каждый метод
+  принимает `project_id` и грузит членство парой `(member_id, project_id)`
+  (`get_by_id_and_project`), а не по одному суррогатному id. Без этого мутация
+  адресовалась бы «второму идентификатору»: гвард `enforce_ownership` проверяет
+  `project_id` из пути, а сервис менял бы объект из другого проекта — тот же
+  класс дефекта, что закрытый IDOR B1. Несовпадение проекта — 404
+  (`ProjectMemberNotFoundError`), а не 403: чужое существование не раскрываем.
 - **Раздел только своего проекта.** Попытка выдать участнику раздел чужого
   проекта — `ProjectMemberSectionConflictError` (409), а не `IntegrityError`
   из недр БД. Проверка доменная: составной FK в БД остаётся вторым рубежом.
@@ -64,26 +71,45 @@ class ProjectMemberService:
 
     # ---------- Чтение ----------
 
-    async def list_sections(self, member_id: UUID) -> list[ProjectSection]:
+    async def list_sections(
+        self,
+        project_id: UUID,
+        member_id: UUID,
+    ) -> list[ProjectSection]:
         """Разделы, закреплённые за участником, в порядке `order`.
 
         Raises:
-            ProjectMemberNotFoundError: членства нет.
+            ProjectMemberNotFoundError: членства нет или оно в другом проекте.
         """
-        await self._require_member(member_id)
+        await self._require_member(project_id, member_id)
         return await self._member_section_repo.list_sections(member_id)
 
-    async def list_member_ids(self, section_id: UUID) -> list[UUID]:
-        """Участники, за которыми закреплён раздел."""
-        return await self._member_section_repo.list_member_ids(section_id)
+    async def list_member_ids(
+        self,
+        project_id: UUID,
+        section_id: UUID,
+    ) -> list[UUID]:
+        """Участники, за которыми закреплён раздел **этого** проекта.
 
-    async def warnings(self, member_id: UUID) -> list[str]:
+        Raises:
+            ProjectSectionNotFoundError: раздела нет или он в другом проекте.
+        """
+        await self._require_section(project_id, section_id)
+        return await self._member_section_repo.list_member_ids(
+            project_id, section_id
+        )
+
+    async def warnings(
+        self,
+        project_id: UUID,
+        member_id: UUID,
+    ) -> list[str]:
         """Предупреждения по участнику (не ошибки: выдача прав не блокируется).
 
         Сейчас одно правило: `group_lead` без дисциплин. Возвращает список
         строк — его же отдаёт API участников в поле `warnings` (R2.5).
         """
-        member = await self._require_member(member_id)
+        member = await self._require_member(project_id, member_id)
         if member.role_in_project is not ProjectMemberRole.GROUP_LEAD:
             return []
         count = await self._member_section_repo.count_sections(member_id)
@@ -93,17 +119,20 @@ class ProjectMemberService:
 
     async def assign_sections(
         self,
+        project_id: UUID,
         member_id: UUID,
         section_ids: list[UUID],
     ) -> list[ProjectSection]:
         """Закрепить за участником разделы (идемпотентно, добавляет недостающие).
 
         Args:
+            project_id: Проект из запроса; членство обязано быть его же (F-2).
             member_id: Членство в проекте.
             section_ids: Разделы; дубликаты в списке безвредны.
 
         Raises:
-            ProjectMemberNotFoundError: членства нет.
+            ProjectMemberNotFoundError: членства нет **или** оно принадлежит
+                другому проекту (404 — существование чужого не раскрываем).
             ProjectSectionNotFoundError: одного из разделов нет.
             ProjectMemberSectionConflictError: раздел принадлежит другому
                 проекту.
@@ -111,7 +140,7 @@ class ProjectMemberService:
         Returns:
             Актуальный список дисциплин участника после операции.
         """
-        member = await self._require_member(member_id)
+        member = await self._require_member(project_id, member_id)
         for section_id in await self._check_sections(member, section_ids):
             await self._member_section_repo.link(
                 project_id=member.project_id,
@@ -120,17 +149,23 @@ class ProjectMemberService:
             )
         return await self._member_section_repo.list_sections(member_id)
 
-    async def revoke_section(self, member_id: UUID, section_id: UUID) -> None:
+    async def revoke_section(
+        self,
+        project_id: UUID,
+        member_id: UUID,
+        section_id: UUID,
+    ) -> None:
         """Снять раздел с участника (идемпотентно).
 
         Raises:
-            ProjectMemberNotFoundError: членства нет.
+            ProjectMemberNotFoundError: членства нет или оно в другом проекте.
         """
-        await self._require_member(member_id)
-        await self._member_section_repo.unlink(member_id, section_id)
+        await self._require_member(project_id, member_id)
+        await self._member_section_repo.unlink(project_id, member_id, section_id)
 
     async def replace_sections(
         self,
+        project_id: UUID,
         member_id: UUID,
         section_ids: list[UUID],
     ) -> list[ProjectSection]:
@@ -141,11 +176,11 @@ class ProjectMemberService:
         не трогаются — `created_at` (след «когда выдали») сохраняется.
 
         Raises:
-            ProjectMemberNotFoundError: членства нет.
+            ProjectMemberNotFoundError: членства нет или оно в другом проекте.
             ProjectSectionNotFoundError: одного из разделов нет.
             ProjectMemberSectionConflictError: раздел другого проекта.
         """
-        member = await self._require_member(member_id)
+        member = await self._require_member(project_id, member_id)
         wanted = await self._check_sections(member, section_ids)
 
         current = {
@@ -153,7 +188,9 @@ class ProjectMemberService:
             for section in await self._member_section_repo.list_sections(member_id)
         }
         for section_id in current - set(wanted):
-            await self._member_section_repo.unlink(member_id, section_id)
+            await self._member_section_repo.unlink(
+                project_id, member_id, section_id
+            )
         for section_id in wanted:
             if section_id not in current:
                 await self._member_section_repo.link(
@@ -189,8 +226,35 @@ class ProjectMemberService:
             checked.append(section_id)
         return checked
 
-    async def _require_member(self, member_id: UUID) -> ProjectMember:
-        member = await self._member_repo.get_by_id(member_id)
+    async def _require_member(
+        self,
+        project_id: UUID,
+        member_id: UUID,
+    ) -> ProjectMember:
+        """Членство **этого** проекта по id; иначе 404 (аудит F-2).
+
+        Загрузка парой `(member_id, project_id)` — единственный способ, которым
+        сервис адресует членство: `get_by_id` вернул бы объект чужого проекта,
+        и мутация (дисциплины, роль) прошла бы мимо проверки `project_id`.
+        """
+        member = await self._member_repo.get_by_id_and_project(
+            member_id, project_id
+        )
         if member is None:
-            raise ProjectMemberNotFoundError(f"членство не найдено: {member_id}")
+            raise ProjectMemberNotFoundError(
+                f"членство не найдено: {member_id} в проекте {project_id}"
+            )
         return member
+
+    async def _require_section(
+        self,
+        project_id: UUID,
+        section_id: UUID,
+    ) -> ProjectSection:
+        """Раздел **этого** проекта по id; иначе 404 (аудит F-2, F-9)."""
+        section = await self._section_repo.get_by_id(section_id)
+        if section is None or section.project_id != project_id:
+            raise ProjectSectionNotFoundError(
+                f"раздел не найден: {section_id} в проекте {project_id}"
+            )
+        return section

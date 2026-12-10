@@ -110,12 +110,20 @@ async def bootstrap_admin(
     assigned = 0
     if assign_legacy_projects:
         assert member_repo is not None  # проверено выше
-        project_service = ProjectService(project_repo, member_repo)
+        project_service = ProjectService(
+            project_repo, member_repo, user_repo=user_repo
+        )
         projects = await project_repo.get_all(limit=10_000, offset=0)
         for project in projects:
             if project.owner_user_id is None:
-                # change_owner пишет и owner_user_id, и членство gip (П-1).
-                await project_service.change_owner(project.id, saved.id)
+                # change_owner пишет и owner_user_id, и членство gip (П-1) и
+                # проверяет право актора (F-1): CLI действует от имени
+                # промоутируемого пользователя. Для безвладельного проекта
+                # правило сервиса — глобальная роль GIP/ORG_HEAD/ADMIN; с
+                # --role GIP это GIP, без него — ADMIN.
+                await project_service.change_owner(
+                    project.id, saved.id, actor=saved
+                )
                 assigned += 1
 
     logger.info(

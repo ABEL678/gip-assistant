@@ -188,6 +188,23 @@ class ProjectMemberRepository(ABC):
     async def get_by_id(self, member_id: UUID) -> ProjectMember | None: ...
 
     @abstractmethod
+    async def get_by_id_and_project(
+        self,
+        member_id: UUID,
+        project_id: UUID,
+    ) -> ProjectMember | None:
+        """Членство по id **вместе с** проверкой проекта (аудит безопасности F-2).
+
+        `get_by_id` адресует членство только суррогатным ключом: гвард
+        проверяет `project_id` из пути, а мутация по `member_id` ушла бы в
+        чужой проект — тот же класс дефекта, что закрытый IDOR B1. Сервис
+        обязан адресовать членство парой «id + проект»; `None` здесь означает и
+        «нет такого членства», и «членство другого проекта» — вызывающий слой
+        отвечает 404 в обоих случаях, чтобы не раскрывать существование.
+        """
+        ...
+
+    @abstractmethod
     async def get_by_project(self, project_id: UUID) -> list[ProjectMember]:
         """Все участники проекта."""
         ...
@@ -343,8 +360,20 @@ class ProjectMemberSectionRepository(ABC):
         ...
 
     @abstractmethod
-    async def unlink(self, member_id: UUID, section_id: UUID) -> bool:
-        """Снять раздел с участника; `False` — связи не было (идемпотентно)."""
+    async def unlink(
+        self,
+        project_id: UUID,
+        member_id: UUID,
+        section_id: UUID,
+    ) -> bool:
+        """Снять раздел с участника **этого** проекта (аудит F-2, F-9).
+
+        `project_id` входит в условие `DELETE`, как и в `get_by_id_and_project`
+        у членства: пара «участник + раздел» уникальна в пределах проекта, и
+        снятие без проекта было бы ещё одним адресованием «второго
+        идентификатора» в обход проверки `project_id` из пути.
+        `False` — связи не было (идемпотентно).
+        """
         ...
 
     @abstractmethod
@@ -353,8 +382,16 @@ class ProjectMemberSectionRepository(ABC):
         ...
 
     @abstractmethod
-    async def list_member_ids(self, section_id: UUID) -> list[UUID]:
-        """Участники, за которыми закреплён раздел («кто отвечает за раздел X»)."""
+    async def list_member_ids(
+        self,
+        project_id: UUID,
+        section_id: UUID,
+    ) -> list[UUID]:
+        """Участники, за которыми закреплён раздел проекта.
+
+        `project_id` — в условии выборки: иначе перечисление участников чужого
+        проекта утекало бы по одному `section_id` (аудит F-2).
+        """
         ...
 
     @abstractmethod

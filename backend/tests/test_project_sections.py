@@ -32,6 +32,7 @@ from backend.src.adapters.db.repositories.project_section_repo import (
 )
 from backend.src.adapters.db.session import AsyncSessionLocal
 from backend.src.domain.entities.project_section import (
+    SECTION_CODE_MAX_LENGTH,
     ProjectSectionConflictError,
     ProjectSectionNotFoundError,
 )
@@ -457,8 +458,12 @@ async def test_service_rejects_empty_and_long_code(
         service = ProjectSectionService(SqlAlchemyProjectSectionRepository(session))
         with pytest.raises(ValueError, match="не может быть пустым"):
             await service.create_section(project_id, "  ")
-        with pytest.raises(ValueError, match="длиннее 20"):
-            await service.create_section(project_id, "О" * 21)
+        with pytest.raises(
+            ValueError, match=f"длиннее {SECTION_CODE_MAX_LENGTH}"
+        ):
+            await service.create_section(
+                project_id, "О" * (SECTION_CODE_MAX_LENGTH + 1)
+            )
         await session.rollback()
 
 

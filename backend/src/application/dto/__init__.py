@@ -15,6 +15,11 @@ from backend.src.application.dto.project import (
     ProjectRead,
     ProjectUpdate,
 )
+from backend.src.application.dto.project_section import (
+    ProjectSectionCreate,
+    ProjectSectionRead,
+    ProjectSectionUpdate,
+)
 from backend.src.application.dto.project_standard import (
     ProjectStandardCreate,
     ProjectStandardRead,
@@ -62,4 +67,8 @@ __all__ = [
     "ProjectStandardCreate",
     "ProjectStandardRead",
     "ProjectStandardUpdate",
+    # ProjectSection
+    "ProjectSectionCreate",
+    "ProjectSectionRead",
+    "ProjectSectionUpdate",
 ]

@@ -30,6 +30,7 @@ from backend.src.domain.services.management_decision_service import (
 from backend.src.domain.services.matrix_service import MatrixService
 from backend.src.domain.services.norm_service import NormService
 from backend.src.domain.services.premise_service import PremiseService
+from backend.src.domain.services.project_section_service import ProjectSectionService
 from backend.src.domain.services.project_standard_service import ProjectStandardService
 from backend.src.domain.services.proposal_protocol_service import ProposalProtocolService
 from backend.src.domain.services.release_stage_view_service import (
@@ -78,6 +79,7 @@ __all__ = [
     "MatrixService",
     "NormService",
     "PremiseService",
+    "ProjectSectionService",
     "ProjectStandardService",
     "ProposalProtocolService",
     "RfiAgentRunResult",

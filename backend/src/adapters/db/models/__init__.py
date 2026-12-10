@@ -41,6 +41,8 @@ from backend.src.adapters.db.models.presentation_outcome import (
 )
 from backend.src.adapters.db.models.project import Project
 from backend.src.adapters.db.models.project_member import ProjectMember
+from backend.src.adapters.db.models.project_member_section import ProjectMemberSection
+from backend.src.adapters.db.models.project_section import ProjectSection
 from backend.src.adapters.db.models.project_standard import ProjectStandardModel
 from backend.src.adapters.db.models.release_stage import ReleaseStageModel
 from backend.src.adapters.db.models.release_stage_milestone import (
@@ -95,6 +97,8 @@ __all__ = [
     "PresentationOutcomeModel",
     "Project",
     "ProjectMember",
+    "ProjectMemberSection",
+    "ProjectSection",
     "ProjectStandardModel",
     "ReleaseStageMilestoneModel",
     "ReleaseStageModel",

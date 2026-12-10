@@ -12,9 +12,10 @@
 
 Валидатор гранулярности — по DOMAIN.md §3.8 (пять критериев томов).
 Машинно-проверяемые признаки: формулировка не короче 10 символов, оценка
-в нормо-часах > 0, раздел ПП № 87 из справочного перечня, приоритет 1–5,
-`order_index >= 0`. Критерии «дисциплина / исполнитель / финансовый этап /
-потребительская ценность» остаются на человеке. Оценка свыше
+в нормо-часах > 0, раздел из **справочника разделов проекта**
+(`project_sections`, подзадача R1.3), приоритет 1–5, `order_index >= 0`.
+Критерии «дисциплина / исполнитель / финансовый этап / потребительская
+ценность» остаются на человеке. Оценка свыше
 `GRANULARITY_SPLIT_HINT_NORM_HOURS` (1200 н/ч) — предупреждение
 «делить по критерию 5 (срок)», не блокирует создание.
 
@@ -23,6 +24,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from decimal import Decimal
 from uuid import UUID
 
@@ -32,6 +34,7 @@ from backend.src.domain.ports.repositories import (
     BacklogItemRepository,
     DecisionRepository,
     PremiseRepository,
+    ProjectSectionRepository,
     ReleaseStageRepository,
 )
 from backend.src.domain.value_objects.enums import (
@@ -39,33 +42,7 @@ from backend.src.domain.value_objects.enums import (
     DecisionState,
     ReleaseStageStatus,
 )
-
-# Справочник используемых кодов разделов (не строго перечень разделов
-# ПП РФ № 87: включает подразделы и служебные коды). Расширяется по мере
-# ввода разделов в проектах.
-SECTION_CODE_REGISTRY: frozenset[str] = frozenset(
-    {
-        "ПЗ",  # Пояснительная записка
-        "СХ",  # Схема планировочной организации земельного участка
-        "АР",  # Архитектурные решения
-        "КР",  # Конструктивные решения
-        "ИО",  # Инженерное оборудование, сети, системы
-        "ЭС",  # Электроснабжение
-        "ЭОМ",  # Электрооборудование и электроосвещение
-        "ОВ",  # Отопление и вентиляция
-        "ВК",  # Водоснабжение и водоотведение
-        "СС",  # Связь и сигнализация
-        "ГС",  # Газоснабжение
-        "ТК",  # Технологические решения
-        "ПОС",  # Проект организации строительства
-        "ПОД",  # Проект организации работ по сносу
-        "ООС",  # Охрана окружающей среды
-        "ПБ",  # Пожарная безопасность
-        "ОДИ",  # Доступность маломобильных групп
-        "СМ",  # Сметная документация
-        "ИД",  # Иная документация
-    }
-)
+from backend.src.domain.value_objects.section_presets import normalize_codes
 
 # Порог предупреждения «делить» по критерию 5 (срок), DOMAIN.md §3.8.
 GRANULARITY_SPLIT_HINT_NORM_HOURS: int = 1200
@@ -79,17 +56,23 @@ def validate_granularity(
     estimate_norm_hours: Decimal | int | float,
     priority: int,
     section_code: str,
+    allowed_section_codes: Collection[str],
     order_index: int = 0,
 ) -> list[GranularityIssue]:
     """Проверить элемент состава работ по DOMAIN.md §3.8.
 
-    Чистая функция без БД: те же правила применяет `BacklogItemService`.
+    Чистая функция без БД и без I/O: список допустимых кодов приходит
+    аргументом от вызывающего слоя (подзадача R1.3). Источник истины —
+    справочник разделов **проекта** (таблица `project_sections`), а не
+    константа в коде: набор кодов расширяется данными проекта.
 
     Args:
         formulation: Формулировка элемента.
         estimate_norm_hours: Оценка в нормо-часах.
         priority: Приоритет 1–5.
-        section_code: Раздел ПП № 87.
+        section_code: Код раздела проекта.
+        allowed_section_codes: Коды разделов проекта (пустой список — ошибка:
+            у проекта нет ни одного раздела).
         order_index: Порядок в составе.
 
     Returns:
@@ -97,6 +80,8 @@ def validate_granularity(
         `severity="warning"` — рекомендация разбиения.
     """
     issues: list[GranularityIssue] = []
+    allowed = normalize_codes(allowed_section_codes)
+    code = (section_code or "").strip()
 
     if len((formulation or "").strip()) < MIN_FORMULATION_LENGTH:
         issues.append(
@@ -130,7 +115,7 @@ def validate_granularity(
             )
         )
 
-    if not (section_code or "").strip():
+    if not code:
         issues.append(
             GranularityIssue(
                 field="section_code",
@@ -138,11 +123,22 @@ def validate_granularity(
                 severity="error",
             )
         )
-    elif section_code not in SECTION_CODE_REGISTRY:
+    elif not allowed:
         issues.append(
             GranularityIssue(
                 field="section_code",
-                message=f"неизвестный код раздела: {section_code!r}",
+                message=(
+                    "раздел ПП № 87 не задан: справочник разделов проекта пуст "
+                    "(project_sections)"
+                ),
+                severity="error",
+            )
+        )
+    elif code not in allowed:
+        issues.append(
+            GranularityIssue(
+                field="section_code",
+                message=f"неизвестный код раздела: {code!r}",
                 severity="error",
             )
         )
@@ -177,11 +173,13 @@ class BacklogItemService:
         stage_repo: ReleaseStageRepository,
         premise_repo: PremiseRepository,
         decision_repo: DecisionRepository,
+        section_repo: ProjectSectionRepository,
     ) -> None:
         self._backlog_repo = backlog_repo
         self._stage_repo = stage_repo
         self._premise_repo = premise_repo
         self._decision_repo = decision_repo
+        self._section_repo = section_repo
 
     async def create_from_premise(
         self,
@@ -225,8 +223,13 @@ class BacklogItemService:
         stage = await self._get_stage(release_stage_id)
         self._check_same_project(premise.project_id, stage)
 
-        warnings = self._validate(
-            formulation, estimate_norm_hours, priority, section_code, order_index
+        warnings = await self._validate(
+            stage.project_id,
+            formulation,
+            estimate_norm_hours,
+            priority,
+            section_code,
+            order_index,
         )
 
         item = BacklogItem(
@@ -286,8 +289,13 @@ class BacklogItemService:
         stage = await self._get_stage(release_stage_id)
         self._check_same_project(decision.project_id, stage)
 
-        warnings = self._validate(
-            formulation, estimate_norm_hours, priority, section_code, order_index
+        warnings = await self._validate(
+            stage.project_id,
+            formulation,
+            estimate_norm_hours,
+            priority,
+            section_code,
+            order_index,
         )
 
         item = BacklogItem(
@@ -321,21 +329,29 @@ class BacklogItemService:
         if source_project_id != stage.project_id:
             raise ValueError("вводная/решение и релиз-этап из разных проектов")
 
-    def _validate(
+    async def _validate(
         self,
+        project_id: UUID,
         formulation: str,
         estimate_norm_hours: Decimal,
         priority: int,
         section_code: str,
         order_index: int,
     ) -> list[GranularityIssue]:
-        """Проверить гранулярность: ошибки → ValueError, предупреждения → список."""
+        """Проверить гранулярность: ошибки → ValueError, предупреждения → список.
+
+        Допустимые коды берутся из справочника разделов проекта (таблица
+        `project_sections`), поэтому сам валидатор остаётся чистой функцией
+        без I/O: чтение делает сервис через порт.
+        """
+        allowed_codes = await self._section_repo.list_codes(project_id)
         issues = validate_granularity(
             formulation,
             estimate_norm_hours,
             priority,
             section_code,
-            order_index,
+            allowed_section_codes=allowed_codes,
+            order_index=order_index,
         )
         errors = [i for i in issues if i.severity == "error"]
         if errors:

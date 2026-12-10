@@ -13,6 +13,9 @@ from backend.src.adapters.db.models.decision import DecisionModel
 from backend.src.adapters.db.models.decision_premise import DecisionPremiseModel
 from backend.src.adapters.db.models.premise import PremiseModel
 from backend.src.adapters.db.models.project import Project
+from backend.src.adapters.db.models.project_section import (
+    ProjectSection as ProjectSectionModel,
+)
 from backend.src.adapters.db.repositories.backlog_item_repo import (
     SqlAlchemyBacklogItemRepository,
 )
@@ -21,6 +24,9 @@ from backend.src.adapters.db.repositories.decision_repository import (
 )
 from backend.src.adapters.db.repositories.premise_repository import (
     SqlAlchemyPremiseRepository,
+)
+from backend.src.adapters.db.repositories.project_section_repo import (
+    SqlAlchemyProjectSectionRepository,
 )
 from backend.src.adapters.db.repositories.release_stage_repo import (
     SqlAlchemyReleaseStageRepository,
@@ -49,7 +55,13 @@ async def session():
             await savepoint.rollback()
 
 
-async def _seed_project(session, *, prefix: str = "BL") -> object:
+async def _seed_project(
+    session,
+    *,
+    prefix: str = "BL",
+    section_codes: tuple[str, ...] = ("АР", "КР", "ПЗ"),
+) -> object:
+    """Проект + его разделы: допустимые коды берутся из `project_sections`."""
     project_id = uuid4()
     session.add(
         Project(
@@ -59,6 +71,16 @@ async def _seed_project(session, *, prefix: str = "BL") -> object:
             stage="PD",
         )
     )
+    await session.flush()
+    for order, code in enumerate(section_codes):
+        session.add(
+            ProjectSectionModel(
+                project_id=project_id,
+                code=code,
+                name=code,
+                order=order,
+            )
+        )
     await session.flush()
     return project_id
 
@@ -135,6 +157,7 @@ def _service(session) -> BacklogItemService:
         stage_repo=SqlAlchemyReleaseStageRepository(session),
         premise_repo=SqlAlchemyPremiseRepository(session),
         decision_repo=SqlAlchemyDecisionRepository(session),
+        section_repo=SqlAlchemyProjectSectionRepository(session),
     )
 
 
@@ -267,6 +290,7 @@ async def test_granularity_errors_and_warnings(session):
         estimate_norm_hours=Decimal("0"),
         priority=6,
         section_code="XX",
+        allowed_section_codes=["ПЗ"],
         order_index=-1,
     )
     error_fields = {i.field for i in issues if i.severity == "error"}
@@ -284,6 +308,7 @@ async def test_granularity_errors_and_warnings(session):
         estimate_norm_hours=Decimal("1500"),
         priority=1,
         section_code="ПЗ",
+        allowed_section_codes=["ПЗ"],
     )
     assert [i.severity for i in big] == ["warning"]
     assert "делить (критерий 5" in big[0].message

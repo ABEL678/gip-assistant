@@ -43,6 +43,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyPresentationOutcomeRepository,
     SqlAlchemyProjectMemberRepository,
     SqlAlchemyProjectRepository,
+    SqlAlchemyProjectSectionRepository,
     SqlAlchemyProjectStandardRepository,
     SqlAlchemyReleaseStageMilestoneRepository,
     SqlAlchemyReleaseStageRepository,
@@ -105,6 +106,7 @@ from backend.src.domain.ports.repositories import (
     PresentationOutcomeRepository,
     ProjectMemberRepository,
     ProjectRepository,
+    ProjectSectionRepository,
     ProjectStandardRepository,
     ReleaseStageMilestoneRepository,
     ReleaseStageRepository,
@@ -152,6 +154,7 @@ from backend.src.domain.services import (
     MatrixService,
     NormService,
     PremiseService,
+    ProjectSectionService,
     ProjectStandardService,
     ProposalProtocolService,
     ReleaseStageViewService,
@@ -202,6 +205,10 @@ def get_project_repo(session: DbSession) -> ProjectRepository:
 
 def get_project_member_repo(session: DbSession) -> ProjectMemberRepository:
     return SqlAlchemyProjectMemberRepository(session)
+
+
+def get_project_section_repo(session: DbSession) -> ProjectSectionRepository:
+    return SqlAlchemyProjectSectionRepository(session)
 
 
 def get_task_repo(session: DbSession) -> TaskRepository:
@@ -317,6 +324,9 @@ def get_agent_log_repo(session: DbSession) -> AgentLogRepository:
 ProjectRepoDep = Annotated[ProjectRepository, Depends(get_project_repo)]
 ProjectMemberRepoDep = Annotated[
     ProjectMemberRepository, Depends(get_project_member_repo)
+]
+ProjectSectionRepoDep = Annotated[
+    ProjectSectionRepository, Depends(get_project_section_repo)
 ]
 TaskRepoDep = Annotated[TaskRepository, Depends(get_task_repo)]
 CrossTaskRepoDep = Annotated[CrossTaskRepository, Depends(get_cross_task_repo)]
@@ -1118,6 +1128,7 @@ def get_backlog_item_service(
     stage_repo: ReleaseStageRepoDep,
     premise_repo: PremiseRepoDep,
     decision_repo: DecisionRepoDep,
+    section_repo: ProjectSectionRepoDep,
 ) -> BacklogItemService:
     """Сервис 5.1, регистрируется в DI для панели решений/5.3."""
     return BacklogItemService(
@@ -1125,7 +1136,15 @@ def get_backlog_item_service(
         stage_repo=stage_repo,
         premise_repo=premise_repo,
         decision_repo=decision_repo,
+        section_repo=section_repo,
     )
+
+
+def get_project_section_service(
+    section_repo: ProjectSectionRepoDep,
+) -> ProjectSectionService:
+    """Сервис разделов проекта (R1.3); роуты справочника — подзадача R2.6."""
+    return ProjectSectionService(section_repo=section_repo)
 
 
 ManagementDecisionServiceDep = Annotated[
@@ -1136,6 +1155,9 @@ SpineArtifactServiceDep = Annotated[
 ]
 BacklogItemServiceDep = Annotated[
     BacklogItemService, Depends(get_backlog_item_service)
+]
+ProjectSectionServiceDep = Annotated[
+    ProjectSectionService, Depends(get_project_section_service)
 ]
 
 

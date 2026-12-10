@@ -1,0 +1,129 @@
+"""SQLAlchemy-реализация ProjectSectionRepository."""
+
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.src.adapters.db.models.project_section import (
+    ProjectSection as ProjectSectionModel,
+)
+from backend.src.domain.entities.project_section import ProjectSection
+from backend.src.domain.ports.repositories import ProjectSectionRepository
+
+# Сколько фактов проекта ссылается на код раздела. Считаются все места, где
+# `section_code` живёт строкой (решение §2.3 плана: строка + справочник), а
+# также JSONB-массив `release_stages.section_codes`, для которого FK технически
+# невозможен. До составных FK ревизии M4 это единственная защита от «висячих»
+# кодов при переименовании (П-4) и удалении (П-5) раздела.
+_REFERENCES_SQL = sa.text(
+    "SELECT "
+    "(SELECT count(*) FROM backlog_items b "
+    "   WHERE b.project_id = :project_id AND b.section_code = :code) "
+    "+ (SELECT count(*) FROM tasks t "
+    "   WHERE t.project_id = :project_id "
+    "     AND (t.section_code = :code OR t.to_section_code = :code)) "
+    "+ (SELECT count(*) FROM cross_tasks c "
+    "   WHERE c.project_id = :project_id "
+    "     AND (c.from_section_code = :code OR c.to_section_code = :code)) "
+    "+ (SELECT count(*) FROM documents d "
+    "   WHERE d.project_id = :project_id AND d.section_code = :code) "
+    "+ (SELECT count(*) FROM release_stages r "
+    "   WHERE r.project_id = :project_id "
+    "     AND jsonb_exists(r.section_codes, :code))"
+)
+
+
+class SqlAlchemyProjectSectionRepository(ProjectSectionRepository):
+    """Репозиторий разделов проекта (таблица `project_sections`)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get_by_id(self, section_id: UUID) -> ProjectSection | None:
+        stmt = select(ProjectSectionModel).where(ProjectSectionModel.id == section_id)
+        result = await self._session.execute(stmt)
+        model = result.scalar_one_or_none()
+        return self._to_domain(model) if model else None
+
+    async def list_by_project(self, project_id: UUID) -> list[ProjectSection]:
+        stmt = (
+            select(ProjectSectionModel)
+            .where(ProjectSectionModel.project_id == project_id)
+            .order_by(ProjectSectionModel.order, ProjectSectionModel.code)
+        )
+        result = await self._session.execute(stmt)
+        return [self._to_domain(m) for m in result.scalars().all()]
+
+    async def get_by_project_and_code(
+        self,
+        project_id: UUID,
+        code: str,
+    ) -> ProjectSection | None:
+        stmt = select(ProjectSectionModel).where(
+            ProjectSectionModel.project_id == project_id,
+            ProjectSectionModel.code == code,
+        )
+        result = await self._session.execute(stmt)
+        model = result.scalar_one_or_none()
+        return self._to_domain(model) if model else None
+
+    async def list_codes(self, project_id: UUID) -> list[str]:
+        stmt = (
+            select(ProjectSectionModel.code)
+            .where(ProjectSectionModel.project_id == project_id)
+            .order_by(ProjectSectionModel.order, ProjectSectionModel.code)
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def next_order(self, project_id: UUID) -> int:
+        stmt = select(func.max(ProjectSectionModel.order)).where(
+            ProjectSectionModel.project_id == project_id
+        )
+        current = await self._session.scalar(stmt)
+        return 0 if current is None else int(current) + 1
+
+    async def count_references(self, project_id: UUID, code: str) -> int:
+        total = await self._session.scalar(
+            _REFERENCES_SQL,
+            {"project_id": project_id, "code": code},
+        )
+        return int(total or 0)
+
+    async def save(self, section: ProjectSection) -> ProjectSection:
+        model = self._to_model(section)
+        merged = await self._session.merge(model)
+        await self._session.flush()
+        await self._session.refresh(merged)
+        return self._to_domain(merged)
+
+    async def delete(self, section_id: UUID) -> None:
+        stmt = delete(ProjectSectionModel).where(ProjectSectionModel.id == section_id)
+        await self._session.execute(stmt)
+        await self._session.flush()
+
+    # ---------- Mapping ----------
+
+    @staticmethod
+    def _to_domain(model: ProjectSectionModel) -> ProjectSection:
+        return ProjectSection(
+            id=model.id,
+            project_id=model.project_id,
+            code=model.code,
+            name=model.name,
+            order=model.order,
+            created_at=model.created_at,
+            updated_at=model.updated_at,
+        )
+
+    @staticmethod
+    def _to_model(domain: ProjectSection) -> ProjectSectionModel:
+        return ProjectSectionModel(
+            id=domain.id,
+            project_id=domain.project_id,
+            code=domain.code,
+            name=domain.name,
+            order=domain.order,
+        )

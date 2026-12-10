@@ -36,6 +36,7 @@ from backend.src.domain.entities.premise import Premise
 from backend.src.domain.entities.presentation_outcome import PresentationOutcome
 from backend.src.domain.entities.project import Project
 from backend.src.domain.entities.project_member import ProjectMember
+from backend.src.domain.entities.project_section import ProjectSection
 from backend.src.domain.entities.project_standard import ProjectStandard
 from backend.src.domain.entities.release_stage import ReleaseStage
 from backend.src.domain.entities.release_stage_milestone import ReleaseStageMilestone
@@ -205,6 +206,60 @@ class ProjectMemberRepository(ABC):
 
     @abstractmethod
     async def delete(self, member_id: UUID) -> None: ...
+
+
+class ProjectSectionRepository(ABC):
+    """Репозиторий разделов проекта (`project_sections`).
+
+    Введён подзадачей R1.3: раздел — сущность проекта, а не константа кода
+    (план §1.5). Порт отдаёт домену коды проекта, но сам остаётся
+    единственным местом, знающим о БД: домен I/O не делает.
+    """
+
+    @abstractmethod
+    async def get_by_id(self, section_id: UUID) -> ProjectSection | None: ...
+
+    @abstractmethod
+    async def list_by_project(self, project_id: UUID) -> list[ProjectSection]:
+        """Все разделы проекта в порядке `order`, затем код."""
+        ...
+
+    @abstractmethod
+    async def get_by_project_and_code(
+        self,
+        project_id: UUID,
+        code: str,
+    ) -> ProjectSection | None:
+        """Раздел по паре `(project_id, code)` — `UNIQUE(project_id, code)`."""
+        ...
+
+    @abstractmethod
+    async def list_codes(self, project_id: UUID) -> list[str]:
+        """Коды разделов проекта (валидатор гранулярности, правило П-4/П-5)."""
+        ...
+
+    @abstractmethod
+    async def next_order(self, project_id: UUID) -> int:
+        """Следующий порядковый номер: `max(order) + 1`, либо 0."""
+        ...
+
+    @abstractmethod
+    async def count_references(self, project_id: UUID, code: str) -> int:
+        """Сколько фактов проекта ссылается на код раздела (П-4, П-5).
+
+        Считаются `backlog_items.section_code`, `tasks.section_code`,
+        `tasks.to_section_code`, `cross_tasks.from_section_code`,
+        `cross_tasks.to_section_code`, `documents.section_code` и
+        `release_stages.section_codes` (JSONB-массив). До составных FK
+        ревизии M4 это единственная защита от «висячих» кодов.
+        """
+        ...
+
+    @abstractmethod
+    async def save(self, section: ProjectSection) -> ProjectSection: ...
+
+    @abstractmethod
+    async def delete(self, section_id: UUID) -> None: ...
 
 
 class RevokedTokenRepository(ABC):

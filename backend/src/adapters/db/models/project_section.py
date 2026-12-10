@@ -1,0 +1,71 @@
+"""Модель ProjectSection (таблица project_sections)."""
+
+import uuid
+
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column
+
+from backend.src.adapters.db.base import Base, TimestampMixin
+
+
+class ProjectSection(Base, TimestampMixin):
+    """Раздел проекта (подзадача R1.3, форма — по образцу `Section` СОД).
+
+    Раздел принадлежит проекту и хранится данными, а не константой в коде:
+    `project` FK (`ON DELETE CASCADE`), `code` уникален в проекте, `name`,
+    `order`. Ограничения:
+
+    - `uq_project_sections_project_code` — код раздела уникален в проекте;
+    - `uq_project_sections_id_project` — технический ключ `(id, project_id)`
+      для составных FK (`project_member_sections` в этом же шаге, составные FK
+      фактов — ревизия M4);
+    - `ck_project_sections_code_not_blank`, `ck_project_sections_name_not_blank`
+      — пустая строка вместо кода/названия запрещена на уровне БД;
+    - `ix_project_sections_project_order` — выборка разделов проекта по
+      порядку.
+
+    `code` — ключ стыковки со спайном и СОД, поэтому не переименовывается при
+    наличии ссылок (правило П-4) и в `VARCHAR(20)`, как `Section.code` в СОД.
+    `full_code` в этом пакете не вводится (нет `projects.base_code`).
+    """
+
+    __tablename__ = "project_sections"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id",
+            "code",
+            name="uq_project_sections_project_code",
+        ),
+        UniqueConstraint("id", "project_id", name="uq_project_sections_id_project"),
+        Index("ix_project_sections_project_order", "project_id", "order"),
+        CheckConstraint(
+            "btrim(code) <> ''",
+            name="ck_project_sections_code_not_blank",
+        ),
+        CheckConstraint(
+            "btrim(name) <> ''",
+            name="ck_project_sections_name_not_blank",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    code: Mapped[str] = mapped_column(String(20), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

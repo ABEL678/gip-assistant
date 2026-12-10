@@ -755,6 +755,98 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 10.12.2026 — пакет «модель ролей», R1.3: разделы проекта (таблица, домен, порт, сервис), миграция M3
+
+- ✅ **Раздел — сущность проекта, а не константа кода** (план §1.4/§1.5).
+  Новая таблица `project_sections` (`adapters/db/models/project_section.py`):
+  `id UUID PK`, `project_id` FK→`projects` CASCADE, `code VARCHAR(20) NOT NULL`,
+  `name VARCHAR(255) NOT NULL`, `order INTEGER NOT NULL default 0`,
+  `created_at`/`updated_at`; `uq_project_sections_project_code`
+  (`UNIQUE(project_id, code)`), технический `uq_project_sections_id_project`
+  (`UNIQUE(id, project_id)`) для составных FK, индекс
+  `ix_project_sections_project_order` (`(project_id, order)`), CHECK
+  `ck_project_sections_code_not_blank` / `ck_project_sections_name_not_blank`.
+  `full_code`, `folder_template`, `is_active` не вводятся (причины — §1.4).
+- ✅ **Связь участник ↔ раздел — join-таблица** `project_member_sections`
+  (`models/project_member_section.py`): `id`, `project_id`,
+  `project_member_id`, `project_section_id`, `created_at`;
+  `UNIQUE(project_member_id, project_section_id)`, индекс `(project_section_id)`,
+  составные FK `(project_member_id, project_id)`→`project_members(id, project_id)`
+  и `(project_section_id, project_id)`→`project_sections(id, project_id)`, оба
+  `ON DELETE CASCADE`. DDL — в M3 (одна ревизия на обе таблицы, §4.1 плана);
+  репозиторий/сервис выдачи дисциплин — подзадача R1.4.
+- ✅ **`SECTION_CODE_REGISTRY` переехал и сменил роль.** Из
+  `domain/services/backlog_item_service.py` удалён `frozenset` 19 кодов; новый
+  `domain/value_objects/section_presets.py`: `PD_PRESET_19` (те же 19 кодов
+  с названиями и порядком 1–19), `DEFAULT_SECTION_PRESET`, `preset_codes()`,
+  `normalize_codes()`. Это **стартовый набор** для сида (R1.5), а не источник
+  истины: `grep -rn "SECTION_CODE_REGISTRY" backend/src` → 0.
+- ✅ **Сигнатура валидатора:** `validate_granularity(formulation,
+  estimate_norm_hours, priority, section_code, allowed_section_codes,
+  order_index=0)`. Коды раздела теперь приходят **аргументом** — домен без I/O.
+  Пустой список = «раздел ПП № 87 не задан: справочник разделов проекта пуст»,
+  код вне списка = «неизвестный код раздела». Вызовы:
+  `domain/services/backlog_item_service.py` (`_validate`, два места —
+  `create_from_premise` и `create_from_decision`); BacklogItemService получил
+  пятый аргумент `section_repo` (`ProjectSectionRepository`), DI —
+  `adapters/api/dependencies.py:get_backlog_item_service`.
+- ✅ **Домен/порт/адаптер/сервис:** сущность `ProjectSection` +
+  `ProjectSectionConflictError`/`ProjectSectionNotFoundError`
+  (`domain/entities/project_section.py`); порт `ProjectSectionRepository`
+  (+`list_codes`, `next_order`, `count_references`) в
+  `domain/ports/repositories.py`; `SqlAlchemyProjectSectionRepository`
+  (`adapters/db/repositories/project_section_repo.py`); `ProjectSectionService`
+  (`domain/services/project_section_service.py`) — правила П-4 (переименование
+  `name`/`order` свободно, `code` — только без ссылок) и П-5 (используемый
+  раздел не удаляется, свободный удаляется физически); DTO
+  `application/dto/project_section.py`; DI `get_project_section_repo`,
+  `ProjectSectionRepoDep`, `get_project_section_service`,
+  `ProjectSectionServiceDep`. Роуты справочника — R2.6.
+- ✅ **Выбранное поведение при удалении раздела:** доменный конфликт (409) в
+  сервисе, если на код ссылаются факты (`count_references` считает
+  `backlog_items.section_code`, `tasks.section_code`/`to_section_code`,
+  `cross_tasks.from_/to_section_code`, `documents.section_code` и JSONB-массив
+  `release_stages.section_codes`); связи `project_member_sections` уходят
+  каскадом БД. Причина: строковый `section_code` — ключ стыковки со спайном,
+  поэтому FK на него появится только в M4 (R1.6) после сида R1.5; до M4
+  единственная защита от «висячих» кодов — правило сервиса. Поведение
+  зафиксировано тестом `test_section_code_columns_untouched_by_section_delete`.
+- ✅ **Миграция M3** `c9d0e1f2a3b4` (`down_revision=b8c9d0e1f2a3`): только DDL
+  двух таблиц и индексов, **без данных** — наполнение разделов делает
+  идемпотентный сид R1.5, поэтому ревизия не зависит от данных владельца.
+  `downgrade` удаляет `project_member_sections` и `project_sections`; колонки
+  `section_code` в фактах не затрагиваются.
+- ✅ **Проверка на живой БД (`gip_assistant`, 7 шагов):** `current`
+  `b8c9d0e1f2a3` → `upgrade head` ок → `alembic check` — «No new upgrade
+  operations detected» (только пре-существующий SAWarning о цикле FK
+  `actions/documents/premises`) → данные: обе таблицы, оба UNIQUE, обе CHECK,
+  оба составных FK и индекс на месте, `section_code`-колонки целы
+  (`backlog_items` 4 строки) → `downgrade -1` ок (таблицы удалены) →
+  `upgrade head` ок повторно → `current` = `c9d0e1f2a3b4 (head)`.
+- ℹ️ **Разделы у существующих проектов пока не заполнены:** `project_sections`
+  = 0 строк, у всех 25 проектов разделов нет — это ожидаемое состояние до
+  сида **R1.5** (по заданию R1.3 сид не создаётся).
+- ✅ **Тесты:** новый `tests/test_project_sections.py` — 23 passed
+  (`UNIQUE(project_id, code)`; один код в двух проектах допустим; имена
+  ограничений/индексов в БД; CHECK пустого кода; каскад при удалении проекта;
+  round-trip и идемпотентность связи участник↔раздел; отказ FK на раздел и на
+  участника **чужого** проекта; каскад связей при удалении раздела и
+  участника; дефолты/дубли/пустой и длинный код/переименование/смена кода со
+  ссылками/удаление свободного и используемого раздела; три случая валидатора).
+  Обновлён `tests/test_backlog_item_service.py` (проект получает разделы
+  в `_seed_project`, новый аргумент `allowed_section_codes`, пятый аргумент
+  сервиса). Полный прогон: **1056 → 1079 passed**, 0 failed; 6
+  пре-существующих ERROR в `test_storage_adapters.py` — sandbox запрещает
+  запись в `backend/uploads/` (к R1.3 отношения не имеют).
+- ✅ `ruff check --no-cache` затронутых файлов — 0 замечаний.
+- ⚠️ `adapters/api/access.py` **не менялся** (изоляция переписывается в R3.1);
+  фронтенд не тронут; чужие untracked (`.dsh/`, `frontend/src/lib/utils.ts`,
+  `gip-assistant_plan_waves_M1-M5.md`) не тронуты.
+- ⏳ Ветка `refactor/roles-model`; push не выполнялся (по правилу свода).
+- ⚠️ **Долг для M3/R1.4:** составные FK `(project_id, section_code)` в
+  `backlog_items`, `tasks`, `cross_tasks`, `documents` — ревизия **M4**
+  (подзадача R1.6); нормализация `release_stages.section_codes` — вне пакета.
+
 ### 10.12.2026 — пакет «модель ролей», R1.2: организации, членство в проекте, backfill владельцев, миграция M2
 
 - ✅ Новая таблица `organizations` (`adapters/db/models/organization.py`):
@@ -1451,10 +1543,10 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 1056 (10.12.2026, полный прогон: 1056 passed, 0 failed; 6 ERROR в `test_storage_adapters.py` — sandbox без записи в `backend/uploads/`) | — |
+| Тесты pytest (backend) | 1079 (10.12.2026, полный прогон: 1079 passed, 0 failed; 6 ERROR в `test_storage_adapters.py` — sandbox без записи в `backend/uploads/`) | — |
 | `ruff check backend/` | 184 (baseline 184; шаг 5.3 — новых 0) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
-| Таблиц в БД | 51 = 50 прикладных + служебная `alembic_version` (10.12.2026; R1.2: +2 — `organizations`, `project_members`) | — |
+| Таблиц в БД | 53 = 52 прикладных + служебная `alembic_version` (10.12.2026; R1.3: +2 — `project_sections`, `project_member_sections`) | — |
 | `sa.Enum`-колонок с `values_callable` | 18 из 18 (09.12.2026: +5 enum шага 5.2) | 18 из 18 |
 | Эндпоинтов API | +9 операций шага 5.3 (3 pull + 5 чтения + health; OpenAPI — пересчитать при приёмке) | — |
 | Клиентов | 0 | 1 пилот |
@@ -1462,9 +1554,9 @@ DecisionLink), не смешиваются с 6.11a–e.
 | `docs/context/` готовность | 9/9 файлов + `docs/README.md` | 9/9 |
 | UI Уровня 1 | 100% | — |
 | UI Уровня 1.5 | 100% | — |
-| Портов репозиториев | 40 (сверено `grep` 10.12.2026; R1.2: +1 — `ProjectMemberRepository`) | — |
-| Репозиториев SQLAlchemy | 40 классов `SqlAlchemy*Repository` (10.12.2026; R1.2: +1 — `SqlAlchemyProjectMemberRepository`) | — |
-| Сервисов | 21 (+`BacklogItemService`, шаг 5.1) | — |
+| Портов репозиториев | 41 (сверено `grep` 10.12.2026; R1.3: +1 — `ProjectSectionRepository`) | — |
+| Репозиториев SQLAlchemy | 41 (10.12.2026; R1.3: +1 — `SqlAlchemyProjectSectionRepository`) | — |
+| Сервисов | 22 (10.12.2026; R1.3: +1 — `ProjectSectionService`) | — |
 | API-клиентов | 12 (+`rfiAgentApi`) | — |
 | Хуков TanStack Query | 56 (+3: `useRfiAgent*`) | — |
 | **DOMAIN.md** | **v1.1** | — |

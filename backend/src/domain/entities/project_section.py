@@ -1,0 +1,83 @@
+"""Доменная сущность ProjectSection (раздел проекта).
+
+Раздел — **сущность проекта**, а не константа кода (план
+`_analysis/plan_roles_v3.md`, §1.3–§1.5, подзадача R1.3). Форма — по образцу
+`Section` в СОД (`models.py:170-189`), отличия сознательные:
+
+- `id` — UUID (правило репозитория ГИП-Ассистента, смешивать типы PK незачем);
+- нет `folder_template` (в ГИП-Ассистенте нет структуры папок);
+- нет `full_code` (в этом пакете не вводится: у `projects` нет `base_code`);
+- нет `is_active` (деактивация заменена правилом «используемый раздел не
+  удаляется», П-5).
+
+`code` — неизменяемая часть после появления ссылок (правило П-4): это ключ
+стыковки со спайном и СОД, а строки `section_code` в фактах
+(`backlog_items`, `tasks`, `cross_tasks`, `documents`) остаются строками.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from uuid import UUID, uuid4
+
+#: Максимальная длина кода раздела — как `Section.code` в СОД.
+SECTION_CODE_MAX_LENGTH: int = 20
+
+#: Максимальная длина названия раздела — как `Section.name` в СОД.
+SECTION_NAME_MAX_LENGTH: int = 255
+
+
+class ProjectSectionConflictError(Exception):
+    """Конфликт правила разделов проекта (доменное правило, не ошибка БД).
+
+    Возникает, когда:
+    - код раздела уже занят в проекте (`UNIQUE(project_id, code)`);
+    - раздел используется фактами, и его код пытаются переименовать (П-4);
+    - используемый раздел пытаются удалить (П-5).
+
+    Отдельный класс, а не `ValueError`: вызывающий слой (роуты R2.6)
+    отображает его в 409 Conflict, а не в 422.
+    """
+
+
+class ProjectSectionNotFoundError(Exception):
+    """Раздел проекта не найден (роуты отображают в 404)."""
+
+
+@dataclass
+class ProjectSection:
+    """Раздел проекта (строка `project_sections`).
+
+    Args:
+        project_id: Проект-владелец раздела.
+        code: Код раздела (уникален в проекте, <= 20 символов).
+        name: Название раздела (по умолчанию равно коду при внешнем вводе).
+        order: Порядок в составе (0 — по умолчанию, сортировка по возрастанию).
+
+    Kwargs:
+        id: UUID раздела (нужен для join-таблиц `project_member_sections`).
+        created_at: Дата создания.
+        updated_at: Дата обновления.
+    """
+
+    project_id: UUID
+    code: str
+    name: str
+    order: int = 0
+    id: UUID = field(default_factory=uuid4)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+    def rename(self, name: str) -> None:
+        """Переименовать раздел (правило П-4 запрещает только смену `code`)."""
+        cleaned = (name or "").strip()
+        if not cleaned:
+            raise ValueError("название раздела не может быть пустым")
+        self.name = cleaned
+
+    def reorder(self, order: int) -> None:
+        """Изменить порядок раздела."""
+        if order < 0:
+            raise ValueError("порядок раздела не может быть отрицательным")
+        self.order = order

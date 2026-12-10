@@ -1125,13 +1125,17 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `e6a7b8c9d0e1` | add full auth: `users.is_admin`, `projects.owner_user_id`, `revoked_tokens` | 2026-12-09 |
 | `a7b8c9d0e1f2` | roles and admin (M1, пакет R1.1): `users.role` → `VARCHAR(20)`; `CHECK ck_users_role_valid` по 5 кодам; данные `DESIGNER → OBSERVER`, `is_admin → role='ADMIN'` | 2026-12-10 |
 | `b8c9d0e1f2a3` | orgs and membership (M2, пакет R1.2): `organizations`; `users.organization_id`, `projects.organization_id` (FK RESTRICT + индексы); `project_members`; backfill `owner_user_id → project_members(role='gip')` | 2026-12-10 |
+| `c9d0e1f2a3b4` | project sections (M3, пакет R1.3): `project_sections`, `project_member_sections` (DDL; данные — сид R1.5, составные FK фактов — M4/R1.6) | 2026-12-10 |
 
-**Голова:** `b8c9d0e1f2a3`. Откат M1 возвращает DDL (тип, CHECK) и `is_admin`
+**Голова:** `c9d0e1f2a3b4`. Откат M1 возвращает DDL (тип, CHECK) и `is_admin`
 для `ADMIN`, но данные `DESIGNER → OBSERVER` необратимы, а `ORG_HEAD`/`GROUP_LEAD`
 схлопываются в `GIP` — подробности в докстринге ревизии и `TASKS.md` §5.
 Откат M2 удаляет `project_members`, обе колонки `organization_id` и
 `organizations`; `owner_user_id` миграцией не менялся, поэтому повторный
-`upgrade` восстановит членства из владельцев.
+`upgrade` восстановит членства из владельцев. Откат M3 удаляет
+`project_member_sections` и `project_sections` (разделы и связи теряются;
+собираются повторным `upgrade` + сидом, ручные правки `name`/`order`
+необратимы), колонки `section_code` в фактах не затрагиваются.
 
 **Шаг 5.1 (§5 плана):** миграция **ручная** (`alembic revision -m`, не autogenerate —
 autogenerate тянет pre-existing дрейф типов, см. TASKS.md §4). `upgrade` — явное
@@ -1270,3 +1274,93 @@ UI-справочника) и D2 (2c — членство параллельно
 
 **Колонки `section_codes` в членстве нет** (отличие от v2 плана): дисциплины
 участника — join-таблица `project_member_sections` в подзадаче R1.4.
+
+## 2.42. project_sections, project_member_sections (R1.3, миграция `c9d0e1f2a3b4`)
+
+Пакет «модель ролей», подзадача R1.3. Решение §1.5/§2.2 плана: **раздел — сущность
+проекта** (данные), а не константа кода в домене. 19 кодов ПП № 87 переехали из
+`domain/services/backlog_item_service.py` (`SECTION_CODE_REGISTRY`) в
+`domain/value_objects/section_presets.py` (`PD_PRESET_19`, `DEFAULT_SECTION_PRESET`)
+и играют роль **стартового набора** для сида (R1.5), а не источника истины.
+Сами данные проект получает сидом R1.5 — миграция M3 чисто DDL, поэтому у
+существующих проектов разделов пока нет (это нормальное состояние до R1.5).
+
+### project_sections
+
+**Назначение:** справочник разделов проекта (форма — по образцу `Section` в СОД).
+`code` — ключ стыковки со спайном (К1/К4/К5) и с СОД, поэтому он не
+переименовывается при наличии ссылок (правило П-4 пакета).
+
+| Поле | Тип | Ограничения | Описание |
+|------|-----|-------------|----------|
+| id | UUID | PK, default=uuid4 | ID |
+| project_id | UUID | NOT NULL, FK → projects.id ON DELETE CASCADE | Проект-владелец |
+| code | VARCHAR(20) | NOT NULL, `CHECK btrim(code) <> ''` | Код раздела (как `Section.code` в СОД) |
+| name | VARCHAR(255) | NOT NULL, `CHECK btrim(name) <> ''` | Название |
+| order | INTEGER | NOT NULL, default=0 | Порядок в составе |
+| created_at | TIMESTAMPTZ | NOT NULL, default=now() | Создано |
+| updated_at | TIMESTAMPTZ | NOT NULL, default=now() | Обновлено |
+
+**Ограничения:**
+
+- `uq_project_sections_project_code` — `UNIQUE(project_id, code)`: код уникален
+  **в проекте** (в другом проекте тот же код допустим);
+- `uq_project_sections_id_project` — технический `UNIQUE(id, project_id)`: опора
+  составных FK (`project_member_sections` — этот же шаг; факты — M4/R1.6);
+- `ck_project_sections_code_not_blank`, `ck_project_sections_name_not_blank` —
+  пустая строка вместо кода/названия запрещена.
+
+**Индексы:** `project_sections_pkey` (PK), `ux`-индексы обоих UNIQUE,
+`ix_project_sections_project_order` — `(project_id, order)`.
+
+**Чего в таблице нет (сознательно):** `full_code` (в пакете не вводится: у
+`projects` нет `base_code`), `folder_template` (в ГИП-Ассистенте нет папок),
+`is_active` (как в СОД; деактивацию заменяет запрет удаления используемого
+раздела — П-5).
+
+### project_member_sections
+
+**Назначение:** связь участника проекта с дисциплинами (разделами) — **join-таблица**,
+не массив кодов (§2.2 плана): только FK гарантирует, что код существует и что
+участник и раздел — из одного проекта. DDL в M3; репозиторий и сервис выдачи —
+подзадача R1.4.
+
+| Поле | Тип | Ограничения | Описание |
+|------|-----|-------------|----------|
+| id | UUID | PK, default=uuid4 | ID |
+| project_id | UUID | NOT NULL, входит в оба составных FK | Проект (общий для участника и раздела) |
+| project_member_id | UUID | NOT NULL, FK `(project_member_id, project_id)` → project_members(id, project_id) ON DELETE CASCADE | Участник |
+| project_section_id | UUID | NOT NULL, FK `(project_section_id, project_id)` → project_sections(id, project_id) ON DELETE CASCADE | Раздел |
+| created_at | TIMESTAMPTZ | NOT NULL, default=now() | Когда выдан раздел |
+
+**Ограничения:** `uq_project_member_sections_member_section` —
+`UNIQUE(project_member_id, project_section_id)` (повторная выдача идемпотентна);
+`fk_project_member_sections_member_id_project`,
+`fk_project_member_sections_section_id_project` — составные FK (см. таблицу).
+
+**Индексы:** `project_member_sections_pkey`, `ix_project_member_sections_section`
+(запрос «кто отвечает за раздел X»), UNIQUE `uq_project_member_sections_member_section`.
+
+### `section_code` в фактах — остаётся строкой
+
+`backlog_items.section_code`, `tasks.section_code`/`to_section_code`,
+`cross_tasks.from_section_code`/`to_section_code`, `documents.section_code`,
+`release_stages.section_codes` (JSONB) в M3 **не меняются**: строковый код —
+ключ стыковки со спайном, терять его нельзя (решение §2.3 плана). Составные FK
+`(project_id, section_code)` → `project_sections(project_id, code)` ставятся
+отдельной ревизией **M4** (подзадача R1.6) после заполнения разделов сидом
+R1.5; до M4 защита от «висячих» кодов — доменное правило П-5 в
+`ProjectSectionService` (`count_references` по шести местам, включая JSONB-массив
+`release_stages.section_codes`).
+
+**Откат M3.** `downgrade` удаляет `project_member_sections` и `project_sections`
+(в обратном порядке). Разделы и связи теряются, но восстанавливаются
+детерминированно повторным `upgrade` + сидом; ручные правки `name`/`order`
+необратимы. Колонки `section_code` миграцией не затрагиваются.
+
+**Проверка M3 на живой БД (10.12.2026):** `current` = `b8c9d0e1f2a3` →
+`upgrade head` → `alembic check` = «No new upgrade operations detected» →
+`downgrade -1` → `upgrade head` → `current` = `c9d0e1f2a3b4 (head)`.
+Данные: у 25 существующих проектов разделов нет (`project_sections` = 0 строк) —
+это ожидаемо до сида R1.5; `backlog_items.section_code` (4 строки) не изменились.
+

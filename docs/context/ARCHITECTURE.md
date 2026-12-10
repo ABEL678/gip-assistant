@@ -46,6 +46,7 @@
     domain/
     ├── entities/           # Dataclass-сущности
     │   ├── project.py
+    │   ├── project_section.py   # раздел проекта (R1.3)
     │   ├── task.py
     │   ├── cross_task.py
     │   ├── entity_type.py
@@ -58,7 +59,8 @@
     │   ├── xml_document.py
     │   └── ...
     ├── value_objects/      # Enum'ы, VO
-    │   └── enums.py
+    │   ├── enums.py
+    │   └── section_presets.py   # PD_PRESET_19 / DEFAULT_SECTION_PRESET (R1.3)
     ├── ports/              # ABC-интерфейсы
     │   ├── repositories.py # Репозитории (TaskRepository, ...)
     │   ├── ai_port.py      # AI-порт (заглушка)
@@ -67,6 +69,7 @@
         ├── matrix_service.py
         ├── import_service.py
         ├── entity_type_service.py
+        ├── project_section_service.py   # правила П-4/П-5 разделов (R1.3)
         └── entity_service.py
 
 **Пример домена:**
@@ -410,6 +413,12 @@
    'OBSERVER')`), а не `sa.Enum`: набор ролей расширяется правкой CHECK, без
    миграции типа PostgreSQL. Исключение из правила `sa.Enum` зафиксировано в
    `RULES.md` §3.4.
+5. **Перечень кодов разделов — данные проекта, а не константа** (R1.3).
+   `validate_granularity(..., allowed_section_codes)` — чистая функция, коды
+   приходят аргументом от `BacklogItemService`, который читает
+   `project_sections` через порт; домен I/O не делает. `SECTION_CODE_REGISTRY`
+   удалён из домена: 19 кодов ПП № 87 переехали в
+   `domain/value_objects/section_presets.py` как стартовый набор для сида.
 
 ---
 

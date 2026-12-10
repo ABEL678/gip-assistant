@@ -33,7 +33,13 @@ class ProjectSection(Base, TimestampMixin):
       порядку.
 
     `code` — ключ стыковки со спайном и СОД, поэтому не переименовывается при
-    наличии ссылок (правило П-4) и в `VARCHAR(20)`, как `Section.code` в СОД.
+    наличии ссылок (правило П-4). Длина — `VARCHAR(50)`, как у строковых кодов
+    факторов (`tasks.section_code`, `cross_tasks.*_section_code`,
+    `documents.section_code`): сид копирует коды фактов в справочник, и при
+    `VARCHAR(20)` живой код длиннее 20 символов ронял бы сид/CLI ошибкой
+    `StringDataRightTruncation`, а после составных FK (R1.6) стал бы физически
+    непредставим (аудит P-3, ревизия `e1f2a3b4c5d6`). СОД-совпадение длины
+    здесь не аргумент: стыковка идёт по значению кода, а не по типу колонки.
     `full_code` в этом пакете не вводится (нет `projects.base_code`).
     """
 
@@ -66,6 +72,6 @@ class ProjectSection(Base, TimestampMixin):
         ForeignKey("projects.id", ondelete="CASCADE"),
         nullable=False,
     )
-    code: Mapped[str] = mapped_column(String(20), nullable=False)
+    code: Mapped[str] = mapped_column(String(50), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

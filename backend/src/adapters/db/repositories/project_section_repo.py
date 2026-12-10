@@ -12,6 +12,23 @@ from backend.src.adapters.db.models.project_section import (
 from backend.src.domain.entities.project_section import ProjectSection
 from backend.src.domain.ports.repositories import ProjectSectionRepository
 
+#: Пять источников ссылок на код раздела в виде `(таблица, колонка)`. Список
+#: продублирован в четырёх местах этого модуля (`_REFERENCES_SQL`,
+#: `_NOT_REFERENCED_SQL`, `_FACT_CODES_SQL`) и в data-миграции
+#: `d0e1f2a3b4c5`, поэтому держится одной константой, а тест
+#: `tests/test_section_reference_sources.py` проверяет, что каждый источник
+#: присутствует во всех трёх запросах (аудит P-4: удаление клаузы обязано
+#: ронять тест, а не проходить зелёным).
+REFERENCE_SOURCES: tuple[tuple[str, str], ...] = (
+    ("backlog_items", "section_code"),
+    ("tasks", "section_code"),
+    ("tasks", "to_section_code"),
+    ("cross_tasks", "from_section_code"),
+    ("cross_tasks", "to_section_code"),
+    ("documents", "section_code"),
+    ("release_stages", "section_codes"),
+)
+
 # Сколько фактов проекта ссылается на код раздела. Считаются все места, где
 # `section_code` живёт строкой (решение §2.3 плана: строка + справочник), а
 # также JSONB-массив `release_stages.section_codes`, для которого FK технически
@@ -72,8 +89,11 @@ _RENAME_IF_UNREFERENCED_SQL = sa.text(
 # Коды разделов, фактически использованные фактами проекта (сид R1.5). Те же
 # шесть мест, что и в `_REFERENCES_SQL`, но `UNION` — коды без повторов; JSONB
 # `release_stages.section_codes` разворачивается `jsonb_array_elements_text`.
+# Код нормализуется `btrim`: раздел с кодом `' АР '` был бы недостижим для
+# клиента (сравнения в фактах и валидаторе идут по точной строке), поэтому сид
+# создаёт раздел по коду без пробелов (аудит P-3).
 _FACT_CODES_SQL = sa.text(
-    "SELECT DISTINCT tf.code FROM ("
+    "SELECT DISTINCT btrim(tf.code) AS code FROM ("
     "  SELECT b.section_code AS code FROM backlog_items b "
     "    WHERE b.project_id = :project_id AND b.section_code IS NOT NULL"
     "  UNION ALL SELECT t.section_code FROM tasks t "

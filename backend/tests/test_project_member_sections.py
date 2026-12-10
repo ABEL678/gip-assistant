@@ -3,6 +3,10 @@
 Тесты работают на живой БД (`gip_assistant`, данные тестовые), как
 `test_project_sections.py`: каждая строка создаётся с уникальным `uuid` и
 удаляется в teardown.
+
+Вторая половина файла — гейт F-2 (аудит безопасности): сервис обязан
+адресовать членство парой «id + проект». Членство **другого** проекта и чужой
+раздел отвечают 404, и ни одна мутация не должна пройти.
 """
 
 from uuid import UUID, uuid4
@@ -57,7 +61,12 @@ def _project() -> ProjectModel:
 
 @pytest.fixture
 async def member_ctx() -> dict[str, UUID]:
-    """Проект, чужой проект, участник `group_lead` и два раздела проекта."""
+    """Проект, чужой проект, участник `group_lead` и два раздела проекта.
+
+    Дополнительно — членство того же пользователя в **другом** проекте
+    (`foreign_member_id`): оно нужно гейту F-2, где мутация адресуется
+    `member_id` из чужого проекта.
+    """
     async with AsyncSessionLocal() as session:
         project, other_project, user = _project(), _project(), _user()
         session.add_all([project, other_project, user])
@@ -65,6 +74,11 @@ async def member_ctx() -> dict[str, UUID]:
 
         member = ProjectMemberModel(
             project_id=project.id,
+            user_id=user.id,
+            role_in_project="group_lead",
+        )
+        foreign_member = ProjectMemberModel(
+            project_id=other_project.id,
             user_id=user.id,
             role_in_project="group_lead",
         )
@@ -86,13 +100,16 @@ async def member_ctx() -> dict[str, UUID]:
             name="Чужой раздел",
             order=1,
         )
-        session.add_all([member, own_section, second_section, foreign_section])
+        session.add_all(
+            [member, foreign_member, own_section, second_section, foreign_section]
+        )
         await session.flush()
         ids = {
             "project_id": project.id,
             "other_project_id": other_project.id,
             "user_id": user.id,
             "member_id": member.id,
+            "foreign_member_id": foreign_member.id,
             "section_id": own_section.id,
             "second_section_id": second_section.id,
             "foreign_section_id": foreign_section.id,
@@ -133,6 +150,20 @@ def _service(session) -> ProjectMemberService:
     )
 
 
+async def _link_count(member_id: UUID) -> int:
+    async with AsyncSessionLocal() as session:
+        return int(
+            await session.scalar(
+                select(func.count())
+                .select_from(ProjectMemberSectionModel)
+                .where(
+                    ProjectMemberSectionModel.project_member_id == member_id
+                )
+            )
+            or 0
+        )
+
+
 # ---------- Выдача дисциплин ----------
 
 
@@ -143,23 +174,21 @@ async def test_assign_sections_is_idempotent(
     async with AsyncSessionLocal() as session:
         service = _service(session)
         first = await service.assign_sections(
-            member_ctx["member_id"], [member_ctx["section_id"]]
+            member_ctx["project_id"],
+            member_ctx["member_id"],
+            [member_ctx["section_id"]],
         )
         second = await service.assign_sections(
-            member_ctx["member_id"], [member_ctx["section_id"]]
+            member_ctx["project_id"],
+            member_ctx["member_id"],
+            [member_ctx["section_id"]],
         )
         await session.commit()
 
         assert [s.code for s in first] == ["АР"]
         assert [s.code for s in second] == ["АР"]
 
-    async with AsyncSessionLocal() as session:
-        links = await session.scalar(
-            select(func.count())
-            .select_from(ProjectMemberSectionModel)
-            .where(ProjectMemberSectionModel.project_member_id == member_ctx["member_id"])
-        )
-    assert links == 1
+    assert await _link_count(member_ctx["member_id"]) == 1
 
 
 async def test_assign_returns_sections_in_order(
@@ -169,6 +198,7 @@ async def test_assign_returns_sections_in_order(
     async with AsyncSessionLocal() as session:
         service = _service(session)
         sections = await service.assign_sections(
+            member_ctx["project_id"],
             member_ctx["member_id"],
             [member_ctx["second_section_id"], member_ctx["section_id"]],
         )
@@ -184,7 +214,9 @@ async def test_assign_rejects_section_of_foreign_project(
         service = _service(session)
         with pytest.raises(ProjectMemberSectionConflictError, match="другому проекту"):
             await service.assign_sections(
-                member_ctx["member_id"], [member_ctx["foreign_section_id"]]
+                member_ctx["project_id"],
+                member_ctx["member_id"],
+                [member_ctx["foreign_section_id"]],
             )
         await session.rollback()
 
@@ -196,9 +228,13 @@ async def test_assign_rejects_unknown_member_and_section(
     async with AsyncSessionLocal() as session:
         service = _service(session)
         with pytest.raises(ProjectMemberNotFoundError):
-            await service.assign_sections(uuid4(), [member_ctx["section_id"]])
+            await service.assign_sections(
+                member_ctx["project_id"], uuid4(), [member_ctx["section_id"]]
+            )
         with pytest.raises(ProjectSectionNotFoundError):
-            await service.assign_sections(member_ctx["member_id"], [uuid4()])
+            await service.assign_sections(
+                member_ctx["project_id"], member_ctx["member_id"], [uuid4()]
+            )
         await session.rollback()
 
 
@@ -210,11 +246,148 @@ async def test_assign_checks_whole_set_before_write(
         service = _service(session)
         with pytest.raises(ProjectMemberSectionConflictError):
             await service.assign_sections(
+                member_ctx["project_id"],
                 member_ctx["member_id"],
                 [member_ctx["section_id"], member_ctx["foreign_section_id"]],
             )
         await session.rollback()
-        assert await service.list_sections(member_ctx["member_id"]) == []
+        assert (
+            await service.list_sections(
+                member_ctx["project_id"], member_ctx["member_id"]
+            )
+            == []
+        )
+
+
+# ---------- F-2: членство адресуется парой «id + проект» ----------
+
+
+async def test_assign_rejects_member_of_foreign_project(
+    member_ctx: dict[str, UUID],
+) -> None:
+    """Членство другого проекта для выдачи дисциплины — 404, без записи.
+
+    Это и есть повтор B1 «через второй идентификатор»: гвард проверяет
+    `project_id` из пути, а мутация адресуется `member_id`. Ожидание — 404
+    (существование чужого членства не раскрывается) и ни одной связи.
+    """
+    async with AsyncSessionLocal() as session:
+        service = _service(session)
+        with pytest.raises(ProjectMemberNotFoundError):
+            await service.assign_sections(
+                member_ctx["project_id"],
+                member_ctx["foreign_member_id"],
+                [member_ctx["section_id"]],
+            )
+        await session.rollback()
+
+    assert await _link_count(member_ctx["foreign_member_id"]) == 0
+
+
+async def test_replace_rejects_member_of_foreign_project(
+    member_ctx: dict[str, UUID],
+) -> None:
+    """`replace_sections` по чужому членству — 404, набор не меняется."""
+    async with AsyncSessionLocal() as session:
+        service = _service(session)
+        await service.assign_sections(
+            member_ctx["other_project_id"],
+            member_ctx["foreign_member_id"],
+            [member_ctx["foreign_section_id"]],
+        )
+        await session.commit()
+
+    async with AsyncSessionLocal() as session:
+        service = _service(session)
+        with pytest.raises(ProjectMemberNotFoundError):
+            await service.replace_sections(
+                member_ctx["project_id"],
+                member_ctx["foreign_member_id"],
+                [],
+            )
+        await session.rollback()
+
+    assert await _link_count(member_ctx["foreign_member_id"]) == 1
+
+
+async def test_revoke_rejects_member_of_foreign_project(
+    member_ctx: dict[str, UUID],
+) -> None:
+    """`revoke_section` по чужому членству — 404, связь остаётся."""
+    async with AsyncSessionLocal() as session:
+        service = _service(session)
+        await service.assign_sections(
+            member_ctx["other_project_id"],
+            member_ctx["foreign_member_id"],
+            [member_ctx["foreign_section_id"]],
+        )
+        await session.commit()
+
+    async with AsyncSessionLocal() as session:
+        service = _service(session)
+        with pytest.raises(ProjectMemberNotFoundError):
+            await service.revoke_section(
+                member_ctx["project_id"],
+                member_ctx["foreign_member_id"],
+                member_ctx["foreign_section_id"],
+            )
+        await session.rollback()
+
+    assert await _link_count(member_ctx["foreign_member_id"]) == 1
+
+
+async def test_reads_reject_member_of_foreign_project(
+    member_ctx: dict[str, UUID],
+) -> None:
+    """Чтение дисциплин/предупреждений чужого членства — тоже 404."""
+    async with AsyncSessionLocal() as session:
+        service = _service(session)
+        with pytest.raises(ProjectMemberNotFoundError):
+            await service.list_sections(
+                member_ctx["project_id"], member_ctx["foreign_member_id"]
+            )
+        with pytest.raises(ProjectMemberNotFoundError):
+            await service.warnings(
+                member_ctx["project_id"], member_ctx["foreign_member_id"]
+            )
+
+
+async def test_list_member_ids_rejects_foreign_section(
+    member_ctx: dict[str, UUID],
+) -> None:
+    """«Кто отвечает за раздел» по чужому разделу — 404, а не список людей."""
+    async with AsyncSessionLocal() as session:
+        service = _service(session)
+        with pytest.raises(ProjectSectionNotFoundError):
+            await service.list_member_ids(
+                member_ctx["project_id"], member_ctx["foreign_section_id"]
+            )
+
+
+async def test_unlink_is_project_scoped(
+    member_ctx: dict[str, UUID],
+) -> None:
+    """Снятие связи с чужим `project_id` не удаляет её (F-9, тот же класс)."""
+    async with AsyncSessionLocal() as session:
+        service = _service(session)
+        await service.assign_sections(
+            member_ctx["project_id"],
+            member_ctx["member_id"],
+            [member_ctx["section_id"]],
+        )
+        await session.commit()
+
+    async with AsyncSessionLocal() as session:
+        repo = SqlAlchemyProjectMemberSectionRepository(session)
+        removed = await repo.unlink(
+            member_ctx["other_project_id"],
+            member_ctx["member_id"],
+            member_ctx["section_id"],
+        )
+        await session.commit()
+
+    assert removed is False
+    assert await _link_count(member_ctx["member_id"]) == 1
 
 
 # ---------- Снятие и замена ----------
@@ -225,12 +398,27 @@ async def test_revoke_section_is_idempotent(member_ctx: dict[str, UUID]) -> None
     async with AsyncSessionLocal() as session:
         service = _service(session)
         await service.assign_sections(
-            member_ctx["member_id"], [member_ctx["section_id"]]
+            member_ctx["project_id"],
+            member_ctx["member_id"],
+            [member_ctx["section_id"]],
         )
-        await service.revoke_section(member_ctx["member_id"], member_ctx["section_id"])
-        await service.revoke_section(member_ctx["member_id"], member_ctx["section_id"])
+        await service.revoke_section(
+            member_ctx["project_id"],
+            member_ctx["member_id"],
+            member_ctx["section_id"],
+        )
+        await service.revoke_section(
+            member_ctx["project_id"],
+            member_ctx["member_id"],
+            member_ctx["section_id"],
+        )
         await session.commit()
-        assert await service.list_sections(member_ctx["member_id"]) == []
+        assert (
+            await service.list_sections(
+                member_ctx["project_id"], member_ctx["member_id"]
+            )
+            == []
+        )
 
 
 async def test_replace_sections_sets_exact_set(
@@ -240,11 +428,14 @@ async def test_replace_sections_sets_exact_set(
     async with AsyncSessionLocal() as session:
         service = _service(session)
         await service.assign_sections(
+            member_ctx["project_id"],
             member_ctx["member_id"],
             [member_ctx["section_id"], member_ctx["second_section_id"]],
         )
         replaced = await service.replace_sections(
-            member_ctx["member_id"], [member_ctx["second_section_id"]]
+            member_ctx["project_id"],
+            member_ctx["member_id"],
+            [member_ctx["second_section_id"]],
         )
         await session.commit()
         assert [s.code for s in replaced] == ["КР"]
@@ -257,9 +448,13 @@ async def test_replace_sections_empty_list_clears(
     async with AsyncSessionLocal() as session:
         service = _service(session)
         await service.assign_sections(
-            member_ctx["member_id"], [member_ctx["section_id"]]
+            member_ctx["project_id"],
+            member_ctx["member_id"],
+            [member_ctx["section_id"]],
         )
-        replaced = await service.replace_sections(member_ctx["member_id"], [])
+        replaced = await service.replace_sections(
+            member_ctx["project_id"], member_ctx["member_id"], []
+        )
         await session.commit()
         assert replaced == []
 
@@ -272,7 +467,9 @@ async def test_member_delete_cascades_links(member_ctx: dict[str, UUID]) -> None
     async with AsyncSessionLocal() as session:
         service = _service(session)
         await service.assign_sections(
-            member_ctx["member_id"], [member_ctx["section_id"]]
+            member_ctx["project_id"],
+            member_ctx["member_id"],
+            [member_ctx["section_id"]],
         )
         await session.commit()
 
@@ -280,13 +477,7 @@ async def test_member_delete_cascades_links(member_ctx: dict[str, UUID]) -> None
         await SqlAlchemyProjectMemberRepository(session).delete(member_ctx["member_id"])
         await session.commit()
 
-    async with AsyncSessionLocal() as session:
-        left = await session.scalar(
-            select(func.count())
-            .select_from(ProjectMemberSectionModel)
-            .where(ProjectMemberSectionModel.project_member_id == member_ctx["member_id"])
-        )
-    assert left == 0
+    assert await _link_count(member_ctx["member_id"]) == 0
 
 
 async def test_section_delete_cascades_links(member_ctx: dict[str, UUID]) -> None:
@@ -300,7 +491,9 @@ async def test_section_delete_cascades_links(member_ctx: dict[str, UUID]) -> Non
     async with AsyncSessionLocal() as session:
         service = _service(session)
         await service.assign_sections(
-            member_ctx["member_id"], [member_ctx["section_id"]]
+            member_ctx["project_id"],
+            member_ctx["member_id"],
+            [member_ctx["section_id"]],
         )
         await session.commit()
 
@@ -309,7 +502,12 @@ async def test_section_delete_cascades_links(member_ctx: dict[str, UUID]) -> Non
         )
         await section_service.delete_section(member_ctx["section_id"])
         await session.commit()
-        assert await service.list_sections(member_ctx["member_id"]) == []
+        assert (
+            await service.list_sections(
+                member_ctx["project_id"], member_ctx["member_id"]
+            )
+            == []
+        )
 
     async with AsyncSessionLocal() as session:
         left = await session.scalar(
@@ -332,15 +530,22 @@ async def test_group_lead_without_sections_warns(
     """`group_lead` без дисциплин допустим, но отдаёт предупреждение."""
     async with AsyncSessionLocal() as session:
         service = _service(session)
-        assert await service.warnings(member_ctx["member_id"]) == [
-            GROUP_LEAD_WITHOUT_SECTIONS_WARNING
-        ]
+        assert await service.warnings(
+            member_ctx["project_id"], member_ctx["member_id"]
+        ) == [GROUP_LEAD_WITHOUT_SECTIONS_WARNING]
 
         await service.assign_sections(
-            member_ctx["member_id"], [member_ctx["section_id"]]
+            member_ctx["project_id"],
+            member_ctx["member_id"],
+            [member_ctx["section_id"]],
         )
         await session.commit()
-        assert await service.warnings(member_ctx["member_id"]) == []
+        assert (
+            await service.warnings(
+                member_ctx["project_id"], member_ctx["member_id"]
+            )
+            == []
+        )
 
 
 async def test_observer_without_sections_has_no_warning(
@@ -359,7 +564,9 @@ async def test_observer_without_sections_has_no_warning(
         session.add(member)
         await session.flush()
         service = _service(session)
-        assert await service.warnings(member.id) == []
+        assert (
+            await service.warnings(member_ctx["project_id"], member.id) == []
+        )
         await session.commit()
 
     async with AsyncSessionLocal() as session:
@@ -381,4 +588,4 @@ async def test_warnings_require_existing_member(
     async with AsyncSessionLocal() as session:
         service = _service(session)
         with pytest.raises(ProjectMemberNotFoundError):
-            await service.warnings(uuid4())
+            await service.warnings(member_ctx["project_id"], uuid4())

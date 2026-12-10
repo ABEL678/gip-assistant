@@ -30,6 +30,19 @@ if config.config_file_name is not None:
 # Метаданные для autogenerate
 target_metadata = Base.metadata
 
+#: Префикс служебных таблиц Alembic (журнал data-миграций
+#: `alembic_seed_sections`, ревизия `d0e1f2a3b4c5`). Такие таблицы ведёт сам
+#: Alembic, а не модели приложения, поэтому в сравнение с `Base.metadata` они
+#: не входят: иначе `alembic check` всегда сообщал бы о «лишней» таблице.
+_ALEMBIC_INTERNAL_PREFIX = "alembic_"
+
+
+def include_object(object_, name, type_, reflected, compare_to) -> bool:  # noqa: ANN001
+    """Исключить служебные таблицы Alembic из autogenerate."""
+    if type_ == "table" and name and name.startswith(_ALEMBIC_INTERNAL_PREFIX):
+        return False
+    return True
+
 
 def run_migrations_offline() -> None:
     """Запуск миграций в offline-режиме (без подключения)."""
@@ -40,6 +53,7 @@ def run_migrations_offline() -> None:
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
         compare_type=True,
+        include_object=include_object,
     )
 
     with context.begin_transaction():
@@ -51,6 +65,7 @@ def do_run_migrations(connection: Connection) -> None:
         connection=connection,
         target_metadata=target_metadata,
         compare_type=True,
+        include_object=include_object,
     )
 
     with context.begin_transaction():

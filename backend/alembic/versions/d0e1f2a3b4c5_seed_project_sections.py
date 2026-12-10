@@ -22,10 +22,25 @@
    NOTHING`; существующие строки (включая ручные `name`/`order`) не трогаются.
    Повторный запуск ревизии идемпотентен.
 
-`downgrade` удаляет **ровно те пары `(project_id, code)`**, которые считает
-этот же алгоритм (пресет по стадии ∪ коды фактов). Разделы, созданные
-вручную с другими кодами, остаются. Откат необратим для ручных правок
-`name`/`order` (зафиксировано в `TASKS.md` и `DATABASE.md`).
+`downgrade` безопасен и больше **не удаляет по предикату** (аудит пакета,
+P-1). Откат по паре `(project_id, code)` сносил разделы, которых миграция не
+создавала: разделы, созданные приложением при `POST /api/projects`
+(`ensure_project_sections`), ручные разделы с кодом из пресета, и каскадом
+(`fk_project_member_sections_section_id_project … ON DELETE CASCADE`) — все
+дисциплины участников. Теперь `upgrade` ведёт журнал реально вставленных строк
+(`alembic_seed_sections`: revision, section_id, project_id, code), а
+`downgrade` удаляет **только** строки журнала; всё, что появилось после
+миграции (приложением, вручную, сидом CLI), остаётся. Журнал удаляется вместе с
+откатом; при повторном накате он создаётся заново. Если журнала нет (миграция
+накатывалась до этой правки), откат **ничего не удаляет** и только
+предупреждает в логе — «не удалить» предпочтительнее «удалить чужое».
+Потеря дисциплин участников, если она случится, считается и логируется до
+удаления (а не обнаруживается после). Ручные правки `name`/`order` откатом не
+восстанавливаются (зафиксировано в `TASKS.md` и `DATABASE.md`).
+
+Согласование длины кода с фактами (аудит P-3) выполнено отдельной ревизией
+`e1f2a3b4c5d6` (`project_sections.code` → `VARCHAR(50)`), поэтому эта ревизия
+тип колонки не меняет: `sa.String(50)` здесь — только объявление для вставки.
 
 Revision ID: d0e1f2a3b4c5
 Revises: c9d0e1f2a3b4
@@ -93,7 +108,9 @@ RD_PRESET: tuple[tuple[str, str, int], ...] = (
 _PROJECTS_SQL = sa.text("SELECT id, stage FROM projects")
 
 _FACT_CODES_SQL = sa.text(
-    "SELECT DISTINCT tf.code FROM ("
+    # `btrim`: код с пробелами (`' АР '`) не должен создавать недостижимый
+    # раздел — сравнения в фактах и валидаторе идут по точной строке.
+    "SELECT DISTINCT btrim(tf.code) AS code FROM ("
     "  SELECT b.section_code AS code FROM backlog_items b "
     "    WHERE b.project_id = :project_id AND b.section_code IS NOT NULL"
     "  UNION ALL SELECT t.section_code FROM tasks t "
@@ -116,9 +133,56 @@ _project_sections = sa.table(
     "project_sections",
     sa.column("id", sa.UUID(as_uuid=True)),
     sa.column("project_id", sa.UUID(as_uuid=True)),
-    sa.column("code", sa.String(20)),
+    # Длина согласована с фактами (аудит P-3; ревизия `e1f2a3b4c5d6` расширяет
+    # колонку до 50) — на момент наката этой ревизии фактический тип ещё 20.
+    sa.column("code", sa.String(50)),
     sa.column("name", sa.String(255)),
     sa.column("order", sa.Integer()),
+)
+
+#: Журнал реально созданных миграцией строк (аудит P-1). Ведёт его Alembic, а
+#: не приложение, поэтому таблица не входит в `Base.metadata` и исключена из
+#: autogenerate в `alembic/env.py::include_object` (иначе `alembic check`
+#: сообщал бы о «лишней» таблице).
+_JOURNAL_TABLE = "alembic_seed_sections"
+
+_CREATE_JOURNAL_SQL = sa.text(
+    "CREATE TABLE IF NOT EXISTS alembic_seed_sections ("
+    "  revision VARCHAR(32) NOT NULL,"
+    "  section_id UUID NOT NULL,"
+    "  project_id UUID NOT NULL,"
+    "  code VARCHAR(50) NOT NULL,"
+    "  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),"
+    "  PRIMARY KEY (revision, section_id),"
+    "  CONSTRAINT fk_alembic_seed_sections_section_id"
+    "    FOREIGN KEY (section_id) REFERENCES project_sections (id)"
+    "    ON DELETE CASCADE"
+    ")"
+)
+
+_JOURNAL_EXISTS_SQL = sa.text(
+    "SELECT to_regclass('alembic_seed_sections') IS NOT NULL"
+)
+
+#: Что откат потеряет каскадом: дисциплины участников на созданных миграцией
+#: разделах (`fk_project_member_sections_section_id_project … ON DELETE CASCADE`).
+_JOURNAL_CASCADE_LOSS_SQL = sa.text(
+    "SELECT count(*) FROM project_member_sections ms "
+    "JOIN alembic_seed_sections js ON js.section_id = ms.project_section_id "
+    "WHERE js.revision = :revision"
+)
+
+_JOURNAL_DELETE_SQL = sa.text(
+    "DELETE FROM project_sections ps USING alembic_seed_sections js "
+    "WHERE ps.id = js.section_id AND js.revision = :revision"
+)
+
+_journal = sa.table(
+    _JOURNAL_TABLE,
+    sa.column("revision", sa.String(32)),
+    sa.column("section_id", sa.UUID(as_uuid=True)),
+    sa.column("project_id", sa.UUID(as_uuid=True)),
+    sa.column("code", sa.String(50)),
 )
 
 
@@ -199,21 +263,53 @@ def _plan_rows(
     return rows
 
 
-def _insert_rows(bind: sa.Connection, rows: list[dict[str, object]]) -> int:
-    """Вставить недостающие разделы; `ON CONFLICT DO NOTHING` — идемпотентно."""
+def _insert_rows(
+    bind: sa.Connection,
+    rows: list[dict[str, object]],
+) -> list[uuid.UUID]:
+    """Вставить недостающие разделы; вернуть id **реально вставленных**.
+
+    `ON CONFLICT (project_id, code) DO NOTHING` + `RETURNING id`: конфликтующие
+    строки (уже были) в результат не попадают, поэтому журнал отката получает
+    ровно то, что создала миграция (аудит P-1).
+    """
     if not rows:
-        return 0
+        return []
     stmt = (
         pg_insert(_project_sections)
         .values(rows)
         .on_conflict_do_nothing(index_elements=["project_id", "code"])
+        .returning(_project_sections.c.id)
     )
-    result = bind.execute(stmt)
-    return int(result.rowcount or 0)
+    return [row[0] for row in bind.execute(stmt).all()]
+
+
+def _record_journal(
+    bind: sa.Connection,
+    rows: list[dict[str, object]],
+    inserted_ids: list[uuid.UUID],
+) -> None:
+    """Записать в журнал пары «раздел + проект + код», созданные миграцией."""
+    if not inserted_ids:
+        return
+    by_id = {row["id"]: row for row in rows}
+    bind.execute(
+        pg_insert(_journal),
+        [
+            {
+                "revision": revision,
+                "section_id": section_id,
+                "project_id": by_id[section_id]["project_id"],
+                "code": by_id[section_id]["code"],
+            }
+            for section_id in inserted_ids
+        ],
+    )
 
 
 def upgrade() -> None:
     bind = op.get_bind()
+    bind.execute(_CREATE_JOURNAL_SQL)
     projects = bind.execute(_PROJECTS_SQL).all()
     logger.info("Сида разделов: проектов %d", len(projects))
 
@@ -231,7 +327,9 @@ def upgrade() -> None:
             {"project_id": project_id},
         ).first():
             projects_without_sections += 1
-        total_created += _insert_rows(bind, rows)
+        inserted = _insert_rows(bind, rows)
+        _record_journal(bind, rows, inserted)
+        total_created += len(inserted)
 
     logger.info(
         "Сида разделов: создано %d, проектов без разделов было %d, "
@@ -244,27 +342,39 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Удалить разделы, созданные этим же алгоритмом (пресет ∪ коды фактов)."""
+    """Удалить **только** разделы, записанные в журнал этой ревизией (P-1).
+
+    Не удаляет ничего, кроме строк журнала: разделы, созданные приложением
+    (`POST /api/projects`), вручную или сидом CLI, остаются. Если журнала нет
+    (ревизия накатывалась до правки), откат тоже ничего не удаляет.
+    """
     bind = op.get_bind()
-    projects = bind.execute(_PROJECTS_SQL).all()
-    total_deleted = 0
-    for project_id, stage in projects:
-        preset_codes = [code for code, _, _ in _preset_for_stage(stage)]
-        fact_codes = [
-            row[0]
-            for row in bind.execute(
-                _FACT_CODES_SQL, {"project_id": project_id}
-            ).all()
-        ]
-        all_codes = sorted({*preset_codes, *fact_codes})
-        if not all_codes:
-            continue
-        result = bind.execute(
-            sa.text(
-                "DELETE FROM project_sections "
-                "WHERE project_id = :project_id AND code = ANY(:codes)"
-            ),
-            {"project_id": project_id, "codes": all_codes},
+    if not bind.execute(_JOURNAL_EXISTS_SQL).scalar():
+        logger.warning(
+            "Откат сида разделов: журнал %s не найден (ревизия накатывалась "
+            "до правки P-1) — разделы НЕ удаляются, данные целы",
+            _JOURNAL_TABLE,
         )
-        total_deleted += int(result.rowcount or 0)
-    logger.info("Откат сида разделов: удалено %d", total_deleted)
+        return
+
+    cascade_loss = int(
+        bind.execute(_JOURNAL_CASCADE_LOSS_SQL, {"revision": revision}).scalar()
+        or 0
+    )
+    if cascade_loss:
+        logger.warning(
+            "Откат сида разделов: удаление разделов каскадно снимет %d "
+            "дисциплин участников (project_member_sections)",
+            cascade_loss,
+        )
+
+    result = bind.execute(_JOURNAL_DELETE_SQL, {"revision": revision})
+    deleted = int(result.rowcount or 0)
+    bind.execute(sa.text("DROP TABLE IF EXISTS alembic_seed_sections"))
+    logger.info(
+        "Откат сида разделов: удалено %d строк, созданных миграцией; "
+        "потеряно дисциплин участников %d; всего разделов осталось %s",
+        deleted,
+        cascade_loss,
+        bind.execute(sa.text("SELECT count(*) FROM project_sections")).scalar(),
+    )

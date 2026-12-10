@@ -21,8 +21,13 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID, uuid4
 
-#: Максимальная длина кода раздела — как `Section.code` в СОД.
-SECTION_CODE_MAX_LENGTH: int = 20
+#: Максимальная длина кода раздела. Согласована с кодом фактов
+#: (`tasks.section_code`/`to_section_code`, `cross_tasks.*_section_code`,
+#: `documents.section_code` — `VARCHAR(50)`, DTO допускают `max_length=50`) и
+#: с колонкой `project_sections.code` после ревизии `e1f2a3b4c5d6` (аудит P-3).
+#: Прежние 20 «как `Section.code` в СОД» были рассинхронизацией: сид копирует
+#: коды фактов в справочник, и код длиннее 20 ронял бы сид/CLI усечением.
+SECTION_CODE_MAX_LENGTH: int = 50
 
 #: Максимальная длина названия раздела — как `Section.name` в СОД.
 SECTION_NAME_MAX_LENGTH: int = 255
@@ -51,7 +56,7 @@ class ProjectSection:
 
     Args:
         project_id: Проект-владелец раздела.
-        code: Код раздела (уникален в проекте, <= 20 символов).
+        code: Код раздела (уникален в проекте, <= 50 символов — как код факта).
         name: Название раздела (по умолчанию равно коду при внешнем вводе).
         order: Порядок в составе (0 — по умолчанию, сортировка по возрастанию).
 

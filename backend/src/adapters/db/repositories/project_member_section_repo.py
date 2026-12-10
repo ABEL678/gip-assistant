@@ -51,10 +51,16 @@ class SqlAlchemyProjectMemberSectionRepository(ProjectMemberSectionRepository):
         await self._session.flush()
         return inserted is not None
 
-    async def unlink(self, member_id: UUID, section_id: UUID) -> bool:
+    async def unlink(
+        self,
+        project_id: UUID,
+        member_id: UUID,
+        section_id: UUID,
+    ) -> bool:
         stmt = (
             delete(ProjectMemberSectionModel)
             .where(
+                ProjectMemberSectionModel.project_id == project_id,
                 ProjectMemberSectionModel.project_member_id == member_id,
                 ProjectMemberSectionModel.project_section_id == section_id,
             )
@@ -78,10 +84,17 @@ class SqlAlchemyProjectMemberSectionRepository(ProjectMemberSectionRepository):
         result = await self._session.execute(stmt)
         return [self._to_domain(m) for m in result.scalars().all()]
 
-    async def list_member_ids(self, section_id: UUID) -> list[UUID]:
+    async def list_member_ids(
+        self,
+        project_id: UUID,
+        section_id: UUID,
+    ) -> list[UUID]:
         stmt = (
             select(ProjectMemberSectionModel.project_member_id)
-            .where(ProjectMemberSectionModel.project_section_id == section_id)
+            .where(
+                ProjectMemberSectionModel.project_id == project_id,
+                ProjectMemberSectionModel.project_section_id == section_id,
+            )
             .order_by(ProjectMemberSectionModel.created_at)
         )
         result = await self._session.execute(stmt)

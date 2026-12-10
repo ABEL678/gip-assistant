@@ -755,6 +755,74 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 10.12.2026 — закрытие находок приёмочных аудитов пакета «модель ролей» (F-1, F-2, P-1…P-6)
+
+Источники: `_analysis/audit_gip_roles_security.md` (F-1…F-10) и
+`_analysis/audit_gip_roles_package.md` (P-1…P-6). Без этих правок старт R3.1
+блокирован: гвард `access.py` в R3.1 станет membership-based, и всё, что держалось
+на «owner-only», станет доступно участникам. `access.py` в этой правке **не
+менялся** (изоляция переписывается в R3.1).
+
+**Приоритет 1 — безопасность:**
+
+- ✅ **F-1 (HIGH):** `ProjectService.change_owner(project_id, new_owner_id, *,
+  actor)` — актор обязателен, право проверяется доменом
+  (`_ensure_can_change_owner`): `ADMIN` (роль/флаг), текущий владелец, участник
+  с ролью `gip`; для безвладельного проекта — глобальные `GIP`/`ORG_HEAD`.
+  `GROUP_LEAD`/`OBSERVER` не проходят (смена владельца выдаёт `gip` = повышение);
+  `new_owner_id=None` **запрещён** (`ProjectOwnerRequiredError`); цель
+  проверяется до записи (нет пользователя → `ProjectOwnerNotFoundError` 404,
+  деактивирован → `ProjectOwnerInactiveError` 409). Сервис получил порт
+  `UserRepository` (`dependencies.get_project_service`, `bootstrap_admin`).
+  Тесты: наблюдатель/`group_lead` не могут, `ADMIN`/флаг/владелец/`gip` могут,
+  безвладельный проект назначает `GIP`, но не наблюдатель, `None`/чужая цель
+  отклоняются.
+- ✅ **F-2 (HIGH):** `ProjectMemberService` принимает `project_id` в каждом
+  методе и грузит членство парой (`ProjectMemberRepository.get_by_id_and_project`,
+  новый метод порта); несовпадение проекта → `ProjectMemberNotFoundError`
+  (404, не 403 — существование чужого не раскрываем). `unlink` и
+  `list_member_ids` стали project-scoped в SQL. Тесты — на каждый мутирующий
+  метод (assign/replace/revoke) плюс чтения и `unlink`.
+
+**Приоритет 2 — качество:**
+
+- ✅ **P-1 (MAJOR):** откат сида `d0e1f2a3b4c5` больше не удаляет по предикату:
+  `upgrade` ведёт журнал реально вставленных строк (`alembic_seed_sections`),
+  `downgrade` удаляет только их (плюс считает и логирует потерю дисциплин
+  участников до удаления). Нет журнала → не удаляется ничего (предупреждение в
+  логе). Журнал исключён из autogenerate (`alembic/env.py::include_object`).
+- ✅ **P-2 (MAJOR):** `DATABASE.md` / `ARCHITECTURE.md` / докстринги: «окна
+  TOCTOU больше нет» → честно «закрыто для **закоммиченных** фактов; факт,
+  закоммиченный после начала инструкции, `NOT EXISTS` не видит; жёсткая гарантия
+  — FK R1.6 или блокировки».
+- ✅ **P-3 (MAJOR):** `project_sections.code` → `VARCHAR(50)` (ревизия
+  `e1f2a3b4c5d6`), `SECTION_CODE_MAX_LENGTH` → 50, код факта в сиде
+  нормализуется `btrim` (код `' АР '` больше не создаёт недостижимый раздел).
+  Откат возвращает 20 и **отказывает**, если в данных есть код длиннее 20.
+- ✅ **P-4 (MAJOR):** `backend/tests/test_section_reference_sources.py` — по тесту
+  на каждый из пяти источников ссылок (вставка факта → `delete_if_unreferenced`
+  и `rename_code_if_unreferenced` отказывают, `list_fact_codes` возвращает код,
+  сервис даёт 409, сид создаёт раздел вне пресета) + инвентарный тест
+  (`REFERENCE_SOURCES` присутствует во всех трёх SQL) + тесты на `btrim` и на
+  «код пресета не дублируется».
+- ✅ **P-5 (MAJOR):** `test_create_project_rolls_back_when_membership_write_fails`
+  — репозиторий членства бросает `RuntimeError`, проект в БД не появляется.
+  Мутация «проглотить ошибку членства» роняет именно этот тест.
+- ✅ **P-6 (MAJOR, частично):** `test_revoked_token_repo.py` убирает за собой
+  (фикстура с `finally`: `revoked_tokens` + `users`), исторический мусор
+  `revoked-…@example.com` из dev-БД удалён (было 16 пользователей / 15 строк и
+  15 токенов → 1 пользователь, 0 строк). Остальные негерметичные тесты
+  (`test_project_members.py`, `test_project_sections.py`,
+  `test_bootstrap_admin_end_to_end.py`) — очередь M4: перевод на общую
+  fixture-транзакцию, зафиксировано в §4.
+
+Миграции: `d0e1f2a3b4c5` (правка отката), `e1f2a3b4c5d6` (длина кода). Проверено
+`current → upgrade head → alembic check (пусто) → downgrade -1 → upgrade head`,
+плюс на одноразовой БД `test_gip_roles_audit`: журнальный откат удаляет 39
+созданных миграцией разделов, ручной раздел остаётся, потеря дисциплины
+логируется; без журнала не удаляется ничего.
+
+
 ### 10.12.2026 — гейт перед R3.1, TOCTOU: удаление/переименование раздела — атомарный DML
 
 - ✅ **Закрыт MAJOR M-3 аудита R1.1–R1.3:** `ProjectSectionService.delete_section`

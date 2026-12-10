@@ -1126,9 +1126,10 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `a7b8c9d0e1f2` | roles and admin (M1, пакет R1.1): `users.role` → `VARCHAR(20)`; `CHECK ck_users_role_valid` по 5 кодам; данные `DESIGNER → OBSERVER`, `is_admin → role='ADMIN'` | 2026-12-10 |
 | `b8c9d0e1f2a3` | orgs and membership (M2, пакет R1.2): `organizations`; `users.organization_id`, `projects.organization_id` (FK RESTRICT + индексы); `project_members`; backfill `owner_user_id → project_members(role='gip')` | 2026-12-10 |
 | `c9d0e1f2a3b4` | project sections (M3, пакет R1.3): `project_sections`, `project_member_sections` (DDL; данные — сид R1.5, составные FK фактов — M4/R1.6) | 2026-12-10 |
-| `d0e1f2a3b4c5` | seed project sections (M3-данные, пакет R1.5): разделы по пресету стадии (`EP/PP/PD` — 19 ПД, `RD` — 11 РД) + фактические коды проектов; `ON CONFLICT DO NOTHING`, существующие строки не меняются | 2026-12-10 |
+| `d0e1f2a3b4c5` | seed project sections (M3-данные, пакет R1.5): разделы по пресету стадии (`EP/PP/PD` — 19 ПД, `RD` — 11 РД) + фактические коды проектов; `ON CONFLICT DO NOTHING`, существующие строки не меняются; журнал созданных строк `alembic_seed_sections` (для безопасного отката) | 2026-12-10 |
+| `e1f2a3b4c5d6` | `project_sections.code` → `VARCHAR(50)`: согласование длины с кодами фактов (`tasks`, `cross_tasks`, `documents`; аудит P-3). Откат возвращает 20 и отказывает, если в данных уже есть код длиннее | 2026-12-10 |
 
-**Голова:** `d0e1f2a3b4c5`. Откат M1 возвращает DDL (тип, CHECK) и `is_admin`
+**Голова:** `e1f2a3b4c5d6`. Откат M1 возвращает DDL (тип, CHECK) и `is_admin`
 для `ADMIN`, но данные `DESIGNER → OBSERVER` необратимы, а `ORG_HEAD`/`GROUP_LEAD`
 схлопываются в `GIP` — подробности в докстринге ревизии и `TASKS.md` §5.
 Откат M2 удаляет `project_members`, обе колонки `organization_id` и
@@ -1137,9 +1138,14 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 `project_member_sections` и `project_sections` (разделы и связи теряются;
 собираются повторным `upgrade` + сидом, ручные правки `name`/`order`
 необратимы), колонки `section_code` в фактах не затрагиваются. Откат сида
-(`downgrade` от `d0e1f2a3b4c5`) удаляет ровно те пары `(project_id, code)`,
-которые создаёт сам: пресет по стадии ∪ коды фактов; разделы с другими кодами
-остаются.
+(`downgrade` от `d0e1f2a3b4c5`, исправлено по аудиту P-1) удаляет **только
+строки журнала** `alembic_seed_sections`, то есть разделы, созданные самой
+миграцией: разделы, созданные приложением (`POST /api/projects`), вручную или
+сидом CLI, остаются, дисциплины участников по ним не теряются. Если журнала
+нет (ревизия накатывалась до правки), откат не удаляет ничего и предупреждает
+в логе; потеря дисциплин (если она возможна) считается и логируется до
+удаления. Откат ревизии `e1f2a3b4c5d6` возвращает `VARCHAR(20)` и отказывает,
+если найден код длиннее 20 символов.
 
 ### Сид разделов проекта (R1.5)
 
@@ -1345,7 +1351,7 @@ R3.1 молча выкинул бы человека из проекта), за�
 |------|-----|-------------|----------|
 | id | UUID | PK, default=uuid4 | ID |
 | project_id | UUID | NOT NULL, FK → projects.id ON DELETE CASCADE | Проект-владелец |
-| code | VARCHAR(20) | NOT NULL, `CHECK btrim(code) <> ''` | Код раздела (как `Section.code` в СОД) |
+| code | VARCHAR(50) | NOT NULL, `CHECK btrim(code) <> ''` | Код раздела; длина согласована с кодом факта (`tasks`/`cross_tasks`/`documents` — `VARCHAR(50)`), ревизия `e1f2a3b4c5d6` |
 | name | VARCHAR(255) | NOT NULL, `CHECK btrim(name) <> ''` | Название |
 | order | INTEGER | NOT NULL, default=0 | Порядок в составе |
 | created_at | TIMESTAMPTZ | NOT NULL, default=now() | Создано |
@@ -1378,12 +1384,17 @@ DML-инструкции (правила П-4/П-5):
 - переименование — `UPDATE project_sections ps SET code = :code WHERE ps.id =
   :id AND NOT EXISTS (…) RETURNING id`.
 
-Окна «проверили → записали» больше нет, поэтому факт, вставленный до решения,
-виден и блокирует операцию. До ревизии M4 (составные FK `(project_id,
-section_code)` в фактах, R1.6) это единственная защита; жёсткую гарантию для
-параллельной **незакоммиченной** вставки даст именно FK — см.
-`docs/context/ARCHITECTURE.md` §7.8. Метода `delete(section_id)` в порте
-разделов нет намеренно: удаление без условия обходило бы П-5.
+Окно «проверили → записали» **внутри инструкции** закрыто: решение принимает
+сам `DELETE`/`UPDATE`, отдельного `SELECT`-счётчика перед записью нет. Но
+абсолютной гарантии это не даёт: PostgreSQL берёт снимок в начале команды,
+поэтому факт, вставленный параллельной транзакцией и **закоммиченный после
+начала инструкции**, условием `NOT EXISTS` не виден — удаление/переименование
+пройдёт, а после обоих коммитов останется висячий `section_code`. Жёсткую
+гарантию даст только составной FK `(project_id, section_code)` в фактах
+(ревизия R1.6) либо блокировки (`FOR UPDATE` раздела + `FOR SHARE`-валидатор
+кода на всех путях записи факта); до этого защита верна для **закоммиченных**
+фактов, и это остаточное окно признано в `TASKS.md`. Метода `delete(section_id)`
+в порте разделов нет намеренно: удаление без условия обходило бы П-5.
 
 ### project_member_sections
 

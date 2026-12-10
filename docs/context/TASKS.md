@@ -6,7 +6,7 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.18
+**Версия:** 2.19
 **Обновлено:** 10.12.2026
 **Автор:** ГИП, руководитель разработки
 
@@ -325,16 +325,18 @@
 
 ## 2. В работе (In Progress)
 
-**10.12.2026 — шаг R3.1 «слой авторизации» (первая итерация) — инфраструктура + 3 домена.**
+**10.12.2026 — шаг R3.1 «слой авторизации» (вторая итерация) — долг записи закрыт целиком.**
 
-- ✅ Матрица «роль × операция» (`domain/value_objects/permissions.py`), сервис
-  (`domain/services/permission_service.py`), гейт `ROLE_GUARD` (`adapters/api/access.py`).
-- ✅ Гейт объявлен у 10 роутеров: documents / document-versions / document-links /
-  revisions / decisions / norms / decision-norms / decision-links / premises /
-  project-standards. `OBSERVER` на запись — 403.
-- ✅ Долг R3.1: 61 → **31** кейс (30 закрыто, 30 `xfail`-маркеров снято).
-- ⏳ Следующая итерация: goals (6), entity-types/entities (6), results (4), rfis (5),
-  actions (3+1), import/projects (3), agents (1), matrix (1), tasks (1).
+- ✅ Гейт `ROLE_GUARD` объявлен ещё у 10 роутеров: goals, entity-types/entities,
+  results, rfis, actions/cross-tasks, projects, import (Excel), agents, matrix,
+  tasks. Итого **20 из 23** роутеров под `AUTH_GUARDED`.
+- ✅ Долг записи `OBSERVER`: 31 → **0** кейсов; `BASELINE_MUTATION_DEBT = 0`,
+  `OBSERVER_MUTATION_DEBT` пуст, все 31 `xfail(strict=True)` сняты.
+- ✅ Полный прогон: **1356 passed, 0 xfailed** (+41 passed, −31 xfailed;
+  6 ERROR в `test_storage_adapters.py` — песочница, baseline).
+- ⏳ Вне матрицы остались три роутера со своими гейтами (document_types,
+  release_stages, spine) — их переезд на операции + вытеснение
+  `users.is_admin` это R2.x; `enforce_ownership` по существу не менялся.
 
 **09.12.2026 — шаг 6.1 «Полный Auth» — код готов, идёт аудит/приёмка.**
 
@@ -765,6 +767,57 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **`handledProposals` не сбрасывается при смене `projectId` (6.12d, m7):** коллизий нет (ключи содержат UUID). Сброс — если появится смена проекта внутри страницы.
 
 ## 5. Журнал (Changelog)
+
+### 10.12.2026 — шаг R3.1, итерация 2: ролевой гейт на запись — остальные 30 кейсов, долг закрыт
+
+Вторая итерация того же шага: механизм (матрица, сервис, `ROLE_GUARD`) введён
+итерацией 1 и не менялся — расширен только охват роутеров. Цель — снять
+остаток долга записи `OBSERVER` (31 кейс, 13 роутеров) и не потерять чтение.
+
+- ✅ **Гейт объявлен ещё у 10 роутеров:** goals, entity-types/entities (6),
+  results (3+1), rfis (5), actions/cross-tasks (4), projects (1), import (2),
+  agents (1), matrix (1), tasks (1). Итого **20 из 23** роутеров под
+  `AUTH_GUARDED` объявляют `dependencies=[*AUTH_GUARDED, *ROLE_GUARD]`.
+- ✅ **Долг закрыт целиком:** `OBSERVER_MUTATION_DEBT` 31 → **0**,
+  `BASELINE_MUTATION_DEBT = 0`, 31 маркер `xfail(strict=True)` снят.
+  Инвариант сохранён и усилен: любая новая мутация, которую наблюдатель
+  пройдёт, — `failure` (`test_no_new_mutation_debt`), а не xfail.
+- ✅ **31-й кейс оказался дефектом измерения, а не доступа:**
+  `POST /api/backlog-items/{item_id}/rfi-links` всегда имел `_require_gip` в
+  обработчике (`routes/release_stages.py`), но пустое тело давало `422` от
+  Pydantic раньше обработчика. Добавлено валидное тело в `BODY_SAMPLES`;
+  роутер `release_stages` **не менялся** (его переезд на матрицу — R2.x).
+- ✅ **Специфика доменов проверена отдельно:** `rfis` — изоляция по `rfi_id`
+  не сломана (5 кейсов записи — 403 от роли, `GET` — 200; `test_rfis_isolation`
+  зелёный, в нём роль актора явно `GIP`, иначе 403 от роли маскировал бы
+  изоляцию); `agents` — `POST /rfi/run` закрыт (`CREATE`), `GET /overdue` и
+  `GET /log` читаются как раньше, журнал без `project_id` по-прежнему
+  admin-only через `enforce_ownership` (долг R2.x, не регресс); `projects` —
+  `POST /projects` наблюдателю закрыт, список проектов по-прежнему фильтруется
+  по владельцу (`projects.py:85` не тронут); `import` (Excel) — обе мутации
+  (`import-excel`, `import-confirm`) требуют `CREATE`; `matrix` — генерация
+  матрицы закрыта.
+- ✅ **Чтение не сломано:** 63 читающих кейса замерены и зелёные — `GET`
+  наблюдателю разрешён везде, кроме `READ_DENIED_BY_DESIGN`
+  (`/spine/call-log`, `/spine/health`); 72 мутирующих кейса — все 403.
+- ✅ **Правки фикстур (не ослабление):** `test_agents_routes.py` — актор
+  `GIP` (запуск агента — мутация); `test_rfis_isolation.py` — актор `GIP`
+  (предмет теста — изоляция, а не роль). Каждая правка несёт комментарий.
+- ✅ **Мутационная проверка (2 домена):** снятие `*ROLE_GUARD` у `rfis_router`
+  и `results_router` роняет ровно 8 кейсов —
+  `DELETE /api/rfis/{rfi_id}`, `PATCH /api/rfis/{rfi_id}`,
+  `POST /api/projects/{project_id}/rfis`,
+  `POST /api/projects/{project_id}/rfis/from-proposal`,
+  `POST /api/rfis/{rfi_id}/escalate`, `DELETE /api/results/{result_id}`,
+  `PATCH /api/results/{result_id}`, `POST /api/projects/{project_id}/results` —
+  плюс два инварианта реестра; остальные 130 кейсов зелёные. Гейты возвращены.
+- ✅ **Метрики:** 1315 passed + 31 xfailed → **1356 passed + 0 xfailed**
+  (+31 снятый xfail, +10 параметров регресс-теста доменов; 6 ERROR в
+  `test_storage_adapters.py` — песочница, baseline). `ruff check --no-cache`
+  по изменённым файлам — 0 новых. Миграций нет: схема и данные не менялись.
+- ✅ **Документы:** `docs/context/API.md` §1.1 (охват и практические следствия
+  для клиента), `docs/context/ARCHITECTURE.md` §2.4 (счётчики 23/20/3,
+  граница R2.x), этот журнал.
 
 ### 10.12.2026 — шаг R3.1: матрица прав «роль × операция» на запись (инфраструктура + 3 домена)
 

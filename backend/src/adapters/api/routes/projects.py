@@ -9,7 +9,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
 
-from backend.src.adapters.api.access import AUTH_GUARDED
+from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
 from backend.src.adapters.api.dependencies import (
     CurrentUserDep,
     ProjectRepoDep,
@@ -25,7 +25,11 @@ from backend.src.domain.services.project_section_seed_service import (
 )
 from backend.src.domain.value_objects.section_presets import preset_for_stage
 
-router = APIRouter(prefix="/api/projects", tags=["projects"], dependencies=AUTH_GUARDED)
+router = APIRouter(
+    prefix="/api/projects",
+    tags=["projects"],
+    dependencies=[*AUTH_GUARDED, *ROLE_GUARD],
+)
 
 
 @router.post(

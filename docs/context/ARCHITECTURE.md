@@ -4,7 +4,7 @@
 > Для ИИ-агентов: что где лежит, куда класть новый код, что нельзя нарушать.
 
 **Версия:** 1.4
-**Обновлено:** 10.12.2026 (шаг R3.1: слой прав «роль × операция» — §2.1, §2.4, §6; `users.role` — `VARCHAR(20) + CHECK` вместо enum, §7.4; миграция M1 `a7b8c9d0e1f2`)
+**Обновлено:** 10.12.2026 (шаг R3.1: слой прав «роль × операция» — §2.1, §2.4, §6; охват гейта расширен до 20 из 23 роутеров, долг записи `OBSERVER` закрыт целиком; `users.role` — `VARCHAR(20) + CHECK` вместо enum, §7.4; миграция M1 `a7b8c9d0e1f2`)
 
 ---
 
@@ -240,9 +240,28 @@
 
 **Забыть проверку нельзя молча:** `backend/tests/test_permission_gate.py`
 требует от каждого роутера под `AUTH_GUARDED` либо `ROLE_GUARD`, либо записи в
-`ROUTERS_WITHOUT_ROLE_GUARD` с причиной; счётчики (23 / 10 / 13 на шаге R3.1)
-зафиксированы. Счётчик открытых кейсов записи — `OBSERVER_MUTATION_DEBT` в
-`backend/tests/test_role_access_matrix.py` (61 → 31 после R3.1).
+`ROUTERS_WITHOUT_ROLE_GUARD` с причиной; счётчики (23 / 20 / 3 после второй
+итерации R3.1) зафиксированы. Счётчик открытых кейсов записи —
+`OBSERVER_MUTATION_DEBT` в `backend/tests/test_role_access_matrix.py`
+(61 на замере 10.12.2026 → 31 после итерации 1 → **0** после итерации 2).
+
+**Охват после второй итерации R3.1.** Гейт объявлен у 20 из 23 роутеров под
+`AUTH_GUARDED`: documents, document-versions, document-links, revisions,
+decisions, norms, decision-norms, decision-links, premises,
+project-standards (итерация 1) и goals, entity-types/entities, results,
+rfis, actions/cross-tasks, projects, import (Excel), agents, matrix, tasks
+(итерация 2). Наблюдатель (`OBSERVER`) получает 403 на любую мутацию в этих
+доменах; чтение у него остаётся.
+
+**Что вне матрицы и почему (R2.x).** Три роутера сохраняют свои действующие
+гейты, и матрица их не дублирует: `document_types` (`require_admin_on_write`),
+`release_stages` (`_require_gip` в обработчиках), `spine`
+(`_require_gip_or_admin`). Их переезд на операции `MANAGE_DICTIONARIES` /
+`READ_GLOBAL_JOURNALS` — шаг R2.x вместе с вытеснением флага `users.is_admin`.
+Отдельно: `GET /api/agents/rfi/log` **без** `project_id` закрыт админ-проверкой
+в `enforce_ownership` (`access.py`), поэтому ГИП там пока получает 403, хотя
+`READ_GLOBAL_JOURNALS` у него есть, — это долг R2.x, а не регресс R3.1 (гейт
+по методу даёт `READ`, и решение остаётся за изоляцией).
 
 **Граница шага:** `enforce_ownership` и `_project` по существу не менялись
 (изоляция переедет на членство в проекте отдельным шагом). Матрица — ролевой

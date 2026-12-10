@@ -20,7 +20,7 @@ from backend.src.adapters.api.routes.agents import router as agents_router
 from backend.src.domain.entities.task import Task
 from backend.src.domain.entities.user import User
 from backend.src.domain.services.rfi_agent_service import RfiAgentRunResult
-from backend.src.domain.value_objects.enums import RfiState
+from backend.src.domain.value_objects.enums import RfiState, UserRole
 
 TODAY = date(2026, 12, 8)
 
@@ -56,7 +56,10 @@ def mock_service() -> AsyncMock:
 
 @pytest.fixture
 def user() -> User:
-    return User(name="ГИП", email="gip@example.com")
+    """ГИП: ручной запуск агента — мутация (`POST`), матрица прав (R3.1)
+    закрывает её наблюдателю, поэтому роль задаётся явно, а не по умолчанию.
+    """
+    return User(name="ГИП", email="gip@example.com", role=UserRole.GIP)
 
 
 @pytest.fixture

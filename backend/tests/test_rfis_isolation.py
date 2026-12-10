@@ -19,7 +19,13 @@ from backend.src.adapters.api.dependencies import get_current_user
 from backend.src.domain.entities.project import Project
 from backend.src.domain.entities.task import Task
 from backend.src.domain.entities.user import User
-from backend.src.domain.value_objects.enums import RfiState
+from backend.src.domain.value_objects.enums import RfiState, UserRole
+
+# Роль участника в этом файле — ГИП, и это осознанно: предмет проверки здесь —
+# изоляция проекта, а не ролевая матрица. Участник с ролью OBSERVER получает
+# 403 на запись раньше изоляции (ROLE_GUARD, шаг R3.1), и тогда 403 на чужой
+# проект перестал бы что-либо доказывать.
+ACTOR_ROLE = UserRole.GIP
 
 # (метод, суффикс пути, JSON-тело) — четыре операции над RFI.
 RFI_OPERATIONS = [
@@ -89,7 +95,7 @@ async def _request(app, method, path, body=None):
 @pytest.mark.parametrize("method,suffix,body", RFI_OPERATIONS)
 async def test_foreign_project_rfi_forbidden(method, suffix, body):
     """Member не читает/меняет/удаляет/эскалирует RFI чужого проекта."""
-    member = User(id=uuid4(), name="member")
+    member = User(id=uuid4(), name="member", role=ACTOR_ROLE)
     project = _project(uuid4())  # владелец — другой пользователь
     rfi = _rfi(project.id)
     app = _app(member, project=project, rfi=rfi)
@@ -110,7 +116,7 @@ async def test_foreign_project_rfi_forbidden(method, suffix, body):
 )
 async def test_own_project_rfi_allowed(method, suffix, body, expected):
     """Владелец проекта проходит те же четыре операции."""
-    owner = User(id=uuid4(), name="owner")
+    owner = User(id=uuid4(), name="owner", role=ACTOR_ROLE)
     project = _project(owner.id)
     rfi = _rfi(project.id)
     app = _app(owner, project=project, rfi=rfi)
@@ -125,7 +131,7 @@ async def test_own_project_rfi_allowed(method, suffix, body, expected):
 @pytest.mark.parametrize("method,suffix,body", RFI_OPERATIONS)
 async def test_missing_rfi_404(method, suffix, body):
     """Нет такого RFI — 404 от guard'а, а не fail-open."""
-    member = User(id=uuid4(), name="member")
+    member = User(id=uuid4(), name="member", role=ACTOR_ROLE)
     app = _app(member, project=_project(uuid4()), rfi=None)
 
     response = await _request(app, method, f"/api/rfis/{uuid4()}{suffix}", body)
@@ -135,7 +141,7 @@ async def test_missing_rfi_404(method, suffix, body):
 
 async def test_non_rfi_task_id_404():
     """ID обычной задачи (is_rfi=false) не открывает RFI-роут."""
-    member = User(id=uuid4(), name="member")
+    member = User(id=uuid4(), name="member", role=ACTOR_ROLE)
     project = _project(member.id)
     task = _rfi(project.id, is_rfi=False)
     app = _app(member, project=project, rfi=task)

@@ -49,38 +49,31 @@ from backend.src.domain.value_objects.permissions import (
 
 #: Роутеры под `AUTH_GUARDED`, которым ролевой гейт ещё не объявлен.
 #: Причина обязательна: молчаливый список неотличим от забытой проверки.
+#: После итерации 2 шага R3.1 здесь остались **только** роутеры со своими
+#: действующими гейтами — их переезд на матрицу это шаг R2.x (флаг
+#: `users.is_admin` и `_require_gip*`), и матрица его не опережает.
 ROUTERS_WITHOUT_ROLE_GUARD = {
-    "actions_router": "долг R3.1: 3 кейса мутаций (actions, cross-tasks)",
-    "agents_router": "долг R3.1: запуск RFI-агента (POST /api/agents/rfi/run)",
     "document_types_router": (
         "глобальный справочник ГОСТ: запись уже закрыта "
         "require_admin_on_write на уровне роутера, переезд на операцию "
         "MANAGE_DICTIONARIES — шаг R2.x (флаг is_admin в access.py:361)"
     ),
-    "entity_types_router": "долг R3.1: 6 кейсов (entity-types, entities)",
-    "goals_router": "долг R3.1: 6 кейсов (goals, proposals)",
-    "import_excel_router": "долг R3.1: импорт Excel (2 кейса)",
-    "matrix_router": "долг R3.1: генерация матрицы",
-    "projects_router": (
-        "долг R3.1: создание проекта и импорт; GET /api/projects решается "
-        "по владельцу (projects.py:85 читает is_admin)"
-    ),
     "release_stages_router": (
-        "точечные гейты в обработчиках (_require_gip), переезд на матрицу — "
-        "следующая итерация R3.1"
+        "точечные гейты в обработчиках (_require_gip); запись уже закрыта "
+        "для наблюдателя, переезд на матрицу — шаг R2.x"
     ),
-    "results_router": "долг R3.1: 4 кейса (results)",
-    "rfis_router": "долг R3.1: 5 кейсов (rfis, proposals, escalate)",
     "spine_router": (
         "глобальные журналы/очереди спайна: доступ _require_gip_or_admin в "
         "обработчике (списки READ_DENIED_BY_DESIGN в test_role_access_matrix)"
     ),
-    "tasks_router": "долг R3.1: PATCH /api/tasks/{task_id}",
 }
 
 #: Число роутеров под `AUTH_GUARDED` и с гейтом — зафиксировано шагом R3.1.
+#: Итерация 1 закрыла 10 роутеров, итерация 2 — ещё 10 (goals,
+#: entity-types/entities, results, rfis, actions, projects, import, agents,
+#: matrix, tasks); остаток — три роутера со своими гейтами (реестр выше).
 GUARDED_ROUTERS_COUNT = 23
-GATED_ROUTERS_COUNT = 10
+GATED_ROUTERS_COUNT = 20
 
 
 def _iter_calls(dependant):
@@ -320,6 +313,7 @@ def test_routers_counts_are_pinned():
 @pytest.mark.parametrize(
     "name",
     [
+        # итерация 1: документы, решения, помещения
         "documents_router",
         "document_versions_router",
         "document_links_router",
@@ -330,6 +324,18 @@ def test_routers_counts_are_pinned():
         "decision_links_router",
         "premises_router",
         "project_standards_router",
+        # итерация 2: цели, сущности, результаты, RFI, действия, проекты,
+        # импорт, агенты, матрица, задачи
+        "goals_router",
+        "entity_types_router",
+        "results_router",
+        "rfis_router",
+        "actions_router",
+        "projects_router",
+        "import_excel_router",
+        "agents_router",
+        "matrix_router",
+        "tasks_router",
     ],
 )
 def test_domains_closed_by_r31(name: str):

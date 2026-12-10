@@ -39,31 +39,42 @@
   ответа); он тоже означает «пропущен», поэтому в assert'ах ничем не
   отличается от `204`.
 
-## Долг R3.1: ролевой матрицы на запись в API нет
+## История долга R3.1 и его закрытие
 
-Замер (10.12.2026, ветка `refactor/roles-model`): из **72** мутирующих кейсов
-под `AUTH_GUARDED` наблюдателя отвергают только **11**, и все — либо
+Замер 10.12.2026 (ветка `refactor/roles-model`): из **72** мутирующих кейсов
+под `AUTH_GUARDED` наблюдателя отвергали только **11**, и все — либо
 `require_admin_on_write` (справочник ГОСТ), либо `_require_gip`
 (`release-stages/sync`, `management-decisions/{approve,send,PATCH}`,
-`spine/outbox/flush`, `spine/pull/k3..k5`). Остальные **61** запросов
-проходят авторизацию: `User.role` на границе API не проверяется нигде, кроме
-этих мест.
+`spine/outbox/flush`, `spine/pull/k3..k5`). Остальные **61** запрос проходили
+авторизацию: `User.role` на границе API не проверялся нигде, кроме этих мест.
 
-Эти 61 кейс вынесены в `OBSERVER_MUTATION_DEBT` и помечены
-`xfail(strict=True)`: прогон остаётся зелёным (иначе 61 красный кейс
-замаскирует новые регрессии), но долг не «забыт» —
+* **Итерация 1** ввела механизм (`ROLE_GUARD` в `access.py` + матрица
+  `domain/value_objects/permissions.py`) и закрыла 30 из 61 кейса:
+  documents/versions/links/revisions/changes, decisions/norms/links,
+  premises/standards.
+* **Итерация 2** закрыла остальные **30** кейсов в десяти роутерах: goals,
+  entity-types/entities, results, rfis, actions/cross-tasks, projects,
+  import (Excel), agents, matrix, tasks.
 
-Шаг R3.1 ввёл сам механизм (`ROLE_GUARD` в `access.py` + матрица
-`domain/value_objects/permissions.py`) и закрыл им три домена — 30 из 61
-кейса: documents/versions/links/revisions/changes, decisions/norms/links,
-premises/standards. Остальные 31 кейс по-прежнему в реестре, пока роутеры
-этих доменов не объявили гейт.
+Итог: `OBSERVER_MUTATION_DEBT` **пуст**, `BASELINE_MUTATION_DEBT = 0`.
+Инвариант остался и стал строже: любая новая мутация, которую наблюдатель
+пройдёт, — `failure` (`test_no_new_mutation_debt`), а не ещё один xfail.
 
-* `xfail` стоит **на каждом кейсе поимённо**, в `reason` назван метод, путь и
-  задача R3.1;
-* `strict=True` значит: как только кейс начнёт отдавать 403 (матрицу прав
-  ввели), тест станет `XPASS` и **уронит прогон** — снять маркер молча нельзя,
-  придётся осознанно убрать его из реестра и зафиксировать улучшение;
+Отдельно про 31-й кейс `POST /api/backlog-items/{item_id}/rfi-links`: он
+числился в долге **не из-за отсутствия проверки**. Гейт у него был всегда —
+`_require_gip` в теле обработчика (`routes/release_stages.py`), но пустое
+тело давало `422` от Pydantic раньше, чем вызывался обработчик, и отказ по
+роли не измерялся. Кейс закрыт `BODY_SAMPLES` (валидное тело), а не правкой
+роутера: переезд роутера `release_stages` на матрицу — шаг R2.x, у него свои
+действующие гейты.
+
+Механика xfail осталась в модуле, чтобы будущий долг регистрировался так же:
+
+* `xfail` ставится **на каждый кейс поимённо**, в `reason` назван метод, путь
+  и задача;
+* `strict=True` значит: как только кейс начнёт отдавать 403, тест станет
+  `XPASS` и **уронит прогон** — снять маркер молча нельзя, придётся осознанно
+  убрать его из реестра и зафиксировать улучшение;
 * рост долга запрещён отдельным инвариантом (`test_no_new_mutation_debt`):
   новый маршрут, который наблюдатель проходит, падает как failure, а не
   превращается в xfail.
@@ -98,59 +109,24 @@ READ_METHODS = frozenset({"GET"})
 #: починили кейс — прогон упадёт на XPASS, и реестр придётся сократить.
 #: Список сгруппирован по префиксу пути (домену), чтобы было видно охват.
 #:
-#: R3.1 закрыл три домена (30 кейсов): documents/versions/links/revisions/
-#: changes (12), decisions/norms/links (11), premises/standards (7) — у этих
-#: роутеров объявлен `ROLE_GUARD` (`access.py`), и наблюдатель получает 403
-#: от матрицы прав, а не от изоляции проекта. Остальные домены — в работе.
-OBSERVER_MUTATION_DEBT = frozenset(
-    {
-        # --- действия / препятствия (actions, cross-tasks) ---
-        ("DELETE", "/api/actions/{action_id}"),
-        ("PATCH", "/api/actions/{action_id}"),
-        ("PATCH", "/api/cross-tasks/{cross_task_id}"),
-        # --- агенты ---
-        ("POST", "/api/agents/rfi/run"),
-        # --- бэклог / матрица ---
-        ("POST", "/api/backlog-items/{item_id}/rfi-links"),
-        ("POST", "/api/projects/{project_id}/matrix/generate"),
-        # --- цели ---
-        ("DELETE", "/api/goals/{goal_id}"),
-        ("PATCH", "/api/goals/{goal_id}"),
-        ("POST", "/api/goals/{goal_id}/validate"),
-        ("POST", "/api/projects/{project_id}/goals"),
-        ("POST", "/api/projects/{project_id}/goals/from-proposal"),
-        ("POST", "/api/projects/{project_id}/goals/proposals/run-3-times"),
-        # --- сущности проекта (entity types, entities) ---
-        ("DELETE", "/api/entities/{entity_id}"),
-        ("PATCH", "/api/entities/{entity_id}"),
-        ("DELETE", "/api/entity-types/{entity_type_id}"),
-        ("PATCH", "/api/entity-types/{entity_type_id}"),
-        ("POST", "/api/entity-types/{entity_type_id}/entities"),
-        ("POST", "/api/projects/{project_id}/entity-types"),
-        # --- задачи и результаты ---
-        ("PATCH", "/api/tasks/{task_id}"),
-        ("DELETE", "/api/results/{result_id}"),
-        ("PATCH", "/api/results/{result_id}"),
-        ("POST", "/api/projects/{project_id}/results"),
-        # --- проект и импорт ---
-        ("POST", "/api/projects"),
-        ("POST", "/api/projects/{project_id}/import-excel"),
-        ("POST", "/api/projects/{project_id}/import-confirm"),
-        # --- RFI ---
-        ("DELETE", "/api/rfis/{rfi_id}"),
-        ("PATCH", "/api/rfis/{rfi_id}"),
-        ("POST", "/api/projects/{project_id}/rfis"),
-        ("POST", "/api/projects/{project_id}/rfis/from-proposal"),
-        ("POST", "/api/rfis/{rfi_id}/escalate"),
-        # --- прочие проектные списки (мутации через project_id) ---
-        ("POST", "/api/projects/{project_id}/actions"),
-    }
-)
+#: Реестр **пуст** — долг закрыт целиком (61 кейс замера 10.12.2026):
+#: итерация 1 закрыла 30 (documents/versions/links/revisions/changes,
+#: decisions/norms/links, premises/standards), итерация 2 — остальные 30
+#: (goals, entity-types/entities, results, rfis, actions/cross-tasks,
+#: projects, import, agents, matrix, tasks), ещё один кейс
+#: (`POST /api/backlog-items/{item_id}/rfi-links`) был дефектом измерения, а
+#: не доступа: у него всегда был `_require_gip`, но пустое тело давало 422
+#: раньше обработчика — теперь тело валидное (`BODY_SAMPLES`).
+#:
+#: Долг роутеров, у которых есть **свои** действующие гейты (document_types,
+#: release_stages, spine), живёт в `test_permission_gate.py`
+#: (`ROUTERS_WITHOUT_ROLE_GUARD`) — их переезд на матрицу это R2.x.
+OBSERVER_MUTATION_DEBT = frozenset()
 
 #: Число кейсов долга, зафиксированное замером. Рост запрещён, уменьшение —
 #: сигнал, что матрицу прав начали вводить: реестр и это число надо обновить.
-#: Замер 10.12.2026 — 61 кейс; R3.1 (ролевой гейт в трёх доменах) закрыл 30.
-BASELINE_MUTATION_DEBT = 31
+#: Замер 10.12.2026 — 61 кейс; итерации 1–2 R3.1 закрыли все 61 → 0.
+BASELINE_MUTATION_DEBT = 0
 
 # Пользователь матрицы: глобальная роль OBSERVER, не admin (иначе проверять
 # нечего — admin разрешено всё).
@@ -173,6 +149,13 @@ READ_DENIED_BY_DESIGN = {
 BODY_SAMPLES = {
     ("PATCH", "/api/management-decisions/{decision_id}"): {
         "status": "implemented"
+    },
+    # `_require_gip` в обработчике (`routes/release_stages.py`): единственный
+    # кейс матрицы, где гейт на запись был и до R3.1, а 422 от пустого тела
+    # маскировал его. Роутер `release_stages` на матрицу не переведён (R2.x),
+    # поэтому измеряется его собственный гейт — но измеряется честно.
+    ("POST", "/api/backlog-items/{item_id}/rfi-links"): {
+        "rfi_task_id": str(uuid4())
     },
 }
 
@@ -568,9 +551,11 @@ async def test_mutation_debt_registry_is_actual(observer_client):
         f"замерено {len(measured)} кейсов, в реестре "
         f"{len(OBSERVER_MUTATION_DEBT)}"
     )
-    assert len(OBSERVER_MUTATION_DEBT) == BASELINE_MUTATION_DEBT == 31, (
-        "число кейсов долга должно быть 31 (61 на 10.12.2026 минус 30, "
-        "закрытых R3.1): "
+    assert len(OBSERVER_MUTATION_DEBT) == BASELINE_MUTATION_DEBT == 0, (
+        "долг R3.1 закрыт целиком (61 кейс замера 10.12.2026, закрыты "
+        "итерациями 1–2): реестр и baseline должны быть пусты. Новый "
+        "проходящий кейс — не повод поднимать baseline, а повод объявить "
+        "ROLE_GUARD: "
         f"реестр {len(OBSERVER_MUTATION_DEBT)}, "
         f"baseline {BASELINE_MUTATION_DEBT}"
     )

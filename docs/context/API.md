@@ -4,8 +4,8 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически из OpenAPI
 > (`/openapi.json`). Пока — вручную.
 
-**Версия:** 1.6
-**Обновлено:** 10.12.2026 (шаг R3.1: ролевой гейт на запись — §1.1, 403 по матрице прав для трёх доменов)
+**Версия:** 1.7
+**Обновлено:** 10.12.2026 (шаг R3.1, итерация 2: ролевой гейт на запись — §1.1, охват 20 из 23 роутеров, долг записи `OBSERVER` закрыт)
 **Base URL:** `http://localhost:8000`
 **Документация:** `http://localhost:8000/api/docs` (Swagger UI)
 
@@ -67,14 +67,26 @@
   проекта держит существующая изоляция `enforce_ownership`).
 - `OBSERVER` — только чтение.
 
-**Охват шага R3.1:** гейт объявлен у роутеров documents, document-versions,
-document-links, revisions, decisions, norms, decision-norms, decision-links,
-premises, project-standards. Запись (`POST/PATCH/PUT/DELETE`) под этими
-роутерами наблюдателю закрыта — закрыто 30 из 61 известных кейсов долга
-(`backend/tests/test_role_access_matrix.py`). Остальные роутеры под
-`AUTH_GUARDED` перечислены с причинами в
-`backend/tests/test_permission_gate.py::ROUTERS_WITHOUT_ROLE_GUARD`; новый
-роутер без гейта и без записи в этом реестре роняет тест.
+**Охват шага R3.1:** гейт объявлен у 20 из 23 роутеров под `AUTH_GUARDED` —
+documents, document-versions, document-links, revisions, decisions, norms,
+decision-norms, decision-links, premises, project-standards (итерация 1) и
+goals, entity-types/entities, results, rfis, actions/cross-tasks, projects,
+import (Excel), agents, matrix, tasks (итерация 2). Запись
+(`POST/PATCH/PUT/DELETE`) под этими роутерами наблюдателю закрыта — долг
+записи `OBSERVER` закрыт целиком: **61 кейс замера 10.12.2026 → 0**
+(`backend/tests/test_role_access_matrix.py`, `BASELINE_MUTATION_DEBT = 0`).
+Три роутера остались со своими действующими гейтами и перечислены с причинами
+в `backend/tests/test_permission_gate.py::ROUTERS_WITHOUT_ROLE_GUARD`:
+`document_types` (`require_admin_on_write`), `release_stages` (`_require_gip`
+в обработчиках), `spine` (`_require_gip_or_admin`) — их переезд на матрицу
+это R2.x. Новый роутер без гейта и без записи в этом реестре роняет тест.
+
+**Практические следствия для клиента:** `OBSERVER` получает `403`
+`Недостаточно прав: …` на создание проекта/цели/RFI/результата/действия
+типа сущности, на импорт Excel, на запуск агента RFI, на генерацию матрицы,
+на `PATCH` задачи и на `PATCH`/`DELETE` целей, сущностей, результатов,
+RFI и действий; чтение (`GET`) у него сохранено. Изоляция проекта
+(`Нет доступа к проекту`) не изменилась.
 
 ---
 

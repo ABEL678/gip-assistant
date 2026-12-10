@@ -14,7 +14,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy.exc import IntegrityError
 
-from backend.src.adapters.api.access import AUTH_GUARDED
+from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
 from backend.src.adapters.api.dependencies import (
     CurrentUserDep,
     RfiAgentServiceDep,
@@ -30,7 +30,7 @@ from backend.src.domain.services.rfi_agent_service import RfiAgentService
 router = APIRouter(
     prefix="/api/agents",
     tags=["agents"],
-    dependencies=AUTH_GUARDED,
+    dependencies=[*AUTH_GUARDED, *ROLE_GUARD],
 )
 
 

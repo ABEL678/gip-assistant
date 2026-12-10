@@ -70,6 +70,8 @@
         ├── import_service.py
         ├── entity_type_service.py
         ├── project_section_service.py   # правила П-4/П-5 разделов (R1.3)
+        ├── project_member_service.py    # дисциплины участника: join-таблица (R1.4)
+        ├── project_section_seed_service.py  # сид разделов пресетом по стадии (R1.5)
         └── entity_service.py
 
 **Пример домена:**
@@ -419,6 +421,21 @@
    `project_sections` через порт; домен I/O не делает. `SECTION_CODE_REGISTRY`
    удалён из домена: 19 кодов ПП № 87 переехали в
    `domain/value_objects/section_presets.py` как стартовый набор для сида.
+6. **Дисциплины участника — join-таблица, а не массив кодов** (R1.4).
+   `ProjectMemberService` работает через порт `ProjectMemberSectionRepository`;
+   «раздел чужого проекта» отсекается доменным правилом (409) до записи, а
+   составной FK `(project_member_id, project_id)` / `(project_section_id,
+   project_id)` в БД — второй рубеж. Выдача идемпотентна (`ON CONFLICT DO
+   NOTHING` в адаптере), а `group_lead` без дисциплин не запрещается, а
+   попадает в `warnings`: права без дисциплин — видимое состояние, а не
+   молчаливый отказ.
+7. **Стартовый набор разделов — пресет по стадии** (R1.5).
+   `preset_for_stage(stage)` (`domain/value_objects/section_presets.py`):
+   `EP`/`PP`/`PD` → `PD_PRESET_19`, `RD` → `RD_PRESET_11`. Заполнение проекта —
+   доменная функция `ensure_project_sections` (вызов из `POST /api/projects`,
+   CLI и data-миграции `d0e1f2a3b4c5`): создаются только отсутствующие коды,
+   существующие строки не обновляются, поэтому ручные `name`/`order`
+   переживают повторный запуск.
 
 ---
 

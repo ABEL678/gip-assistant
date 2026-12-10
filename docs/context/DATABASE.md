@@ -1126,8 +1126,9 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `a7b8c9d0e1f2` | roles and admin (M1, пакет R1.1): `users.role` → `VARCHAR(20)`; `CHECK ck_users_role_valid` по 5 кодам; данные `DESIGNER → OBSERVER`, `is_admin → role='ADMIN'` | 2026-12-10 |
 | `b8c9d0e1f2a3` | orgs and membership (M2, пакет R1.2): `organizations`; `users.organization_id`, `projects.organization_id` (FK RESTRICT + индексы); `project_members`; backfill `owner_user_id → project_members(role='gip')` | 2026-12-10 |
 | `c9d0e1f2a3b4` | project sections (M3, пакет R1.3): `project_sections`, `project_member_sections` (DDL; данные — сид R1.5, составные FK фактов — M4/R1.6) | 2026-12-10 |
+| `d0e1f2a3b4c5` | seed project sections (M3-данные, пакет R1.5): разделы по пресету стадии (`EP/PP/PD` — 19 ПД, `RD` — 11 РД) + фактические коды проектов; `ON CONFLICT DO NOTHING`, существующие строки не меняются | 2026-12-10 |
 
-**Голова:** `c9d0e1f2a3b4`. Откат M1 возвращает DDL (тип, CHECK) и `is_admin`
+**Голова:** `d0e1f2a3b4c5`. Откат M1 возвращает DDL (тип, CHECK) и `is_admin`
 для `ADMIN`, но данные `DESIGNER → OBSERVER` необратимы, а `ORG_HEAD`/`GROUP_LEAD`
 схлопываются в `GIP` — подробности в докстринге ревизии и `TASKS.md` §5.
 Откат M2 удаляет `project_members`, обе колонки `organization_id` и
@@ -1135,7 +1136,30 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 `upgrade` восстановит членства из владельцев. Откат M3 удаляет
 `project_member_sections` и `project_sections` (разделы и связи теряются;
 собираются повторным `upgrade` + сидом, ручные правки `name`/`order`
-необратимы), колонки `section_code` в фактах не затрагиваются.
+необратимы), колонки `section_code` в фактах не затрагиваются. Откат сида
+(`downgrade` от `d0e1f2a3b4c5`) удаляет ровно те пары `(project_id, code)`,
+которые создаёт сам: пресет по стадии ∪ коды фактов; разделы с другими кодами
+остаются.
+
+### Сид разделов проекта (R1.5)
+
+**Точки вызова:** `POST /api/projects` (новый проект получает пресет по стадии
+сразу) и скрипт `backend/scripts/seed_project_sections.py`
+(`--project <ID|CODE>`, `--all`, `--dry-run`, `--preset auto|pd|rd`).
+Точка истины логики — доменная функция
+`ensure_project_sections(section_repo, project_id, preset, *, include_fact_codes=True, apply=True)`
+(`domain/services/project_section_seed_service.py`).
+
+**Идемпотентность:** создаются только отсутствующие коды; существующие строки
+**не обновляются**, поэтому ручные правки `name`/`order` переживают повторный
+запуск (тест `test_rerun_keeps_manual_rename_and_order`). Вставка в миграции —
+`ON CONFLICT (project_id, code) DO NOTHING`.
+
+**Существующие проекты** (25 на момент R1.5) наполнены **миграцией**
+`d0e1f2a3b4c5`: 19 разделов пресета каждому + коды, уже использованные фактами
+(в текущих данных — `СП` у демо-проекта, `name = code`, порядок в конец). Итог
+проверки: `project_sections` 476 строк, проектов без разделов — 0, «сирот» в
+`backlog_items` и `release_stages.section_codes` — 0.
 
 **Шаг 5.1 (§5 плана):** миграция **ручная** (`alembic revision -m`, не autogenerate —
 autogenerate тянет pre-existing дрейф типов, см. TASKS.md §4). `upgrade` — явное
@@ -1282,8 +1306,10 @@ UI-справочника) и D2 (2c — членство параллельно
 `domain/services/backlog_item_service.py` (`SECTION_CODE_REGISTRY`) в
 `domain/value_objects/section_presets.py` (`PD_PRESET_19`, `DEFAULT_SECTION_PRESET`)
 и играют роль **стартового набора** для сида (R1.5), а не источника истины.
-Сами данные проект получает сидом R1.5 — миграция M3 чисто DDL, поэтому у
-существующих проектов разделов пока нет (это нормальное состояние до R1.5).
+Сами данные проект получает сидом: миграция M3 чисто DDL, а ревизия
+`d0e1f2a3b4c5` (R1.5) наполнила разделы существующих проектов и
+`POST /api/projects` — новые проекты (подробности — подраздел «Сид разделов
+проекта (R1.5)» выше).
 
 ### project_sections
 
@@ -1323,7 +1349,8 @@ UI-справочника) и D2 (2c — членство параллельно
 **Назначение:** связь участника проекта с дисциплинами (разделами) — **join-таблица**,
 не массив кодов (§2.2 плана): только FK гарантирует, что код существует и что
 участник и раздел — из одного проекта. DDL в M3; репозиторий и сервис выдачи —
-подзадача R1.4.
+подзадача R1.4 (реализованы: `SqlAlchemyProjectMemberSectionRepository`,
+`ProjectMemberService`).
 
 | Поле | Тип | Ограничения | Описание |
 |------|-----|-------------|----------|
@@ -1340,6 +1367,20 @@ UI-справочника) и D2 (2c — членство параллельно
 
 **Индексы:** `project_member_sections_pkey`, `ix_project_member_sections_section`
 (запрос «кто отвечает за раздел X»), UNIQUE `uq_project_member_sections_member_section`.
+
+### Дисциплины участника: поведение сервиса (R1.4)
+
+Схема таблицы не менялась — подзадача R1.4 дала порт, репозиторий и доменный
+сервис. Правила, которые обеспечивают целостность поверх FK:
+
+| Правило | Где | Что происходит |
+|---|---|---|
+| Раздел **чужого** проекта | `ProjectMemberService.assign_sections`/`replace_sections` | `ProjectMemberSectionConflictError` → 409 (составной FK в БД — второй рубеж) |
+| Повторная выдача дисциплины | `SqlAlchemyProjectMemberSectionRepository.link` | `INSERT … ON CONFLICT DO NOTHING` по `uq_project_member_sections_member_section` → `False`, дубля нет |
+| Снятие дисциплины | `unlink` | `DELETE … RETURNING` → `False`, если связи не было (идемпотентно) |
+| Удаление участника | `ON DELETE CASCADE` (`project_members`) | связи уходят вместе с членством |
+| Удаление **свободного** раздела | `ProjectSectionService.delete_section` + `ON DELETE CASCADE` | раздел удаляется, связи чистятся каскадом; раздел, на который ссылаются факты, сервис не удаляет (П-5 → 409) |
+| `group_lead` без дисциплин | `ProjectMemberService.warnings` | запись разрешена, возвращается предупреждение `GROUP_LEAD_WITHOUT_SECTIONS_WARNING` (не отказ) |
 
 ### `section_code` в фактах — остаётся строкой
 
@@ -1361,6 +1402,14 @@ R1.5; до M4 защита от «висячих» кодов — доменно
 **Проверка M3 на живой БД (10.12.2026):** `current` = `b8c9d0e1f2a3` →
 `upgrade head` → `alembic check` = «No new upgrade operations detected» →
 `downgrade -1` → `upgrade head` → `current` = `c9d0e1f2a3b4 (head)`.
-Данные: у 25 существующих проектов разделов нет (`project_sections` = 0 строк) —
-это ожидаемо до сида R1.5; `backlog_items.section_code` (4 строки) не изменились.
+На момент M3 у 25 существующих проектов разделов не было; `backlog_items.section_code`
+(4 строки) не изменились.
+
+**Проверка сида `d0e1f2a3b4c5` на живой БД (10.12.2026):** `current` =
+`c9d0e1f2a3b4` → `upgrade head` (создано 476 разделов на 25 проектов) →
+`alembic check` = «No new upgrade operations detected» → данные: проектов без
+разделов 0, дублей `(project_id, code)` 0, «сирот» в `backlog_items` и
+`release_stages.section_codes` 0, на проект 19 (20 у демо — код `СП` из фактов) →
+`downgrade -1` (удалено 476, таблицы разделов пусты, факты целы) →
+`upgrade head` → `current` = `d0e1f2a3b4c5 (head)`.
 

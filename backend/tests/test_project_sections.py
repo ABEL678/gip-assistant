@@ -156,10 +156,17 @@ async def test_same_code_in_two_projects_allowed(
         await session.commit()
 
     async with AsyncSessionLocal() as session:
+        # Считаем только в двух тестовых проектах: с ревизии сида (R1.5) код
+        # `КР` есть и у реальных проектов БД, поэтому глобальный count неверен.
         total = await session.scalar(
             select(func.count())
             .select_from(ProjectSectionModel)
-            .where(ProjectSectionModel.code == "КР")
+            .where(
+                ProjectSectionModel.code == "КР",
+                ProjectSectionModel.project_id.in_(
+                    [sections_ctx["project_id"], sections_ctx["other_project_id"]]
+                ),
+            )
         )
     assert total == 2
 

@@ -755,6 +755,129 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 10.12.2026 — пакет «модель ролей», R1.5: сид разделов пресетом по стадии, миграция `d0e1f2a3b4c5`
+
+- ✅ **Стартовый набор разделов зависит от стадии проекта** (решение владельца):
+  `section_presets.py` получил `RD_PRESET_11` (11 базовых марок РД — состав и
+  порядок как `RD_SECTIONS` в СОД: АР, КР, КЖ, КМ, ОВ, ВК, ЭОМ, СПА, СС, АК, ТХ)
+  и функцию `preset_for_stage(stage)`; стадии `EP`/`PP`/`PD` (и неизвестная)
+  получают `DEFAULT_SECTION_PRESET` = `PD_PRESET_19`, `RD` — РД-пресет.
+  Двух путей выбора нет: и создание проекта, и скрипт, и миграция идут через
+  один и тот же пресет стадии (`--preset pd|rd` — явное принуждение).
+- ✅ **Доменный сид** `domain/services/project_section_seed_service.py`:
+  `ensure_project_sections(repo, project_id, preset, *, include_fact_codes=True,
+  apply=True) -> SectionSeedResult` (счётчики `created/planned/existing/
+  created_outside_preset/codes_created/applied`). Домен без I/O — всё через
+  порт; новый метод порта `list_fact_codes(project_id)` (адаптер —
+  `DISTINCT`-объединение шести мест: `backlog_items`, `tasks` ×2,
+  `cross_tasks` ×2, `documents`, JSONB `release_stages.section_codes`).
+- ✅ **Идемпотентность — выбранное поведение:** создаются только отсутствующие
+  коды, существующие строки **не обновляются**, поэтому ручные правки `name` и
+  `order` переживают повторный запуск (`0 created`); коды фактов вне пресета
+  добавляются разделом `name = code` в конец состава. Покрыто тестами
+  `test_rerun_creates_nothing`, `test_rerun_keeps_manual_rename_and_order`,
+  `test_fact_codes_outside_preset_are_created`,
+  `test_fact_codes_inside_preset_do_not_duplicate`, `test_dry_run_changes_nothing`.
+- ✅ **Точка вызова при создании проекта:** `routes/projects.py::create_project`
+  после `repo.save` вызывает `ensure_project_sections(section_repo, saved.id,
+  preset_for_stage(saved.stage))` — новый проект сразу получает 19 (ПД) или
+  11 (РД) разделов, потому что без разделов валидатор гранулярности не даст
+  создать ни одной задачи.
+- ✅ **CLI** `backend/scripts/seed_project_sections.py`: `--project <ID|CODE>`
+  (можно повторять), `--all`, `--dry-run` (план без записи), `--preset
+  auto|pd|rd`; вывод через `logging`. Смоук на живом контуре: РД-проект —
+  `создано 11`, повторный запуск — `создано 0`.
+- ✅ **Существующие 25 проектов наполнены миграцией** `d0e1f2a3b4c5`
+  (`down_revision=c9d0e1f2a3b4`): пресет по стадии + фактические коды,
+  `INSERT … ON CONFLICT (project_id, code) DO NOTHING`, счётчики в лог.
+  Решение обосновано: оставить старые проекты без разделов нельзя — валидация
+  требует код раздела проекта, а составные FK ревизии M4 (R1.6) упали бы на
+  данных владельца. Состав пресета вморожен в файл ревизии (миграция не должна
+  зависеть от будущих правок домена). `downgrade` удаляет ровно те пары
+  `(project_id, code)`, которые создаёт (пресет ∪ коды фактов).
+- ✅ **Проверка миграции на живой БД (`gip_assistant`, 7 шагов):** `current` =
+  `c9d0e1f2a3b4` → `upgrade head` («создано 476, проектов без разделов было
+  25») → `alembic check` = «No new upgrade operations detected» (только
+  пре-существующий SAWarning о цикле FK `actions/documents/premises`) → данные:
+  разделов 476, проектов без разделов 0, дублей `(project_id, code)` 0,
+  «сирот» в `backlog_items` и `release_stages.section_codes` 0, на проект
+  19 (20 у демо — `СП` из фактов, `name = code`, `order = 20`) → `downgrade -1`
+  (удалено 476; таблицы разделов пусты, факты целы: `backlog_items` 4,
+  `release_stages` 1) → `upgrade head` (снова 476) → `current` =
+  `d0e1f2a3b4c5 (head)`.
+- ✅ **Тесты:** новый `tests/test_project_section_seed.py` — **9 passed**
+  (пресеты по стадии EP/PP/PD/RD; сид ПД = 19 и РД = 11; повторный запуск
+  `0 created`; сохранение ручного `name`/`order`; dry-run не пишет и совпадает
+  с планом; коды фактов вне пресета создаются, внутри пресета не дублируются;
+  `include_fact_codes=False`). `tests/test_projects_routes.py` переписан под
+  новый DI-аргумент и дополнен 3 кейсами сида (ПД/РД/стадия по умолчанию).
+  Обновлён `test_project_sections.py::test_same_code_in_two_projects_allowed` —
+  счёт по двум тестовым проектам, а не глобально (после сида код `КР` есть у
+  реальных проектов). Полный прогон: **1092 → 1103 passed**, 0 failed; 6
+  пре-существующих ERROR в `test_storage_adapters.py` (sandbox).
+- ✅ `ruff check --no-cache` затронутых файлов — 0 замечаний (18 замечаний в
+  `backend/src` — пре-существующие, не в файлах R1.5).
+- ⚠️ `adapters/api/access.py` **не менялся** (изоляция переписывается в R3.1);
+  фронтенд не тронут; чужие untracked (`.dsh/`, `frontend/src/lib/utils.ts`,
+  `gip-assistant_plan_waves_M1-M5.md`) не тронуты.
+- ⏳ Ветка `refactor/roles-model`; push не выполнялся (по правилу свода).
+- ⚠️ **Долг:** составные FK `(project_id, section_code)` → `project_sections`
+  в `backlog_items`, `tasks`, `cross_tasks`, `documents` — ревизия **M4**
+  (R1.6); нормализация `release_stages.section_codes` — вне пакета.
+
+### 10.12.2026 — пакет «модель ролей», R1.4: дисциплины участника (порт, репозиторий, сервис)
+
+- ✅ **Связь «участник ↔ раздел» доведена до рабочего контура** (план §2.2,
+  R1.4). Таблица `project_member_sections` создана в M3 (R1.3); теперь под неё
+  есть порт, адаптер и доменный сервис — **схема БД не менялась, миграции в
+  R1.4 нет**.
+- ✅ **Порт** `ProjectMemberSectionRepository`
+  (`domain/ports/repositories.py`): `link` (→ `False`, если связь уже была),
+  `unlink` (→ `False`, если связи не было), `list_sections` (разделы участника
+  в порядке `order`, затем `code`), `list_member_ids` («кто отвечает за
+  раздел X»), `count_sections` (для предупреждений).
+- ✅ **Адаптер** `SqlAlchemyProjectMemberSectionRepository`
+  (`adapters/db/repositories/project_member_section_repo.py`): вставка
+  `INSERT … ON CONFLICT DO NOTHING` по `uq_project_member_sections_member_section`
+  — повторная выдача дисциплины не падает и не создаёт дубль даже при гонке
+  (БД — последний рубеж идемпотентности, как у `StageProgressRepository`);
+  удаление — `DELETE … RETURNING` (идемпотентно). `list_sections` — JOIN по
+  `project_section_id`, а не массив кодов: селективнее и без «висячих» кодов.
+- ✅ **Доменный сервис** `ProjectMemberService`
+  (`domain/services/project_member_service.py`): `list_sections`,
+  `list_member_ids`, `warnings`, `assign_sections`, `revoke_section`,
+  `replace_sections`. Правила:
+  **раздел чужого проекта** — `ProjectMemberSectionConflictError` (409) до
+  записи, набор проверяется целиком (частичной выдачи нет);
+  **повторная выдача** идемпотентна; **`group_lead` без дисциплин допустим**,
+  но `warnings` возвращает `GROUP_LEAD_WITHOUT_SECTIONS_WARNING` (у `gip` и
+  `observer` предупреждений нет — у них права на проект, а не на дисциплину).
+  Новые доменные ошибки `ProjectMemberNotFoundError`,
+  `ProjectMemberSectionConflictError` — `domain/entities/project_member.py`.
+- ✅ **Выбранное поведение при удалении раздела** (П-5, зафиксировано в коде и
+  тесте): раздел, на который ссылаются **факты**, сервис не удаляет (409); а
+  если ссылок из фактов нет — раздел удаляется, и связи
+  `project_member_sections` уходят каскадом БД. Двух вариантов в коде нет.
+- ✅ **DI:** `get_project_member_section_repo`, `ProjectMemberSectionRepoDep`,
+  `get_project_member_service`, `ProjectMemberServiceDep`
+  (`adapters/api/dependencies.py`); экспорт `ProjectMemberService` в
+  `domain/services/__init__.py` и адаптера в `adapters/db/repositories/__init__.py`.
+  Роуты участников проекта (`GET/POST/PATCH/DELETE /api/projects/{id}/members`,
+  где дисциплины отдаются списком `{id, code, name}`, а `warnings` — в ответе) —
+  подзадача **R2.5**.
+- ✅ **Тесты:** новый `tests/test_project_member_sections.py` — **13 passed**:
+  идемпотентность выдачи (одна строка в БД), порядок дисциплин, отказ на раздел
+  чужого проекта, 404 на отсутствующее членство/раздел, проверка набора целиком
+  до записи, идемпотентное снятие, `replace_sections` (точный набор и пустой
+  список), каскад при удалении участника и свободного раздела через сервис,
+  предупреждение `group_lead` без дисциплин (и его отсутствие у `observer`),
+  404 в `warnings`.
+- ✅ `ruff check --no-cache` затронутых файлов — 0 замечаний.
+- ⚠️ `adapters/api/access.py` **не менялся** (изоляция переписывается в R3.1);
+  фронтенд не тронут; чужие untracked (`.dsh/`, `frontend/src/lib/utils.ts`,
+  `gip-assistant_plan_waves_M1-M5.md`) не тронуты.
+- ⏳ Ветка `refactor/roles-model`; push не выполнялся (по правилу свода).
+
 ### 10.12.2026 — пакет «модель ролей», R1.3: разделы проекта (таблица, домен, порт, сервис), миграция M3
 
 - ✅ **Раздел — сущность проекта, а не константа кода** (план §1.4/§1.5).
@@ -1543,7 +1666,7 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 1079 (10.12.2026, полный прогон: 1079 passed, 0 failed; 6 ERROR в `test_storage_adapters.py` — sandbox без записи в `backend/uploads/`) | — |
+| Тесты pytest (backend) | 1103 (10.12.2026, полный прогон: 1103 passed, 0 failed; 6 ERROR в `test_storage_adapters.py` — sandbox без записи в `backend/uploads/`) | — |
 | `ruff check backend/` | 184 (baseline 184; шаг 5.3 — новых 0) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
 | Таблиц в БД | 53 = 52 прикладных + служебная `alembic_version` (10.12.2026; R1.3: +2 — `project_sections`, `project_member_sections`) | — |
@@ -1554,9 +1677,9 @@ DecisionLink), не смешиваются с 6.11a–e.
 | `docs/context/` готовность | 9/9 файлов + `docs/README.md` | 9/9 |
 | UI Уровня 1 | 100% | — |
 | UI Уровня 1.5 | 100% | — |
-| Портов репозиториев | 41 (сверено `grep` 10.12.2026; R1.3: +1 — `ProjectSectionRepository`) | — |
-| Репозиториев SQLAlchemy | 41 (10.12.2026; R1.3: +1 — `SqlAlchemyProjectSectionRepository`) | — |
-| Сервисов | 22 (10.12.2026; R1.3: +1 — `ProjectSectionService`) | — |
+| Портов репозиториев | 42 (сверено `grep` 10.12.2026; R1.4: +1 — `ProjectMemberSectionRepository`) | — |
+| Репозиториев SQLAlchemy | 42 (10.12.2026; R1.4: +1 — `SqlAlchemyProjectMemberSectionRepository`) | — |
+| Сервисов | 23 (10.12.2026; R1.4: +1 — `ProjectMemberService`) | — |
 | API-клиентов | 12 (+`rfiAgentApi`) | — |
 | Хуков TanStack Query | 56 (+3: `useRfiAgent*`) | — |
 | **DOMAIN.md** | **v1.1** | — |

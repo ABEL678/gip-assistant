@@ -34,6 +34,29 @@ _REFERENCES_SQL = sa.text(
     "     AND jsonb_exists(r.section_codes, :code))"
 )
 
+# Коды разделов, фактически использованные фактами проекта (сид R1.5). Те же
+# шесть мест, что и в `_REFERENCES_SQL`, но `UNION` — коды без повторов; JSONB
+# `release_stages.section_codes` разворачивается `jsonb_array_elements_text`.
+_FACT_CODES_SQL = sa.text(
+    "SELECT DISTINCT tf.code FROM ("
+    "  SELECT b.section_code AS code FROM backlog_items b "
+    "    WHERE b.project_id = :project_id AND b.section_code IS NOT NULL"
+    "  UNION ALL SELECT t.section_code FROM tasks t "
+    "    WHERE t.project_id = :project_id AND t.section_code IS NOT NULL"
+    "  UNION ALL SELECT t.to_section_code FROM tasks t "
+    "    WHERE t.project_id = :project_id AND t.to_section_code IS NOT NULL"
+    "  UNION ALL SELECT c.from_section_code FROM cross_tasks c "
+    "    WHERE c.project_id = :project_id"
+    "  UNION ALL SELECT c.to_section_code FROM cross_tasks c "
+    "    WHERE c.project_id = :project_id"
+    "  UNION ALL SELECT d.section_code FROM documents d "
+    "    WHERE d.project_id = :project_id AND d.section_code IS NOT NULL"
+    "  UNION ALL SELECT s.code FROM release_stages r "
+    "    CROSS JOIN LATERAL jsonb_array_elements_text(r.section_codes) AS s(code) "
+    "    WHERE r.project_id = :project_id"
+    ") tf WHERE btrim(tf.code) <> '' ORDER BY 1"
+)
+
 
 class SqlAlchemyProjectSectionRepository(ProjectSectionRepository):
     """Репозиторий разделов проекта (таблица `project_sections`)."""
@@ -91,6 +114,12 @@ class SqlAlchemyProjectSectionRepository(ProjectSectionRepository):
             {"project_id": project_id, "code": code},
         )
         return int(total or 0)
+
+    async def list_fact_codes(self, project_id: UUID) -> list[str]:
+        result = await self._session.execute(
+            _FACT_CODES_SQL, {"project_id": project_id}
+        )
+        return [row[0] for row in result.all()]
 
     async def save(self, section: ProjectSection) -> ProjectSection:
         model = self._to_model(section)

@@ -17,12 +17,14 @@
   без I/O;
 - этот модуль — только заготовка данных для сида.
 
-Состав и коды совпадают с марками ПД в СОД (`PD_SECTIONS`,
-`project_templates.py:62-195`) — это условие будущей синхронизации (§2.4).
-Коды **не переименовываются** (правило П-4 пакета): они же ключ стыковки
-со спайном и СОД.
+**Пресет выбирается по стадии проекта** (решение владельца, подзадача R1.5):
+стадии ПД (`EP`, `PP`, `PD`) получают ПД-пресет из 19 кодов, стадия `RD` —
+РД-пресет из 11 базовых марок. Состав и коды совпадают с марками в СОД
+(`PD_SECTIONS` / `RD_SECTIONS`, `project_templates.py:62-195` и `:257-272`) —
+это условие будущей синхронизации (§2.4). Коды **не переименовываются**
+(правило П-4 пакета): они же ключ стыковки со спайном и СОД.
 
-Перечень не является строго перечнем разделов ПП РФ № 87: включает
+Перечень ПД не является строго перечнем разделов ПП РФ № 87: включает
 подразделы и служебные коды — так было в исходной константе, состав
 сохранён как есть.
 """
@@ -31,6 +33,8 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
+
+from backend.src.domain.value_objects.enums import StageType
 
 
 @dataclass(frozen=True)
@@ -73,10 +77,55 @@ PD_PRESET_19: tuple[SectionPreset, ...] = (
     SectionPreset("ИД", "Иная документация", 19),
 )
 
+#: 11 базовых марок РД — стартовый набор проекта стадии `RD`.
+#: Состав и порядок — как `RD_SECTIONS` в СОД (`project_templates.py:257-272`,
+#: шаблон `RD_GOST`); коды `СПА`, `АК`, `ТХ` — наследуемые марки СОД, поэтому
+#: переносятся как есть (канонизация — дело СОД, не ГИП-Ассистента).
+RD_PRESET_11: tuple[SectionPreset, ...] = (
+    SectionPreset("АР", "Архитектурные решения", 1),
+    SectionPreset("КР", "Конструктивные решения", 2),
+    SectionPreset("КЖ", "Конструкции железобетонные", 3),
+    SectionPreset("КМ", "Конструкции металлические", 4),
+    SectionPreset("ОВ", "Отопление, вентиляция и кондиционирование", 5),
+    SectionPreset("ВК", "Внутренние системы водоснабжения и канализации", 6),
+    SectionPreset(
+        "ЭОМ",
+        "Силовое электрооборудование и электрическое освещение (внутреннее)",
+        7,
+    ),
+    SectionPreset("СПА", "Системы пожарной автоматики", 8),
+    SectionPreset("СС", "Сети связи", 9),
+    SectionPreset("АК", "Автоматизация комплексная", 10),
+    SectionPreset("ТХ", "Технология производства", 11),
+)
+
 #: Пресет по умолчанию: проекты заполняются им при создании (R1.5).
 #: Пресетов по `(стадия × тип объекта)` в этом пакете нет: у `projects` есть
-#: `stage`, но нет `object_type`/`template_key` (решение Q-5 плана).
+#: `stage`, но нет `object_type` (решение Q-5 плана).
 DEFAULT_SECTION_PRESET: tuple[SectionPreset, ...] = PD_PRESET_19
+
+#: Стадии, которым соответствует ПД-пресет. `EP` и `PP` — тоже ПД-пресет:
+#: решение владельца «для EP/PP — ПД-пресет» (стадия проекта, не тип объекта).
+PD_STAGES: frozenset[str] = frozenset(
+    {StageType.EP.value, StageType.PP.value, StageType.PD.value}
+)
+
+
+def preset_for_stage(stage: str | StageType | None) -> tuple[SectionPreset, ...]:
+    """Стартовый набор разделов по стадии проекта.
+
+    Args:
+        stage: Значение `projects.stage` (`EP`/`PP`/`PD`/`RD`) или `None`.
+
+    Returns:
+        `RD_PRESET_11` для стадии РД, иначе `DEFAULT_SECTION_PRESET` (ПД).
+        Неизвестная/пустая стадия не роняет сид: проект получает ПД-пресет,
+        потому что ПД — стадия по умолчанию (`projects.stage default 'PD'`).
+    """
+    value = stage.value if isinstance(stage, StageType) else stage
+    if isinstance(value, str) and value.strip().upper() == StageType.RD.value:
+        return RD_PRESET_11
+    return DEFAULT_SECTION_PRESET
 
 
 def preset_codes(preset: Iterable[SectionPreset]) -> frozenset[str]:

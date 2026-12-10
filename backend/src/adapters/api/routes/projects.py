@@ -10,12 +10,20 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, status
 
 from backend.src.adapters.api.access import AUTH_GUARDED
-from backend.src.adapters.api.dependencies import CurrentUserDep, ProjectRepoDep
+from backend.src.adapters.api.dependencies import (
+    CurrentUserDep,
+    ProjectRepoDep,
+    ProjectSectionRepoDep,
+)
 from backend.src.application.dto.project import (
     ProjectCreate,
     ProjectRead,
 )
 from backend.src.domain.entities.project import Project
+from backend.src.domain.services.project_section_seed_service import (
+    ensure_project_sections,
+)
+from backend.src.domain.value_objects.section_presets import preset_for_stage
 
 router = APIRouter(prefix="/api/projects", tags=["projects"], dependencies=AUTH_GUARDED)
 
@@ -29,8 +37,16 @@ router = APIRouter(prefix="/api/projects", tags=["projects"], dependencies=AUTH_
 async def create_project(
     payload: ProjectCreate,
     repo: ProjectRepoDep,
+    section_repo: ProjectSectionRepoDep,
     current_user: CurrentUserDep,
 ) -> ProjectRead:
+    """Создать проект и заполнить его стартовым набором разделов (R1.5).
+
+    Разделы создаются доменным сервисом (`ensure_project_sections`), роутер
+    только передаёт проект и пресет по стадии: без разделов проект не может
+    принять ни одну задачу — валидатор гранулярности требует код раздела
+    проекта. Сид идемпотентен и повторный вызов не затирает правки.
+    """
     project = Project(
         name=payload.name,
         code=payload.code,
@@ -41,6 +57,11 @@ async def create_project(
         owner_user_id=current_user.id,
     )
     saved = await repo.save(project)
+    await ensure_project_sections(
+        section_repo,
+        saved.id,
+        preset_for_stage(saved.stage),
+    )
     return ProjectRead.model_validate(saved, from_attributes=True)
 
 

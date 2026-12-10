@@ -14,12 +14,12 @@ from backend.src.adapters.api.dependencies import (
     CurrentUserDep,
     ProjectRepoDep,
     ProjectSectionRepoDep,
+    ProjectServiceDep,
 )
 from backend.src.application.dto.project import (
     ProjectCreate,
     ProjectRead,
 )
-from backend.src.domain.entities.project import Project
 from backend.src.domain.services.project_section_seed_service import (
     ensure_project_sections,
 )
@@ -36,18 +36,25 @@ router = APIRouter(prefix="/api/projects", tags=["projects"], dependencies=AUTH_
 )
 async def create_project(
     payload: ProjectCreate,
-    repo: ProjectRepoDep,
+    service: ProjectServiceDep,
     section_repo: ProjectSectionRepoDep,
     current_user: CurrentUserDep,
 ) -> ProjectRead:
     """Создать проект и заполнить его стартовым набором разделов (R1.5).
+
+    Создание проекта целиком — в доменном сервисе (`ProjectService`), а не в
+    роуте: там же пишется членство владельца `role_in_project='gip'` (правило
+    П-1, «двойная запись владельца») в одной транзакции с проектом. Если
+    членство не записалось, исключение откатит и проект — «проект без
+    владельца-участника» не появится (после R3.1 такой проект был бы
+    недоступен даже владельцу).
 
     Разделы создаются доменным сервисом (`ensure_project_sections`), роутер
     только передаёт проект и пресет по стадии: без разделов проект не может
     принять ни одну задачу — валидатор гранулярности требует код раздела
     проекта. Сид идемпотентен и повторный вызов не затирает правки.
     """
-    project = Project(
+    saved = await service.create_project(
         name=payload.name,
         code=payload.code,
         stage=payload.stage,
@@ -56,7 +63,6 @@ async def create_project(
         data_security_level=payload.data_security_level,
         owner_user_id=current_user.id,
     )
-    saved = await repo.save(project)
     await ensure_project_sections(
         section_repo,
         saved.id,

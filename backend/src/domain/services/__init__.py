@@ -36,6 +36,7 @@ from backend.src.domain.services.project_section_seed_service import (
     ensure_project_sections,
 )
 from backend.src.domain.services.project_section_service import ProjectSectionService
+from backend.src.domain.services.project_service import ProjectService
 from backend.src.domain.services.project_standard_service import ProjectStandardService
 from backend.src.domain.services.proposal_protocol_service import ProposalProtocolService
 from backend.src.domain.services.release_stage_view_service import (
@@ -86,6 +87,7 @@ __all__ = [
     "PremiseService",
     "ProjectMemberService",
     "ProjectSectionService",
+    "ProjectService",
     "ProjectStandardService",
     "ProposalProtocolService",
     "RfiAgentRunResult",

@@ -7,6 +7,10 @@ from uuid import UUID, uuid4
 from backend.src.domain.value_objects.enums import DataSecurityLevel, StageType
 
 
+class ProjectNotFoundError(Exception):
+    """Проект не найден (роуты отображают в 404)."""
+
+
 @dataclass
 class Project:
     """Проект."""

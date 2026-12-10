@@ -1,4 +1,11 @@
-"""Тест роутов POST/GET /api/projects (6.14a level, R1.5 seed)."""
+"""Тест роутов POST/GET /api/projects (6.14a level, R1.5 seed, П-1 владелец).
+
+После гейта П-1 создание проекта идёт через доменный `ProjectService`
+(`create_project`), который пишет и `owner_user_id`, и членство
+`project_members(role_in_project='gip')`. Роут проверяется через подмену
+`get_project_service` — сама двойная запись проверяется на живой БД в
+`test_project_members.py`.
+"""
 
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
@@ -11,20 +18,34 @@ from httpx import ASGITransport, AsyncClient
 from backend.src.adapters.api.dependencies import (
     get_project_repo,
     get_project_section_repo,
+    get_project_service,
 )
 from backend.src.adapters.api.routes.projects import router
 from backend.src.domain.entities.project import Project
-from backend.src.domain.value_objects.enums import DataSecurityLevel, StageType
-from backend.tests.auth_test_utils import apply_auth_overrides
+from backend.src.domain.entities.project_member import ProjectMember
+from backend.src.domain.services.project_service import ProjectService
+from backend.src.domain.value_objects.enums import (
+    DataSecurityLevel,
+    ProjectMemberRole,
+    StageType,
+)
+from backend.tests.auth_test_utils import TEST_USER, apply_auth_overrides
 
 
-def _app(repo: AsyncMock, section_repo: AsyncMock) -> FastAPI:
+def _app(
+    repo: AsyncMock,
+    section_repo: AsyncMock,
+    member_repo: AsyncMock,
+) -> FastAPI:
     """Приложение из одного роутера с замоканными репозиториями."""
     app = FastAPI()
     app.include_router(router)
     apply_auth_overrides(app)
     app.dependency_overrides[get_project_repo] = lambda: repo
     app.dependency_overrides[get_project_section_repo] = lambda: section_repo
+    app.dependency_overrides[get_project_service] = lambda: ProjectService(
+        project_repo=repo, member_repo=member_repo
+    )
     return app
 
 
@@ -39,6 +60,17 @@ def _repo_mock() -> AsyncMock:
 
     repo.save.side_effect = _save
     return repo
+
+
+def _member_repo_mock() -> AsyncMock:
+    """Репозиторий членства: `upsert` возвращает сохранённое членство."""
+
+    async def _upsert(member: ProjectMember) -> ProjectMember:
+        return member
+
+    member_repo = AsyncMock()
+    member_repo.upsert.side_effect = _upsert
+    return member_repo
 
 
 def _section_repo_mock(codes: list[str] | None = None) -> AsyncMock:
@@ -59,7 +91,7 @@ async def test_create_project_with_red_security_level():
     """POST /api/projects передаёт data_security_level в домен и ответ."""
     repo = _repo_mock()
 
-    app = _app(repo, _section_repo_mock())
+    app = _app(repo, _section_repo_mock(), _member_repo_mock())
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -80,12 +112,42 @@ async def test_create_project_with_red_security_level():
 
 
 @pytest.mark.asyncio
+async def test_create_project_writes_gip_membership_for_owner():
+    """П-1: роут создаёт проект с владельцем и членством `gip` этого владельца.
+
+    Проверяется именно порядок «проект → членство» в одной сессии: сервис
+    получает `saved.id` (id проекта) и пишет членство с `user_id` текущего
+    пользователя и `role_in_project='gip'`.
+    """
+    repo = _repo_mock()
+    member_repo = _member_repo_mock()
+
+    app = _app(repo, _section_repo_mock(), member_repo)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(
+            "/api/projects",
+            json={"name": "Проект П-1", "code": "TEST-P1"},
+        )
+
+    assert response.status_code == 201
+    saved = repo.save.call_args.args[0]
+    assert saved.owner_user_id == TEST_USER.id
+
+    member_repo.upsert.assert_awaited_once()
+    member = member_repo.upsert.await_args.args[0]
+    assert member.project_id == saved.id
+    assert member.user_id == TEST_USER.id
+    assert member.role_in_project is ProjectMemberRole.GIP
+
+
+@pytest.mark.asyncio
 async def test_create_project_seeds_sections_by_stage():
     """Новый проект ПД получает 19 разделов пресета, РД — 11 (решение R1.5)."""
     repo = _repo_mock()
     section_repo = _section_repo_mock()
 
-    app = _app(repo, section_repo)
+    app = _app(repo, section_repo, _member_repo_mock())
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         pd_response = await client.post(
@@ -124,7 +186,7 @@ async def test_create_project_keeps_stage_default():
     repo = _repo_mock()
     section_repo = _section_repo_mock()
 
-    app = _app(repo, section_repo)
+    app = _app(repo, section_repo, _member_repo_mock())
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.post(

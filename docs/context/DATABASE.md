@@ -4,11 +4,11 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически через
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
-**Версия:** 2.1
-**Обновлено:** 10.12.2026 (пакет «модель ролей», R1.2: `organizations`, `project_members`, `organization_id` у `users`/`projects`, backfill владельцев, миграция `b8c9d0e1f2a3`; ранее — 09.12.2026, шаг 5.3: pull К3/К4/К5 — `stage_progress`, `presentation_outcomes`, `backlog_item_rfi_links`, миграция `d5f6a7b8c9d0`; шаг 5.2: спайн-клиент, К1/К2 вниз, очередь `spine_outbox`, решения со следом, миграция `c3d4e5f6a7b8`; шаг 5.1: модели состава работ + реестр `external_id` + журнал спайна, миграция `97e9e6e85214`; fix/type-drift: `project_standards.value` JSON→JSONB, миграция `8f3c1a7d2b64`)
+**Версия:** 2.2
+**Обновлено:** 10.12.2026 (гейты П-1 «двойная запись владельца» и TOCTOU разделов: **схема не менялась, миграции нет** — инвариант владельца и атомарные `DELETE`/`UPDATE` разделов; ранее — 10.12.2026, пакет «модель ролей», R1.2: `organizations`, `project_members`, `organization_id` у `users`/`projects`, backfill владельцев, миграция `b8c9d0e1f2a3`; 09.12.2026, шаг 5.3: pull К3/К4/К5 — `stage_progress`, `presentation_outcomes`, `backlog_item_rfi_links`, миграция `d5f6a7b8c9d0`; шаг 5.2: спайн-клиент, К1/К2 вниз, очередь `spine_outbox`, решения со следом, миграция `c3d4e5f6a7b8`; шаг 5.1: модели состава работ + реестр `external_id` + журнал спайна, миграция `97e9e6e85214`; fix/type-drift: `project_standards.value` JSON→JSONB, миграция `8f3c1a7d2b64`)
 **СУБД:** PostgreSQL 15+
 **ORM:** SQLAlchemy 2.0 async
-**Текущая миграция:** `b8c9d0e1f2a3`
+**Текущая миграция:** `d0e1f2a3b4c5` (head)
 
 ---
 
@@ -1291,6 +1291,30 @@ UI-справочника) и D2 (2c — членство параллельно
 «владелец без членства» `upgrade` падает. Проекты без владельца членства не
 получают — после R2.3 они доступны только `ADMIN`/`ORG_HEAD`.
 
+**Инвариант П-1 вместо разового backfill (гейт перед R3.1).** Backfill M2 был
+разовым, поэтому проект, созданный после него, получал только колонку — после
+R3.1 (изоляция на членстве, правило П-3 «нет членства — нет доступа») такой
+проект стал бы недоступен собственному владельцу. Теперь инвариант держится
+кодом, а не миграцией:
+
+> любой проект с `owner_user_id IS NOT NULL` имеет членство **этого же**
+> пользователя с `role_in_project='gip'`.
+
+Единственный путь записи владельца — доменный `ProjectService`
+(`create_project`, `change_owner`), он пишет колонку и членство в одной
+транзакции сессии запроса. Идемпотентность — `INSERT … ON CONFLICT
+(project_id, user_id) DO UPDATE` (`ProjectMemberRepository.upsert`). Инвариант
+проверяется тестом `test_owner_membership_invariant_holds`; **схема БД и данные
+при этом не менялись — миграции гейта нет.**
+
+**Смена владельца (П-1 + `uq_project_members_one_gip`).** Частичный UNIQUE
+«один `gip` на проект» не ломает смену: прежнее членство `gip` **понижается до
+`observer`** (не удаляется — членство это факт участия, а fail-closed после
+R3.1 молча выкинул бы человека из проекта), затем пишется новый
+`owner_user_id`, затем новый владелец получает `gip`. Порядок обязателен:
+выдача `gip` до понижения прежнего отвергается индексом. `new_owner_id=None`
+снимает владельца (прежний `gip` → `observer`).
+
 **Откат M2.** `downgrade` удаляет `project_members`, обе колонки
 `organization_id` и `organizations`. Данные членства теряются, но
 `owner_user_id` миграцией не менялся — повторный `upgrade` восстановит
@@ -1344,6 +1368,23 @@ UI-справочника) и D2 (2c — членство параллельно
 `is_active` (как в СОД; деактивацию заменяет запрет удаления используемого
 раздела — П-5).
 
+**Защита от удаления/переименования используемого раздела (гейт TOCTOU).**
+DDL не менялся: проверка «на `code` ссылаются факты» перенесена **внутрь**
+DML-инструкции (правила П-4/П-5):
+
+- удаление — `DELETE FROM project_sections ps WHERE ps.id = :id AND NOT EXISTS
+  (…backlog_items…tasks…cross_tasks…documents…release_stages.section_codes…)
+  RETURNING ps.id`;
+- переименование — `UPDATE project_sections ps SET code = :code WHERE ps.id =
+  :id AND NOT EXISTS (…) RETURNING id`.
+
+Окна «проверили → записали» больше нет, поэтому факт, вставленный до решения,
+виден и блокирует операцию. До ревизии M4 (составные FK `(project_id,
+section_code)` в фактах, R1.6) это единственная защита; жёсткую гарантию для
+параллельной **незакоммиченной** вставки даст именно FK — см.
+`docs/context/ARCHITECTURE.md` §7.8. Метода `delete(section_id)` в порте
+разделов нет намеренно: удаление без условия обходило бы П-5.
+
 ### project_member_sections
 
 **Назначение:** связь участника проекта с дисциплинами (разделами) — **join-таблица**,
@@ -1379,7 +1420,7 @@ UI-справочника) и D2 (2c — членство параллельно
 | Повторная выдача дисциплины | `SqlAlchemyProjectMemberSectionRepository.link` | `INSERT … ON CONFLICT DO NOTHING` по `uq_project_member_sections_member_section` → `False`, дубля нет |
 | Снятие дисциплины | `unlink` | `DELETE … RETURNING` → `False`, если связи не было (идемпотентно) |
 | Удаление участника | `ON DELETE CASCADE` (`project_members`) | связи уходят вместе с членством |
-| Удаление **свободного** раздела | `ProjectSectionService.delete_section` + `ON DELETE CASCADE` | раздел удаляется, связи чистятся каскадом; раздел, на который ссылаются факты, сервис не удаляет (П-5 → 409) |
+| Удаление **свободного** раздела | `ProjectSectionService.delete_section` + `ON DELETE CASCADE` | раздел удаляется одним `DELETE … WHERE NOT EXISTS (ссылки)`; связи чистятся каскадом; раздел, на который ссылаются факты, не удаляется ни при каком чередовании (П-5 → 409) |
 | `group_lead` без дисциплин | `ProjectMemberService.warnings` | запись разрешена, возвращается предупреждение `GROUP_LEAD_WITHOUT_SECTIONS_WARNING` (не отказ) |
 
 ### `section_code` в фактах — остаётся строкой

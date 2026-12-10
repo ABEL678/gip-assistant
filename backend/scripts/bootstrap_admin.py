@@ -19,6 +19,14 @@ R2.x, где все проверки перейдут на роль; после 
 выставляет**: админских прав, которые до R2.x читаются из флага, такой
 пользователь не получает (флаг не должен расширять права сверх роли).
 
+**Правило П-1 (двойная запись владельца).** Назначение владельца идёт через
+доменный `ProjectService.change_owner`, а не прямой записью колонки: там же в
+той же транзакции создаётся членство `project_members(role_in_project='gip')`.
+Без этого проекты, назначенные скриптом бэкфилла, остались бы без ГИПа и после
+R3.1 («нет членства — нет доступа») стали бы недоступны самому владельцу.
+Поэтому `member_repo` для `--assign-legacy-projects` обязателен — молча
+пропустить членство нельзя.
+
 Использование (из корня, с активированным .venv):
     python -m backend.scripts.bootstrap_admin --email owner@example.com
     python -m backend.scripts.bootstrap_admin --email gip@example.com --role GIP \
@@ -31,14 +39,17 @@ import logging
 from dataclasses import dataclass
 
 from backend.src.adapters.db.repositories import (
+    SqlAlchemyProjectMemberRepository,
     SqlAlchemyProjectRepository,
     SqlAlchemyUserRepository,
 )
 from backend.src.adapters.db.session import AsyncSessionLocal
 from backend.src.domain.ports.repositories import (
+    ProjectMemberRepository,
     ProjectRepository,
     UserRepository,
 )
+from backend.src.domain.services.project_service import ProjectService
 from backend.src.domain.value_objects.enums import UserRole
 
 logger = logging.getLogger(__name__)
@@ -59,10 +70,26 @@ async def bootstrap_admin(
     project_repo: ProjectRepository,
     email: str,
     *,
+    member_repo: ProjectMemberRepository | None = None,
     role_gip: bool = False,
     assign_legacy_projects: bool = False,
 ) -> BootstrapResult:
-    """Идемпотентно выдать роль администратора и назначить legacy-проекты."""
+    """Идемпотентно выдать роль администратора и назначить legacy-проекты.
+
+    Args:
+        member_repo: Репозиторий членства; обязателен при
+            `assign_legacy_projects=True` (правило П-1: владелец пишется
+            вместе с членством `gip`).
+
+    Raises:
+        ValueError: пользователь не найден или не передан `member_repo` при
+            назначении legacy-проектов.
+    """
+    if assign_legacy_projects and member_repo is None:
+        raise ValueError(
+            "--assign-legacy-projects требует ProjectMemberRepository: "
+            "владелец без членства 'gip' нарушает правило П-1"
+        )
     user = await user_repo.get_by_email(email)
     if user is None:
         raise ValueError(f"Пользователь {email} не найден")
@@ -82,11 +109,13 @@ async def bootstrap_admin(
 
     assigned = 0
     if assign_legacy_projects:
+        assert member_repo is not None  # проверено выше
+        project_service = ProjectService(project_repo, member_repo)
         projects = await project_repo.get_all(limit=10_000, offset=0)
         for project in projects:
             if project.owner_user_id is None:
-                project.owner_user_id = saved.id
-                await project_repo.save(project)
+                # change_owner пишет и owner_user_id, и членство gip (П-1).
+                await project_service.change_owner(project.id, saved.id)
                 assigned += 1
 
     logger.info(
@@ -111,6 +140,7 @@ async def _run(args: argparse.Namespace) -> None:
             SqlAlchemyUserRepository(session),
             SqlAlchemyProjectRepository(session),
             args.email,
+            member_repo=SqlAlchemyProjectMemberRepository(session),
             role_gip=args.role == "GIP",
             assign_legacy_projects=args.assign_legacy_projects,
         )

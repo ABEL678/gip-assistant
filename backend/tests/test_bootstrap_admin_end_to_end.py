@@ -29,8 +29,12 @@ from sqlalchemy import delete
 from backend.scripts.bootstrap_admin import bootstrap_admin
 from backend.src.adapters.api.access import _project, require_admin_on_write
 from backend.src.adapters.db.models.project import Project as ProjectModel
+from backend.src.adapters.db.models.project_member import (
+    ProjectMember as ProjectMemberModel,
+)
 from backend.src.adapters.db.models.user import User as UserModel
 from backend.src.adapters.db.repositories import (
+    SqlAlchemyProjectMemberRepository,
     SqlAlchemyProjectRepository,
     SqlAlchemyUserRepository,
 )
@@ -79,6 +83,18 @@ async def world() -> BootstrapWorld:
         project = ProjectModel(name="Чужой проект B-1", code=f"B1-{stamp}", owner_user_id=owner.id)
         session.add(project)
         await session.flush()
+        # Правило П-1 (гейт «двойная запись владельца»): проект с владельцем
+        # обязан иметь членство `gip` этого же пользователя — иначе этот
+        # тестовый проект нарушал бы инвариант, который проверяет
+        # `test_project_members.py::test_owner_membership_invariant_holds`.
+        session.add(
+            ProjectMemberModel(
+                project_id=project.id,
+                user_id=owner.id,
+                role_in_project="gip",
+            )
+        )
+        await session.flush()
         ctx = BootstrapWorld(
             admin_email=admin_email,
             owner_email=owner_email,
@@ -105,6 +121,7 @@ async def _run_bootstrap(email: str, *, role_gip: bool = False):
             SqlAlchemyUserRepository(session),
             SqlAlchemyProjectRepository(session),
             email,
+            member_repo=SqlAlchemyProjectMemberRepository(session),
             role_gip=role_gip,
         )
         await session.commit()

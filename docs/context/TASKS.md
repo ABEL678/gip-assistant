@@ -755,6 +755,113 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 10.12.2026 — гейт перед R3.1, TOCTOU: удаление/переименование раздела — атомарный DML
+
+- ✅ **Закрыт MAJOR M-3 аудита R1.1–R1.3:** `ProjectSectionService.delete_section`
+  и `update_section` считали ссылки отдельным `SELECT` (`count_references`), а
+  потом писали — между проверкой и записью параллельная транзакция успевала
+  вставить факт со строковым `section_code`, и правило П-5 (П-4) обходилось.
+- ✅ **Выбран один запрос вместо блокировки:** `DELETE FROM project_sections ps
+  WHERE ps.id = :id AND NOT EXISTS (…пять мест фактов…) RETURNING ps.id`
+  (`ProjectSectionRepository.delete_if_unreferenced`) и симметричный
+  `UPDATE … SET code = :code WHERE … NOT EXISTS (…) RETURNING id`
+  (`rename_code_if_unreferenced`). Почему не `SELECT … FOR UPDATE`: писатель
+  факта строку раздела не блокирует, поэтому блокировка окно не закрывает, а
+  условие внутри DML закрывает его ровно в границах инструкции (один снимок
+  READ COMMITTED) и не требует нового протокола блокировок между сервисами.
+- ✅ **Сервис раздела:** проверка перед записью удалена; после отказа DML сервис
+  различает «нет раздела» (404) и «есть ссылки» (409 с числом), а
+  вырожденный случай «ссылки исчезли между попытками» ограничен
+  `_DELETE_ATTEMPTS = 3` и заканчивается отказом — **используемый раздел не
+  удаляется ни при каком чередовании** (лучше 409, чем висячий `section_code`).
+- ✅ **Защита от обхода:** метод `delete(section_id)` удалён из порта и адаптера
+  разделов (в рантайме и тестах не использовался) — удаление без условия
+  обходило бы П-5; единственная точка удаления — `delete_if_unreferenced`.
+- ✅ **`count_references` остался** только как источник числа для текста 409
+  (docstring порта это фиксирует).
+- ✅ **Тесты (+7, детерминированная гонка):** `test_project_sections.py` —
+  `_StaleReferenceCheckRepo` отвечает «0 ссылок» (модель «факт вставлен после
+  проверки»), и раздел всё равно не удаляется/не переименовывается; плюс
+  проверки самого DML: используемый раздел — `False` и строка цела, свободный —
+  `True` и строка удалена; отказ после исчерпания попыток («П-5»);
+  переименование свободного раздела.
+- ✅ **Остаточное окно — зафиксировано, не замазано:** до ревизии M4 (составные
+  FK `(project_id, section_code)` в фактах, R1.6) запрет держится на DML-условии
+  и **не видит** факт, вставленный параллельной **незакоммиченной**
+  транзакцией; жёсткую гарантию даст FK. Записано в `DATABASE.md` §2.42 и
+  `ARCHITECTURE.md` §7.8.
+- ✅ **Полный прогон:** `pytest backend/tests -q -p no:cacheprovider` —
+  **1127 passed**, 0 failed; 6 пре-существующих ERROR в
+  `test_storage_adapters.py` (sandbox без записи в `backend/uploads/`, к гейтам
+  отношения не имеют). Basline был 1110 passed → **+17 новых тестов** (9 в
+  гейте П-1, 7 в гейте TOCTOU, 1 в `test_bootstrap_admin.py`).
+- ✅ `ruff check --no-cache` по изменённым файлам — 0 замечаний.
+- ✅ **Миграции нет:** схема БД не менялась; `alembic current` =
+  `d0e1f2a3b4c5 (head)`, `alembic check` = «No new upgrade operations detected».
+- ⚠️ `adapters/api/access.py` не менялся; составные FK M4 (R1.6) и
+  `release_stages.section_codes` (JSONB) — по-прежнему вне пакета.
+- ⏳ Ветка `refactor/roles-model`; push не выполнялся (по правилу свода).
+
+### 10.12.2026 — гейт перед R3.1, П-1 «двойная запись владельца»: проект и членство `gip` вместе
+
+- ✅ **Закрыт MAJOR M-1 аудита R1.1–R1.3** (`_analysis/audit_gip_roles_r1.md`):
+  `POST /api/projects` писал только `owner_user_id`, строку
+  `project_members(role_in_project='gip')` не создавал. Backfill M2 был разовым,
+  поэтому после R3.1 (изоляция переезжает на членство, правило П-3 «нет
+  членства — нет доступа») владелец нового проекта потерял бы доступ, а тест
+  `test_backfill_invariant` падал бы от штатной работы, а не от дефекта.
+- ✅ **Двойная запись реализована в домене, а не во вьюхе:** новый
+  `domain/services/project_service.py` — `ProjectService.create_project(...)`
+  (проект → членство владельца `gip`) и `ProjectService.change_owner(...)`.
+  Оба запроса идут в одной транзакции сессии запроса (`commit` делает
+  `get_db_session`), поэтому «членство не создалось» = «проект не создан».
+- ✅ **Точка создания:** `routes/projects.py::create_project` больше не собирает
+  сущность и не вызывает `repo.save` — вызывает сервис. DI:
+  `get_project_service` + `ProjectServiceDep`
+  (`adapters/api/dependencies.py`), экспорт `ProjectService` в
+  `domain/services/__init__.py`.
+- ✅ **Идемпотентность:** `ProjectMemberRepository.upsert` — `INSERT … ON
+  CONFLICT (project_id, user_id) DO UPDATE` по бизнес-ключу членства (не по
+  суррогатному `id`), поэтому повторная обработка, повторный бэкфилл и смена
+  владельца на того же пользователя не создают дубль и не падают от
+  `IntegrityError`. `updated_at` ставится в самом запросе (core-запрос не
+  применяет `onupdate` модели).
+- ✅ **Смена владельца (частичный `uq_project_members_one_gip` не ломается):**
+  порядок «понизить прежнее `gip` до `observer` → записать `owner_user_id` →
+  выдать `gip` новому владельцу»; `new_owner_id=None` снимает владельца.
+  Выбран **понижение, а не удаление**: членство — факт участия в проекте, а
+  после R3.1 удаление строки молча выкинуло бы человека из проекта (fail-closed);
+  понижение сохраняет чтение и оставляет след. Ветка `group_lead`/`observer`
+  прежнего владельца не трогается — она не следствие владения.
+- ✅ **Второй путь записи владельца переведён на сервис:**
+  `backend/scripts/bootstrap_admin.py --assign-legacy-projects` вызывает
+  `ProjectService.change_owner`; без `member_repo` скрипт падает
+  (`ValueError`, «П-1»), молча пропустить членство нельзя.
+- ✅ **Инвариант вместо разового backfill:** любой проект с непустым
+  `owner_user_id` обязан иметь членство **этого же** пользователя с
+  `role_in_project='gip'` — проверка тестом
+  `test_project_members.py::test_owner_membership_invariant_holds`. Штатное
+  создание проекта инвариант больше не нарушает (`test_backfill_invariant`
+  зелёный).
+- ✅ **Существующие 25 проектов — миграция данных не нужна.** Выборка по живой
+  БД 10.12.2026: проектов 25, с владельцем 0, членств 0, «владелец без
+  `gip`-членства» 0. У легаси-проектов `owner_user_id IS NULL`, значит членства
+  им не требуются (закреплено тестом
+  `test_create_project_without_owner_creates_no_membership`). Схема БД не
+  менялась: `alembic current` = `d0e1f2a3b4c5 (head)`, `alembic check` = «No new
+  upgrade operations detected» — **ревизия не создавалась**.
+- ✅ **Тесты (+9):** `test_project_members.py` (+8: двойная запись при создании,
+  идемпотентность повторной обработки и `upsert`, проект без владельца,
+  глобальный инвариант, смена владельца с понижением прежнего `gip`, снятие
+  владельца, `ProjectNotFoundError`); `test_bootstrap_admin.py` (+1: отказ без
+  `member_repo`) и его сценарий назначения дополнен проверкой записи членства;
+  `test_projects_routes.py` (+1: роут создаёт владельца и членство `gip`);
+  фикстура `test_bootstrap_admin_end_to_end.py` приведена к инварианту.
+- ✅ `ruff check --no-cache` по изменённым файлам — 0 замечаний.
+- ⚠️ `adapters/api/access.py` **не менялся** (изоляция переписывается в R3.1);
+  проверки `is_admin` на роль не переводились (R2.x); фронтенд не тронут.
+- ⏳ Ветка `refactor/roles-model`; push не выполнялся (по правилу свода).
+
 ### 10.12.2026 — пакет «модель ролей», R1.5: сид разделов пресетом по стадии, миграция `d0e1f2a3b4c5`
 
 - ✅ **Стартовый набор разделов зависит от стадии проекта** (решение владельца):
@@ -1669,7 +1776,7 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 1103 (10.12.2026, полный прогон: 1103 passed, 0 failed; 6 ERROR в `test_storage_adapters.py` — sandbox без записи в `backend/uploads/`) | — |
+| Тесты pytest (backend) | 1127 (10.12.2026, полный прогон после гейтов П-1/TOCTOU: 1127 passed, 0 failed; 6 ERROR в `test_storage_adapters.py` — sandbox без записи в `backend/uploads/`) | — |
 | `ruff check backend/` | 184 (baseline 184; шаг 5.3 — новых 0) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
 | Таблиц в БД | 53 = 52 прикладных + служебная `alembic_version` (10.12.2026; R1.3: +2 — `project_sections`, `project_member_sections`) | — |
@@ -1682,7 +1789,7 @@ DecisionLink), не смешиваются с 6.11a–e.
 | UI Уровня 1.5 | 100% | — |
 | Портов репозиториев | 42 (сверено `grep` 10.12.2026; R1.4: +1 — `ProjectMemberSectionRepository`) | — |
 | Репозиториев SQLAlchemy | 42 (10.12.2026; R1.4: +1 — `SqlAlchemyProjectMemberSectionRepository`) | — |
-| Сервисов | 23 (10.12.2026; R1.4: +1 — `ProjectMemberService`) | — |
+| Сервисов | 24 (10.12.2026; R1.4: +1 — `ProjectMemberService`; гейт П-1: +1 — `ProjectService`) | — |
 | API-клиентов | 12 (+`rfiAgentApi`) | — |
 | Хуков TanStack Query | 56 (+3: `useRfiAgent*`) | — |
 | **DOMAIN.md** | **v1.1** | — |

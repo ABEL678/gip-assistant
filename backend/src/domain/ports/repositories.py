@@ -205,6 +205,19 @@ class ProjectMemberRepository(ABC):
     async def save(self, member: ProjectMember) -> ProjectMember: ...
 
     @abstractmethod
+    async def upsert(self, member: ProjectMember) -> ProjectMember:
+        """Создать или сменить роль членства **идемпотентно** (правило П-1).
+
+        Вставка `INSERT … ON CONFLICT (project_id, user_id) DO UPDATE` по
+        `uq_project_members_project_user`: повторная обработка (повторный
+        вызов создания проекта, повторный бэкфилл, смена владельца на того же
+        пользователя) не создаёт дубль и не падает от `IntegrityError`.
+        В отличие от `save` (merge по `id`), ключ здесь — пара
+        «проект + пользователь», то есть именно бизнес-ключ членства.
+        """
+        ...
+
+    @abstractmethod
     async def delete(self, member_id: UUID) -> None: ...
 
 
@@ -245,13 +258,46 @@ class ProjectSectionRepository(ABC):
 
     @abstractmethod
     async def count_references(self, project_id: UUID, code: str) -> int:
-        """Сколько фактов проекта ссылается на код раздела (П-4, П-5).
+        """Сколько фактов проекта ссылается на код раздела.
 
         Считаются `backlog_items.section_code`, `tasks.section_code`,
         `tasks.to_section_code`, `cross_tasks.from_section_code`,
         `cross_tasks.to_section_code`, `documents.section_code` и
-        `release_stages.section_codes` (JSONB-массив). До составных FK
-        ревизии M4 это единственная защита от «висячих» кодов.
+        `release_stages.section_codes` (JSONB-массив).
+
+        Внимание: это **счёт для сообщения об ошибке**, а не защита. Проверка
+        до записи не атомарна (между `count` и `DELETE`/`UPDATE` факт может
+        появиться), поэтому решения «удалять / переименовывать» принимают
+        только `delete_if_unreferenced` и `rename_code_if_unreferenced` —
+        `NOT EXISTS` входит в сам DML-запрос.
+        """
+        ...
+
+    @abstractmethod
+    async def delete_if_unreferenced(self, section_id: UUID) -> bool:
+        """Атомарно удалить раздел, если на его код не ссылается ни один факт.
+
+        Один запрос `DELETE … WHERE id = :id AND NOT EXISTS (…факты…) RETURNING
+        id`: проверка ссылок и удаление выполняются **одной инструкцией**, окна
+        «проверили → удалили» нет (правило П-5).
+
+        Returns:
+            `True` — раздел удалён; `False` — раздела нет **или** на его код
+            ссылаются факты (различает вызывающий слой через `get_by_id`).
+        """
+        ...
+
+    @abstractmethod
+    async def rename_code_if_unreferenced(self, section_id: UUID, code: str) -> bool:
+        """Атомарно сменить `code`, если на текущий код не ссылается ни один факт.
+
+        Один запрос `UPDATE … SET code = :code WHERE id = :id AND NOT EXISTS
+        (…факты…) RETURNING id` — условие «нет ссылок» проверяется в той же
+        инструкции, что и запись (правило П-4).
+
+        Returns:
+            `True` — код изменён; `False` — раздела нет **или** есть ссылки
+            (занятость нового кода проверяется отдельно вызывающим слоем).
         """
         ...
 
@@ -271,8 +317,9 @@ class ProjectSectionRepository(ABC):
     @abstractmethod
     async def save(self, section: ProjectSection) -> ProjectSection: ...
 
-    @abstractmethod
-    async def delete(self, section_id: UUID) -> None: ...
+    # Метода `delete(section_id)` в порте сознательно нет: удаление раздела без
+    # проверки ссылок обходило бы правило П-5. Единственная точка удаления —
+    # `delete_if_unreferenced` (условие «нет ссылок» внутри самого DELETE).
 
 
 class ProjectMemberSectionRepository(ABC):

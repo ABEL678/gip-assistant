@@ -158,6 +158,7 @@ from backend.src.domain.services import (
     PremiseService,
     ProjectMemberService,
     ProjectSectionService,
+    ProjectService,
     ProjectStandardService,
     ProposalProtocolService,
     ReleaseStageViewService,
@@ -1159,6 +1160,14 @@ def get_project_section_service(
     return ProjectSectionService(section_repo=section_repo)
 
 
+def get_project_service(
+    project_repo: ProjectRepoDep,
+    member_repo: ProjectMemberRepoDep,
+) -> ProjectService:
+    """Сервис проекта: создание и смена владельца с двойной записью (П-1)."""
+    return ProjectService(project_repo=project_repo, member_repo=member_repo)
+
+
 def get_project_member_service(
     member_repo: ProjectMemberRepoDep,
     section_repo: ProjectSectionRepoDep,
@@ -1184,6 +1193,7 @@ BacklogItemServiceDep = Annotated[
 ProjectSectionServiceDep = Annotated[
     ProjectSectionService, Depends(get_project_section_service)
 ]
+ProjectServiceDep = Annotated[ProjectService, Depends(get_project_service)]
 ProjectMemberServiceDep = Annotated[
     ProjectMemberService, Depends(get_project_member_service)
 ]

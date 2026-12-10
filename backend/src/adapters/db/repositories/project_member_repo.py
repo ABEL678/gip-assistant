@@ -2,7 +2,8 @@
 
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.src.adapters.db.models.project_member import ProjectMember as ProjectMemberModel
@@ -51,6 +52,47 @@ class SqlAlchemyProjectMemberRepository(ProjectMemberRepository):
         await self._session.flush()
         await self._session.refresh(merged)
         return self._to_domain(merged)
+
+    async def upsert(self, member: ProjectMember) -> ProjectMember:
+        """Идемпотентная вставка/смена роли членства (правило П-1).
+
+        Ключ конфликта — бизнес-ключ `(project_id, user_id)`
+        (`uq_project_members_project_user`), а не суррогатный `id`: повторный
+        вызов с новым `id` не создаёт дубль и не падает от `IntegrityError`,
+        а приводит роль к переданной. Частичный `uq_project_members_one_gip`
+        остаётся последним рубежом правила «один ГИП на проект».
+        """
+        table = ProjectMemberModel.__table__
+        stmt = (
+            pg_insert(table)
+            .values(
+                id=member.id,
+                project_id=member.project_id,
+                user_id=member.user_id,
+                role_in_project=member.role_in_project.value,
+            )
+            .on_conflict_do_update(
+                index_elements=["project_id", "user_id"],
+                set_={
+                    "role_in_project": member.role_in_project.value,
+                    # `onupdate` модели — ORM-уровень; core-запрос его не
+                    # применяет, поэтому метку времени ставим явно.
+                    "updated_at": func.now(),
+                },
+            )
+            .returning(table)
+        )
+        result = await self._session.execute(stmt)
+        row = result.one()
+        await self._session.flush()
+        return ProjectMember(
+            id=row.id,
+            project_id=row.project_id,
+            user_id=row.user_id,
+            role_in_project=ProjectMemberRole(row.role_in_project),
+            created_at=row.created_at,
+            updated_at=row.updated_at,
+        )
 
     async def delete(self, member_id: UUID) -> None:
         stmt = delete(ProjectMemberModel).where(ProjectMemberModel.id == member_id)

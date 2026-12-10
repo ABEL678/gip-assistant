@@ -78,6 +78,9 @@ from backend.src.adapters.db.repositories.presentation_outcome_repo import (
 from backend.src.adapters.db.repositories.project_member_repo import (
     SqlAlchemyProjectMemberRepository,
 )
+from backend.src.adapters.db.repositories.project_member_section_repo import (
+    SqlAlchemyProjectMemberSectionRepository,
+)
 from backend.src.adapters.db.repositories.project_repo import (
     SqlAlchemyProjectRepository,
 )
@@ -154,6 +157,7 @@ __all__ = [
     "SqlAlchemyPremiseRepository",
     "SqlAlchemyPresentationOutcomeRepository",
     "SqlAlchemyProjectMemberRepository",
+    "SqlAlchemyProjectMemberSectionRepository",
     "SqlAlchemyProjectRepository",
     "SqlAlchemyProjectSectionRepository",
     "SqlAlchemyProjectStandardRepository",

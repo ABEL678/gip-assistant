@@ -42,6 +42,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyPremiseRepository,
     SqlAlchemyPresentationOutcomeRepository,
     SqlAlchemyProjectMemberRepository,
+    SqlAlchemyProjectMemberSectionRepository,
     SqlAlchemyProjectRepository,
     SqlAlchemyProjectSectionRepository,
     SqlAlchemyProjectStandardRepository,
@@ -105,6 +106,7 @@ from backend.src.domain.ports.repositories import (
     PremiseRepository,
     PresentationOutcomeRepository,
     ProjectMemberRepository,
+    ProjectMemberSectionRepository,
     ProjectRepository,
     ProjectSectionRepository,
     ProjectStandardRepository,
@@ -154,6 +156,7 @@ from backend.src.domain.services import (
     MatrixService,
     NormService,
     PremiseService,
+    ProjectMemberService,
     ProjectSectionService,
     ProjectStandardService,
     ProposalProtocolService,
@@ -209,6 +212,12 @@ def get_project_member_repo(session: DbSession) -> ProjectMemberRepository:
 
 def get_project_section_repo(session: DbSession) -> ProjectSectionRepository:
     return SqlAlchemyProjectSectionRepository(session)
+
+
+def get_project_member_section_repo(
+    session: DbSession,
+) -> ProjectMemberSectionRepository:
+    return SqlAlchemyProjectMemberSectionRepository(session)
 
 
 def get_task_repo(session: DbSession) -> TaskRepository:
@@ -327,6 +336,9 @@ ProjectMemberRepoDep = Annotated[
 ]
 ProjectSectionRepoDep = Annotated[
     ProjectSectionRepository, Depends(get_project_section_repo)
+]
+ProjectMemberSectionRepoDep = Annotated[
+    ProjectMemberSectionRepository, Depends(get_project_member_section_repo)
 ]
 TaskRepoDep = Annotated[TaskRepository, Depends(get_task_repo)]
 CrossTaskRepoDep = Annotated[CrossTaskRepository, Depends(get_cross_task_repo)]
@@ -1147,6 +1159,19 @@ def get_project_section_service(
     return ProjectSectionService(section_repo=section_repo)
 
 
+def get_project_member_service(
+    member_repo: ProjectMemberRepoDep,
+    section_repo: ProjectSectionRepoDep,
+    member_section_repo: ProjectMemberSectionRepoDep,
+) -> ProjectMemberService:
+    """Сервис дисциплин участника (R1.4); роуты участников — подзадача R2.5."""
+    return ProjectMemberService(
+        member_repo=member_repo,
+        section_repo=section_repo,
+        member_section_repo=member_section_repo,
+    )
+
+
 ManagementDecisionServiceDep = Annotated[
     ManagementDecisionService, Depends(get_management_decision_service)
 ]
@@ -1158,6 +1183,9 @@ BacklogItemServiceDep = Annotated[
 ]
 ProjectSectionServiceDep = Annotated[
     ProjectSectionService, Depends(get_project_section_service)
+]
+ProjectMemberServiceDep = Annotated[
+    ProjectMemberService, Depends(get_project_member_service)
 ]
 
 

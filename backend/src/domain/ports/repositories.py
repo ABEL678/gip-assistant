@@ -256,10 +256,64 @@ class ProjectSectionRepository(ABC):
         ...
 
     @abstractmethod
+    async def list_fact_codes(self, project_id: UUID) -> list[str]:
+        """Коды разделов, фактически использованные фактами проекта.
+
+        Нужен сиду (R1.5): существующий проект получает пресет **и** все коды,
+        которые уже встречаются в `backlog_items`, `tasks`,
+        `cross_tasks`, `documents` и JSONB-массиве
+        `release_stages.section_codes` — иначе код «вне пресета» (`СП`, `АИ`)
+        остался бы без раздела и стал бы «сиротой» после ревизии M4.
+        Возвращает уникальные коды в порядке возрастания.
+        """
+        ...
+
+    @abstractmethod
     async def save(self, section: ProjectSection) -> ProjectSection: ...
 
     @abstractmethod
     async def delete(self, section_id: UUID) -> None: ...
+
+
+class ProjectMemberSectionRepository(ABC):
+    """Репозиторий дисциплин участника проекта (`project_member_sections`).
+
+    Введён подзадачей R1.4: связь «участник ↔ раздел» — join-таблица, а не
+    массив кодов (план §2.2). Порт отдаёт домену разделы участника и участников
+    раздела; составной FK в БД гарантирует, что и участник, и раздел — из
+    одного проекта, поэтому сервис проверяет то же самое до вставки (409, а не
+    `IntegrityError`).
+    """
+
+    @abstractmethod
+    async def link(
+        self,
+        project_id: UUID,
+        member_id: UUID,
+        section_id: UUID,
+    ) -> bool:
+        """Выдать участнику раздел; `False` — связь уже была (идемпотентно)."""
+        ...
+
+    @abstractmethod
+    async def unlink(self, member_id: UUID, section_id: UUID) -> bool:
+        """Снять раздел с участника; `False` — связи не было (идемпотентно)."""
+        ...
+
+    @abstractmethod
+    async def list_sections(self, member_id: UUID) -> list[ProjectSection]:
+        """Разделы участника в порядке `order`, затем код."""
+        ...
+
+    @abstractmethod
+    async def list_member_ids(self, section_id: UUID) -> list[UUID]:
+        """Участники, за которыми закреплён раздел («кто отвечает за раздел X»)."""
+        ...
+
+    @abstractmethod
+    async def count_sections(self, member_id: UUID) -> int:
+        """Сколько дисциплин закреплено за участником (предупреждения сервиса)."""
+        ...
 
 
 class RevokedTokenRepository(ABC):

@@ -30,6 +30,11 @@ from backend.src.domain.services.management_decision_service import (
 from backend.src.domain.services.matrix_service import MatrixService
 from backend.src.domain.services.norm_service import NormService
 from backend.src.domain.services.premise_service import PremiseService
+from backend.src.domain.services.project_member_service import ProjectMemberService
+from backend.src.domain.services.project_section_seed_service import (
+    SectionSeedResult,
+    ensure_project_sections,
+)
 from backend.src.domain.services.project_section_service import ProjectSectionService
 from backend.src.domain.services.project_standard_service import ProjectStandardService
 from backend.src.domain.services.proposal_protocol_service import ProposalProtocolService
@@ -79,6 +84,7 @@ __all__ = [
     "MatrixService",
     "NormService",
     "PremiseService",
+    "ProjectMemberService",
     "ProjectSectionService",
     "ProjectStandardService",
     "ProposalProtocolService",
@@ -91,6 +97,7 @@ __all__ = [
     "RevisionDecisionService",
     "RevisionService",
     "RuleBasedGoalValidator",
+    "SectionSeedResult",
     "SimilarityMatrixService",
     "SpineArtifactService",
     "SpineCallService",
@@ -98,4 +105,5 @@ __all__ = [
     "SpineSyncService",
     "StopFlagService",
     "TaskService",
+    "ensure_project_sections",
 ]

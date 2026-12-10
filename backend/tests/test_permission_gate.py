@@ -20,7 +20,10 @@
 правки реестра (как и снятие `xfail` в `test_role_access_matrix.py`).
 """
 
+import logging
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -32,6 +35,10 @@ from backend.src.adapters.api.access import (
     effective_role,
     enforce_ownership,
     require_permission,
+)
+from backend.src.adapters.db.models.user import User as UserModel
+from backend.src.adapters.db.repositories.user_repo import (
+    SqlAlchemyUserRepository,
 )
 from backend.src.domain.entities.user import User
 from backend.src.domain.services.permission_service import (
@@ -248,6 +255,94 @@ def test_admin_flag_maps_to_admin_role():
     flagged = User(name="Админ", role=UserRole.OBSERVER, is_admin=True)
     assert effective_role(flagged) is UserRole.ADMIN
     assert effective_role(User(name="ГИП", role=UserRole.GIP)) is UserRole.GIP
+
+
+# ---------- регресс F1: роль из БД ----------
+
+
+def _db_row(**overrides) -> UserModel:
+    """Строка `users`, как её отдаёт драйвер: `role` — **строка**.
+
+    Колонка `users.role` объявлена `Mapped[str]`/`String(20)` (проверка
+    допустимых значений — CHECK в БД), поэтому из `select` приходит
+    `"OBSERVER"`, а не `UserRole.OBSERVER`.
+    """
+    values = {
+        "id": uuid4(),
+        "name": "Наблюдатель",
+        "role": "OBSERVER",
+        "is_active": True,
+        "is_admin": False,
+    }
+    values.update(overrides)
+    return UserModel(**values)
+
+
+def _repo_reading(model: UserModel) -> SqlAlchemyUserRepository:
+    """Репозиторий поверх сессии, чей `execute` возвращает эту строку."""
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = model
+    session = AsyncMock()
+    session.execute.return_value = result
+    return SqlAlchemyUserRepository(session)
+
+
+async def test_repository_returns_typed_role():
+    """Граница адаптера отдаёт домену `UserRole`, а не строку из БД."""
+    model = _db_row()
+    user = await _repo_reading(model).get_by_id(model.id)
+    assert user is not None
+    assert user.role is UserRole.OBSERVER
+
+
+async def test_repository_falls_back_to_observer_on_unknown_role(caplog):
+    """Неизвестная роль в БД не роняет чтение: `OBSERVER` + предупреждение.
+
+    `OBSERVER` — наименьшие права, поэтому порча строки даёт отказ в правах
+    (fail-closed), а не 500 на всех запросах пользователя и не повышение.
+    """
+    model = _db_row(role="SUPERUSER")
+    with caplog.at_level(logging.WARNING):
+        user = await _repo_reading(model).get_by_id(model.id)
+    assert user is not None
+    assert user.role is UserRole.OBSERVER
+    assert "SUPERUSER" in caplog.text
+
+
+async def test_gate_denies_observer_read_from_database():
+    """Регресс F1: отказ по роли из БД — 403, а не `AttributeError` → 500.
+
+    Путь целиком прод-шный, домен не подменяется: строка БД →
+    `SqlAlchemyUserRepository.get_by_id` (реальный `_to_domain`) →
+    `require_permission` на мутирующем методе. До правки роль приходила
+    строкой, и `PermissionDeniedError` падал на `role.value`; FastAPI
+    отвечал 500 на всех отказах `ROLE_GUARD`.
+    """
+    model = _db_row()
+    observer = await _repo_reading(model).get_by_id(model.id)
+    assert observer is not None
+
+    with pytest.raises(HTTPException) as err:
+        await require_permission(_request("POST"), observer)
+
+    assert err.value.status_code == 403
+    assert "OBSERVER" in err.value.detail
+
+
+def test_service_compares_role_string_against_matrix():
+    """Сервис понимает роль-строку: сверка по матрице, а не падение."""
+    service = PermissionService()
+    assert service.can("OBSERVER", Operation.READ)
+    assert not service.can("OBSERVER", Operation.CREATE)
+
+
+def test_service_denies_unknown_role_string():
+    """Неизвестная роль — отказ (fail-closed), не 500 и не пропуск."""
+    service = PermissionService()
+    assert not service.can("SUPERUSER", Operation.READ)
+    with pytest.raises(PermissionDeniedError) as err:
+        service.require("SUPERUSER", Operation.READ)
+    assert "SUPERUSER" in str(err.value)
 
 
 def test_role_guard_is_router_level_dependency():

@@ -1,5 +1,6 @@
 """SQLAlchemy-реализация UserRepository."""
 
+import logging
 from uuid import UUID
 
 from sqlalchemy import select
@@ -8,6 +9,43 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.src.adapters.db.models.user import User as UserModel
 from backend.src.domain.entities.user import User
 from backend.src.domain.ports.repositories import UserRepository
+from backend.src.domain.value_objects.enums import UserRole
+
+logger = logging.getLogger(__name__)
+
+#: Роль для неизвестного значения в БД. `OBSERVER` — наименьшие права:
+#: порча строки даёт отказ в правах (fail-closed), а не повышение.
+_FALLBACK_ROLE = UserRole.OBSERVER
+
+
+def _normalize_role(value: object) -> UserRole:
+    """Привести роль из БД к доменному `UserRole`.
+
+    Колонка `users.role` — `Mapped[str]`/`String(20)` с CHECK'ом допустимых
+    значений, поэтому драйвер отдаёт строку (`"OBSERVER"`), а домен ждёт
+    enum. Приведение живёт здесь, на границе адаптера: иначе отказ гейта
+    падал в `AttributeError` на `role.value` и отдавал 500 вместо 403 на
+    всех отказах `ROLE_GUARD` (аудит R3.1, F1).
+
+    Неизвестное значение (CHECK в БД его не пускает, но внешняя запись или
+    строка из прошлой схемы — может) не бросает исключение: `ValueError` на
+    чтении пользователя превратил бы порчу одной строки в 500 на всех его
+    запросах. Вместо этого — `OBSERVER` (наименьшие права) и `warning`,
+    чтобы расхождение было видно в логах, а не молчало.
+    """
+    if isinstance(value, UserRole):
+        return value
+    if isinstance(value, str):
+        try:
+            return UserRole(value)
+        except ValueError:
+            pass
+    logger.warning(
+        "Неизвестная роль в users.role: %r — применяю %s",
+        value,
+        _FALLBACK_ROLE.value,
+    )
+    return _FALLBACK_ROLE
 
 
 class SqlAlchemyUserRepository(UserRepository):
@@ -63,7 +101,8 @@ class SqlAlchemyUserRepository(UserRepository):
         return User(
             id=model.id,
             name=model.name,
-            role=model.role,
+            # Единственная точка приведения: все чтения идут через `_to_domain`.
+            role=_normalize_role(model.role),
             email=model.email,
             telegram_id=model.telegram_id,
             is_active=model.is_active,

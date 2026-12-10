@@ -3,6 +3,9 @@
 POST /api/projects/{id}/import-excel     — загрузка файла + превью
 POST /api/projects/{id}/import-confirm   — подтверждение маппинга
 GET  /api/projects/{id}/import-logs      — история импортов
+
+Права: превью — `READ` (маршрут ничего не пишет, аудит R3.1 F6), подтверждение
+импорта — `CREATE` (создаёт задачи), история — `READ`.
 """
 
 import json
@@ -18,7 +21,11 @@ from fastapi import (
     status,
 )
 
-from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
+from backend.src.adapters.api.access import (
+    AUTH_GUARDED,
+    ROLE_GUARD,
+    explicit_operation,
+)
 from backend.src.adapters.api.dependencies import (
     ImportLogRepoDep,
     ImportServiceDep,
@@ -30,6 +37,7 @@ from backend.src.application.dto.import_log import (
     ImportLogRead,
     ImportPreview,
 )
+from backend.src.domain.value_objects.permissions import Operation
 
 router = APIRouter(
     prefix="/api/projects",
@@ -43,6 +51,7 @@ router = APIRouter(
     response_model=ImportPreview,
     summary="Загрузить Excel и получить превью",
 )
+@explicit_operation(Operation.READ)
 async def import_excel_preview(
     project_id: UUID,
     repo: ProjectRepoDep,

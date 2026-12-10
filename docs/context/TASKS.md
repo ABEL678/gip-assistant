@@ -6,8 +6,8 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.19
-**Обновлено:** 10.12.2026
+**Версия:** 2.20
+**Обновлено:** 11.12.2026
 **Автор:** ГИП, руководитель разработки
 
 ---
@@ -768,6 +768,40 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 11.12.2026 — шаг R3.1, итерация 3: правка MAJOR F1 аудита (роль из БД — строка) и двух MINOR
+
+Правки по отчёту аудита слоя авторизации (ветка `feat/authz-enforcement`,
+`be60f9d..eeed329`): BLOCKER'ов нет, MAJOR один — отказ по роли в проде отдавал
+500 вместо 403.
+
+- ✅ **F1 (MAJOR):** `users.role` — `Mapped[str]`/`String(20)`, домен ждёт
+  `UserRole`; мэппер репозитория отдавал роль «как есть». Итог:
+  `PermissionDeniedError` падал на `role.value` → `AttributeError` → 500 на
+  всех 60 отказах `ROLE_GUARD` (обхода прав нет, но контракт 403 нарушен).
+  Нормализация добавлена на границе адаптера
+  (`user_repo._to_domain` — единственная точка чтения пользователя):
+  строка → `UserRole(...)`; неизвестное значение (CHECK в БД его не пускает)
+  → `OBSERVER` + `warning`: наименьшие права, чтобы порча строки не давала 500
+  и не повышала права. `PermissionService` нормализует роль сам, а текст
+  отказа строится через `getattr(role, "value", role)` — строка/`None` дают
+  403, мусор отвергается (fail-closed).
+- ✅ **Регресс:** `test_permission_gate.py` — строка `users` → реальный
+  `SqlAlchemyUserRepository.get_by_id` → `require_permission(POST)` = 403.
+  На коде до правки падает
+  `AttributeError: 'str' object has no attribute 'value'` (проверено прогоном и
+  пробой на живой БД: до — `AttributeError`, после — `403`; строка пробы
+  откачена).
+- ✅ **MINOR F6:** предпросмотр `POST …/import-excel` — чистое чтение (разбор
+  xlsx без записи), поэтому операция объявлена `READ`
+  (`access.explicit_operation` читает её из эндпоинта), а `import-confirm`
+  остаётся `CREATE`. Матрица меряет кейс как чтение
+  (`READ_ONLY_POST_CASES`): 64 чтения / 71 мутация.
+- ✅ **MINOR F7:** комментарий в `test_rfis_isolation.py` приведён к
+  фактическому порядку зависимостей (`AUTH_GUARDED` → изоляция →
+  `ROLE_GUARD`).
+- ⏭ R2.x (не трогались): `_require_gip` в spine/release_stages, вытеснение
+  `users.is_admin`, `enforce_ownership`, `domain/services/project_access.py`.
+
 ### 10.12.2026 — шаг R3.1, итерация 2: ролевой гейт на запись — остальные 30 кейсов, долг закрыт
 
 Вторая итерация того же шага: механизм (матрица, сервис, `ROLE_GUARD`) введён
@@ -794,12 +828,14 @@ DecisionLink), не смешиваются с 6.11a–e.
   `GET /log` читаются как раньше, журнал без `project_id` по-прежнему
   admin-only через `enforce_ownership` (долг R2.x, не регресс); `projects` —
   `POST /projects` наблюдателю закрыт, список проектов по-прежнему фильтруется
-  по владельцу (`projects.py:85` не тронут); `import` (Excel) — обе мутации
-  (`import-excel`, `import-confirm`) требуют `CREATE`; `matrix` — генерация
-  матрицы закрыта.
-- ✅ **Чтение не сломано:** 63 читающих кейса замерены и зелёные — `GET`
+  по владельцу (`projects.py:85` не тронут); `import` (Excel) — мутация
+  `import-confirm` требует `CREATE`, а предпросмотр `import-excel` объявлен
+  чтением (`READ`): он только разбирает xlsx (аудит R3.1, F6); `matrix` —
+  генерация матрицы закрыта.
+- ✅ **Чтение не сломано:** 64 читающих кейса замерены и зелёные — `GET`
   наблюдателю разрешён везде, кроме `READ_DENIED_BY_DESIGN`
-  (`/spine/call-log`, `/spine/health`); 72 мутирующих кейса — все 403.
+  (`/spine/call-log`, `/spine/health`), плюс POST-чтение `import-excel`
+  (`READ_ONLY_POST_CASES`); 71 мутирующий кейс — все 403.
 - ✅ **Правки фикстур (не ослабление):** `test_agents_routes.py` — актор
   `GIP` (запуск агента — мутация); `test_rfis_isolation.py` — актор `GIP`
   (предмет теста — изоляция, а не роль). Каждая правка несёт комментарий.
@@ -1996,7 +2032,7 @@ API не проверялся нигде, кроме трёх точечных �
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 1315 passed + 31 xfailed (10.12.2026, после шага R3.1: 1246+61 → 1315+31; 6 ERROR в `test_storage_adapters.py` — sandbox без записи в `backend/uploads/`) | — |
+| Тесты pytest (backend) | 1362 passed + 0 xfailed (11.12.2026, после R3.1: 1315+31 → 1356+0 → 1362+0 — правки F1/F6/F7 аудита; 6 ERROR в `test_storage_adapters.py` — sandbox без записи в `backend/uploads/`) | — |
 | `ruff check backend/` | 184 (baseline 184; шаг 5.3 — новых 0) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
 | Таблиц в БД | 53 = 52 прикладных + служебная `alembic_version` (10.12.2026; R1.3: +2 — `project_sections`, `project_member_sections`) | — |

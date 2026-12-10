@@ -41,7 +41,10 @@ from backend.src.domain.services.permission_service import (
     PermissionService,
 )
 from backend.src.domain.value_objects.enums import UserRole
-from backend.src.domain.value_objects.permissions import operation_for_method
+from backend.src.domain.value_objects.permissions import (
+    Operation,
+    operation_for_method,
+)
 
 _NOT_FOUND = "Объект не найден"
 _FORBIDDEN = "Нет доступа к проекту"
@@ -386,15 +389,42 @@ def effective_role(user: User) -> UserRole:
     return UserRole.ADMIN if user.is_admin else user.role
 
 
+def explicit_operation(operation: Operation):
+    """Объявить операцию маршрута явно (когда HTTP-метод её завышает).
+
+    По умолчанию операция выводится из метода (`operation_for_method`), но
+    метод грубее семантики: `POST /api/projects/{id}/import-excel` только
+    парсит xlsx и ничего не пишет (аудит R3.1, F6). Декоратор ставит операцию
+    на эндпоинт, гейт читает её из `request.scope["endpoint"]`; без атрибута
+    поведение прежнее. Гейт живёт на уровне роутера и потому не может быть
+    «перекрыт» зависимостью маршрута — переопределение читается внутри него.
+    """
+
+    def declare(endpoint):
+        endpoint.required_operation = operation
+        return endpoint
+
+    return declare
+
+
+def _declared_operation(request: Request) -> Operation | None:
+    """Операция, объявленная маршрутом через `explicit_operation`, если есть."""
+    scope = getattr(request, "scope", None)
+    if not isinstance(scope, dict):
+        return None
+    return getattr(scope.get("endpoint"), "required_operation", None)
+
+
 async def require_permission(
     request: Request, user: CurrentUserDep
 ) -> None:
     """Ролевой гейт «роль × операция» (шаг R3.1).
 
-    Операция берётся из HTTP-метода маршрута (`operation_for_method`), роль —
-    из `CurrentUserDep` (флаг `is_admin` → роль `ADMIN`, см. `effective_role`).
-    Неизвестный методу операции метод отвергается: гейт fail-closed, иначе
-    новый метод (`PUT`/`TRACE`) прошёл бы без проверки.
+    Операция берётся из явного объявления маршрута (`explicit_operation`),
+    иначе из HTTP-метода (`operation_for_method`); роль — из `CurrentUserDep`
+    (флаг `is_admin` → роль `ADMIN`, см. `effective_role`). Неизвестный
+    методу операции метод отвергается: гейт fail-closed, иначе новый метод
+    (`PUT`/`TRACE`) прошёл бы без проверки.
 
     Роутер объявляет гейт в `dependencies` — `[*AUTH_GUARDED, *ROLE_GUARD]`,
     поэтому порядок таков: JWT → изоляция проекта (`enforce_ownership`) →
@@ -402,7 +432,9 @@ async def require_permission(
     чтобы каждый роутер под `AUTH_GUARDED` либо объявлял гейт, либо был явно
     зарегистрирован в реестре долга с причиной.
     """
-    operation = operation_for_method(request.method)
+    operation = _declared_operation(request)
+    if operation is None:
+        operation = operation_for_method(request.method)
     if operation is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

@@ -143,6 +143,16 @@ READ_DENIED_BY_DESIGN = {
     ),
 }
 
+# Мутирующий HTTP-метод, но **операция чтения**: маршрут объявляет её явно
+# (`access.explicit_operation`), потому что метод грубее семантики. Такие
+# кейсы измеряются как чтение: наблюдатель их не теряет.
+READ_ONLY_POST_CASES = {
+    ("POST", "/api/projects/{project_id}/import-excel"): (
+        "предпросмотр импорта: разбор xlsx без записи в БД, операция READ "
+        "объявлена на эндпоинте (аудит R3.1, F6)"
+    ),
+}
+
 # Валидное тело для маршрутов, где ролевой гейт стоит в теле обработчика:
 # пустое тело дало бы 422 от Pydantic до вызова `_require_gip`, и отказ по
 # роли не был бы измерен.
@@ -191,7 +201,11 @@ def _guarded_routes() -> list[tuple[object, APIRoute]]:
 
 
 def _cases(methods: frozenset[str]) -> list[tuple[str, str]]:
-    """Кейсы матрицы: (метод, path) по всем маршрутам под гвардом."""
+    """Кейсы матрицы: (метод, path) по всем маршрутам под гвардом.
+
+    `READ_ONLY_POST_CASES` — не мутации: они меряются как чтение
+    (`_read_cases`), иначе гейт на `READ` выглядел бы проходящим кейсом.
+    """
     return sorted(
         {
             (method, route.path)
@@ -199,7 +213,13 @@ def _cases(methods: frozenset[str]) -> list[tuple[str, str]]:
             for method in route.methods
             if method in methods
         }
+        - set(READ_ONLY_POST_CASES)
     )
+
+
+def _read_cases() -> list[tuple[str, str]]:
+    """Читающие кейсы: `GET` + POST-чтение, объявленное явно."""
+    return sorted({*_cases(READ_METHODS), *READ_ONLY_POST_CASES})
 
 
 def _case_id(case: tuple[str, str]) -> str:
@@ -419,7 +439,7 @@ async def observer_client():
 async def test_matrix_covers_guarded_routes():
     """Матрица не пустая и покрывает все роутеры под гвардом."""
     mutations = _cases(MUTATING_METHODS)
-    reads = _cases(READ_METHODS)
+    reads = _read_cases()
     assert len(mutations) >= 60, (
         f"мутирующих кейсов в матрице {len(mutations)} — обход маршрутов сломан"
     )
@@ -561,7 +581,7 @@ async def test_mutation_debt_registry_is_actual(observer_client):
     )
 
 
-@pytest.mark.parametrize("case", _cases(READ_METHODS), ids=_case_id)
+@pytest.mark.parametrize("case", _read_cases(), ids=_case_id)
 async def test_observer_can_read(observer_client, case):
     """`OBSERVER` читает: GET → не 403 (кроме чтения, закрытого по замыслу)."""
     method, path = case
@@ -586,4 +606,27 @@ def test_read_denied_allowlist_has_reasons():
         assert reason.strip(), f"{method} {path}: нужна причина"
         assert key in set(_cases(READ_METHODS)), (
             f"{method} {path}: маршрута под гвардом нет — пункт устарел"
+        )
+
+
+def test_read_only_post_cases_are_actual_and_have_reasons():
+    """POST-чтение: причина обязательна, а маршрут — под гвардом и с гейтом.
+
+    Пункт исключён из мутирующих кейсов, поэтому он же не должен теряться из
+    виду: «не мутация» подтверждается объявленной операцией на эндпоинте, а
+    не молчанием теста.
+    """
+    guarded = {(method, route.path) for _r, route in _guarded_routes() for method in route.methods}
+    for key, reason in READ_ONLY_POST_CASES.items():
+        method, path = key
+        assert reason.strip(), f"{method} {path}: нужна причина"
+        assert key in guarded, f"{method} {path}: маршрута под гвардом нет"
+        route = next(
+            route
+            for _router, route in _guarded_routes()
+            if route.path == path and method in route.methods
+        )
+        assert getattr(route.endpoint, "required_operation", None) is not None, (
+            f"{method} {path}: операция не объявлена явно (explicit_operation) — "
+            "гейт возьмёт её из HTTP-метода, и кейс станет мутацией"
         )

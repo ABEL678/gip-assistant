@@ -67,18 +67,19 @@ def upgrade() -> None:
         existing_nullable=False,
     )
 
-    designer_rows = (
-        op.execute("UPDATE users SET role = 'OBSERVER' WHERE role = 'DESIGNER'")
-    ).rowcount or 0
-    admin_rows = (
-        op.execute(
-            "UPDATE users SET role = 'ADMIN' "
-            "WHERE is_admin = true AND role <> 'ADMIN'"
-        )
-    ).rowcount or 0
+    # `op.execute()` в Alembic 1.20 + SQLAlchemy 2.0 возвращает None, у него нет
+    # `.rowcount`: строки выполняем на bind напрямую, чтобы получить счётчики.
+    bind = op.get_bind()
+    to_observer = sa.text("UPDATE users SET role = 'OBSERVER' WHERE role = 'DESIGNER'")
+    to_admin = sa.text("UPDATE users SET role = 'ADMIN' WHERE is_admin = true AND role <> 'ADMIN'")
+    designer_rows = bind.execute(to_observer).rowcount or 0
+    admin_rows = bind.execute(to_admin).rowcount or 0
 
     unknown = _scalar(f"SELECT count(*) FROM users WHERE NOT ({_ROLE_CHECK})")
-    logger.info(
+    # WARNING, а не INFO: штатный `alembic` поднимает root-логгер до WARNING,
+    # и INFO-счётчики при обычном прогоне не видны. print() запрещён правилом
+    # проекта, поэтому числа выводим предупреждением.
+    logger.warning(
         "M1 roles_and_admin: DESIGNER→OBSERVER — %d строк; "
         "is_admin→ADMIN — %d строк; строк вне пяти кодов ролей: %d",
         designer_rows,
@@ -102,10 +103,15 @@ def downgrade() -> None:
     op.execute("UPDATE users SET is_admin = true WHERE role = 'ADMIN'")
     # ORG_HEAD/GROUP_LEAD/ADMIN в старом наборе ролей отсутствуют:
     # исходная роль не восстанавливается, схлопываем в GIP (права не шире).
-    op.execute(
-        "UPDATE users SET role = 'GIP' "
-        "WHERE role IN ('ORG_HEAD', 'GROUP_LEAD', 'ADMIN')"
-    )
+    op.execute("UPDATE users SET role = 'GIP' WHERE role IN ('ORG_HEAD', 'GROUP_LEAD', 'ADMIN')")
+
+    # Нормализация перед сужением типа: значение длиннее 10 символов в
+    # varchar(10) не влезет и уронило бы откат с ошибкой «value too long».
+    # Штатно таких значений быть не может (CHECK допускает только коды ≤ 10),
+    # но первая строка downgrade этот CHECK уже сняла, а полагаться на
+    # блокировку ALTER (ACCESS EXCLUSIVE) как на единственную защиту от
+    # вставки из другой сессии не будем: схлопываем в GIP заранее.
+    op.execute("UPDATE users SET role = 'GIP' WHERE length(role) > 10")
 
     op.alter_column(
         "users",

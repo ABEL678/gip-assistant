@@ -36,12 +36,30 @@ async def test_bootstrap_promotes_and_assigns_legacy_projects() -> None:
 
     assert result.promoted is True
     assert result.role == "GIP"
-    # Пакет R1.1: привилегия — роль ADMIN; флаг is_admin скриптом не меняется.
+    # --role GIP выдаёт роль ГИПа: админских прав (они до R2.x читаются из
+    # флага) такой пользователь не получает, флаг не выставляется.
     assert user.is_admin is False
     assert user.role is UserRole.GIP
     assert result.assigned_projects == 1
     assert projects[0].owner_user_id == user.id
     assert projects[1].owner_user_id is not None
+
+
+@pytest.mark.asyncio
+async def test_bootstrap_sets_flag_together_with_admin_role() -> None:
+    """Shim B-1: администратор получает и роль, и deprecated-флаг."""
+    user = User(id=uuid4(), name="Owner", email="owner@example.com")
+    user_repo = AsyncMock()
+    user_repo.get_by_email.return_value = user
+    user_repo.save.side_effect = lambda u: u
+    project_repo = AsyncMock()
+    project_repo.get_all.return_value = []
+
+    result = await bootstrap_admin(user_repo, project_repo, "owner@example.com")
+
+    assert result.role == "ADMIN"
+    assert user.role is UserRole.ADMIN
+    assert user.is_admin is True
 
 
 @pytest.mark.asyncio
@@ -64,6 +82,17 @@ async def test_bootstrap_is_idempotent() -> None:
 
     assert result.promoted is False
     assert result.assigned_projects == 0
+    # Расщеплённое состояние (роль ADMIN без флага) повторный запуск лечит:
+    # роль не меняется, флаг приводится к целевому значению.
+    assert user.is_admin is True
+
+    again = await bootstrap_admin(
+        user_repo, project_repo, "owner@example.com", assign_legacy_projects=True
+    )
+
+    assert again.promoted is False
+    assert user.role is UserRole.ADMIN
+    assert user.is_admin is True
 
 
 @pytest.mark.asyncio

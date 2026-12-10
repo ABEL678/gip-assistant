@@ -4,10 +4,20 @@
 доменную роль ГИПа вместо администратора; при `--assign-legacy-projects` —
 владельцем всех проектов с `owner_user_id IS NULL`.
 
-Пакет R1.1: флаг `users.is_admin` вытеснен ролью `ADMIN` и скриптом больше
-не меняется (колонка остаётся в схеме как deprecated). Повторный запуск
-идемпотентен: роль выставляется в целевое значение, проекты — только с
-`owner_user_id IS NULL`.
+Привилегия администратора — роль `ADMIN` (решение D3, пакет R1.1), но часть
+проверок прав в рантайме **всё ещё читает флаг** `users.is_admin`, а не роль:
+`adapters/api/access.py` (`_project`, `require_admin_on_write`),
+`domain/services/project_access.py`, роуты `projects`/`spine`, гейт админки во
+фронте. Поэтому скрипт выставляет **оба носителя сразу** — `role = ADMIN` и
+`is_admin = True`: иначе админ, созданный на чистом деплое, получает 403 на
+чужие проекты и на запись справочников. Флаг — deprecated-совместимость до
+R2.x, где все проверки перейдут на роль; после этого строку выставления флага
+удалить. Повторный запуск идемпотентен: роль и флаг приводятся к целевому
+значению, проекты — только с `owner_user_id IS NULL`.
+
+`--role GIP` выдаёт роль ГИПа вместо администратора и флага `is_admin` **не
+выставляет**: админских прав, которые до R2.x читаются из флага, такой
+пользователь не получает (флаг не должен расширять права сверх роли).
 
 Использование (из корня, с активированным .venv):
     python -m backend.scripts.bootstrap_admin --email owner@example.com
@@ -62,6 +72,12 @@ async def bootstrap_admin(
     target_role = UserRole.GIP if role_gip else UserRole.ADMIN
     promoted = user.role != target_role
     user.role = target_role
+    # Deprecated-совместимость до R2.x: часть проверок прав (access.py,
+    # project_access.py, роуты projects/spine, гейт админки во фронте) ещё
+    # читает флаг, а не роль, — без этой строки админ с чистой установки
+    # получает 403 на чужие проекты и на запись справочников.
+    # После перехода всех проверок на роль (R2.x) строку удалить.
+    user.is_admin = target_role is UserRole.ADMIN
     saved = await user_repo.save(user)
 
     assigned = 0
@@ -74,10 +90,11 @@ async def bootstrap_admin(
                 assigned += 1
 
     logger.info(
-        "bootstrap_admin: email=%s promoted=%s role=%s projects=%d",
+        "bootstrap_admin: email=%s promoted=%s role=%s is_admin=%s projects=%d",
         email,
         promoted,
         target_role.value,
+        saved.is_admin,
         assigned,
     )
     return BootstrapResult(

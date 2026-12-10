@@ -3,6 +3,10 @@
 Тесты работают на живой БД (`gip_assistant`, данные тестовые), как и остальные
 интеграционные тесты проекта (`test_project_members.py`): каждая строка
 создаётся с уникальным `uuid` и удаляется в teardown.
+
+Блок «Атомарность П-4/П-5» — гейт TOCTOU (аудит R1.1–R1.3, находка M-3):
+решение «удалять / переименовывать» принимает сам `DELETE`/`UPDATE`
+(`NOT EXISTS` внутри инструкции), а не отдельный `SELECT` перед записью.
 """
 
 from uuid import UUID, uuid4
@@ -582,6 +586,216 @@ async def test_section_code_columns_untouched_by_section_delete(
         stored = await session.get(ReleaseStageModel, stage_id)
     assert stored is not None
     assert stored.section_codes == ["ПОД"]
+
+
+# ---------- Атомарность П-4/П-5: проверка ссылок внутри DML ----------
+
+
+class _StaleReferenceCheckRepo:
+    """Репозиторий с «устаревшей» проверкой ссылок — модель гонки TOCTOU.
+
+    `count_references` первые `zero_calls` раз отвечает `0`: ровно это видит
+    сервис, если факт со строковым `section_code` вставлен **после** отдельного
+    `SELECT`-счётчика (старое поведение). Атомарный `DELETE`/`UPDATE` смотрит
+    в БД в момент записи и видит факт, поэтому раздел обязан уцелеть. Остальные
+    методы делегируются настоящему репозиторию.
+    """
+
+    def __init__(self, repo: SqlAlchemyProjectSectionRepository, *, zero_calls: int) -> None:
+        self._repo = repo
+        self._zero_calls = zero_calls
+        self.calls = 0
+
+    async def count_references(self, project_id: UUID, code: str) -> int:
+        self.calls += 1
+        if self.calls <= self._zero_calls:
+            return 0
+        return await self._repo.count_references(project_id, code)
+
+    def __getattr__(self, name: str):
+        return getattr(self._repo, name)
+
+
+async def _section_with_release_stage(
+    project_id: UUID,
+    code: str,
+) -> UUID:
+    """Создать раздел и факт, ссылающийся на его код; вернуть id раздела."""
+    async with AsyncSessionLocal() as session:
+        service = ProjectSectionService(SqlAlchemyProjectSectionRepository(session))
+        section = await service.create_section(project_id, code)
+        session.add(
+            ReleaseStageModel(
+                project_id=project_id,
+                name=f"Этап ПД {code}",
+                stage="PD",
+                section_codes=[code],
+            )
+        )
+        await session.flush()
+        section_id = section.id
+        await session.commit()
+    return section_id
+
+
+async def test_delete_if_unreferenced_refuses_when_referenced(
+    sections_ctx: dict[str, UUID],
+) -> None:
+    """`DELETE … WHERE NOT EXISTS` не удаляет используемый раздел (П-5)."""
+    project_id = sections_ctx["project_id"]
+    section_id = await _section_with_release_stage(project_id, "ОВ")
+
+    async with AsyncSessionLocal() as session:
+        repo = SqlAlchemyProjectSectionRepository(session)
+        assert await repo.delete_if_unreferenced(section_id) is False
+        assert await repo.count_references(project_id, "ОВ") == 1
+
+    async with AsyncSessionLocal() as session:
+        assert await SqlAlchemyProjectSectionRepository(session).get_by_id(
+            section_id
+        ) is not None, "используемый раздел обязан уцелеть"
+
+
+async def test_delete_if_unreferenced_deletes_free_section(
+    sections_ctx: dict[str, UUID],
+) -> None:
+    """Тот же запрос удаляет свободный раздел (условие в инструкции, не в коде)."""
+    project_id = sections_ctx["project_id"]
+    async with AsyncSessionLocal() as session:
+        section = await ProjectSectionService(
+            SqlAlchemyProjectSectionRepository(session)
+        ).create_section(project_id, "ИД")
+        await session.commit()
+        section_id = section.id
+
+    async with AsyncSessionLocal() as session:
+        repo = SqlAlchemyProjectSectionRepository(session)
+        assert await repo.delete_if_unreferenced(section_id) is True
+        await session.commit()
+
+    async with AsyncSessionLocal() as session:
+        assert await SqlAlchemyProjectSectionRepository(session).get_by_id(
+            section_id
+        ) is None
+
+
+async def test_delete_section_never_deletes_used_section_under_stale_check(
+    sections_ctx: dict[str, UUID],
+) -> None:
+    """Детерминированная гонка: проверка сервиса «0 ссылок», но факт уже есть.
+
+    Сценарий воспроизводит окно старого кода: счётчик ссылок ответил `0`
+    (факт вставлен после проверки) — и всё равно раздел не должен быть удалён,
+    потому что решение принимает `DELETE … WHERE NOT EXISTS`.
+    """
+    project_id = sections_ctx["project_id"]
+    section_id = await _section_with_release_stage(project_id, "ЭОМ")
+
+    async with AsyncSessionLocal() as session:
+        repo = SqlAlchemyProjectSectionRepository(session)
+        stale = _StaleReferenceCheckRepo(repo, zero_calls=1)
+        service = ProjectSectionService(stale)
+        with pytest.raises(ProjectSectionConflictError, match="удаление запрещено"):
+            await service.delete_section(section_id)
+        assert stale.calls >= 2, "сервис обязан перепроверить ссылки после отказа"
+
+    async with AsyncSessionLocal() as session:
+        assert await SqlAlchemyProjectSectionRepository(session).get_by_id(
+            section_id
+        ) is not None
+
+
+async def test_delete_section_refuses_when_check_always_stale(
+    sections_ctx: dict[str, UUID],
+) -> None:
+    """Даже если счётчик ссылок всегда врёт, раздел не удаляется (жёсткий отказ).
+
+    Попытки ограничены (`_DELETE_ATTEMPTS`), после них — 409 с просьбой
+    повторить: «лучше отказ, чем висячий `section_code`».
+    """
+    project_id = sections_ctx["project_id"]
+    section_id = await _section_with_release_stage(project_id, "ТК")
+
+    async with AsyncSessionLocal() as session:
+        stale = _StaleReferenceCheckRepo(
+            SqlAlchemyProjectSectionRepository(session), zero_calls=99
+        )
+        service = ProjectSectionService(stale)
+        with pytest.raises(ProjectSectionConflictError, match="П-5"):
+            await service.delete_section(section_id)
+
+    async with AsyncSessionLocal() as session:
+        assert await SqlAlchemyProjectSectionRepository(session).get_by_id(
+            section_id
+        ) is not None
+
+
+async def test_rename_code_if_unreferenced_refuses_when_referenced(
+    sections_ctx: dict[str, UUID],
+) -> None:
+    """`UPDATE … WHERE NOT EXISTS` не переименовывает используемый код (П-4)."""
+    project_id = sections_ctx["project_id"]
+    section_id = await _section_with_release_stage(project_id, "ПБ")
+
+    async with AsyncSessionLocal() as session:
+        repo = SqlAlchemyProjectSectionRepository(session)
+        assert await repo.rename_code_if_unreferenced(section_id, "ПБХ") is False
+        await session.commit()
+
+    async with AsyncSessionLocal() as session:
+        section = await SqlAlchemyProjectSectionRepository(session).get_by_id(
+            section_id
+        )
+    assert section is not None
+    assert section.code == "ПБ"
+
+
+async def test_update_section_under_stale_check_keeps_code(
+    sections_ctx: dict[str, UUID],
+) -> None:
+    """Гонка при переименовании: код не меняется, если на него уже ссылаются."""
+    project_id = sections_ctx["project_id"]
+    section_id = await _section_with_release_stage(project_id, "ГС")
+
+    async with AsyncSessionLocal() as session:
+        stale = _StaleReferenceCheckRepo(
+            SqlAlchemyProjectSectionRepository(session), zero_calls=1
+        )
+        service = ProjectSectionService(stale)
+        with pytest.raises(ProjectSectionConflictError, match="П-4"):
+            await service.update_section(section_id, code="ГСХ")
+
+    async with AsyncSessionLocal() as session:
+        section = await SqlAlchemyProjectSectionRepository(session).get_by_id(
+            section_id
+        )
+    assert section is not None
+    assert section.code == "ГС"
+
+
+async def test_rename_code_if_unreferenced_renames_free_section(
+    sections_ctx: dict[str, UUID],
+) -> None:
+    """Свободный раздел переименовывается тем же атомарным запросом."""
+    project_id = sections_ctx["project_id"]
+    async with AsyncSessionLocal() as session:
+        section = await ProjectSectionService(
+            SqlAlchemyProjectSectionRepository(session)
+        ).create_section(project_id, "ИОС")
+        await session.commit()
+        section_id = section.id
+
+    async with AsyncSessionLocal() as session:
+        repo = SqlAlchemyProjectSectionRepository(session)
+        assert await repo.rename_code_if_unreferenced(section_id, "ИО") is True
+        await session.commit()
+
+    async with AsyncSessionLocal() as session:
+        section = await SqlAlchemyProjectSectionRepository(session).get_by_id(
+            section_id
+        )
+    assert section is not None
+    assert section.code == "ИО"
 
 
 # ---------- Валидатор по кодам проекта ----------

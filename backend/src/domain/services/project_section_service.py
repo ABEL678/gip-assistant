@@ -8,6 +8,11 @@
   СОД, его молчаливая смена расходится с выгрузками.
 - **П-5 (удаление)**: используемый раздел удалить нельзя (`409`); свободный
   раздел удаляется физически (признака `is_active` нет — как в СОД).
+- **Атомарность (замечание M-3 аудита R1.1–R1.3)**: условие «нет ссылок»
+  проверяется **внутри** того же `DELETE`/`UPDATE`, а не отдельным `SELECT`
+  перед записью. Раньше между `count_references` и записью оставалось окно, в
+  которое параллельная транзакция успевала вставить факт со строковым
+  `section_code` — ровно то, от чего защищают П-4/П-5.
 - **Дубль кода в проекте** — конфликт (`UNIQUE(project_id, code)`), проверка
   до INSERT, чтобы вызывающий слой получил 409, а не `IntegrityError`.
 
@@ -28,6 +33,13 @@ from backend.src.domain.entities.project_section import (
     ProjectSectionNotFoundError,
 )
 from backend.src.domain.ports.repositories import ProjectSectionRepository
+
+#: Сколько раз сервис пробует атомарный DELETE. Единственная причина повтора —
+#: вырожденный случай «ссылки исчезли между попытками»; гонку «факт появился
+#: после проверки» закрывает сам `DELETE … WHERE NOT EXISTS`, а не повтор.
+#: Ограничение сверху нужно, чтобы сбой не превратился в бесконечный цикл:
+#: после попыток сервис отказывает (409), а не удаляет используемый раздел.
+_DELETE_ATTEMPTS: int = 3
 
 
 class ProjectSectionService:
@@ -126,20 +138,31 @@ class ProjectSectionService:
         if code is not None:
             cleaned_code = self._check_code(code)
             if cleaned_code != section.code:
-                references = await self._section_repo.count_references(
-                    section.project_id, section.code
-                )
-                if references:
-                    raise ProjectSectionConflictError(
-                        f"код раздела {section.code!r} используется "
-                        f"({references} ссылок) — переименование запрещено (П-4)"
-                    )
                 occupied = await self._section_repo.get_by_project_and_code(
                     section.project_id, cleaned_code
                 )
                 if occupied is not None:
                     raise ProjectSectionConflictError(
                         f"код раздела {cleaned_code!r} уже занят в проекте"
+                    )
+                if not await self._section_repo.rename_code_if_unreferenced(
+                    section_id, cleaned_code
+                ):
+                    # Условие «нет ссылок» проверено в самой инструкции UPDATE,
+                    # поэтому этот отказ — окончательный: факт появился раньше
+                    # записи (переименование запрещено, П-4).
+                    references = await self._section_repo.count_references(
+                        section.project_id, section.code
+                    )
+                    if references:
+                        raise ProjectSectionConflictError(
+                            f"код раздела {section.code!r} используется "
+                            f"({references} ссылок) — переименование запрещено "
+                            "(П-4)"
+                        )
+                    raise ProjectSectionConflictError(
+                        f"код раздела {section.code!r} не изменён: ссылки "
+                        "появились параллельно — повторите (П-4)"
                     )
                 section.code = cleaned_code
 
@@ -150,26 +173,42 @@ class ProjectSectionService:
     async def delete_section(self, section_id: UUID) -> None:
         """Удалить свободный раздел; используемый — конфликт (правило П-5).
 
+        Проверка «на раздел ссылаются факты» и удаление выполняет один
+        `DELETE … WHERE NOT EXISTS (…) RETURNING id`
+        (`ProjectSectionRepository.delete_if_unreferenced`): между проверкой и
+        записью нет окна, в которое можно вставить факт. Поэтому повторный
+        проход нужен только в вырожденном случае «ссылки исчезли между
+        попытками» — не более `_DELETE_ATTEMPTS` раз; после них отказ, то есть
+        **используемый раздел не удаляется никогда** (лучше 409, чем висячий
+        `section_code`).
+
         Связи с участниками (`project_member_sections`) уходят каскадом БД:
         у них составной FK `ON DELETE CASCADE`. Строки `section_code` в фактах
-        удаление не трогают — до ревизии M4 там нет FK, а после неё удаление
-        используемого раздела блокирует БД (`ON UPDATE RESTRICT` /
-        проведённая здесь проверка).
+        удаление не трогают — до ревизии M4 там нет FK, удаление
+        используемого раздела блокирует проведённая здесь проверка.
 
         Raises:
             ProjectSectionNotFoundError: раздела нет.
             ProjectSectionConflictError: на раздел ссылаются факты.
         """
-        section = await self._require(section_id)
-        references = await self._section_repo.count_references(
-            section.project_id, section.code
-        )
-        if references:
-            raise ProjectSectionConflictError(
-                f"раздел {section.code!r} используется ({references} ссылок) — "
-                "удаление запрещено (П-5)"
+        for _attempt in range(_DELETE_ATTEMPTS):
+            if await self._section_repo.delete_if_unreferenced(section_id):
+                return
+            section = await self._section_repo.get_by_id(section_id)
+            if section is None:
+                raise ProjectSectionNotFoundError(f"раздел не найден: {section_id}")
+            references = await self._section_repo.count_references(
+                section.project_id, section.code
             )
-        await self._section_repo.delete(section_id)
+            if references:
+                raise ProjectSectionConflictError(
+                    f"раздел {section.code!r} используется ({references} ссылок) "
+                    "— удаление запрещено (П-5)"
+                )
+        raise ProjectSectionConflictError(
+            f"раздел {section_id} не удалён: ссылки появились параллельно — "
+            "повторите (П-5)"
+        )
 
     # ---------- Внутренние проверки ----------
 

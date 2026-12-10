@@ -3,7 +3,7 @@
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.src.adapters.db.models.project_section import (
@@ -15,8 +15,8 @@ from backend.src.domain.ports.repositories import ProjectSectionRepository
 # Сколько фактов проекта ссылается на код раздела. Считаются все места, где
 # `section_code` живёт строкой (решение §2.3 плана: строка + справочник), а
 # также JSONB-массив `release_stages.section_codes`, для которого FK технически
-# невозможен. До составных FK ревизии M4 это единственная защита от «висячих»
-# кодов при переименовании (П-4) и удалении (П-5) раздела.
+# невозможен. Это **счёт для сообщения об ошибке**: решение «удалять /
+# переименовывать» принимают запросы ниже, где то же условие стоит внутри DML.
 _REFERENCES_SQL = sa.text(
     "SELECT "
     "(SELECT count(*) FROM backlog_items b "
@@ -32,6 +32,41 @@ _REFERENCES_SQL = sa.text(
     "+ (SELECT count(*) FROM release_stages r "
     "   WHERE r.project_id = :project_id "
     "     AND jsonb_exists(r.section_codes, :code))"
+)
+
+# Условие «на код строки `ps` (алиас `project_sections`) не ссылается ни один
+# факт проекта». Входит **внутрь** DELETE/UPDATE, поэтому проверка ссылок и
+# запись — одна инструкция, а не последовательность «проверили → записали»
+# (TOCTOU-замечание M-3 аудита R1.1–R1.3, правила П-4/П-5).
+# Пять мест — те же, что и в `_REFERENCES_SQL`: при добавлении нового факта со
+# строковым `section_code` править оба списка.
+_NOT_REFERENCED_SQL = (
+    "NOT EXISTS (SELECT 1 FROM backlog_items b "
+    "  WHERE b.project_id = ps.project_id AND b.section_code = ps.code) "
+    "AND NOT EXISTS (SELECT 1 FROM tasks t "
+    "  WHERE t.project_id = ps.project_id "
+    "    AND (t.section_code = ps.code OR t.to_section_code = ps.code)) "
+    "AND NOT EXISTS (SELECT 1 FROM cross_tasks c "
+    "  WHERE c.project_id = ps.project_id "
+    "    AND (c.from_section_code = ps.code OR c.to_section_code = ps.code)) "
+    "AND NOT EXISTS (SELECT 1 FROM documents d "
+    "  WHERE d.project_id = ps.project_id AND d.section_code = ps.code) "
+    "AND NOT EXISTS (SELECT 1 FROM release_stages r "
+    "  WHERE r.project_id = ps.project_id "
+    "    AND jsonb_exists(r.section_codes, ps.code))"
+)
+
+_DELETE_IF_UNREFERENCED_SQL = sa.text(
+    "DELETE FROM project_sections ps "
+    f"WHERE ps.id = :section_id AND {_NOT_REFERENCED_SQL} "
+    "RETURNING ps.id"
+)
+
+_RENAME_IF_UNREFERENCED_SQL = sa.text(
+    "UPDATE project_sections ps "
+    "SET code = :code, updated_at = now() "
+    f"WHERE ps.id = :section_id AND {_NOT_REFERENCED_SQL} "
+    "RETURNING ps.id"
 )
 
 # Коды разделов, фактически использованные фактами проекта (сид R1.5). Те же
@@ -115,6 +150,27 @@ class SqlAlchemyProjectSectionRepository(ProjectSectionRepository):
         )
         return int(total or 0)
 
+    async def delete_if_unreferenced(self, section_id: UUID) -> bool:
+        result = await self._session.execute(
+            _DELETE_IF_UNREFERENCED_SQL, {"section_id": section_id}
+        )
+        deleted = result.scalar_one_or_none() is not None
+        await self._session.flush()
+        return deleted
+
+    async def rename_code_if_unreferenced(
+        self,
+        section_id: UUID,
+        code: str,
+    ) -> bool:
+        result = await self._session.execute(
+            _RENAME_IF_UNREFERENCED_SQL,
+            {"section_id": section_id, "code": code},
+        )
+        renamed = result.scalar_one_or_none() is not None
+        await self._session.flush()
+        return renamed
+
     async def list_fact_codes(self, project_id: UUID) -> list[str]:
         result = await self._session.execute(
             _FACT_CODES_SQL, {"project_id": project_id}
@@ -128,11 +184,9 @@ class SqlAlchemyProjectSectionRepository(ProjectSectionRepository):
         await self._session.refresh(merged)
         return self._to_domain(merged)
 
-    async def delete(self, section_id: UUID) -> None:
-        stmt = delete(ProjectSectionModel).where(ProjectSectionModel.id == section_id)
-        await self._session.execute(stmt)
-        await self._session.flush()
-
+    # Метода `delete(section_id)` в порте сознательно нет: удаление раздела без
+    # проверки ссылок обходило бы правило П-5. Единственная точка удаления —
+    # `delete_if_unreferenced` (условие «нет ссылок» внутри самого DELETE).
     # ---------- Mapping ----------
 
     @staticmethod

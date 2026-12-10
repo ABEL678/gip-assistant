@@ -1,0 +1,179 @@
+"""Реестр долга: тестовые модули, глушащие `enforce_ownership` (гейт R3.1).
+
+`backend/tests/auth_test_utils.py` ставит
+`app.dependency_overrides[enforce_ownership] = lambda: None`, то есть
+роут-тесты, собранные через `apply_auth_overrides`, проверяют бизнес-логику
+при **отключённой** проверке владельца. Это осознанный долг: переписать все
+такие тесты — отдельная работа. Проблема долга в том, что он невидим: по
+цифрам «тестов много и все зелёные» нельзя понять, что часть из них ничего
+не говорит об изоляции. Особенно до R3.1, когда изоляция переедет с
+`projects.owner_user_id` на членство в проекте и любая непокрытая проверка
+снова станет дырой доступа.
+
+Здесь долг превращён в измеримую метрику с порогом:
+
+* **`GUARD_STUB_MODULES`** — зафиксированный реестр: модуль → сколько
+  тест-функций он держит при заглушённом гварде (baseline);
+* новый модуль-заглушка или рост числа тестов под заглушкой → падение
+  (`test_no_new_stub_modules`, `test_stub_test_functions_within_baseline`);
+* уменьшение долга не проходит молча — реестр обязан быть актуальным
+  (`test_debt_registry_is_actual`), иначе цифры в отчётах врут;
+* источник долга фиксируется отдельно (`test_auth_utils_still_stubs_guard`):
+  если заглушку уберут, метрика не должна тихо обнулиться.
+
+Метрика считает **тест-функции** (`def test_*` в модуле), а не собранные
+кейсы: параметризация размножает кейсы, но долг растёт модулями и тестами,
+написанными «вслепую». Скан — по AST, без импорта тестовых модулей (импорт
+запускал бы побочные эффекты и тянул БД).
+"""
+
+import ast
+import re
+from pathlib import Path
+
+TESTS_DIR = Path(__file__).resolve().parent
+AUTH_UTILS_MODULE = "auth_test_utils.py"
+
+# Признак заглушки в модуле: импорт общего хелпера или прямая подмена guard'а.
+_GUARD_OVERRIDE = re.compile(
+    r"dependency_overrides\s*\[\s*(?:deps\.)?enforce_ownership\s*\]"
+)
+_AUTH_HELPER = "apply_auth_overrides"
+
+# Зафиксированный реестр долга (baseline 10.12.2026, ветка refactor/roles-model).
+# Значение — число тест-функций модуля, которые выполняются с заглушённым
+# `enforce_ownership`. Менять только осознанно: рост — новая слепая зона,
+# снижение — долг закрыт, и об этом надо сказать в отчёте.
+GUARD_STUB_MODULES = {
+    "test_actions_routes.py": 7,
+    "test_agents_routes.py": 10,
+    "test_cross_project_refs.py": 8,
+    "test_decision_links_routes.py": 6,
+    "test_decision_norms_routes.py": 5,
+    "test_decisions_routes.py": 9,
+    "test_document_versions_routes.py": 8,
+    "test_goals_routes.py": 18,
+    "test_norms_routes.py": 6,
+    "test_premises_routes.py": 15,
+    "test_project_standards_routes.py": 7,
+    "test_projects_routes.py": 4,
+    "test_release_stage_read_routes.py": 5,
+    "test_results_routes.py": 7,
+    "test_revisions_routes.py": 10,
+    "test_rfis_routes.py": 19,
+    "test_route_200.py": 1,
+    "test_spine_pull_routes.py": 6,
+    "test_spine_routes.py": 5,
+}
+
+BASELINE_MODULES = 19
+BASELINE_TEST_FUNCTIONS = 156
+
+
+def _test_functions(tree: ast.AST) -> int:
+    """Число тест-функций модуля (`def test_*`, включая методы классов)."""
+    return sum(
+        1
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name.startswith("test_")
+    )
+
+
+def _stubs_guard(source: str, tree: ast.AST) -> bool:
+    """Модуль подменяет `enforce_ownership` заглушкой?"""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and any(
+            alias.name == _AUTH_HELPER for alias in node.names
+        ):
+            return True
+    return bool(_GUARD_OVERRIDE.search(source))
+
+
+def _guard_stub_modules() -> dict[str, int]:
+    """Модули backend/tests, глушащие гвард: модуль → число тест-функций."""
+    found: dict[str, int] = {}
+    for path in sorted(TESTS_DIR.glob("*.py")):
+        if not path.name.startswith("test_") or path.name == Path(__file__).name:
+            continue
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        if _stubs_guard(source, tree):
+            found[path.name] = _test_functions(tree)
+    return found
+
+
+def test_detector_finds_known_stub_modules():
+    """Скан видит долг (иначе метрика «0 модулей» означала бы сломанный скан)."""
+    found = _guard_stub_modules()
+    assert "test_premises_routes.py" in found, (
+        "модуль на apply_auth_overrides не найден — сломан детектор, "
+        f"а не долг: {sorted(found)}"
+    )
+    assert "test_spine_routes.py" in found, (
+        "модуль с прямой подменой enforce_ownership не найден — "
+        f"сломан детектор: {sorted(found)}"
+    )
+    assert Path(__file__).name not in found, (
+        "тест-метрика не должна считать себя заглушкой гварда"
+    )
+
+
+def test_no_new_stub_modules():
+    """Порог по модулям: новый модуль с заглушённым гвардом — падение."""
+    measured = set(_guard_stub_modules())
+    registry = set(GUARD_STUB_MODULES)
+    added = sorted(measured - registry)
+    removed = sorted(registry - measured)
+    assert not added, (
+        f"долг вырос: {len(measured)} модулей глушат enforce_ownership, "
+        f"baseline — {BASELINE_MODULES}. Новые: {added}. Пишите роут-тест с "
+        "живым гвардом (образец: test_rfis_isolation.py) или явно расширяйте "
+        "реестр с обоснованием."
+    )
+    assert not removed, (
+        f"долг уменьшился, реестр устарел: {removed} больше не глушат гвард. "
+        "Уменьшите BASELINE_MODULES/BASELINE_TEST_FUNCTIONS и отметьте это "
+        "в docs/context/TASKS.md."
+    )
+
+
+def test_stub_test_functions_within_baseline():
+    """Порог по тестам: рост числа тестов под заглушкой — падение."""
+    measured = _guard_stub_modules()
+    total = sum(measured.values())
+    grew = {
+        name: count
+        for name, count in measured.items()
+        if count > GUARD_STUB_MODULES[name]
+    }
+    assert total <= BASELINE_TEST_FUNCTIONS, (
+        f"тестов с заглушённым enforce_ownership: {total}, "
+        f"baseline — {BASELINE_TEST_FUNCTIONS}. Выросло в: {grew}"
+    )
+
+
+def test_debt_registry_is_actual():
+    """Реестр совпадает с замером: цифры в отчётах не должны врать."""
+    measured = _guard_stub_modules()
+    assert measured == GUARD_STUB_MODULES, (
+        "реестр долга разошёлся с фактическим замером: "
+        f"замерено {sum(measured.values())} тестов в {len(measured)} модулях, "
+        f"в реестре {sum(GUARD_STUB_MODULES.values())} в "
+        f"{len(GUARD_STUB_MODULES)}"
+    )
+    assert len(GUARD_STUB_MODULES) == BASELINE_MODULES
+    assert sum(GUARD_STUB_MODULES.values()) == BASELINE_TEST_FUNCTIONS
+
+
+def test_auth_utils_still_stubs_guard():
+    """Источник долга на месте: `apply_auth_overrides` глушит гвард."""
+    source = (TESTS_DIR / AUTH_UTILS_MODULE).read_text(encoding="utf-8")
+    assert _GUARD_OVERRIDE.search(source), (
+        "в auth_test_utils.py больше нет подмены enforce_ownership: долг "
+        "закрыт — пересмотрите весь этот реестр и уберите метрику"
+    )
+    assert _AUTH_HELPER in source, (
+        "auth_test_utils.py больше не предоставляет apply_auth_overrides: "
+        "реестр долга опирается на него, обновите скан"
+    )

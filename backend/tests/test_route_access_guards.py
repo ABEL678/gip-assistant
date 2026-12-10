@@ -7,6 +7,14 @@
 `OWNERSHIP_PATH_PARAMS` из `access.py`, поэтому новый `{something_id}` без
 ветки guard'а роняет тест, а не остаётся незамеченным.
 
+Второй инвариант (подготовка R3.1 — изоляция переезжает с `projects.
+owner_user_id` на членство в проекте): **маршрут под гвардом обязан либо
+иметь path-параметр владения, либо быть в `NO_OWNERSHIP_PARAM_ROUTES` с
+причиной**. Иначе появлялся бы роут «под гвардом, но гвард ничего не
+проверяет» — fail-open, невидимый ни для одного теста. Список исключений —
+инвентаризация R3.1: у части пунктов в причине стоит «требует решения»,
+это места, где после перехода на членство доступ может расшириться.
+
 Обходим `router.routes`, а не `app.routes`: FastAPI 0.142 держит `include_router`
 лениво (`_IncludedRouter` без `path`/`methods` до первого запроса), поэтому
 плоский список маршрутов у приложения до старта не собирается. HTTP не нужен.
@@ -30,6 +38,113 @@ UNGUARDED_PATH_PARAMS = {
     # чтение — любому аутентифицированному, запись — require_admin_on_write.
     "code": "глобальный справочник: поиск типа документа по коду",
     "document_type_id": "глобальный справочник: тип документа по ID",
+}
+
+# Виды пунктов инвентаризации (машинно-читаемый тег причины).
+OWNERSHIP_SOURCES = frozenset(
+    {
+        "query-параметр",  # владение приходит query-параметром, ветка guard'а
+        "справочник",  # глобальный справочник, не принадлежит проекту
+        "сам-к-себе",  # объект принадлежит самому актору
+        "тело-запроса",  # владение проверяется по телу запроса, не guard'ом
+        "инфраструктура",  # глобальные журналы/очереди, доступ по роли
+    }
+)
+
+# Маршруты под AUTH_GUARDED без единого path-параметра владения.
+# Формат: (метод, path) -> (вид, причина). Причина обязательна: молчаливый
+# allowlist неотличим от забытой проверки. Пометка «требует решения (R3.1)» —
+# место, где после перехода изоляции на членство доступ может расшириться,
+# то есть решение нужно принять до правки `access.py`.
+NO_OWNERSHIP_PARAM_ROUTES = {
+    ("POST", "/api/agents/rfi/run"): (
+        "query-параметр",
+        "project_id — обязательный Query: ветка guard'а по query проверяет "
+        "владельца до запуска агента",
+    ),
+    ("GET", "/api/agents/rfi/overdue"): (
+        "query-параметр",
+        "project_id — обязательный Query: та же ветка guard'а по query",
+    ),
+    ("GET", "/api/agents/rfi/log"): (
+        "query-параметр",
+        "project_id опционален; без него гвард отдаёт 403 не-admin'у "
+        "(отдельная ветка /api/agents/rfi/log в access.py)",
+    ),
+    ("GET", "/api/release-stages"): (
+        "query-параметр",
+        "project_id — обязательный Query: ветка guard'а по query",
+    ),
+    ("GET", "/api/management-decisions"): (
+        "query-параметр",
+        "release_stage_id — обязательный Query → этап → проект: ветка guard'а",
+    ),
+    ("POST", "/api/document-types"): (
+        "справочник",
+        "глобальный справочник ГОСТ: запись закрыта require_admin_on_write "
+        "на уровне роутера",
+    ),
+    ("GET", "/api/document-types"): (
+        "справочник",
+        "глобальный справочник ГОСТ: чтение любому аутентифицированному",
+    ),
+    ("GET", "/api/document-types/by-code/{code}"): (
+        "справочник",
+        "path-параметр code — не владелец (см. UNGUARDED_PATH_PARAMS)",
+    ),
+    ("GET", "/api/document-types/{document_type_id}"): (
+        "справочник",
+        "document_type_id — не владелец (см. UNGUARDED_PATH_PARAMS)",
+    ),
+    ("PATCH", "/api/document-types/{document_type_id}"): (
+        "справочник",
+        "глобальный справочник ГОСТ: запись требует admin, владельца у "
+        "записи нет (см. UNGUARDED_PATH_PARAMS)",
+    ),
+    ("DELETE", "/api/document-types/{document_type_id}"): (
+        "справочник",
+        "глобальный справочник ГОСТ: удаление требует admin, владельца нет "
+        "(см. UNGUARDED_PATH_PARAMS)",
+    ),
+    ("POST", "/api/projects"): (
+        "сам-к-себе",
+        "владелец создаётся равным актору (owner_user_id=current_user.id и "
+        "членство gip в одной транзакции) — чужого объекта в запросе нет",
+    ),
+    ("GET", "/api/projects"): (
+        "сам-к-себе",
+        "список только своих (repo.get_by_owner), admin видит все — требует "
+        "решения (R3.1): выборка по владельцу должна стать выборкой по членству",
+    ),
+    ("POST", "/api/spine/pull/k3"): (
+        "тело-запроса",
+        "владение проверяется в обработчике по телу (release_stage_id → "
+        "_ensure_stage_access): гварду не видно — требует решения (R3.1)",
+    ),
+    ("POST", "/api/spine/pull/k4"): (
+        "тело-запроса",
+        "то же, что pull/k3: проверка по телу запроса, не гвардом — требует "
+        "решения (R3.1)",
+    ),
+    ("POST", "/api/spine/pull/k5"): (
+        "тело-запроса",
+        "то же, что pull/k3: проверка по телу запроса, не гвардом — требует "
+        "решения (R3.1)",
+    ),
+    ("GET", "/api/spine/call-log"): (
+        "инфраструктура",
+        "глобальный журнал вызовов спайна (не проектный объект): доступ "
+        "_require_gip_or_admin в обработчике",
+    ),
+    ("POST", "/api/spine/outbox/flush"): (
+        "инфраструктура",
+        "глобальная очередь недоставленного (не проектный объект): только ГИП "
+        "(_require_gip в обработчике)",
+    ),
+    ("GET", "/api/spine/health"): (
+        "инфраструктура",
+        "health-панель спайна (не проектный объект): доступ _require_gip_or_admin",
+    ),
 }
 
 
@@ -122,4 +237,103 @@ def test_supported_param_list_is_not_stale(name):
     assert name in used, (
         f"path-параметр {name} объявлен в OWNERSHIP_PATH_PARAMS, "
         "но ни один маршрут его не использует — список устарел"
+    )
+
+
+# ---------- Инвариант R3.1: под гвардом ⇒ есть проверка владения ----------
+
+
+def _route_keys() -> set[tuple[str, str]]:
+    """(метод, path) всех маршрутов под AUTH_GUARDED."""
+    return {
+        (method, route.path)
+        for route in _guarded_routes()
+        for method in route.methods
+    }
+
+
+def _routes_without_ownership_param() -> dict[tuple[str, str], list[str]]:
+    """Маршруты под гвардом, где ни один path-параметр не про владельца."""
+    found: dict[tuple[str, str], list[str]] = {}
+    for route in _guarded_routes():
+        if _path_params(route.path) & OWNERSHIP_PATH_PARAMS:
+            continue
+        for method in route.methods:
+            found[(method, route.path)] = sorted(_path_params(route.path))
+    return found
+
+
+def test_guarded_route_has_ownership_param_or_reason():
+    """Под гвардом либо параметр владения, либо явное обоснование.
+
+    Fail-open B1 начинался именно с этого: маршрут подключён к `AUTH_GUARDED`,
+    а guard'у в нём нечего проверять — и никто этого не замечает.
+    """
+    unaccounted = []
+    for (method, path), params in sorted(
+        _routes_without_ownership_param().items()
+    ):
+        if (method, path) in NO_OWNERSHIP_PARAM_ROUTES:
+            continue
+        where = f"path-параметры {params}" if params else "нет path-параметров"
+        unaccounted.append(
+            f"{method} {path} ({where}): ни одного параметра владения из "
+            "OWNERSHIP_PATH_PARAMS и нет обоснования в "
+            "NO_OWNERSHIP_PARAM_ROUTES — решение принимает владелец (R3.1)"
+        )
+    assert not unaccounted, "\n".join(unaccounted)
+
+
+def test_no_ownership_allowlist_has_reasons():
+    """Allowlist без причины — это забытая проверка, а не исключение."""
+    for key, (kind, reason) in NO_OWNERSHIP_PARAM_ROUTES.items():
+        method, path = key
+        assert reason.strip(), f"{method} {path}: нужна причина исключения"
+        assert kind in OWNERSHIP_SOURCES, (
+            f"{method} {path}: неизвестный вид источника владения {kind!r}, "
+            f"допустимые: {sorted(OWNERSHIP_SOURCES)}"
+        )
+
+
+def test_no_ownership_allowlist_is_not_stale():
+    """Каждый пункт исключения — живой маршрут, которому исключение нужно."""
+    guarded = _route_keys()
+    without_param = _routes_without_ownership_param()
+    problems = []
+    for key in sorted(NO_OWNERSHIP_PARAM_ROUTES):
+        method, path = key
+        if key not in guarded:
+            problems.append(
+                f"{method} {path}: маршрута под AUTH_GUARDED нет — пункт "
+                "исключения устарел"
+            )
+        elif key not in without_param:
+            problems.append(
+                f"{method} {path}: у маршрута есть параметр владения — "
+                "исключение больше не нужно"
+            )
+    assert not problems, "\n".join(problems)
+
+
+def test_no_ownership_inventory_size():
+    """Размер инвентаризации R3.1 зафиксирован: рост — повод для решения.
+
+    Число не «магия»: это и есть перечень мест, где изоляция держится не на
+    path-параметре владельца. Пункт, помеченный в причине «требует решения
+    (R3.1)», обязан быть пересмотрен при переходе на членство.
+    """
+    without_param = _routes_without_ownership_param()
+    assert len(without_param) == len(NO_OWNERSHIP_PARAM_ROUTES) == 19, (
+        f"маршрутов без параметра владения: {len(without_param)}, "
+        f"пунктов инвентаризации: {len(NO_OWNERSHIP_PARAM_ROUTES)} — "
+        "обновите NO_OWNERSHIP_PARAM_ROUTES и пересмотрите решения R3.1"
+    )
+    pending = [
+        key
+        for key, (_kind, reason) in NO_OWNERSHIP_PARAM_ROUTES.items()
+        if "требует решения" in reason
+    ]
+    assert len(pending) == 4, (
+        "пунктов «требует решения (R3.1)» должно быть 4 "
+        f"(projects GET + pull K3/K4/K5), найдено: {sorted(pending)}"
     )

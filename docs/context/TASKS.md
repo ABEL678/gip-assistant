@@ -6,7 +6,7 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.17
+**Версия:** 2.18
 **Обновлено:** 10.12.2026
 **Автор:** ГИП, руководитель разработки
 
@@ -324,6 +324,17 @@
 ---
 
 ## 2. В работе (In Progress)
+
+**10.12.2026 — шаг R3.1 «слой авторизации» (первая итерация) — инфраструктура + 3 домена.**
+
+- ✅ Матрица «роль × операция» (`domain/value_objects/permissions.py`), сервис
+  (`domain/services/permission_service.py`), гейт `ROLE_GUARD` (`adapters/api/access.py`).
+- ✅ Гейт объявлен у 10 роутеров: documents / document-versions / document-links /
+  revisions / decisions / norms / decision-norms / decision-links / premises /
+  project-standards. `OBSERVER` на запись — 403.
+- ✅ Долг R3.1: 61 → **31** кейс (30 закрыто, 30 `xfail`-маркеров снято).
+- ⏳ Следующая итерация: goals (6), entity-types/entities (6), results (4), rfis (5),
+  actions (3+1), import/projects (3), agents (1), matrix (1), tasks (1).
 
 **09.12.2026 — шаг 6.1 «Полный Auth» — код готов, идёт аудит/приёмка.**
 
@@ -754,6 +765,53 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ⚠️ **`handledProposals` не сбрасывается при смене `projectId` (6.12d, m7):** коллизий нет (ключи содержат UUID). Сброс — если появится смена проекта внутри страницы.
 
 ## 5. Журнал (Changelog)
+
+### 10.12.2026 — шаг R3.1: матрица прав «роль × операция» на запись (инфраструктура + 3 домена)
+
+Самый рискованный шаг пакета «модель ролей»: до него `User.role` на границе
+API не проверялся нигде, кроме трёх точечных гейтов, и 61 из 72 мутирующих
+кейсов проходили авторизацию под `OBSERVER`. Изоляция при этом не менялась —
+матрица стоит **поверх** `enforce_ownership`.
+
+- ✅ **Матрица — данные в домене:** `backend/src/domain/value_objects/permissions.py`
+  (`Operation`, `OPERATION_BY_METHOD`, `ROLE_OPERATIONS`). `ADMIN` — полный
+  доступ; `GIP`/`GROUP_LEAD`/`ORG_HEAD` — все проектные операции +
+  `READ_GLOBAL_JOURNALS` у ГИП; `OBSERVER` — только `READ`. Справочники и
+  настройки LLM (`MANAGE_DICTIONARIES`, `MANAGE_LLM_SETTINGS`) — только `ADMIN`.
+- ✅ **Сервис проверки:** `backend/src/domain/services/permission_service.py`
+  (`PermissionService.can/require`, `PermissionDeniedError`) — домен не знает
+  про HTTP, отказ переводит адаптер.
+- ✅ **Гейт уровня роутера:** `adapters/api/access.py` — `ROLE_GUARD`
+  (`Depends(require_permission)`), операция берётся из HTTP-метода
+  (`Operation`), роль — из `CurrentUserDep`, флаг `is_admin` приравнивается к
+  роли `ADMIN` (`effective_role`, перевод флага — R2.x). Неизвестный метод →
+  403 (fail-closed). Роутер объявляет `dependencies=[*AUTH_GUARDED, *ROLE_GUARD]`.
+- ✅ **Закрыто 3 домена / 10 роутеров / 30 кейсов:** documents, document-versions,
+  document-links, revisions (11+1), decisions, norms, decision-norms,
+  decision-links (9+2), premises, project-standards (7).
+- ✅ **Долг уменьшен осознанно:** из `OBSERVER_MUTATION_DEBT` убраны 30 кейсов,
+  `BASELINE_MUTATION_DEBT` 61 → 31, сняты соответствующие `xfail(strict=True)`
+  маркеры (`test_role_access_matrix.py`). Остаток — 31 кейс в 13 роутерах.
+- ✅ **Новый сторожевой тест `backend/tests/test_permission_gate.py` (38 тестов):**
+  инварианты матрицы (полный доступ ADMIN, наблюдатель только читает,
+  глобальные операции не достаются проектным ролям), fail-closed на
+  неизвестный метод, и главное — **каждый роутер под `AUTH_GUARDED` обязан
+  объявить `ROLE_GUARD` или быть в реестре `ROUTERS_WITHOUT_ROLE_GUARD` с
+  причиной**; счётчики (23 под гвардом / 10 с гейтом / 13 в долге)
+  зафиксированы, поэтому новый роутер без решения о гейте роняет прогон.
+- ✅ **Не сломано:** `ADMIN` (в т.ч. флаг) — полный доступ, `GIP`/`GROUP_LEAD` —
+  запись в своих проектах, `OBSERVER` — чтение (72 читающих кейса матрицы
+  зелёные); `enforce_ownership` и `_project` по существу не менялись.
+  Единственная правка существующего теста: `test_goals_routes.py` e2e-фикстура
+  создаёт актора с ролью `GIP` (тест про `premise_ids`, не про права).
+- ✅ **Метрики:** 1246 passed + 61 xfailed → **1315 passed + 31 xfailed**
+  (+30 снятых xfail, +38 новых тестов, +1 адаптация фикстуры; 6 ERROR в
+  `test_storage_adapters.py` — песочница без записи, baseline). Мутационная
+  проверка: с отключённым `ROLE_GUARD` у `documents_router` падают 3 кейса
+  документов (и регресс-тест домена), остальные остаются зелёными.
+- ✅ **Без миграции:** данные и схема не менялись (alembic не запускался).
+- ✅ **Документы:** `docs/context/API.md` §1.1 (контракт 403 по роли),
+  `docs/context/ARCHITECTURE.md` §2/§6 (слой прав), этот журнал.
 
 ### 10.12.2026 — сторожевые тесты прав перед R3.1: матрица ролей, инвентаризация владения, реестр долга
 
@@ -1885,7 +1943,7 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 1127 (10.12.2026, полный прогон после гейтов П-1/TOCTOU: 1127 passed, 0 failed; 6 ERROR в `test_storage_adapters.py` — sandbox без записи в `backend/uploads/`) | — |
+| Тесты pytest (backend) | 1315 passed + 31 xfailed (10.12.2026, после шага R3.1: 1246+61 → 1315+31; 6 ERROR в `test_storage_adapters.py` — sandbox без записи в `backend/uploads/`) | — |
 | `ruff check backend/` | 184 (baseline 184; шаг 5.3 — новых 0) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
 | Таблиц в БД | 53 = 52 прикладных + служебная `alembic_version` (10.12.2026; R1.3: +2 — `project_sections`, `project_member_sections`) | — |

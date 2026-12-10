@@ -542,8 +542,17 @@ class TestGoalPremiseIdsIntegration:
         from backend.src.domain.services.goal_service import GoalService
         from backend.src.domain.services.premise_service import PremiseService
 
+        # Роль GIP: с R3.1 запись под ROLE_GUARD закрыта наблюдателю
+        # (`domain/value_objects/permissions.py`), а тест проверяет не права,
+        # а сохранение premise_ids сквозным сценарием.
+        from backend.src.domain.value_objects.enums import UserRole
+
         auth_user = await SqlAlchemyUserRepository(db_session).save(
-            User(name="Test", email="goals-e2e@example.com")
+            User(
+                name="Test",
+                email="goals-e2e@example.com",
+                role=UserRole.GIP,
+            )
         )
 
         app = FastAPI()

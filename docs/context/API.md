@@ -4,8 +4,8 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически из OpenAPI
 > (`/openapi.json`). Пока — вручную.
 
-**Версия:** 1.5
-**Обновлено:** 08.12.2026 (волна 2: каркас Auth — 3 эндпоинта `/api/auth/*` в §10; инвариант публичного контура сохранён)
+**Версия:** 1.6
+**Обновлено:** 10.12.2026 (шаг R3.1: ролевой гейт на запись — §1.1, 403 по матрице прав для трёх доменов)
 **Base URL:** `http://localhost:8000`
 **Документация:** `http://localhost:8000/api/docs` (Swagger UI)
 
@@ -38,6 +38,43 @@
 | DecisionNorms | 4 | `/api/decisions/{id}/norms`, `/api/norms/{id}/decisions` |
 | RFI | 8 | `/api/projects/{id}/rfis`, `/api/rfis`, `/api/projects/{id}/rfis/proposals` |
 | System | 3 | `/api/health`, `/api/version`, `/api/ai/ping` |
+
+---
+
+## 1.1 Ролевой гейт на запись (шаг R3.1)
+
+**Контракт ошибок.** Помимо 401 (нет/просрочен токен) и 403 изоляции
+(`{"detail": "Нет доступа к проекту"}`) появился третий вид 403 — отказ по
+роли:
+
+```json
+{"detail": "Недостаточно прав: роль OBSERVER не может выполнять операцию create"}
+```
+
+| Условие | Статус | `detail` |
+|---|---|---|
+| Роль не допущена к операции по матрице прав | 403 | `Недостаточно прав: роль <ROLE> не может выполнять операцию <operation>` |
+| HTTP-метод маршрута не сопоставлен операции (fail-closed) | 403 | `Операция для метода <METHOD> не определена` |
+| Чужой проект (изоляция, без изменений) | 403 | `Нет доступа к проекту` |
+
+**Матрица — данные в домене:** `backend/src/domain/value_objects/permissions.py`
+(`ROLE_OPERATIONS`); проверка — `domain/services/permission_service.py`
+(сервис), HTTP-перевод — `adapters/api/access.py` (`ROLE_GUARD`).
+
+- `ADMIN` — полный доступ; флаг `users.is_admin = true` приравнивается к роли
+  `ADMIN` (`access.effective_role`).
+- `GIP`, `GROUP_LEAD`, `ORG_HEAD` — чтение и запись проектных данных (границу
+  проекта держит существующая изоляция `enforce_ownership`).
+- `OBSERVER` — только чтение.
+
+**Охват шага R3.1:** гейт объявлен у роутеров documents, document-versions,
+document-links, revisions, decisions, norms, decision-norms, decision-links,
+premises, project-standards. Запись (`POST/PATCH/PUT/DELETE`) под этими
+роутерами наблюдателю закрыта — закрыто 30 из 61 известных кейсов долга
+(`backend/tests/test_role_access_matrix.py`). Остальные роутеры под
+`AUTH_GUARDED` перечислены с причинами в
+`backend/tests/test_permission_gate.py::ROUTERS_WITHOUT_ROLE_GUARD`; новый
+роутер без гейта и без записи в этом реестре роняет тест.
 
 ---
 

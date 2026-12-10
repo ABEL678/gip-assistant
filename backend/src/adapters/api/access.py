@@ -36,6 +36,12 @@ from backend.src.adapters.api.dependencies import (
 )
 from backend.src.domain.entities.project import Project
 from backend.src.domain.entities.user import User
+from backend.src.domain.services.permission_service import (
+    PermissionDeniedError,
+    PermissionService,
+)
+from backend.src.domain.value_objects.enums import UserRole
+from backend.src.domain.value_objects.permissions import operation_for_method
 
 _NOT_FOUND = "Объект не найден"
 _FORBIDDEN = "Нет доступа к проекту"
@@ -365,7 +371,59 @@ async def require_admin_on_write(
         )
 
 
+#: Матрица прав — данные в домене; гейт только читает её.
+_PERMISSIONS = PermissionService()
+
+
+def effective_role(user: User) -> UserRole:
+    """Роль пользователя для матрицы.
+
+    Устаревший флаг `users.is_admin` здесь приравнивается к роли `ADMIN`
+    (R1.1: привилегия определяется ролью `ADMIN`, флаг — легаси). Перевод
+    остальных чтений флага (`access.py:88,348,361`, `projects.py:85`,
+    `spine.py:80,91`) — отдельный шаг R2.x, гейт его не опережает.
+    """
+    return UserRole.ADMIN if user.is_admin else user.role
+
+
+async def require_permission(
+    request: Request, user: CurrentUserDep
+) -> None:
+    """Ролевой гейт «роль × операция» (шаг R3.1).
+
+    Операция берётся из HTTP-метода маршрута (`operation_for_method`), роль —
+    из `CurrentUserDep` (флаг `is_admin` → роль `ADMIN`, см. `effective_role`).
+    Неизвестный методу операции метод отвергается: гейт fail-closed, иначе
+    новый метод (`PUT`/`TRACE`) прошёл бы без проверки.
+
+    Роутер объявляет гейт в `dependencies` — `[*AUTH_GUARDED, *ROLE_GUARD]`,
+    поэтому порядок таков: JWT → изоляция проекта (`enforce_ownership`) →
+    роль. Сторожевой тест `backend/tests/test_permission_gate.py` требует,
+    чтобы каждый роутер под `AUTH_GUARDED` либо объявлял гейт, либо был явно
+    зарегистрирован в реестре долга с причиной.
+    """
+    operation = operation_for_method(request.method)
+    if operation is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Операция для метода {request.method} не определена",
+        )
+    try:
+        _PERMISSIONS.require(effective_role(user), operation)
+    except PermissionDeniedError as err:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Недостаточно прав: {err}",
+        ) from err
+
+
 AUTH_GUARDED = [
     Depends(get_current_user),
     Depends(enforce_ownership),
 ]
+
+#: Ролевой гейт на запись/чтение по матрице прав (R3.1). Роутер объявляет
+#: его вместе с `AUTH_GUARDED`: `dependencies=[*AUTH_GUARDED, *ROLE_GUARD]`.
+#: Отдельный список (а не правка `AUTH_GUARDED`) — чтобы охват был явным и
+#: его можно было видеть и считать сторожевым тестом.
+ROLE_GUARD = [Depends(require_permission)]

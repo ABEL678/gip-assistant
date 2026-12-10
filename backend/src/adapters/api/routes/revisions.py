@@ -13,7 +13,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
 
-from backend.src.adapters.api.access import AUTH_GUARDED
+from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
 from backend.src.adapters.api.dependencies import (
     ChangeServiceDep,
     RevisionDecisionServiceDep,
@@ -38,7 +38,11 @@ from backend.src.application.dto.stop_flag import (
 )
 from backend.src.domain.value_objects.enums import ChangeStatus, RevisionDecisionType
 
-router = APIRouter(prefix="/api", tags=["revisions"], dependencies=AUTH_GUARDED)
+router = APIRouter(
+    prefix="/api",
+    tags=["revisions"],
+    dependencies=[*AUTH_GUARDED, *ROLE_GUARD],
+)
 
 
 # ---------- Revisions ----------

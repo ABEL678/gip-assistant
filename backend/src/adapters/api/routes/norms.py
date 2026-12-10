@@ -12,7 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 
-from backend.src.adapters.api.access import AUTH_GUARDED
+from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
 from backend.src.adapters.api.dependencies import NormServiceDep
 from backend.src.application.dto.norm import (
     NormCreate,
@@ -20,7 +20,11 @@ from backend.src.application.dto.norm import (
     NormUpdate,
 )
 
-router = APIRouter(prefix="/api", tags=["norms"], dependencies=AUTH_GUARDED)
+router = APIRouter(
+    prefix="/api",
+    tags=["norms"],
+    dependencies=[*AUTH_GUARDED, *ROLE_GUARD],
+)
 
 
 @router.post(

@@ -3,8 +3,8 @@
 > **Назначение:** описание структуры проекта, слоёв, стека и правил.
 > Для ИИ-агентов: что где лежит, куда класть новый код, что нельзя нарушать.
 
-**Версия:** 1.3
-**Обновлено:** 10.12.2026 (`users.role` — `VARCHAR(20) + CHECK` вместо enum, §7.4; миграция M1 `a7b8c9d0e1f2`)
+**Версия:** 1.4
+**Обновлено:** 10.12.2026 (шаг R3.1: слой прав «роль × операция» — §2.1, §2.4, §6; `users.role` — `VARCHAR(20) + CHECK` вместо enum, §7.4; миграция M1 `a7b8c9d0e1f2`)
 
 ---
 
@@ -60,6 +60,7 @@
     │   └── ...
     ├── value_objects/      # Enum'ы, VO
     │   ├── enums.py
+    │   ├── permissions.py  # матрица «роль × операция» (R3.1)
     │   └── section_presets.py   # PD_PRESET_19 / DEFAULT_SECTION_PRESET (R1.3)
     ├── ports/              # ABC-интерфейсы
     │   ├── repositories.py # Репозитории (TaskRepository, ...)
@@ -73,6 +74,7 @@
         ├── project_service.py           # создание проекта и смена владельца, П-1 (гейт)
         ├── project_member_service.py    # дисциплины участника: join-таблица (R1.4)
         ├── project_section_seed_service.py  # сид разделов пресетом по стадии (R1.5)
+        ├── permission_service.py        # проверка «роль × операция» по матрице (R3.1)
         └── entity_service.py
 
 **Пример домена:**
@@ -205,6 +207,46 @@
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         return EntityTypeRead.model_validate(created, from_attributes=True)
+
+---
+
+## 2.4. Права «роль × операция» на границе API (R3.1)
+
+Три уровня, снизу вверх — матрица не размазана по обработчикам:
+
+| Уровень | Файл | Что делает |
+|---|---|---|
+| Данные | `domain/value_objects/permissions.py` | `Operation`, `OPERATION_BY_METHOD` (метод → операция), `ROLE_OPERATIONS` (роль → операции) |
+| Сервис | `domain/services/permission_service.py` | `PermissionService.can/require`, `PermissionDeniedError`; про HTTP не знает |
+| Гейт | `adapters/api/access.py` | `ROLE_GUARD = [Depends(require_permission)]` — операция из HTTP-метода, роль из `CurrentUserDep`, отказ → 403 |
+
+**Роутер объявляет проверку сам:**
+
+    router = APIRouter(
+        prefix="/api",
+        tags=["documents"],
+        dependencies=[*AUTH_GUARDED, *ROLE_GUARD],
+    )
+
+Порядок зависимостей — JWT → изоляция проекта (`enforce_ownership`) → роль.
+Флаг `users.is_admin` в гейте приравнивается к роли `ADMIN`
+(`access.effective_role`); остальные чтения флага — шаг R2.x.
+
+**Матрица:** `ADMIN` — полный доступ; `GIP`/`GROUP_LEAD`/`ORG_HEAD` — чтение и
+запись проектных данных (`GIP` ещё и `READ_GLOBAL_JOURNALS`); `OBSERVER` —
+только чтение. Справочники и настройки LLM (`MANAGE_DICTIONARIES`,
+`MANAGE_LLM_SETTINGS`) — только `ADMIN`. Неизвестный HTTP-метод → 403
+(fail-closed).
+
+**Забыть проверку нельзя молча:** `backend/tests/test_permission_gate.py`
+требует от каждого роутера под `AUTH_GUARDED` либо `ROLE_GUARD`, либо записи в
+`ROUTERS_WITHOUT_ROLE_GUARD` с причиной; счётчики (23 / 10 / 13 на шаге R3.1)
+зафиксированы. Счётчик открытых кейсов записи — `OBSERVER_MUTATION_DEBT` в
+`backend/tests/test_role_access_matrix.py` (61 → 31 после R3.1).
+
+**Граница шага:** `enforce_ownership` и `_project` по существу не менялись
+(изоляция переедет на членство в проекте отдельным шагом). Матрица — ролевой
+слой поверх существующей изоляции.
 
 ---
 
@@ -363,6 +405,11 @@
 | **frontend** | — | напрямую backend |
 
 **Проверка:** если в `domain/` появился `import fastapi` — это **ошибка архитектуры**.
+
+**Права — не исключение:** матрица и проверка «роль × операция» живут в
+`domain/` (`value_objects/permissions.py`, `services/permission_service.py`) и
+тоже не импортируют HTTP-библиотеки; 403 и `Depends` — только в
+`adapters/api/access.py` (§2.4).
 
 ---
 

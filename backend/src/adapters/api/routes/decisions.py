@@ -14,7 +14,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 
-from backend.src.adapters.api.access import AUTH_GUARDED
+from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
 from backend.src.adapters.api.dependencies import (
     DecisionProposalServiceDep,
     DecisionServiceDep,
@@ -27,7 +27,11 @@ from backend.src.application.dto.decision import (
     DecisionUpdate,
 )
 
-router = APIRouter(prefix="/api", tags=["decisions"], dependencies=AUTH_GUARDED)
+router = APIRouter(
+    prefix="/api",
+    tags=["decisions"],
+    dependencies=[*AUTH_GUARDED, *ROLE_GUARD],
+)
 
 
 @router.post(

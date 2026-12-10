@@ -20,7 +20,7 @@ from uuid import UUID
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import StreamingResponse
 
-from backend.src.adapters.api.access import AUTH_GUARDED
+from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
 from backend.src.adapters.api.dependencies import DocumentVersionServiceDep
 from backend.src.application.dto.document_version import DocumentVersionRead
 from backend.src.domain.ports.storage_port import (
@@ -31,7 +31,11 @@ from backend.src.domain.services.document_version_service import (
     MAX_DOCUMENT_SIZE_BYTES,
 )
 
-router = APIRouter(prefix="/api", tags=["document-versions"], dependencies=AUTH_GUARDED)
+router = APIRouter(
+    prefix="/api",
+    tags=["document-versions"],
+    dependencies=[*AUTH_GUARDED, *ROLE_GUARD],
+)
 
 _CHUNK_SIZE = 64 * 1024
 

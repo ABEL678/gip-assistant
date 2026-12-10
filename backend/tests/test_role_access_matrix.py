@@ -53,6 +53,12 @@
 `xfail(strict=True)`: прогон остаётся зелёным (иначе 61 красный кейс
 замаскирует новые регрессии), но долг не «забыт» —
 
+Шаг R3.1 ввёл сам механизм (`ROLE_GUARD` в `access.py` + матрица
+`domain/value_objects/permissions.py`) и закрыл им три домена — 30 из 61
+кейса: documents/versions/links/revisions/changes, decisions/norms/links,
+premises/standards. Остальные 31 кейс по-прежнему в реестре, пока роутеры
+этих доменов не объявили гейт.
+
 * `xfail` стоит **на каждом кейсе поимённо**, в `reason` назван метод, путь и
   задача R3.1;
 * `strict=True` значит: как только кейс начнёт отдавать 403 (матрицу прав
@@ -91,6 +97,11 @@ READ_METHODS = frozenset({"GET"})
 #: авторизацию на запись. Каждый пункт — отдельный xfail(strict=True):
 #: починили кейс — прогон упадёт на XPASS, и реестр придётся сократить.
 #: Список сгруппирован по префиксу пути (домену), чтобы было видно охват.
+#:
+#: R3.1 закрыл три домена (30 кейсов): documents/versions/links/revisions/
+#: changes (12), decisions/norms/links (11), premises/standards (7) — у этих
+#: роутеров объявлен `ROLE_GUARD` (`access.py`), и наблюдатель получает 403
+#: от матрицы прав, а не от изоляции проекта. Остальные домены — в работе.
 OBSERVER_MUTATION_DEBT = frozenset(
     {
         # --- действия / препятствия (actions, cross-tasks) ---
@@ -102,39 +113,6 @@ OBSERVER_MUTATION_DEBT = frozenset(
         # --- бэклог / матрица ---
         ("POST", "/api/backlog-items/{item_id}/rfi-links"),
         ("POST", "/api/projects/{project_id}/matrix/generate"),
-        # --- документы, версии, ревизии, изменения ---
-        ("DELETE", "/api/documents/{document_id}"),
-        ("PATCH", "/api/documents/{document_id}"),
-        ("POST", "/api/documents/{document_id}/links"),
-        ("POST", "/api/documents/{document_id}/revisions"),
-        ("POST", "/api/documents/{document_id}/versions"),
-        (
-            "PATCH",
-            "/api/documents/{document_id}/versions/{version_id}/set-current",
-        ),
-        ("DELETE", "/api/document-versions/{version_id}"),
-        ("DELETE", "/api/document-links/{link_id}"),
-        ("POST", "/api/revisions/{revision_id}/changes"),
-        ("POST", "/api/revisions/{revision_id}/stop-flags"),
-        ("POST", "/api/changes/{change_id}/decision"),
-        # --- решения, нормы, связи решений ---
-        ("DELETE", "/api/decisions/{decision_id}"),
-        ("PATCH", "/api/decisions/{decision_id}"),
-        ("POST", "/api/decisions/{decision_id}/norms/{norm_id}"),
-        ("DELETE", "/api/decisions/{decision_id}/norms/{norm_id}"),
-        ("DELETE", "/api/decision-links/{link_id}"),
-        ("DELETE", "/api/norms/{norm_id}"),
-        ("PATCH", "/api/norms/{norm_id}"),
-        ("POST", "/api/projects/{project_id}/decisions"),
-        ("POST", "/api/projects/{project_id}/decisions/from-proposal"),
-        # --- вводные и стандарты ---
-        ("DELETE", "/api/premises/{premise_id}"),
-        ("PATCH", "/api/premises/{premise_id}"),
-        ("POST", "/api/premises/{premise_id}/standards"),
-        ("DELETE", "/api/standards/{standard_id}"),
-        ("PATCH", "/api/standards/{standard_id}"),
-        ("POST", "/api/projects/{project_id}/premises"),
-        ("POST", "/api/projects/{project_id}/premises/upload"),
         # --- цели ---
         ("DELETE", "/api/goals/{goal_id}"),
         ("PATCH", "/api/goals/{goal_id}"),
@@ -166,15 +144,13 @@ OBSERVER_MUTATION_DEBT = frozenset(
         ("POST", "/api/rfis/{rfi_id}/escalate"),
         # --- прочие проектные списки (мутации через project_id) ---
         ("POST", "/api/projects/{project_id}/actions"),
-        ("POST", "/api/projects/{project_id}/decision-links"),
-        ("POST", "/api/projects/{project_id}/documents"),
-        ("POST", "/api/projects/{project_id}/norms"),
     }
 )
 
 #: Число кейсов долга, зафиксированное замером. Рост запрещён, уменьшение —
 #: сигнал, что матрицу прав начали вводить: реестр и это число надо обновить.
-BASELINE_MUTATION_DEBT = 61
+#: Замер 10.12.2026 — 61 кейс; R3.1 (ролевой гейт в трёх доменах) закрыл 30.
+BASELINE_MUTATION_DEBT = 31
 
 # Пользователь матрицы: глобальная роль OBSERVER, не admin (иначе проверять
 # нечего — admin разрешено всё).
@@ -592,8 +568,9 @@ async def test_mutation_debt_registry_is_actual(observer_client):
         f"замерено {len(measured)} кейсов, в реестре "
         f"{len(OBSERVER_MUTATION_DEBT)}"
     )
-    assert len(OBSERVER_MUTATION_DEBT) == BASELINE_MUTATION_DEBT == 61, (
-        "число кейсов долга должно быть 61 (замер 10.12.2026): "
+    assert len(OBSERVER_MUTATION_DEBT) == BASELINE_MUTATION_DEBT == 31, (
+        "число кейсов долга должно быть 31 (61 на 10.12.2026 минус 30, "
+        "закрытых R3.1): "
         f"реестр {len(OBSERVER_MUTATION_DEBT)}, "
         f"baseline {BASELINE_MUTATION_DEBT}"
     )

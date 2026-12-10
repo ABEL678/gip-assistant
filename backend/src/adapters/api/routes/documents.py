@@ -12,7 +12,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from backend.src.adapters.api.access import AUTH_GUARDED
+from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
 from backend.src.adapters.api.dependencies import DocumentServiceDep
 from backend.src.application.dto.document import (
     DocumentCreate,
@@ -21,7 +21,11 @@ from backend.src.application.dto.document import (
 )
 from backend.src.domain.value_objects.document import LifecycleStatus
 
-router = APIRouter(prefix="/api", tags=["documents"], dependencies=AUTH_GUARDED)
+router = APIRouter(
+    prefix="/api",
+    tags=["documents"],
+    dependencies=[*AUTH_GUARDED, *ROLE_GUARD],
+)
 
 
 # ---------- Documents ----------

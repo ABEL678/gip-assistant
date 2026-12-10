@@ -11,7 +11,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
 
-from backend.src.adapters.api.access import AUTH_GUARDED
+from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
 from backend.src.adapters.api.dependencies import ProjectStandardServiceDep
 from backend.src.application.dto.project_standard import (
     ProjectStandardCreate,
@@ -19,7 +19,11 @@ from backend.src.application.dto.project_standard import (
     ProjectStandardUpdate,
 )
 
-router = APIRouter(prefix="/api", tags=["project_standards"], dependencies=AUTH_GUARDED)
+router = APIRouter(
+    prefix="/api",
+    tags=["project_standards"],
+    dependencies=[*AUTH_GUARDED, *ROLE_GUARD],
+)
 
 
 @router.post(

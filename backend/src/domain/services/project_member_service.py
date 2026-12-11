@@ -1,9 +1,32 @@
-"""ProjectMemberService — дисциплины участника проекта (подзадача R1.4).
+"""ProjectMemberService — состав проекта и дисциплины участника (R1.4, R2.5).
 
-Владелец требует привязку `GROUP_LEAD` к разделам проекта (план
-`_analysis/plan_roles_v3.md`, §1.2 и §2.2): связь хранится join-таблицей
-`project_member_sections`, потому что массив кодов в `project_members` не даёт
-ни FK, ни гарантии «раздел и участник — из одного проекта».
+Две группы правил.
+
+**Состав проекта (шаг R2.5).** До этого шага членство нельзя было выдать
+через API: маршрутов управления составом не было, `ProjectMemberServiceDep`
+не использовался ни одним роутером, а единственным способом оставался
+`bootstrap_admin --assign-legacy-projects`, отдававший все бесхозные проекты
+одному человеку (аудит `audit_gip_membership_isolation.md`, F-1). Здесь —
+`add_member` (по email существующего пользователя), `change_role`,
+`remove_member` и `list_members`; HTTP-перевод — `routes/project_members.py`.
+
+Право проверяется **внутри домена** (`_ensure_can_manage`), а не только
+матрицей `Operation.MEMBERS`: матрица даёт `GIP` операцию без привязки к
+проекту, поэтому ГИП проекта A, состоящий наблюдателем в проекте B, прошёл бы
+ролевой гейт. Правило: `ADMIN` — везде; `gip` проекта — в своём проекте;
+`ORG_HEAD` — в проектах своей организации; `GROUP_LEAD`/`OBSERVER` — нигде.
+Владелец проекта проходит как `gip` (правило П-1 даёт ему это членство).
+
+Инварианты состава: `gip` у проекта один (частичный
+`uq_project_members_one_gip`); владелец проекта остаётся `gip`, а понизить или
+снять `gip` можно только сменой владельца (`ProjectService.change_owner`) —
+иначе проект остаётся без ГИПа и без единственного, кто вправе менять состав.
+
+**Дисциплины участника (подзадача R1.4).** Владелец требует привязку
+`GROUP_LEAD` к разделам проекта (план `_analysis/plan_roles_v3.md`, §1.2 и
+§2.2): связь хранится join-таблицей `project_member_sections`, потому что
+массив кодов в `project_members` не даёт ни FK, ни гарантии «раздел и
+участник — из одного проекта».
 
 Правила сервиса:
 
@@ -25,29 +48,38 @@
   необъяснимых отказов доступа. `gip`/`observer` предупреждений не получают:
   у них права на проект, а не на дисциплину.
 
-Домен без I/O: всё через порты `ProjectMemberRepository`,
-`ProjectSectionRepository`, `ProjectMemberSectionRepository`.
+Домен без I/O: всё через порты `ProjectRepository`, `ProjectMemberRepository`,
+`ProjectSectionRepository`, `ProjectMemberSectionRepository`,
+`UserRepository`.
 """
 
 from __future__ import annotations
 
 from uuid import UUID
 
+from backend.src.domain.entities.project import Project, ProjectNotFoundError
 from backend.src.domain.entities.project_member import (
     ProjectMember,
+    ProjectMemberConflictError,
+    ProjectMemberDeniedError,
+    ProjectMemberInactiveError,
     ProjectMemberNotFoundError,
     ProjectMemberSectionConflictError,
+    ProjectMemberUserNotFoundError,
 )
 from backend.src.domain.entities.project_section import (
     ProjectSection,
     ProjectSectionNotFoundError,
 )
+from backend.src.domain.entities.user import User
 from backend.src.domain.ports.repositories import (
     ProjectMemberRepository,
     ProjectMemberSectionRepository,
+    ProjectRepository,
     ProjectSectionRepository,
+    UserRepository,
 )
-from backend.src.domain.value_objects.enums import ProjectMemberRole
+from backend.src.domain.value_objects.enums import ProjectMemberRole, UserRole
 
 #: Предупреждение: руководитель группы не закреплён ни за одним разделом.
 GROUP_LEAD_WITHOUT_SECTIONS_WARNING: str = (
@@ -57,17 +89,154 @@ GROUP_LEAD_WITHOUT_SECTIONS_WARNING: str = (
 
 
 class ProjectMemberService:
-    """Сервис дисциплин участника проекта (привязка «участник ↔ раздел»)."""
+    """Состав проекта и дисциплины участника проекта (R2.5, R1.4)."""
 
     def __init__(
         self,
         member_repo: ProjectMemberRepository,
         section_repo: ProjectSectionRepository,
         member_section_repo: ProjectMemberSectionRepository,
+        project_repo: ProjectRepository,
+        user_repo: UserRepository,
     ) -> None:
         self._member_repo = member_repo
         self._section_repo = section_repo
         self._member_section_repo = member_section_repo
+        self._project_repo = project_repo
+        self._user_repo = user_repo
+
+    # ---------- Состав проекта (R2.5) ----------
+
+    async def list_members(
+        self,
+        project_id: UUID,
+        *,
+        actor: User,
+    ) -> list[ProjectMember]:
+        """Участники проекта — чтение по членству (или `ADMIN`).
+
+        Raises:
+            ProjectNotFoundError: проекта нет (404).
+            ProjectMemberDeniedError: актор не участник и не администратор
+                (403). Через HTTP сюда не попасть — изоляция отдаёт 404
+                раньше; проверка держит правило и на прямом вызове сервиса.
+        """
+        project = await self._require_project(project_id)
+        await self._ensure_can_read(project, actor)
+        return await self._member_repo.get_by_project(project_id)
+
+    async def add_member(
+        self,
+        project_id: UUID,
+        *,
+        email: str,
+        role_in_project: ProjectMemberRole,
+        actor: User,
+    ) -> ProjectMember:
+        """Добавить участника по email существующего пользователя.
+
+        Право проверяется **до** поиска пользователя: иначе чужой актор по
+        коду ответа узнавал бы, зарегистрирован ли email (тот же приём, что в
+        `ProjectService.change_owner` — аудит F-1).
+
+        Повторная выдача того же email идемпотентна (`upsert` по паре
+        «проект + пользователь»): роль приводится к переданной, дубля нет.
+
+        Raises:
+            ProjectNotFoundError: проекта нет (404).
+            ProjectMemberDeniedError: актор не `ADMIN`/`gip` проекта/`ORG_HEAD`
+                своей организации (403).
+            ProjectMemberUserNotFoundError: пользователя с таким email нет (404).
+            ProjectMemberInactiveError: пользователь деактивирован (409).
+            ProjectMemberConflictError: нарушен инвариант состава (409).
+        """
+        project = await self._require_project(project_id)
+        await self._ensure_can_manage(project, actor)
+
+        user = await self._user_repo.get_by_email(email)
+        if user is None:
+            raise ProjectMemberUserNotFoundError(
+                f"пользователь {email!r} не найден: в проект добавляется "
+                "существующая учётка"
+            )
+        if not user.is_active:
+            raise ProjectMemberInactiveError(
+                f"пользователь {email!r} деактивирован: членство ему недоступно"
+            )
+
+        await self._ensure_role_allowed(project, user.id, role_in_project)
+        return await self._member_repo.upsert(
+            ProjectMember(
+                project_id=project.id,
+                user_id=user.id,
+                role_in_project=role_in_project,
+            )
+        )
+
+    async def change_role(
+        self,
+        project_id: UUID,
+        member_id: UUID,
+        *,
+        role_in_project: ProjectMemberRole,
+        actor: User,
+    ) -> ProjectMember:
+        """Изменить роль участника **этого** проекта.
+
+        Raises:
+            ProjectNotFoundError: проекта нет (404).
+            ProjectMemberDeniedError: у актора нет права менять состав (403).
+            ProjectMemberNotFoundError: членства нет или оно другого проекта
+                (404 — существование чужого не раскрываем).
+            ProjectMemberConflictError: понижение владельца/`gip` или второй
+                `gip` в проекте (409).
+        """
+        project = await self._require_project(project_id)
+        await self._ensure_can_manage(project, actor)
+        member = await self._require_member(project_id, member_id)
+
+        await self._ensure_role_allowed(project, member.user_id, role_in_project)
+        member.role_in_project = role_in_project
+        return await self._member_repo.save(member)
+
+    async def remove_member(
+        self,
+        project_id: UUID,
+        member_id: UUID,
+        *,
+        actor: User,
+    ) -> None:
+        """Снять участника с проекта.
+
+        Повторное снятие даёт 404: членства уже нет (`_require_member`), а
+        чужой `member_id` — 404 по той же причине (существование не
+        раскрывается).
+
+        Владельца и `gip` снять нельзя: проект остался бы без ГИПа, а
+        `owner_user_id` ссылался бы на человека без членства (нарушение П-1).
+        Передача проекта — `PATCH /api/projects/{project_id}/owner`.
+
+        Raises:
+            ProjectNotFoundError: проекта нет (404).
+            ProjectMemberDeniedError: у актора нет права менять состав (403).
+            ProjectMemberNotFoundError: членства нет или оно другого проекта (404).
+            ProjectMemberConflictError: попытка снять владельца/`gip` (409).
+        """
+        project = await self._require_project(project_id)
+        await self._ensure_can_manage(project, actor)
+        member = await self._require_member(project_id, member_id)
+
+        if member.user_id == project.owner_user_id:
+            raise ProjectMemberConflictError(
+                f"участник {member.user_id} — владелец проекта {project.id}: "
+                "сначала передайте владение (PATCH /api/projects/{id}/owner)"
+            )
+        if member.role_in_project is ProjectMemberRole.GIP:
+            raise ProjectMemberConflictError(
+                f"участник {member.user_id} — ГИП проекта {project.id}: "
+                "снять ГИПа можно только сменой владельца"
+            )
+        await self._member_repo.delete(member.id)
 
     # ---------- Чтение ----------
 
@@ -258,3 +427,128 @@ class ProjectMemberService:
                 f"раздел не найден: {section_id} в проекте {project_id}"
             )
         return section
+
+    # ---------- Внутренние проверки состава (R2.5) ----------
+
+    async def _require_project(self, project_id: UUID) -> Project:
+        """Проект по id; `ProjectNotFoundError` → 404 (то же тело, что у гварда)."""
+        project = await self._project_repo.get_by_id(project_id)
+        if project is None:
+            raise ProjectNotFoundError(f"проект не найден: {project_id}")
+        return project
+
+    def _org_head_covers(self, project: Project, actor: User) -> bool:
+        """`ORG_HEAD` в проекте **своей** организации (решение D1, план §2.6).
+
+        Организации реализованы схемой (`projects.organization_id`,
+        `users.organization_id`), поэтому область сравнима и проверяется
+        здесь. Оговорка для HTTP: `enforce_ownership` пока не даёт `ORG_HEAD`
+        доступа к проекту без членства, поэтому через API правило начнёт
+        действовать вместе с областью организации в изоляции; на прямом
+        вызове сервиса оно уже действует.
+        """
+        return (
+            actor.role == UserRole.ORG_HEAD
+            and project.organization_id is not None
+            and project.organization_id == actor.organization_id
+        )
+
+    async def _ensure_can_read(self, project: Project, actor: User) -> None:
+        """Читать состав может участник проекта и администратор.
+
+        Через HTTP изоляция уже отдала 404 не-участнику; проверка держит
+        правило для прямых вызовов сервиса (одна точка правды, П-2).
+        """
+        if actor.is_administrator():
+            return
+        membership = await self._member_repo.get_by_project_and_user(
+            project.id, actor.id
+        )
+        if membership is not None or self._org_head_covers(project, actor):
+            return
+        raise ProjectMemberDeniedError(
+            f"пользователь {actor.id} не участник проекта {project.id}"
+        )
+
+    async def _ensure_can_manage(self, project: Project, actor: User) -> None:
+        """Право менять состав: `ADMIN`, `gip` проекта, `ORG_HEAD` своей орг.
+
+        `GROUP_LEAD` и `OBSERVER` не проходят сознательно, хотя матрица даёт
+        `GROUP_LEAD` запись проектных данных: выдача роли в проекте — это
+        повышение в правах, и сужать `MEMBERS` до «состав без роли `gip`» —
+        следующий шаг (`can()` с областью, R3.2). Владелец проходит как `gip`
+        проекта: правило П-1 пишет ему это членство.
+
+        `ProjectOwnerChangeDeniedError`-аналог для состава: отказ 403, а не
+        404, потому что к этому моменту актор уже доказал доступ к проекту
+        (гвард пропустил его как участника) — скрывать нечего.
+        """
+        if actor.is_administrator():
+            return
+        membership = await self._member_repo.get_by_project_and_user(
+            project.id, actor.id
+        )
+        if (
+            membership is not None
+            and membership.role_in_project is ProjectMemberRole.GIP
+        ):
+            return
+        if self._org_head_covers(project, actor):
+            return
+        raise ProjectMemberDeniedError(
+            f"пользователь {actor.id} не может менять состав проекта "
+            f"{project.id}: нужен ADMIN, роль gip проекта или ORG_HEAD "
+            "своей организации"
+        )
+
+    async def _ensure_role_allowed(
+        self,
+        project: Project,
+        user_id: UUID,
+        role_in_project: ProjectMemberRole,
+    ) -> None:
+        """Проверить роль до записи: один `gip`, владелец остаётся `gip`.
+
+        Проверка доменная и **до** записи: `uq_project_members_one_gip` иначе
+        дал бы `IntegrityError` (500) вместо 409, а понижение владельца
+        оставило бы проект без ГИПа и нарушило бы П-1 (`owner_user_id` без
+        `gip`-членства).
+
+        Raises:
+            ProjectMemberConflictError: роль нарушает инвариант состава.
+        """
+        if role_in_project is ProjectMemberRole.GIP:
+            members = await self._member_repo.get_by_project(project.id)
+            current_gip = next(
+                (
+                    member
+                    for member in members
+                    if member.role_in_project is ProjectMemberRole.GIP
+                ),
+                None,
+            )
+            if current_gip is not None and current_gip.user_id != user_id:
+                raise ProjectMemberConflictError(
+                    f"у проекта {project.id} уже есть ГИП "
+                    f"{current_gip.user_id}: передайте владение "
+                    "(PATCH /api/projects/{id}/owner), а не меняйте роль"
+                )
+            return
+
+        if user_id == project.owner_user_id:
+            raise ProjectMemberConflictError(
+                f"пользователь {user_id} — владелец проекта {project.id}: "
+                "он обязан оставаться gip, смена роли — только через "
+                "передачу владения"
+            )
+        member = await self._member_repo.get_by_project_and_user(
+            project.id, user_id
+        )
+        if (
+            member is not None
+            and member.role_in_project is ProjectMemberRole.GIP
+        ):
+            raise ProjectMemberConflictError(
+                f"пользователь {user_id} — ГИП проекта {project.id}: "
+                "понизить его можно только сменой владельца"
+            )

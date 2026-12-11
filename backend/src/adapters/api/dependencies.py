@@ -1182,12 +1182,22 @@ def get_project_member_service(
     member_repo: ProjectMemberRepoDep,
     section_repo: ProjectSectionRepoDep,
     member_section_repo: ProjectMemberSectionRepoDep,
+    project_repo: ProjectRepoDep,
+    user_repo: UserRepoDep,
 ) -> ProjectMemberService:
-    """Сервис дисциплин участника (R1.4); роуты участников — подзадача R2.5."""
+    """Сервис состава проекта и дисциплин участника (R2.5, R1.4).
+
+    `project_repo` и `user_repo` нужны управлению составом: проект проверяется
+    до записи (иначе 404 приходит из репозитория, а не из домена), а участник
+    добавляется по email **существующего** пользователя — учётки создаёт
+    `POST /api/users` (R2.7), не состав проекта.
+    """
     return ProjectMemberService(
         member_repo=member_repo,
         section_repo=section_repo,
         member_section_repo=member_section_repo,
+        project_repo=project_repo,
+        user_repo=user_repo,
     )
 
 

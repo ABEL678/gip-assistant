@@ -21,6 +21,45 @@ class ProjectMemberSectionConflictError(Exception):
     """
 
 
+class ProjectMemberDeniedError(Exception):
+    """Актору не разрешено управлять составом проекта (роуты отображают 403).
+
+    Право проверяется в домене (`ProjectMemberService._ensure_can_manage`), а
+    не только ролевым гейтом API: `Operation.MEMBERS` в матрице даёт операцию
+    роли `GIP` **в любом** проекте, где он участник, поэтому без доменного
+    правила ГИП одного проекта мог бы менять состав другого, где он всего
+    лишь наблюдатель.
+    """
+
+
+class ProjectMemberUserNotFoundError(Exception):
+    """Пользователя с таким email нет (роуты отображают 404).
+
+    Добавление участника адресуется email-ом **существующего** пользователя:
+    учётки создаёт API пользователей (`POST /api/users`, шаг R2.7), а не
+    управление составом проекта.
+    """
+
+
+class ProjectMemberInactiveError(Exception):
+    """Пользователь деактивирован (`users.is_active = false`) — 409.
+
+    Деактивированной учётке членство не выдаётся: вход ей закрыт
+    (`auth_service`, `dependencies`), поэтому строка была бы мёртвой.
+    """
+
+
+class ProjectMemberConflictError(Exception):
+    """Конфликт состава проекта (роуты отображают 409).
+
+    Правила: у проекта один `gip` (частичный `uq_project_members_one_gip`);
+    владелец проекта обязан оставаться `gip` (правило П-1 иначе развалится —
+    владелец без `gip`-членства не сможет управлять проектом); понизить или
+    снять единственного `gip` нельзя — это делается сменой владельца
+    (`ProjectService.change_owner`).
+    """
+
+
 @dataclass
 class ProjectMember:
     """Членство пользователя в проекте.

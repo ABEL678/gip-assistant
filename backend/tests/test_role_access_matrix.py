@@ -167,6 +167,19 @@ BODY_SAMPLES = {
     ("POST", "/api/backlog-items/{item_id}/rfi-links"): {
         "rfi_task_id": str(uuid4())
     },
+    # Шаг R2.5: состав проекта. Тело обязательно (Pydantic-модель), и без
+    # валидного тела 422 пришёл бы раньше ролевого гейта: кейс измерял бы
+    # валидацию, а не права. `role_in_project` — из доменного enum.
+    ("POST", "/api/projects/{project_id}/members"): {
+        "email": "matrix-member@example.com",
+        "role_in_project": "observer",
+    },
+    ("PATCH", "/api/projects/{project_id}/members/{member_id}"): {
+        "role_in_project": "observer"
+    },
+    ("PATCH", "/api/projects/{project_id}/owner"): {
+        "new_owner_id": str(uuid4())
+    },
 }
 
 

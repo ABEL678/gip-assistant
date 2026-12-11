@@ -32,6 +32,9 @@ from backend.src.adapters.api.routes.import_excel import (
 from backend.src.adapters.api.routes.matrix import router as matrix_router
 from backend.src.adapters.api.routes.norms import router as norms_router
 from backend.src.adapters.api.routes.premises import router as premises_router
+from backend.src.adapters.api.routes.project_members import (
+    router as project_members_router,
+)
 from backend.src.adapters.api.routes.project_standards import (
     router as project_standards_router,
 )
@@ -64,6 +67,7 @@ __all__ = [
     "matrix_router",
     "norms_router",
     "premises_router",
+    "project_members_router",
     "project_standards_router",
     "projects_router",
     "release_stages_router",

@@ -768,6 +768,60 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 11.12.2026 — шаг R2.5: управление составом проекта, смена владельца по HTTP, безопасный `--assign-legacy-projects`
+
+Ветка `refactor/membership-isolation` (от `0491c59`). Закрыт блокер приёмки
+аудита `_analysis/audit_gip_membership_isolation.md`: **F-1 (High)** —
+членство нечем выдать, **F-2 (Medium)** — контракт 403 в документации,
+**F-3 (Medium)** — нет теста с живым гвардом на `stage_id`/`decision_id`,
+**F-4 (Medium)** — `--assign-legacy-projects` отдавал все проекты одному.
+
+- ✅ **API состава проекта** (`routes/project_members.py`, новый роутер под
+  `AUTH_GUARDED` + `ROLE_GUARD`): `GET/POST /api/projects/{project_id}/members`,
+  `PATCH/DELETE /api/projects/{project_id}/members/{member_id}`. Добавление —
+  по email **существующего** пользователя (учётки создаёт `POST /api/users`,
+  R2.7), без дубля (`upsert` по паре «проект + пользователь»). Доменные
+  правила — в `ProjectMemberService` (`add_member`/`change_role`/
+  `remove_member`/`list_members`): владелец обязан оставаться `gip`, второй
+  `gip` и снятие `gip` — 409, членство чужого проекта — 404.
+- ✅ **`change_owner` доступен по HTTP:** `PATCH /api/projects/{project_id}/owner`
+  (`{"new_owner_id": uuid}`) — существующий `ProjectService.change_owner` с
+  его доменной проверкой актора, без дубля правила в роуте.
+- ✅ **Матрица прав:** операция `MEMBERS` (`domain/value_objects/permissions.py`)
+  — `ADMIN`, `GIP`, `ORG_HEAD` своей организации; `GROUP_LEAD`/`OBSERVER` —
+  нет (выдача ролей в проекте — повышение, как и передача владения).
+  Область «свой проект/своя организация» доводится доменом
+  (`_ensure_can_manage`), а не матрицей.
+- ✅ **`bootstrap_admin --assign-legacy-projects` безопасен (F-4):** без
+  явного `--limit N` (1..100) команда **не выполняется** (argparse — код 2,
+  функция — `ValueError`), назначается не больше `N` проектов, а остаток
+  безвладельных проектов возвращается в `BootstrapResult.remaining_projects`
+  и печатается. Выбор «граница пачки + отчёт» против «пара `--project`/`--email`»
+  обоснован в докстринге скрипта: пара не даёт видеть суммарный эффект
+  («один человек — все проекты»), а `--limit` требует назвать объём и всегда
+  показывает остаток. Штатный путь раздачи — маршруты состава.
+- ✅ **`docs/context/API.md`:** контракт отказа изоляции исправлен на
+  фактический — `404 {"detail": "Объект не найден"}` вместо `403 «Нет доступа
+  к проекту»` (§1.1); добавлен §2.1 (5 эндпоинтов состава и владельца).
+- ✅ **Тесты:** новый `test_project_members_routes.py` (15 кейсов, живой гвард:
+  добавление → участник видит проект; снятие → 404; `GIP` чужого проекта и
+  `OBSERVER` → 403; инварианты 409; смена владельца по HTTP); живой гвард на
+  `stage_id` (`/release-stages/{stage_id}/sync`) и `decision_id`
+  (`/management-decisions/{decision_id}/approve`) в `test_membership_isolation.py`
+  (F-3); 6 кейсов `--assign-legacy-projects` в `test_bootstrap_admin.py`
+  (включая 3 параметризованных на границу пачки);
+  обновлены `test_permission_gate.py` (счётчики 24/21), `test_route_access_guards.py`
+  (`member_id` — адресуется вместе с `project_id`), `test_role_access_matrix.py`.
+
+**⚠️ BREAKING CHANGE (F-2, объявляется здесь).** Отказ изоляции проекта
+больше не `403 {"detail": "Нет доступа к проекту"}`, а **`404 {"detail":
+"Объект не найден"}`** — тот же ответ, что и на несуществующий объект
+(`fail-closed`, правило П-3; сделано коммитом `0491c59`, документация
+отставала). Внешним потребителям API, различавшим «403 — нет прав» и «404 —
+не найдено», нужно перейти на единый 404. Фронтенд не затронут (403 в
+`client.ts` не редиректит), но пользователь увидит «не найдено» вместо «нет
+доступа».
+
 ### 11.12.2026 — шаг R2.x: вытеснение легаси-флага `users.is_admin` и расхождений ролей
 
 Ветка `refactor/drop-is-admin` (от `main` = `8924a8c`). Флаг остался полем

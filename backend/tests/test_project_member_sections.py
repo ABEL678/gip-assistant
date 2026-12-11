@@ -31,8 +31,14 @@ from backend.src.adapters.db.repositories.project_member_repo import (
 from backend.src.adapters.db.repositories.project_member_section_repo import (
     SqlAlchemyProjectMemberSectionRepository,
 )
+from backend.src.adapters.db.repositories.project_repo import (
+    SqlAlchemyProjectRepository,
+)
 from backend.src.adapters.db.repositories.project_section_repo import (
     SqlAlchemyProjectSectionRepository,
+)
+from backend.src.adapters.db.repositories.user_repo import (
+    SqlAlchemyUserRepository,
 )
 from backend.src.adapters.db.session import AsyncSessionLocal
 from backend.src.domain.entities.project_member import (
@@ -147,6 +153,10 @@ def _service(session) -> ProjectMemberService:
         member_repo=SqlAlchemyProjectMemberRepository(session),
         section_repo=SqlAlchemyProjectSectionRepository(session),
         member_section_repo=SqlAlchemyProjectMemberSectionRepository(session),
+        # Состав проекта (R2.5) живёт в том же сервисе: порты проектов и
+        # пользователей нужны его методам, дисциплинам они не мешают.
+        project_repo=SqlAlchemyProjectRepository(session),
+        user_repo=SqlAlchemyUserRepository(session),
     )
 
 

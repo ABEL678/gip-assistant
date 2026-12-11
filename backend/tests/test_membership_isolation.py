@@ -52,6 +52,7 @@ from backend.src.domain.entities.project import Project
 from backend.src.domain.entities.project_member import ProjectMember
 from backend.src.domain.entities.user import User
 from backend.src.domain.value_objects.enums import (
+    ManagementDecisionStatus,
     ProjectMemberRole,
     SpineContract,
     UserRole,
@@ -295,6 +296,158 @@ async def test_pull_k3_allows_admin() -> None:
 
     response = await _request(
         app, "POST", "/api/spine/pull/k3", {"release_stage_id": str(stage.id)}
+    )
+
+    assert response.status_code == 200, response.text
+
+
+# ---------- ветки stage_id и decision_id — с ЖИВЫМ гвардом (F-3) ----------
+#
+# `backend/tests/test_spine_routes.py` глушит гвард заглушкой в
+# `.dependency_overrides` для `enforce_ownership`, и
+# ветки гварда по `stage_id` (`access.py` — `stage_id` → этап → проект) и по
+# `decision_id` (`management_repo`) не проверялись нигде (аудит F-3). Здесь те
+# же маршруты собираются с **реальным** гвардом: подменены только
+# `get_current_user` и порты, поэтому отказ приходит из доменной политики
+# `project_access.ensure_access`.
+
+
+class _DecisionStub:
+    """Сервис решения: отдаёт и утверждает объект с `project_id` проекта."""
+
+    def __init__(self, project_id) -> None:
+        now = datetime.now(UTC)
+        self.decision = SimpleNamespace(
+            id=uuid4(),
+            project_id=project_id,
+            release_stage_id=uuid4(),
+            formulation="Решение по составу работ этапа",
+            rationale=None,
+            basis="rule",
+            basis_ref=None,
+            status=ManagementDecisionStatus.PROPOSED,
+            approved_by=None,
+            approved_at=None,
+            sent_at=None,
+            implemented_at=None,
+            verified_at=None,
+            created_at=now,
+            updated_at=now,
+        )
+
+    async def get(self, decision_id):
+        return self.decision
+
+    async def approve(self, decision_id, user):
+        self.decision.status = ManagementDecisionStatus.APPROVED
+        return self.decision
+
+
+class _SyncStub:
+    """Заглушка синхронизации: К1/К2 не запрашиваются в этих кейсах."""
+
+    async def push_backlog_items(self, stage_id, **kwargs):  # pragma: no cover
+        raise AssertionError("guard обязан отклонить запрос до сервиса")
+
+    async def push_release_stage_calendar(self, stage_id, **kwargs):
+        raise AssertionError("guard обязан отклонить запрос до сервиса")  # pragma: no cover
+
+
+def _spine_app(user, *, project, membership=None, stage=None, decision=None):
+    """Приложение спайна с живым гвардом и фейковыми портами."""
+    app = _app(
+        routes_ns.spine_router,
+        user,
+        project=project,
+        membership=membership,
+    )
+    app.dependency_overrides[deps.get_release_stage_repo] = lambda: AsyncMock(
+        get=AsyncMock(return_value=stage)
+    )
+    app.dependency_overrides[deps.get_management_decision_repo] = lambda: (
+        AsyncMock(get=AsyncMock(return_value=decision))
+    )
+    app.dependency_overrides[deps.get_spine_sync_service] = lambda: _SyncStub()
+    if decision is not None:
+        app.dependency_overrides[deps.get_management_decision_service] = (
+            lambda: _DecisionStub(decision.project_id)
+        )
+    return app
+
+
+async def test_sync_stage_denies_non_member_by_stage_id() -> None:
+    """`POST /release-stages/{stage_id}/sync`: чужой этап → 404 из гварда.
+
+    Маршрут глушится заглушкой в `test_spine_routes.py`; здесь гвард реальный,
+    поэтому проверяется именно ветка `stage_id` (`access.enforce_ownership`:
+    этап → проект → членство) и тело отказа, неотличимое от «этапа нет».
+    """
+    stranger = User(id=uuid4(), name="Чужой", role=UserRole.GIP)
+    project = _project(uuid4())
+    stage = SimpleNamespace(id=uuid4(), project_id=project.id)
+    app = _spine_app(stranger, project=project, stage=stage)
+
+    response = await _request(
+        app, "POST", f"/api/release-stages/{stage.id}/sync", {"contracts": []}
+    )
+
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"] == NOT_FOUND_DETAIL
+
+
+async def test_sync_stage_allows_member_of_stage_project() -> None:
+    """Положительный контроль: участник проекта этапа проходит гвард (200)."""
+    member = User(id=uuid4(), name="Участник", role=UserRole.GIP)
+    project = _project(uuid4())
+    stage = SimpleNamespace(id=uuid4(), project_id=project.id)
+    app = _spine_app(
+        member,
+        project=project,
+        membership=_membership(project.id, member.id),
+        stage=stage,
+    )
+
+    response = await _request(
+        app, "POST", f"/api/release-stages/{stage.id}/sync", {"contracts": []}
+    )
+
+    assert response.status_code == 200, response.text
+
+
+async def test_approve_decision_denies_non_member_by_decision_id() -> None:
+    """`POST /management-decisions/{decision_id}/approve`: чужое решение → 404.
+
+    Ветка гварда `decision_id` для `/api/management-decisions` читает
+    `management_repo`; до этого теста она проверялась только под заглушкой
+    `enforce_ownership` (аудит F-3).
+    """
+    stranger = User(id=uuid4(), name="Чужой", role=UserRole.GIP)
+    project = _project(uuid4())
+    decision = SimpleNamespace(id=uuid4(), project_id=project.id)
+    app = _spine_app(stranger, project=project, decision=decision)
+
+    response = await _request(
+        app, "POST", f"/api/management-decisions/{decision.id}/approve"
+    )
+
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"] == NOT_FOUND_DETAIL
+
+
+async def test_approve_decision_allows_member_of_decision_project() -> None:
+    """Положительный контроль: участник проекта решения проходит гвард (200)."""
+    member = User(id=uuid4(), name="Участник", role=UserRole.GIP)
+    project = _project(uuid4())
+    decision = SimpleNamespace(id=uuid4(), project_id=project.id)
+    app = _spine_app(
+        member,
+        project=project,
+        membership=_membership(project.id, member.id),
+        decision=decision,
+    )
+
+    response = await _request(
+        app, "POST", f"/api/management-decisions/{decision.id}/approve"
     )
 
     assert response.status_code == 200, response.text

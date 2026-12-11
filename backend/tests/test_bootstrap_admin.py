@@ -4,14 +4,27 @@
 проверяют не только колонку `owner_user_id`, но и запись членства
 `project_members(role_in_project='gip')` — без неё проекты бэкфилла остались бы
 без ГИПа и после R3.1 стали бы недоступны самому владельцу.
+
+Вторая половина файла — безопасность `--assign-legacy-projects` (аудит
+`audit_gip_membership_isolation.md`, F-4): без явного `--limit` скрипт не
+выполняется, пачка ограничена, а остаток безвладельных проектов возвращается в
+`BootstrapResult.remaining_projects`. Мутация «убрать проверку `limit`»
+(вернуть молчаливую раздачу всех проектов) роняет
+`test_assign_legacy_projects_requires_limit` и
+`test_assign_legacy_projects_respects_limit_and_reports_remaining`.
 """
 
+import sys
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
-from backend.scripts.bootstrap_admin import bootstrap_admin
+from backend.scripts.bootstrap_admin import (
+    MAX_ASSIGN_BATCH,
+    bootstrap_admin,
+    main,
+)
 from backend.src.domain.entities.project import Project
 from backend.src.domain.entities.project_member import ProjectMember
 from backend.src.domain.entities.user import User
@@ -59,6 +72,7 @@ async def test_bootstrap_promotes_and_assigns_legacy_projects() -> None:
         member_repo=member_repo,
         role_gip=True,
         assign_legacy_projects=True,
+        limit=1,
     )
 
     assert result.promoted is True
@@ -68,6 +82,8 @@ async def test_bootstrap_promotes_and_assigns_legacy_projects() -> None:
     assert user.is_admin is False
     assert user.role is UserRole.GIP
     assert result.assigned_projects == 1
+    # Второй проект уже с владельцем — в пачку не попадал и в остаток тоже.
+    assert result.remaining_projects == 0
     assert projects[0].owner_user_id == user.id
     assert projects[1].owner_user_id is not None
 
@@ -141,6 +157,7 @@ async def test_bootstrap_is_idempotent() -> None:
         "owner@example.com",
         member_repo=_member_repo(),
         assign_legacy_projects=True,
+        limit=1,
     )
 
     assert result.promoted is False
@@ -155,6 +172,7 @@ async def test_bootstrap_is_idempotent() -> None:
         "owner@example.com",
         member_repo=_member_repo(),
         assign_legacy_projects=True,
+        limit=1,
     )
 
     assert again.promoted is False
@@ -168,3 +186,121 @@ async def test_bootstrap_unknown_user_raises() -> None:
     user_repo.get_by_email.return_value = None
     with pytest.raises(ValueError, match="не найден"):
         await bootstrap_admin(user_repo, AsyncMock(), "none@example.com")
+
+
+# ---------- F-4: безопасность --assign-legacy-projects ----------
+
+
+def _user_repo(user: User) -> AsyncMock:
+    repo = AsyncMock()
+    repo.get_by_email.return_value = user
+    repo.save.side_effect = lambda u: u
+    return repo
+
+
+@pytest.mark.asyncio
+async def test_assign_legacy_projects_requires_limit() -> None:
+    """Без `--limit` раздача не выполняется: одна пачка — явный объём (F-4).
+
+    До правки команда молча делала владельцем **все** безвладельные проекты
+    (в dev-БД — 25). Ошибка приходит до любых записей: ни роль, ни владелец не
+    меняются.
+    """
+    user = User(id=uuid4(), name="Owner", email="owner@example.com")
+    user_repo = _user_repo(user)
+    project_repo = _project_repo([Project(name="A", code="A")])
+
+    with pytest.raises(ValueError, match="--limit"):
+        await bootstrap_admin(
+            user_repo,
+            project_repo,
+            "owner@example.com",
+            member_repo=_member_repo(),
+            assign_legacy_projects=True,
+        )
+
+    project_repo.save.assert_not_awaited()
+    assert user.role is UserRole.OBSERVER
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", [0, -1, MAX_ASSIGN_BATCH + 1])
+async def test_assign_legacy_projects_rejects_bad_limit(limit: int) -> None:
+    """Граница пачки проверяется: 0, отрицательное и больше максимума — отказ."""
+    user = User(id=uuid4(), name="Owner", email="owner@example.com")
+
+    with pytest.raises(ValueError, match="--limit"):
+        await bootstrap_admin(
+            _user_repo(user),
+            _project_repo([]),
+            "owner@example.com",
+            member_repo=_member_repo(),
+            assign_legacy_projects=True,
+            limit=limit,
+        )
+
+
+@pytest.mark.asyncio
+async def test_assign_legacy_projects_respects_limit_and_reports_remaining() -> None:
+    """Пачка ограничена `limit`, остаток возвращается в отчёте (F-4).
+
+    Три безвладельных проекта, `limit=2`: владельца получают ровно два,
+    третий остаётся без владельца и попадает в `remaining_projects`. Повторный
+    запуск той же командой добирает остаток и отчитывается нулём.
+    """
+    user = User(id=uuid4(), name="Owner", email="owner@example.com")
+    projects = [
+        Project(name="A", code="A"),
+        Project(name="B", code="B"),
+        Project(name="C", code="C"),
+    ]
+    member_repo = _member_repo()
+    user_repo = _user_repo(user)
+
+    result = await bootstrap_admin(
+        user_repo,
+        _project_repo(projects),
+        "owner@example.com",
+        member_repo=member_repo,
+        assign_legacy_projects=True,
+        limit=2,
+    )
+
+    assert result.assigned_projects == 2
+    assert result.remaining_projects == 1
+    assert projects[0].owner_user_id == user.id
+    assert projects[1].owner_user_id == user.id
+    assert projects[2].owner_user_id is None
+    assert member_repo.upsert.await_count == 2
+
+    again = await bootstrap_admin(
+        user_repo,
+        _project_repo(projects),
+        "owner@example.com",
+        member_repo=_member_repo(),
+        assign_legacy_projects=True,
+        limit=2,
+    )
+
+    assert again.assigned_projects == 1
+    assert again.remaining_projects == 0
+    assert projects[2].owner_user_id == user.id
+
+
+def test_cli_requires_limit_with_assign_legacy(monkeypatch) -> None:
+    """CLI отвергает `--assign-legacy-projects` без `--limit` (argparse, код 2)."""
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "bootstrap_admin",
+            "--email",
+            "owner@example.com",
+            "--assign-legacy-projects",
+        ],
+    )
+
+    with pytest.raises(SystemExit) as err:
+        main()
+
+    assert err.value.code == 2

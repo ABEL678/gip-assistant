@@ -26,6 +26,7 @@ from backend.src.adapters.api.routes import (
     matrix_router,
     norms_router,
     premises_router,
+    project_members_router,
     project_standards_router,
     projects_router,
     release_stages_router,
@@ -72,6 +73,7 @@ app.add_middleware(
 # ---------- API routers ----------
 
 app.include_router(projects_router)
+app.include_router(project_members_router)
 app.include_router(auth_router)
 app.include_router(admin_llm_router)
 app.include_router(agents_router)

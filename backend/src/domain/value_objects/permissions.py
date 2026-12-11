@@ -41,6 +41,13 @@ class Operation(StrEnum):
     CREATE = "create"
     UPDATE = "update"
     DELETE = "delete"
+    #: Состав проекта и роли участников (`project_members`) — отдельная
+    #: операция, а не `CREATE`/`UPDATE`/`DELETE`: управление командой проекта
+    #: ужесточено относительно правки его данных (`routes/project_members.py`,
+    #: шаг R2.5). Отдельный код позволяет сузить круг ролей точечно: матрица
+    #: записи проектных данных (`PROJECT_WRITE_OPERATIONS`) остаётся прежней, а
+    #: составом управляют `ADMIN`, `GIP` и `ORG_HEAD` своей организации.
+    MEMBERS = "members"
     MANAGE_DICTIONARIES = "manage_dictionaries"
     MANAGE_LLM_SETTINGS = "manage_llm_settings"
     READ_GLOBAL_JOURNALS = "read_global_journals"
@@ -69,6 +76,15 @@ OPERATION_BY_METHOD: Mapping[str, Operation] = MappingProxyType(
 #: справочники, настройки LLM, журналы). `ORG_HEAD`, `GIP`, `GROUP_LEAD` —
 #: полный доступ к проектным данным (границу проекта держит изоляция, а не
 #: матрица). `OBSERVER` — только чтение: наблюдатель не мутирует.
+#:
+#: Исключение из «полного доступа» — `Operation.MEMBERS` (шаг R2.5):
+#: управление составом проекта дано `ADMIN`, `GIP` и `ORG_HEAD` своей
+#: организации, но **не** `GROUP_LEAD`. Так же ужесточена передача владения
+#: (`domain/services/project_service.py::_ensure_can_change_owner`): выдача
+#: роли в проекте — повышение в правах, которое роль ниже `gip` не получает.
+#: Область «своя организация» доводится до конца доменным правилом сервиса
+#: (`ProjectMemberService._ensure_can_manage`), а не этой матрицей: у матрицы
+#: нет объекта, по которому можно сравнить организации.
 ROLE_OPERATIONS: Mapping[UserRole, frozenset[Operation]] = MappingProxyType(
     {
         UserRole.ADMIN: frozenset(Operation),
@@ -78,6 +94,7 @@ ROLE_OPERATIONS: Mapping[UserRole, frozenset[Operation]] = MappingProxyType(
                 Operation.CREATE,
                 Operation.UPDATE,
                 Operation.DELETE,
+                Operation.MEMBERS,
             }
         ),
         UserRole.GIP: frozenset(
@@ -86,6 +103,7 @@ ROLE_OPERATIONS: Mapping[UserRole, frozenset[Operation]] = MappingProxyType(
                 Operation.CREATE,
                 Operation.UPDATE,
                 Operation.DELETE,
+                Operation.MEMBERS,
                 # как `_require_gip_or_admin` в `routes/spine.py`
                 Operation.READ_GLOBAL_JOURNALS,
             }

@@ -83,8 +83,10 @@ ROUTERS_WITHOUT_ROLE_GUARD = {
 #: Итерация 1 закрыла 10 роутеров, итерация 2 — ещё 10 (goals,
 #: entity-types/entities, results, rfis, actions, projects, import, agents,
 #: matrix, tasks); остаток — три роутера со своими гейтами (реестр выше).
-GUARDED_ROUTERS_COUNT = 23
-GATED_ROUTERS_COUNT = 20
+#: Шаг R2.5 добавил 24-й роутер — `project_members` (состав проекта) — сразу с
+#: `ROLE_GUARD` и собственной операцией `MEMBERS`, поэтому оба счётчика +1.
+GUARDED_ROUTERS_COUNT = 24
+GATED_ROUTERS_COUNT = 21
 
 
 def _iter_calls(dependant):
@@ -165,6 +167,25 @@ def test_global_journals_are_gip_and_admin_only():
         if Operation.READ_GLOBAL_JOURNALS in ROLE_OPERATIONS[role]
     }
     assert allowed == {UserRole.GIP, UserRole.ADMIN}
+
+
+def test_members_operation_is_narrower_than_project_write():
+    """Состав проекта (R2.5) уже проектной записи: `GROUP_LEAD` его не имеет.
+
+    Матрица записи проектных данных осталась прежней (`GROUP_LEAD` пишет
+    цели/задачи/документы), но управление составом — выдача ролей в проекте —
+    дано только `ADMIN`, `GIP` и `ORG_HEAD`: выдача `gip` это повышение, и
+    роль ниже `gip` её не получает (как и передачу владения в
+    `ProjectService._ensure_can_change_owner`).
+    """
+    allowed = {
+        role
+        for role in ROLE_OPERATIONS
+        if Operation.MEMBERS in ROLE_OPERATIONS[role]
+    }
+    assert allowed == {UserRole.ADMIN, UserRole.ORG_HEAD, UserRole.GIP}
+    assert Operation.MEMBERS not in PROJECT_WRITE_OPERATIONS
+    assert Operation.MEMBERS not in ROLE_OPERATIONS[UserRole.OBSERVER]
 
 
 def test_matrix_has_no_unknown_roles():
@@ -445,6 +466,8 @@ def test_routers_counts_are_pinned():
         "agents_router",
         "matrix_router",
         "tasks_router",
+        # шаг R2.5: состав проекта — своя операция MEMBERS, гейт на роутере
+        "project_members_router",
     ],
 )
 def test_domains_closed_by_r31(name: str):

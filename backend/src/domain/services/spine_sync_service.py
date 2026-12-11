@@ -43,6 +43,7 @@ from backend.src.domain.entities.implementation_plan import (
 from backend.src.domain.entities.management_decision import ManagementDecision
 from backend.src.domain.entities.presentation_outcome import PresentationOutcome
 from backend.src.domain.entities.project import Project
+from backend.src.domain.entities.project_section import ProjectSection
 from backend.src.domain.entities.release_stage import ReleaseStage
 from backend.src.domain.entities.release_stage_milestone import (
     ReleaseStageMilestone,
@@ -59,6 +60,7 @@ from backend.src.domain.ports.repositories import (
     ExternalIdLinkRepository,
     PresentationOutcomeRepository,
     ProjectRepository,
+    ProjectSectionRepository,
     ReleaseStageMilestoneRepository,
     ReleaseStageRepository,
     SpineCallLogRepository,
@@ -75,6 +77,8 @@ from backend.src.domain.services.spine_call_service import SpineCallService
 from backend.src.domain.services.spine_outbox_service import SpineOutboxService
 from backend.src.domain.services.spine_pull_validation import (
     PullValidationError,
+    parse_k0_preset,
+    parse_k0_sections,
     parse_k3,
     parse_k4,
     parse_k5,
@@ -84,6 +88,8 @@ from backend.src.domain.value_objects.enums import (
     DecisionType,
     ExternalIdObjectType,
     ExternalIdSource,
+    ObjectType,
+    SectionMirrorState,
     SpineCallStatus,
     SpineContract,
     TaskStatus,
@@ -102,6 +108,15 @@ from backend.src.domain.value_objects.spine import (
     link_idempotency_key,
     message_payload_version,
     payload_digest,
+)
+from backend.src.domain.value_objects.spine_mirror import (
+    K0_PRESET_PATH,
+    K0_PRESET_SCHEMA,
+    K0_SECTIONS_PATH,
+    K0_SECTIONS_SCHEMA,
+    MIRROR_STATUS_SKIPPED,
+    K0PresetPullResult,
+    K0SectionsPullResult,
 )
 from backend.src.domain.value_objects.spine_pull import (
     PULL_STATUS_DUPLICATE,
@@ -177,6 +192,7 @@ class SpineSyncService:
         presentation_outcome_repo: PresentationOutcomeRepository | None = None,
         task_repo: TaskRepository | None = None,
         decision_repo: DecisionRepository | None = None,
+        section_repo: ProjectSectionRepository | None = None,
     ) -> None:
         self._stage_repo = stage_repo
         self._milestone_repo = milestone_repo
@@ -194,6 +210,9 @@ class SpineSyncService:
         self._outcome_repo = presentation_outcome_repo
         self._task_repo = task_repo
         self._decision_repo = decision_repo
+        # Ред. 2.1 (К0-a/К0-b): репозиторий разделов нужен только зеркалу
+        # состава; без него pull разделов отвечает `skipped`, не падая.
+        self._section_repo = section_repo
 
     # ------------------------------------------------------------------
     # Общие шаги
@@ -1059,6 +1078,300 @@ class SpineSyncService:
             diagnostics=diagnostics,
             payload_version=payload_version,
             fetched_at=received_at,
+        )
+
+    # ------------------------------------------------------------------
+    # К0-a / К0-b — зеркало состава разделов (ред. 2.1, шаги Г4/Г5)
+    # ------------------------------------------------------------------
+
+    async def pull_sections(self, project_code: str) -> K0SectionsPullResult:
+        """Pull К0-a: привести зеркало `project_sections` к составу СОД.
+
+        По правке П1 источник истины по разделам — СОД, ГИП держит зеркало и
+        собственной правды не ведёт. Применение снимка (§3.4):
+
+        - раздел есть в снимке → `name`/`order` перезаписываются, строка
+          активна (локальная правка не выживает — СОД побеждает);
+        - кода нет в снимке → строка **не удаляется**, помечается `archived`;
+        - кода нет, но факты ГИП на него ссылаются → `orphan_referenced` плюс
+          диагностика: молча архивировать используемый код нельзя (§3.4).
+
+        Снимок применяется целиком или не применяется вовсе: разбор идёт до
+        первой записи, поэтому отклонённый конверт не оставляет полуправды.
+
+        Args:
+            project_code: Код проекта — `project_code` в пути К0-a.
+
+        Returns:
+            Результат применения: счётчики, статус (`ok`/`duplicate`/
+            `rejected`/`skipped`), диагностика и версия применённого снимка.
+        """
+        if self._section_repo is None:
+            await self._call_service.record_skipped(
+                contract=SpineContract.K0,
+                external_ids=[project_code],
+                payload_version=K0_SECTIONS_SCHEMA,
+                reason="mirror pull disabled (нет репозитория разделов)",
+            )
+            return K0SectionsPullResult(
+                status=MIRROR_STATUS_SKIPPED,
+                project_code=project_code,
+                diagnostics=["pull разделов отключён (нет репозитория разделов)"],
+            )
+        project = await self._project_repo.get_by_code(project_code)
+        if project is None:
+            return self._mirror_rejected(
+                project_code, "проект не найден", payload_version=None
+            )
+        request = SpineRequest(
+            contract=SpineContract.K0,
+            method="GET",
+            path=K0_SECTIONS_PATH.format(project_code=project_code),
+            payload={},
+            payload_version=K0_SECTIONS_SCHEMA,
+            call_key=f"call:pull-k0a-{project_code}-{K0_SECTIONS_SCHEMA}",
+            external_ids=[project_code],
+            request_id=uuid.uuid4().hex,
+        )
+        response = await self._call_service.execute(request)
+        if response.final_status == SpineCallStatus.SKIPPED:
+            return self._mirror_rejected(
+                project_code, "спайн отключён (skipped)", payload_version=None
+            )
+        body = response.body
+        if not isinstance(body, dict) or not body:
+            return self._mirror_rejected(
+                project_code,
+                "ответ СОД пуст или не является объектом",
+                payload_version=None,
+            )
+        schema = str(body.get("schema_version") or K0_SECTIONS_SCHEMA)
+        if schema != K0_SECTIONS_SCHEMA:
+            return self._mirror_rejected(
+                project_code,
+                f"неизвестная версия схемы: {schema} "
+                f"(поддерживается: {K0_SECTIONS_SCHEMA})",
+                payload_version=None,
+            )
+        try:
+            snapshot = parse_k0_sections(body)
+        except PullValidationError as err:
+            return self._mirror_rejected(
+                project_code,
+                f"снимок состава отклонён: {err}",
+                payload_version=None,
+            )
+        if snapshot.project_code != project_code:
+            return self._mirror_rejected(
+                project_code,
+                "снимок относится к другому проекту: "
+                f"{snapshot.project_code} ≠ {project_code}",
+                payload_version=None,
+            )
+
+        payload_version = snapshot.payload_version or message_payload_version(
+            K0_SECTIONS_SCHEMA, body
+        )
+        received_at = datetime.now(UTC)
+
+        existing = await self._section_repo.list_by_project(project.id)
+        by_code = {section.code: section for section in existing}
+        diagnostics: list[str] = []
+        created = updated = archived = orphaned = 0
+        seen: set[str] = set()
+        for row in snapshot.sections:
+            seen.add(row.code)
+            current = by_code.get(row.code)
+            if current is None:
+                await self._section_repo.save(
+                    ProjectSection(
+                        project_id=project.id,
+                        code=row.code,
+                        name=row.name,
+                        order=row.order,
+                    )
+                )
+                created += 1
+                continue
+            if current.apply_mirror(name=row.name, order=row.order):
+                await self._section_repo.save(current)
+                updated += 1
+        for code in sorted(by_code):
+            if code in seen:
+                continue
+            current = by_code[code]
+            references = await self._section_repo.count_references(
+                project.id, code
+            )
+            target = (
+                SectionMirrorState.ORPHAN_REFERENCED
+                if references
+                else SectionMirrorState.ARCHIVED
+            )
+            if not current.mirror_of(target):
+                continue
+            await self._section_repo.save(current)
+            if target is SectionMirrorState.ORPHAN_REFERENCED:
+                orphaned += 1
+                diagnostics.append(
+                    f"код {code} отсутствует в составе СОД, но используется "
+                    f"фактами ГИП ({references} ссылок): нужна миграция "
+                    "данных, автоматическая архивация запрещена (§3.4)"
+                )
+            else:
+                archived += 1
+
+        # Г4: тип объекта — зеркало значения СОД, второй половины ключа
+        # пресета (§3.3). Стадия не перезаписывается: у СОД шкала `P`/`RD`,
+        # у ГИП `EP`/`PP`/`PD`/`RD` — это поток 4A/К1, а не К0.
+        object_type_changed = project.object_type != snapshot.object_type
+        if object_type_changed:
+            project.object_type = snapshot.object_type
+            await self._project_repo.save(project)
+
+        changed = bool(
+            created or updated or archived or orphaned or object_type_changed
+        )
+        status = PULL_STATUS_OK if changed else PULL_STATUS_DUPLICATE
+        if not changed:
+            diagnostics.append(
+                "снимок совпадает с зеркалом: повторное применение "
+                "пропущено (§3.4)"
+            )
+        await self._call_service.record_inbound(
+            contract=SpineContract.K0,
+            external_ids=[project_code],
+            payload_version=payload_version,
+            status=SpineCallStatus.OK if changed else SpineCallStatus.SKIPPED,
+            request_id=request.request_id,
+            http_status=response.http_status,
+        )
+        return K0SectionsPullResult(
+            status=status,
+            project_code=project_code,
+            created=created,
+            updated=updated,
+            archived=archived,
+            orphan_referenced=orphaned,
+            diagnostics=diagnostics,
+            payload_version=payload_version,
+            fetched_at=received_at,
+        )
+
+    async def pull_presets(
+        self,
+        stage: str,
+        object_type: ObjectType | str,
+    ) -> K0PresetPullResult:
+        """Pull К0-b: получить пресет-образец разделов из СОД.
+
+        Пресет СОД адресуется **парой** «стадия + тип объекта» (§3.3), потому
+        что матрица `PRESETS[(stage, object_type)]` имеет 8 комбинаций. К0-b —
+        **образец, не правда проекта**: снимок не пишется в `project_sections`,
+        на состав уже созданного проекта он не влияет (§3.3). Запись пресетов
+        в зеркало ГИП — шаг Г1, здесь только получение и разбор.
+
+        Args:
+            stage: Стадия СОД (`P`, `RD`).
+            object_type: Тип объекта (`residential`/`public`/`industrial`/
+                `linear`).
+
+        Returns:
+            Результат: разобранный снимок либо отказ с диагностикой.
+
+        Raises:
+            ValueError: Аргумент не является стадией/типом объекта — это
+                ошибка вызова, а не ответа СОД.
+        """
+        stage_code = str(stage or "").strip().upper()
+        if not stage_code:
+            raise ValueError("стадия пресета не задана")
+        object_code = (
+            object_type
+            if isinstance(object_type, ObjectType)
+            else ObjectType(str(object_type or "").strip().lower())
+        )
+        preset_key = f"{stage_code}:{object_code.value}"
+        request = SpineRequest(
+            contract=SpineContract.K0,
+            method="GET",
+            path=K0_PRESET_PATH.format(
+                stage=stage_code, object_type=object_code.value
+            ),
+            payload={},
+            payload_version=K0_PRESET_SCHEMA,
+            call_key=f"call:pull-k0b-{preset_key}-{K0_PRESET_SCHEMA}",
+            external_ids=[preset_key],
+            request_id=uuid.uuid4().hex,
+        )
+        response = await self._call_service.execute(request)
+        if response.final_status == SpineCallStatus.SKIPPED:
+            return K0PresetPullResult(
+                status=MIRROR_STATUS_SKIPPED,
+                diagnostics=["спайн отключён (skipped)"],
+            )
+        body = response.body
+        if not isinstance(body, dict) or not body:
+            return K0PresetPullResult(
+                status=PULL_STATUS_REJECTED,
+                diagnostics=["ответ СОД пуст или не является объектом"],
+            )
+        schema = str(body.get("schema_version") or K0_PRESET_SCHEMA)
+        if schema != K0_PRESET_SCHEMA:
+            return K0PresetPullResult(
+                status=PULL_STATUS_REJECTED,
+                diagnostics=[
+                    f"неизвестная версия схемы: {schema} "
+                    f"(поддерживается: {K0_PRESET_SCHEMA})"
+                ],
+            )
+        try:
+            snapshot = parse_k0_preset(body)
+        except PullValidationError as err:
+            return K0PresetPullResult(
+                status=PULL_STATUS_REJECTED,
+                diagnostics=[f"пресет отклонён: {err}"],
+            )
+        if snapshot.preset_key != preset_key:
+            return K0PresetPullResult(
+                status=PULL_STATUS_REJECTED,
+                diagnostics=[
+                    "пресет относится к другой паре «стадия + тип объекта»: "
+                    f"{snapshot.preset_key} ≠ {preset_key}"
+                ],
+            )
+        payload_version = snapshot.payload_version or message_payload_version(
+            K0_PRESET_SCHEMA, body
+        )
+        received_at = datetime.now(UTC)
+        await self._call_service.record_inbound(
+            contract=SpineContract.K0,
+            external_ids=[preset_key],
+            payload_version=payload_version,
+            status=SpineCallStatus.OK,
+            request_id=request.request_id,
+            http_status=response.http_status,
+        )
+        return K0PresetPullResult(
+            status=PULL_STATUS_OK,
+            preset=snapshot,
+            payload_version=payload_version,
+            fetched_at=received_at,
+        )
+
+    @staticmethod
+    def _mirror_rejected(
+        project_code: str,
+        reason: str,
+        *,
+        payload_version: str | None,
+    ) -> K0SectionsPullResult:
+        """Отказ применения снимка: зеркало не меняется, статус `rejected`."""
+        return K0SectionsPullResult(
+            status=PULL_STATUS_REJECTED,
+            project_code=project_code,
+            diagnostics=[reason],
+            payload_version=payload_version,
         )
 
     # ---------- pull: общие шаги ----------

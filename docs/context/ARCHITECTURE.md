@@ -620,6 +620,18 @@ psycopg2), MCP SDK `mcp==1.30.0`, FastMCP + Streamable HTTP, `GET /healthz`
 форма — хеш), ключ вызова `call:` + sha256 тела; внутренние UUID в payload не
 передаются.
 
+**Зеркало К0 (контракт ред. 2.1, шаги Г4/Г5):** `pull_sections(project_code)` —
+К0-a: состав разделов приходит **из СОД** и перезаписывает `project_sections`
+(П1: ГИП собственной правды по разделам не ведёт). `name`/`order` заменяются
+данными снимка, исчезнувший код **не удаляется** — `mirror_state='archived'`,
+а при ссылках из фактов ГИП — `orphan_referenced` + диагностика. Снимок,
+равный зеркалу, второй раз не применяется; отклонённый конверт не меняет
+ничего. `pull_presets(stage, object_type)` — К0-b: пресет-образец по паре
+«стадия + тип объекта», **только чтение** (образец, не правда проекта; запись
+пресетов — шаг Г1). `object_type` проекта — тоже зеркало значения СОД.
+Разбор — чистые функции `spine_pull_validation.py` (`parse_k0_sections`,
+`parse_k0_preset`), домен без I/O.
+
 **Решения со следом:** `ManagementDecisionService` + `implementation_plans`/
 `implementation_plan_items`; «решение без следа вниз не передаётся»; статусы
 proposed → approved → sent → implemented → verified.

@@ -11,7 +11,7 @@ from backend.src.adapters.db.models.project_member import (
 )
 from backend.src.domain.entities.project import Project
 from backend.src.domain.ports.repositories import ProjectRepository
-from backend.src.domain.value_objects.enums import DataSecurityLevel
+from backend.src.domain.value_objects.enums import DataSecurityLevel, ObjectType
 
 
 class SqlAlchemyProjectRepository(ProjectRepository):
@@ -24,6 +24,12 @@ class SqlAlchemyProjectRepository(ProjectRepository):
         stmt = select(ProjectModel).where(ProjectModel.id == project_id)
         result = await self._session.execute(stmt)
         model = result.scalar_one_or_none()
+        return self._to_domain(model) if model else None
+
+    async def get_by_code(self, code: str) -> Project | None:
+        stmt = select(ProjectModel).where(ProjectModel.code == code)
+        result = await self._session.execute(stmt)
+        model = result.scalars().first()
         return self._to_domain(model) if model else None
 
     async def get_all(self, limit: int = 100, offset: int = 0) -> list[Project]:
@@ -79,6 +85,9 @@ class SqlAlchemyProjectRepository(ProjectRepository):
             name=model.name,
             code=model.code,
             stage=model.stage,
+            object_type=(
+                ObjectType(model.object_type) if model.object_type else None
+            ),
             client=model.client,
             contract_number=model.contract_number,
             owner_user_id=model.owner_user_id,
@@ -95,6 +104,9 @@ class SqlAlchemyProjectRepository(ProjectRepository):
             name=domain.name,
             code=domain.code,
             stage=domain.stage,
+            object_type=(
+                domain.object_type.value if domain.object_type else None
+            ),
             client=domain.client,
             contract_number=domain.contract_number,
             owner_user_id=domain.owner_user_id,

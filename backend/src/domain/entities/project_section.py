@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID, uuid4
 
+from backend.src.domain.value_objects.enums import SectionMirrorState
+
 #: Максимальная длина кода раздела. Согласована с кодом фактов
 #: (`tasks.section_code`/`to_section_code`, `cross_tasks.*_section_code`,
 #: `documents.section_code` — `VARCHAR(50)`, DTO допускают `max_length=50`) и
@@ -70,6 +72,10 @@ class ProjectSection:
     code: str
     name: str
     order: int = 0
+    #: Состояние строки как зеркала состава СОД (ред. 2.1 §3.4). ГИП собственной
+    #: правды по разделам не ведёт (П1): значение меняет только применение
+    #: снимка К0-a, ручного редактирования состояния нет.
+    mirror_state: SectionMirrorState = SectionMirrorState.ACTIVE
     id: UUID = field(default_factory=uuid4)
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -86,3 +92,44 @@ class ProjectSection:
         if order < 0:
             raise ValueError("порядок раздела не может быть отрицательным")
         self.order = order
+
+    def apply_mirror(
+        self,
+        *,
+        name: str,
+        order: int,
+        mirror_state: SectionMirrorState = SectionMirrorState.ACTIVE,
+    ) -> bool:
+        """Перезаписать строку данными снимка СОД; вернуть «что-то изменилось».
+
+        Единственный путь записи `name`/`order` из спайна (ред. 2.1 §3.4):
+        локальная правка раздела не выживает, СОД побеждает. `code` не
+        меняется никогда — это ключ стыковки (П-4), смена кода в СОД для v1
+        запрещена контрактом (§3.4).
+
+        Args:
+            name: Наименование раздела по СОД (ПП № 87 / ГОСТ Р 21.101-2026).
+            order: Порядок в составе проекта по СОД.
+            mirror_state: Целевое состояние строки зеркала.
+
+        Returns:
+            `True`, если хотя бы одно поле отличается от текущего (тогда
+            вызывающий сохраняет строку), иначе `False` — запись не нужна и
+            повторное применение того же снимка остаётся пустым по записям.
+        """
+        changed = (
+            self.name != name
+            or self.order != order
+            or self.mirror_state != mirror_state
+        )
+        self.name = name
+        self.order = order
+        self.mirror_state = mirror_state
+        return changed
+
+    def mirror_of(self, mirror_state: SectionMirrorState) -> bool:
+        """Пометить строку состоянием зеркала; вернуть «что-то изменилось»."""
+        if self.mirror_state == mirror_state:
+            return False
+        self.mirror_state = mirror_state
+        return True

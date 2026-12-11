@@ -4,16 +4,19 @@ import uuid
 
 from sqlalchemy import (
     CheckConstraint,
+    Enum,
     ForeignKey,
     Index,
     Integer,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.src.adapters.db.base import Base, TimestampMixin
+from backend.src.domain.value_objects.enums import SectionMirrorState
 
 
 class ProjectSection(Base, TimestampMixin):
@@ -75,3 +78,19 @@ class ProjectSection(Base, TimestampMixin):
     code: Mapped[str] = mapped_column(String(50), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Состояние строки как зеркала состава СОД (ред. 2.1 §3.4, шаг Г5).
+    # `archived` вместо удаления: строка переживает исчезновение кода из
+    # снимка К0-a, чтобы история фактов не теряла раздел. `orphan_referenced` —
+    # кода нет в СОД, но факты ГИП на него ссылаются (блокирующая диагностика).
+    # Серверный default нужен сидам и ручному добавлению раздела в ГИП.
+    mirror_state: Mapped[SectionMirrorState] = mapped_column(
+        Enum(
+            SectionMirrorState,
+            name="section_mirror_state",
+            create_type=False,
+            values_callable=lambda e: [x.value for x in e],
+        ),
+        nullable=False,
+        default=SectionMirrorState.ACTIVE,
+        server_default=text("'active'"),
+    )

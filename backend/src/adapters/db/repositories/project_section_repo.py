@@ -11,6 +11,7 @@ from backend.src.adapters.db.models.project_section import (
 )
 from backend.src.domain.entities.project_section import ProjectSection
 from backend.src.domain.ports.repositories import ProjectSectionRepository
+from backend.src.domain.value_objects.enums import SectionMirrorState
 
 #: Пять источников ссылок на код раздела в виде `(таблица, колонка)`. Список
 #: продублирован в четырёх местах этого модуля (`_REFERENCES_SQL`,
@@ -217,6 +218,7 @@ class SqlAlchemyProjectSectionRepository(ProjectSectionRepository):
             code=model.code,
             name=model.name,
             order=model.order,
+            mirror_state=SectionMirrorState(model.mirror_state),
             created_at=model.created_at,
             updated_at=model.updated_at,
         )
@@ -229,4 +231,5 @@ class SqlAlchemyProjectSectionRepository(ProjectSectionRepository):
             code=domain.code,
             name=domain.name,
             order=domain.order,
+            mirror_state=domain.mirror_state.value,
         )

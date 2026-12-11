@@ -4,8 +4,9 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически через
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
-**Версия:** 2.2
-**Обновлено:** 10.12.2026 (гейты П-1 «двойная запись владельца» и TOCTOU разделов: **схема не менялась, миграции нет** — инвариант владельца и атомарные `DELETE`/`UPDATE` разделов; ранее — 10.12.2026, пакет «модель ролей», R1.2: `organizations`, `project_members`, `organization_id` у `users`/`projects`, backfill владельцев, миграция `b8c9d0e1f2a3`; 09.12.2026, шаг 5.3: pull К3/К4/К5 — `stage_progress`, `presentation_outcomes`, `backlog_item_rfi_links`, миграция `d5f6a7b8c9d0`; шаг 5.2: спайн-клиент, К1/К2 вниз, очередь `spine_outbox`, решения со следом, миграция `c3d4e5f6a7b8`; шаг 5.1: модели состава работ + реестр `external_id` + журнал спайна, миграция `97e9e6e85214`; fix/type-drift: `project_standards.value` JSON→JSONB, миграция `8f3c1a7d2b64`)
+**Версия:** 2.3
+**Обновлено:** 11.12.2026 (контракт спайна ред. 2.1, шаги Г4/Г5: `projects.object_type` (enum `object_type`), `project_sections.mirror_state` (enum `section_mirror_state`), значение `K0` в enum `spine_contract`; миграции `f0a1b2c3d4e5`, `f1b2c3d4e5f6`, `f2c3d4e5f6a7`; ранее — 10.12.2026 (гейты П-1 «двойная запись владельца» и TOCTOU разделов: **схема не менялась, миграции нет** — инвариант владельца и атомарные `DELETE`/`UPDATE` разделов; ранее — 10.12.2026, пакет «модель ролей», R1.2: `organizations`, `project_members`, `organization_id` у `users`/`projects`, backfill владельцев, миграция `b8c9d0e1f2a3`; 09.12.2026, шаг 5.3: pull К3/К4/К5 — `stage_progress`, `presentation_outcomes`, `backlog_item_rfi_links`, миграция `d5f6a7b8c9d0`; шаг 5.2: спайн-клиент, К1/К2 вниз, очередь `spine_outbox`, решения со следом, миграция `c3d4e5f6a7b8`; шаг 5.1: модели состава работ + реестр `external_id` + журнал спайна, миграция `97e9e6e85214`; fix/type-drift: `project_standards.value` JSON→JSONB, миграция `8f3c1a7d2b64`))
+
 **СУБД:** PostgreSQL 15+
 **ORM:** SQLAlchemy 2.0 async
 **Текущая миграция:** `d0e1f2a3b4c5` (head)
@@ -77,6 +78,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | owner_user_id | UUID | nullable, **deprecated**, FK → users.id ON DELETE RESTRICT | Владелец проекта; вытесняется членством `project_members(role_in_project='gip')` (решение D2), но пока продолжает писаться (П-1) |
 | organization_id | UUID | nullable, FK → organizations.id ON DELETE RESTRICT | Организация-заказчик работ (R1.2, D1); проверками прав пока не читается |
 | data_security_level | data_security_level | NOT NULL, default='green' | enum green/yellow/red (светофор для LLM) |
+| object_type | object_type | nullable | enum residential/public/industrial/linear — **тип объекта**, зеркало значения СОД (контракт спайна ред. 2.1, §3.1/§3.3, шаг Г4): вторая половина ключа пресета разделов `(стадия, тип объекта)`. Пишет только pull К0-a; `NULL` — СОД тип ещё не сообщал |
 | created_at | TIMESTAMPTZ | NOT NULL, default=now() | Создано |
 | updated_at | TIMESTAMPTZ | NOT NULL, default=now() | Обновлено |
 
@@ -1128,8 +1130,13 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `c9d0e1f2a3b4` | project sections (M3, пакет R1.3): `project_sections`, `project_member_sections` (DDL; данные — сид R1.5, составные FK фактов — M4/R1.6) | 2026-12-10 |
 | `d0e1f2a3b4c5` | seed project sections (M3-данные, пакет R1.5): разделы по пресету стадии (`EP/PP/PD` — 19 ПД, `RD` — 11 РД) + фактические коды проектов; `ON CONFLICT DO NOTHING`, существующие строки не меняются; журнал созданных строк `alembic_seed_sections` (для безопасного отката) | 2026-12-10 |
 | `e1f2a3b4c5d6` | `project_sections.code` → `VARCHAR(50)`: согласование длины с кодами фактов (`tasks`, `cross_tasks`, `documents`; аудит P-3). Откат возвращает 20 и отказывает, если в данных уже есть код длиннее | 2026-12-10 |
+| `f0a1b2c3d4e5` | проекты — зеркало СОД (контракт спайна ред. 2.1, шаг Г4): enum `object_type` (`residential`/`public`/`industrial`/`linear`) + nullable `projects.object_type`; значение пишет только pull К0-a | 2026-12-11 |
+| `f1b2c3d4e5f6` | enum `spine_contract` += `K0` (шаг Г5): журнал вызовов и очередь учатся контракту К0-a/К0-b. Откат пересоздаёт тип без `K0` и **отказывает**, если строки с `K0` уже есть | 2026-12-11 |
+| `f2c3d4e5f6a7` | `project_sections.mirror_state` (шаг Г5): enum `section_mirror_state` (`active`/`archived`/`orphan_referenced`), NOT NULL, server_default `'active'` — 476 живых строк помечены `active` без миграции данных | 2026-12-11 |
 
-**Голова:** `e1f2a3b4c5d6`. Откат M1 возвращает DDL (тип, CHECK) и `is_admin`
+**Голова:** `f2c3d4e5f6a7`. Цикл `upgrade → downgrade → upgrade` последних трёх
+ревизий проверен на живой БД `gip_assistant` (11.12.2026), `alembic check` —
+дрейфа моделей нет. Откат M1 возвращает DDL (тип, CHECK) и `is_admin`
 для `ADMIN`, но данные `DESIGNER → OBSERVER` необратимы, а `ORG_HEAD`/`GROUP_LEAD`
 схлопываются в `GIP` — подробности в докстринге ревизии и `TASKS.md` §5.
 Откат M2 удаляет `project_members`, обе колонки `organization_id` и
@@ -1357,6 +1364,7 @@ R3.1 молча выкинул бы человека из проекта), за�
 | code | VARCHAR(50) | NOT NULL, `CHECK btrim(code) <> ''` | Код раздела; длина согласована с кодом факта (`tasks`/`cross_tasks`/`documents` — `VARCHAR(50)`), ревизия `e1f2a3b4c5d6` |
 | name | VARCHAR(255) | NOT NULL, `CHECK btrim(name) <> ''` | Название |
 | order | INTEGER | NOT NULL, default=0 | Порядок в составе |
+| mirror_state | section_mirror_state | NOT NULL, default='active' | Состояние строки как **зеркала** состава СОД (контракт спайна ред. 2.1, §3.4, шаг Г5, миграция `f2c3d4e5f6a7`): `active` — код есть в снимке К0-a; `archived` — кода нет в снимке (строку не удаляем); `orphan_referenced` — кода нет, но факты ГИП на него ссылаются (блокирующая диагностика). Меняет только pull К0-a |
 | created_at | TIMESTAMPTZ | NOT NULL, default=now() | Создано |
 | updated_at | TIMESTAMPTZ | NOT NULL, default=now() | Обновлено |
 

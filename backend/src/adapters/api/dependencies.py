@@ -1087,6 +1087,7 @@ def get_spine_sync_service(
     presentation_outcome_repo: PresentationOutcomeRepoDep,
     task_repo: TaskRepoDep,
     decision_repo: DecisionRepoDep,
+    section_repo: ProjectSectionRepoDep,
 ) -> SpineSyncService:
     return SpineSyncService(
         stage_repo=stage_repo,
@@ -1104,6 +1105,7 @@ def get_spine_sync_service(
         presentation_outcome_repo=presentation_outcome_repo,
         task_repo=task_repo,
         decision_repo=decision_repo,
+        section_repo=section_repo,
     )
 
 

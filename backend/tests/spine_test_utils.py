@@ -36,6 +36,12 @@ from backend.src.adapters.db.repositories.management_decision_repo import (
 from backend.src.adapters.db.repositories.presentation_outcome_repo import (
     SqlAlchemyPresentationOutcomeRepository,
 )
+from backend.src.adapters.db.repositories.project_repo import (
+    SqlAlchemyProjectRepository,
+)
+from backend.src.adapters.db.repositories.project_section_repo import (
+    SqlAlchemyProjectSectionRepository,
+)
 from backend.src.adapters.db.repositories.release_stage_milestone_repo import (
     SqlAlchemyReleaseStageMilestoneRepository,
 )
@@ -292,7 +298,8 @@ class PullBundle:
         )
         self.stage_repo = SqlAlchemyReleaseStageRepository(session)
         self.milestone_repo = SqlAlchemyReleaseStageMilestoneRepository(session)
-        self.project_repo = None
+        self.project_repo = SqlAlchemyProjectRepository(session)
+        self.section_repo = SqlAlchemyProjectSectionRepository(session)
         self.backlog_repo = SqlAlchemyBacklogItemRepository(session)
         self.link_repo = SqlAlchemyExternalIdLinkRepository(session)
         self.log_repo = SqlAlchemySpineCallLogRepository(session)
@@ -315,7 +322,7 @@ class PullBundle:
         self.sync = SpineSyncService(
             stage_repo=self.stage_repo,
             milestone_repo=self.milestone_repo,
-            project_repo=_SqlAlchemyProjectRepo(session),
+            project_repo=self.project_repo,
             backlog_repo=self.backlog_repo,
             link_repo=self.link_repo,
             log_repo=self.log_repo,
@@ -327,26 +334,101 @@ class PullBundle:
             presentation_outcome_repo=self.outcome_repo,
             task_repo=self.task_repo,
             decision_repo=self.decision_repo,
+            section_repo=self.section_repo,
         )
-
-
-class _SqlAlchemyProjectRepo:
-    """Минимальный адаптер проекта (нужен только get_by_id)."""
-
-    def __init__(self, session) -> None:
-        from backend.src.adapters.db.repositories.project_repo import (
-            SqlAlchemyProjectRepository,
-        )
-
-        self._repo = SqlAlchemyProjectRepository(session)
-
-    async def get_by_id(self, project_id):
-        return await self._repo.get_by_id(project_id)
 
 
 def make_pull_bundle(session, sod: SodMock) -> PullBundle:
     """Собрать pull-контекст с мок-СОД."""
     return PullBundle(session, sod)
+
+
+def k0_sections_body(
+    project_code: str,
+    *,
+    schema: str = "k0-sections-v1",
+    object_type: str = "residential",
+    project_stage: str = "P",
+    preset_key: str = "P:residential",
+    sections: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Конверт снимка К0-a (состав разделов проекта, §3.1)."""
+    return {
+        "schema_version": schema,
+        "project_code": project_code,
+        "project_stage": project_stage,
+        "object_type": object_type,
+        "preset_key": preset_key,
+        "payload_version": "k0-sections-v1.abc123abc123",
+        "generated_at": "2026-05-01T10:00:00+00:00",
+        "sections": sections
+        if sections is not None
+        else [
+            {
+                "code": "ПЗ",
+                "name": "Пояснительная записка",
+                "order": 1,
+                "state": "active",
+                "origin": "preset",
+                "canonical_mark": None,
+                "payload_version": "k0-sections-v1.aaa111aaa111",
+                "updated_at": "2026-05-01T09:00:00+00:00",
+            },
+            {
+                "code": "АР",
+                "name": "Архитектурные решения",
+                "order": 2,
+                "state": "active",
+                "origin": "preset",
+                "canonical_mark": "АР",
+                "payload_version": "k0-sections-v1.bbb222bbb222",
+                "updated_at": "2026-05-01T09:00:00+00:00",
+            },
+        ],
+    }
+
+
+def k0_preset_body(
+    *,
+    schema: str = "k0-preset-v1",
+    stage: str = "P",
+    object_type: str = "linear",
+    template: str = "PD_87",
+    sections: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Конверт пресета-образца К0-b (§3.3)."""
+    return {
+        "schema_version": schema,
+        "preset_key": f"{stage}:{object_type}",
+        "stage": stage,
+        "object_type": object_type,
+        "template": template,
+        "payload_version": "k0-preset-v1.abc123abc123",
+        "generated_at": "2026-05-01T10:00:00+00:00",
+        "sections": sections
+        if sections is not None
+        else [
+            {
+                "code": "ПЗ",
+                "name": "Пояснительная записка",
+                "order": 1,
+                "parent_code": None,
+                "canonical_mark": None,
+                "note": None,
+            },
+            {
+                "code": "ТХ",
+                "name": "Технологические решения",
+                "order": 2,
+                "parent_code": None,
+                "canonical_mark": "ТХ",
+                "note": (
+                    "разрабатывается при наличии требования в задании "
+                    "на проектирование"
+                ),
+            },
+        ],
+    }
 
 
 def k3_body(

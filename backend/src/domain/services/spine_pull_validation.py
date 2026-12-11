@@ -1,4 +1,4 @@
-"""Разбор и валидация ответов СОД для pull К3/К4/К5 (шаг 5.3).
+"""Разбор и валидация ответов СОД для pull К3/К4/К5 и зеркала К0.
 
 Чистые функции без БД: тело ответа → доменные факты. Любое нарушение
 контракта поднимает `PullValidationError` — вызывающий превращает его в
@@ -15,7 +15,16 @@ from typing import Any
 
 from backend.src.domain.value_objects.enums import (
     IncrementStatus,
+    ObjectType,
     PresentationOutcomeStatus,
+    SectionOrigin,
+    SectionState,
+)
+from backend.src.domain.value_objects.spine_mirror import (
+    K0PresetSection,
+    K0PresetSnapshot,
+    K0Section,
+    K0SectionsSnapshot,
 )
 from backend.src.domain.value_objects.spine_pull import (
     K3IncrementFact,
@@ -337,3 +346,161 @@ def parse_k5(
 def new_request_id() -> str:
     """Идентификатор корреляции вызова (в журнал, не в payload)."""
     return uuid.uuid4().hex
+
+
+# ----------------------------------------------------------------------
+# К0-a / К0-b: зеркало состава разделов и пресет-образец (ред. 2.1 §3)
+# ----------------------------------------------------------------------
+
+#: Пределы полей К0-a/К0-b — дословно §3.1–§3.3 контракта.
+K0_CODE_MAX_LEN = 20
+K0_NAME_MAX_LEN = 255
+K0_FULL_CODE_MAX_LEN = 100
+K0_MARK_MAX_LEN = 10
+K0_NOTE_MAX_LEN = 500
+
+
+def _require_enum(enum_cls, value: Any, field_name: str):
+    """Обязательное значение enum'а по строке; неизвестное — отказ."""
+    text = _require_str(value, field_name)
+    try:
+        return enum_cls(text)
+    except ValueError as err:
+        raise PullValidationError(
+            f"{field_name}: неизвестное значение {text!r}"
+        ) from err
+
+
+def parse_k0_sections(body: dict[str, Any]) -> K0SectionsSnapshot:
+    """Разобрать конверт снимка К0-a (§3.1) — весь состав проекта.
+
+    Снимок **полный**: отсутствие кода в `sections` означает архивацию, а не
+    «не пришло» (§3.4). Поэтому любая ошибка разбора отклоняет снимок целиком
+    (`PullValidationError`) — частичное применение исказило бы состав.
+
+    Args:
+        body: Тело ответа СОД.
+
+    Returns:
+        Разобранный снимок с проверенными полями.
+
+    Raises:
+        PullValidationError: Конверт или строка не соответствуют контракту.
+    """
+    snapshot = K0SectionsSnapshot(
+        project_code=_require_str(body.get("project_code"), "project_code"),
+        project_stage=_require_str(body.get("project_stage"), "project_stage"),
+        object_type=_require_enum(
+            ObjectType, body.get("object_type"), "object_type"
+        ),
+        preset_key=_require_str(body.get("preset_key"), "preset_key"),
+        payload_version=_optional_str(
+            body.get("payload_version"), max_len=MAX_ID_LEN
+        ),
+        generated_at=_parse_datetime(body.get("generated_at"), "generated_at"),
+    )
+    for index, raw in enumerate(_require_list(body, "sections")):
+        if not isinstance(raw, dict):
+            raise PullValidationError(f"sections[{index}]: ожидался объект")
+        prefix = f"sections[{index}]"
+        snapshot.sections.append(
+            K0Section(
+                code=_require_str(
+                    raw.get("code"), f"{prefix}.code", max_len=K0_CODE_MAX_LEN
+                ),
+                name=_require_str(
+                    raw.get("name"), f"{prefix}.name", max_len=K0_NAME_MAX_LEN
+                ),
+                order=_parse_int(raw.get("order"), f"{prefix}.order") or 0,
+                state=_require_enum(
+                    SectionState, raw.get("state"), f"{prefix}.state"
+                ),
+                origin=(
+                    _require_enum(
+                        SectionOrigin, raw.get("origin"), f"{prefix}.origin"
+                    )
+                    if raw.get("origin") is not None
+                    else None
+                ),
+                full_code=_optional_str(
+                    raw.get("full_code"), max_len=K0_FULL_CODE_MAX_LEN
+                ),
+                parent_code=_optional_str(
+                    raw.get("parent_code"), max_len=K0_CODE_MAX_LEN
+                ),
+                canonical_mark=_optional_str(
+                    raw.get("canonical_mark"), max_len=K0_MARK_MAX_LEN
+                ),
+                payload_version=_optional_str(
+                    raw.get("payload_version"), max_len=MAX_ID_LEN
+                ),
+                updated_at=_parse_datetime(
+                    raw.get("updated_at"), f"{prefix}.updated_at"
+                ),
+            )
+        )
+    codes = [section.code for section in snapshot.sections]
+    duplicates = sorted({code for code in codes if codes.count(code) > 1})
+    if duplicates:
+        # Код — ключ стыковки (§3.2): два раздела с одним кодом в снимке
+        # означают ошибку данных СОД, а не выбор ГИПа.
+        raise PullValidationError(
+            "sections: повторяющиеся коды " + ", ".join(duplicates)
+        )
+    return snapshot
+
+
+def parse_k0_preset(body: dict[str, Any]) -> K0PresetSnapshot:
+    """Разобрать конверт пресета-образца К0-b (§3.3).
+
+    Args:
+        body: Тело ответа СОД.
+
+    Returns:
+        Разобранный снимок пресета (без записи в БД: образец, не правда).
+
+    Raises:
+        PullValidationError: Конверт или строка не соответствуют контракту.
+    """
+    snapshot = K0PresetSnapshot(
+        preset_key=_require_str(body.get("preset_key"), "preset_key"),
+        stage=_require_str(body.get("stage"), "stage"),
+        object_type=_require_enum(
+            ObjectType, body.get("object_type"), "object_type"
+        ),
+        template=_require_str(body.get("template"), "template"),
+        payload_version=_optional_str(
+            body.get("payload_version"), max_len=MAX_ID_LEN
+        ),
+        generated_at=_parse_datetime(body.get("generated_at"), "generated_at"),
+    )
+    for index, raw in enumerate(_require_list(body, "sections")):
+        if not isinstance(raw, dict):
+            raise PullValidationError(f"sections[{index}]: ожидался объект")
+        prefix = f"sections[{index}]"
+        snapshot.sections.append(
+            K0PresetSection(
+                code=_require_str(
+                    raw.get("code"), f"{prefix}.code", max_len=K0_CODE_MAX_LEN
+                ),
+                name=_require_str(
+                    raw.get("name"), f"{prefix}.name", max_len=K0_NAME_MAX_LEN
+                ),
+                order=_parse_int(raw.get("order"), f"{prefix}.order") or 0,
+                parent_code=_optional_str(
+                    raw.get("parent_code"), max_len=K0_CODE_MAX_LEN
+                ),
+                canonical_mark=_optional_str(
+                    raw.get("canonical_mark"), max_len=K0_MARK_MAX_LEN
+                ),
+                note=_optional_str(raw.get("note"), max_len=K0_NOTE_MAX_LEN),
+            )
+        )
+    codes = [section.code for section in snapshot.sections]
+    duplicates = sorted({code for code in codes if codes.count(code) > 1})
+    if duplicates:
+        raise PullValidationError(
+            "sections: повторяющиеся коды " + ", ".join(duplicates)
+        )
+    return snapshot
+

@@ -66,6 +66,15 @@ class ProjectRepository(ABC):
     async def get_by_id(self, project_id: UUID) -> Project | None: ...
 
     @abstractmethod
+    async def get_by_code(self, code: str) -> Project | None:
+        """Проект по коду — периметр pull-контрактов К0/К1/К3 (ред. 2.1 §2).
+
+        Код проекта — `project_code` в пути `/api/v1/projects/{code}/…`;
+        искать проект по внутреннему UUID там нечем.
+        """
+        ...
+
+    @abstractmethod
     async def get_all(self, limit: int = 100, offset: int = 0) -> list[Project]: ...
 
     @abstractmethod

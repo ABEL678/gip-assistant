@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.src.adapters.db.base import Base, TimestampMixin
-from backend.src.domain.value_objects.enums import DataSecurityLevel
+from backend.src.domain.value_objects.enums import DataSecurityLevel, ObjectType
 
 
 class Project(Base, TimestampMixin):
@@ -52,3 +52,16 @@ class Project(Base, TimestampMixin):
         default=DataSecurityLevel.GREEN,
         server_default=text("'green'"),
     )
+    # Тип объекта — зеркало значения СОД (К0-a, ред. 2.1 §3.1/§3.3, шаг Г4).
+    # NULL — СОД тип ещё не сообщал: до первого успешного pull К0-a пресет
+    # по паре «стадия + тип объекта» выбрать нельзя (§3.5).
+    object_type: Mapped[ObjectType | None] = mapped_column(
+        Enum(
+            ObjectType,
+            name="object_type",
+            create_type=False,
+            values_callable=lambda e: [x.value for x in e],
+        ),
+        nullable=True,
+    )
+

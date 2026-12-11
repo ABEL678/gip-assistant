@@ -4,7 +4,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from backend.src.domain.value_objects.enums import DataSecurityLevel, StageType
+from backend.src.domain.value_objects.enums import (
+    DataSecurityLevel,
+    ObjectType,
+    StageType,
+)
 
 
 class ProjectNotFoundError(Exception):
@@ -55,6 +59,11 @@ class Project:
     name: str
     code: str
     stage: StageType = StageType.PD
+    # Тип объекта — вторая половина ключа пресета СОД (К0-b, ред. 2.1 §3.3).
+    # Приходит из СОД вместе с составом разделов (К0-a) и хранится в зеркале
+    # проекта (Г4): без него нельзя выбрать пресет из 8 комбинаций. None —
+    # СОД тип ещё не сообщал (pull К0-a не выполнялся).
+    object_type: ObjectType | None = None
     client: str | None = None
     contract_number: str | None = None
     data_security_level: DataSecurityLevel = DataSecurityLevel.GREEN

@@ -371,28 +371,80 @@ def _require_enum(enum_cls, value: Any, field_name: str):
         ) from err
 
 
-def parse_k0_sections(body: dict[str, Any]) -> K0SectionsSnapshot:
+def _optional_enum(
+    enum_cls, value: Any, field_name: str
+) -> tuple[Any | None, str | None]:
+    """Необязательное значение enum'а; отсутствие/`null`/`''` → «не задано».
+
+    Поле `object_type` К0-a объявлено обязательным (§3.1), но живой прогон
+    показал: СОД при незаполненном типе объекта присылал пустую строку, и
+    ГИП отклонял **весь** состав проекта (§3.4). Разбор поэтому устойчив к
+    трём формам «не задано»: поля нет, `null`, пустая строка. Две первые —
+    штатное «не сообщили», третья — дефект стороны СОД, о котором пишем
+    замечание в журнал. Неизвестное **непустое** значение остаётся отказом:
+    это уже не «не задано», а чужая правда.
+
+    Returns:
+        Пару «значение либо None» и «замечание либо None».
+    """
+    if value is None:
+        return None, None
+    text = str(value).strip()
+    if not text:
+        return None, (
+            f"{field_name}: пустая строка — трактуется как «не задано» (§3.1)"
+        )
+    try:
+        return enum_cls(text), None
+    except ValueError as err:
+        raise PullValidationError(
+            f"{field_name}: неизвестное значение {text!r}"
+        ) from err
+
+
+#: Замечание применения, когда тип объекта в снимке не задан: состав
+#: применяется, а вторая половина ключа пресета (`(stage, object_type)`, §3.3)
+#: остаётся неизвестной.
+K0_OBJECT_TYPE_UNKNOWN = (
+    "object_type не задан в снимке СОД: тип объекта проекта не обновлён, "
+    "пресет по проекту недоступен (§3.1)"
+)
+
+
+def parse_k0_sections(
+    body: dict[str, Any],
+) -> tuple[K0SectionsSnapshot, list[str]]:
     """Разобрать конверт снимка К0-a (§3.1) — весь состав проекта.
 
     Снимок **полный**: отсутствие кода в `sections` означает архивацию, а не
     «не пришло» (§3.4). Поэтому любая ошибка разбора отклоняет снимок целиком
     (`PullValidationError`) — частичное применение исказило бы состав.
 
+    Отдельный случай — `object_type`: поле объявлено обязательным, но его
+    отсутствие, `null` или пустая строка **не** отклоняют снимок. Разделы
+    применяются, а «тип объекта неизвестен» сохраняется как замечание
+    (`diagnostics`), потому что от него зависит только доступность пресета,
+    а не состав проекта.
+
     Args:
         body: Тело ответа СОД.
 
     Returns:
-        Разобранный снимок с проверенными полями.
+        Пару «разобранный снимок» и «замечания разбора» (для журнала).
 
     Raises:
         PullValidationError: Конверт или строка не соответствуют контракту.
     """
+    object_type, object_warning = _optional_enum(
+        ObjectType, body.get("object_type"), "object_type"
+    )
+    diagnostics = [object_warning] if object_warning else []
+    if object_type is None:
+        diagnostics.append(K0_OBJECT_TYPE_UNKNOWN)
     snapshot = K0SectionsSnapshot(
         project_code=_require_str(body.get("project_code"), "project_code"),
         project_stage=_require_str(body.get("project_stage"), "project_stage"),
-        object_type=_require_enum(
-            ObjectType, body.get("object_type"), "object_type"
-        ),
+        object_type=object_type,
         preset_key=_require_str(body.get("preset_key"), "preset_key"),
         payload_version=_optional_str(
             body.get("payload_version"), max_len=MAX_ID_LEN
@@ -447,7 +499,7 @@ def parse_k0_sections(body: dict[str, Any]) -> K0SectionsSnapshot:
         raise PullValidationError(
             "sections: повторяющиеся коды " + ", ".join(duplicates)
         )
-    return snapshot
+    return snapshot, diagnostics
 
 
 def parse_k0_preset(body: dict[str, Any]) -> K0PresetSnapshot:

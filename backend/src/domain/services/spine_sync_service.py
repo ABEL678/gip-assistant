@@ -23,6 +23,7 @@ SPINE_CONTRACTS не зафиксированы (планируемые Ф3.1/Ф
 
 from __future__ import annotations
 
+import logging
 import secrets
 import uuid
 from dataclasses import dataclass, field
@@ -69,7 +70,12 @@ from backend.src.domain.ports.repositories import (
     UserRepository,
 )
 from backend.src.domain.ports.spine_port import (
+    SpineAuthError,
+    SpineNotFoundError,
+    SpinePayloadConflictError,
+    SpinePayloadRejectedError,
     SpineRequest,
+    SpineScopeError,
     SpineUnavailableError,
 )
 from backend.src.domain.services.remark_mapping import map_remarks
@@ -120,13 +126,17 @@ from backend.src.domain.value_objects.spine_mirror import (
 )
 from backend.src.domain.value_objects.spine_pull import (
     PULL_STATUS_DUPLICATE,
+    PULL_STATUS_NOT_FOUND,
     PULL_STATUS_OK,
     PULL_STATUS_REJECTED,
+    PULL_STATUS_UNAVAILABLE,
     K3PullResult,
     K4PullResult,
     K5Presentation,
     K5PullResult,
 )
+
+logger = logging.getLogger(__name__)
 
 # PROVISIONAL: пути К1/К2 вниз (Ф3.1 СОД ещё не зафиксировал).
 K1_SCHEMA = "k1-backlog-v1"
@@ -371,7 +381,11 @@ class SpineSyncService:
         )
         try:
             response = await self._call_service.execute(request)
-        except SpineUnavailableError as err:
+        except (SpineUnavailableError, SpineNotFoundError) as err:
+            # 404 на push — не «недоступность», но поведение push оставлено
+            # прежним: недоставленное уходит в очередь. Отдельная политика для
+            # 404 на push — вне этой задачи; здесь важно, что класс стал
+            # отдельным (pull различает `not_found`, §2.3) и не потерялся.
             entry = await self._enqueue(
                 contract=SpineContract.K1,
                 path=request.path,
@@ -601,7 +615,9 @@ class SpineSyncService:
         )
         try:
             response = await self._call_service.execute(request)
-        except SpineUnavailableError as err:
+        except (SpineUnavailableError, SpineNotFoundError) as err:
+            # См. комментарий в push_backlog_items: 404 сохраняет прежний путь
+            # «недоставленное → очередь».
             entry = await self._enqueue(
                 contract=SpineContract.K2,
                 path=request.path,
@@ -1120,7 +1136,7 @@ class SpineSyncService:
             )
         project = await self._project_repo.get_by_code(project_code)
         if project is None:
-            return self._mirror_rejected(
+            return await self._mirror_rejected(
                 project_code, "проект не найден", payload_version=None
             )
         request = SpineRequest(
@@ -1133,40 +1149,84 @@ class SpineSyncService:
             external_ids=[project_code],
             request_id=uuid.uuid4().hex,
         )
-        response = await self._call_service.execute(request)
+        try:
+            response = await self._call_service.execute(request)
+        except SpineNotFoundError as err:
+            # 404 СОД — отдельный исход (§2.3): источника там нет, зеркало не
+            # меняется. Раньше проваливался в общий `SpineUnavailableError`.
+            return await self._mirror_rejected(
+                project_code,
+                f"состав проекта не найден в СОД (404): {err}",
+                payload_version=None,
+                http_status=404,
+                request_id=request.request_id,
+                status=PULL_STATUS_NOT_FOUND,
+            )
+        except SpineUnavailableError as err:
+            return await self._mirror_rejected(
+                project_code,
+                f"СОД недоступен: {err}",
+                payload_version=None,
+                request_id=request.request_id,
+                status=PULL_STATUS_UNAVAILABLE,
+            )
+        except (
+            SpineAuthError,
+            SpineScopeError,
+            SpinePayloadRejectedError,
+            SpinePayloadConflictError,
+        ) as err:
+            return await self._mirror_rejected(
+                project_code,
+                f"СОД отклонил вызов: {err}",
+                payload_version=None,
+                request_id=request.request_id,
+            )
         if response.final_status == SpineCallStatus.SKIPPED:
-            return self._mirror_rejected(
-                project_code, "спайн отключён (skipped)", payload_version=None
+            return await self._mirror_rejected(
+                project_code,
+                "спайн отключён (skipped)",
+                payload_version=None,
+                request_id=request.request_id,
+                call_status=SpineCallStatus.SKIPPED,
             )
         body = response.body
         if not isinstance(body, dict) or not body:
-            return self._mirror_rejected(
+            return await self._mirror_rejected(
                 project_code,
                 "ответ СОД пуст или не является объектом",
                 payload_version=None,
+                request_id=request.request_id,
+                http_status=response.http_status,
             )
         schema = str(body.get("schema_version") or K0_SECTIONS_SCHEMA)
         if schema != K0_SECTIONS_SCHEMA:
-            return self._mirror_rejected(
+            return await self._mirror_rejected(
                 project_code,
                 f"неизвестная версия схемы: {schema} "
                 f"(поддерживается: {K0_SECTIONS_SCHEMA})",
                 payload_version=None,
+                request_id=request.request_id,
+                http_status=response.http_status,
             )
         try:
-            snapshot = parse_k0_sections(body)
+            snapshot, parse_diagnostics = parse_k0_sections(body)
         except PullValidationError as err:
-            return self._mirror_rejected(
+            return await self._mirror_rejected(
                 project_code,
                 f"снимок состава отклонён: {err}",
                 payload_version=None,
+                request_id=request.request_id,
+                http_status=response.http_status,
             )
         if snapshot.project_code != project_code:
-            return self._mirror_rejected(
+            return await self._mirror_rejected(
                 project_code,
                 "снимок относится к другому проекту: "
                 f"{snapshot.project_code} ≠ {project_code}",
                 payload_version=None,
+                request_id=request.request_id,
+                http_status=response.http_status,
             )
 
         payload_version = snapshot.payload_version or message_payload_version(
@@ -1176,7 +1236,9 @@ class SpineSyncService:
 
         existing = await self._section_repo.list_by_project(project.id)
         by_code = {section.code: section for section in existing}
-        diagnostics: list[str] = []
+        diagnostics: list[str] = list(parse_diagnostics)
+        for line in parse_diagnostics:
+            logger.warning("К0-a %s: %s", project_code, line)
         created = updated = archived = orphaned = 0
         seen: set[str] = set()
         for row in snapshot.sections:
@@ -1224,7 +1286,13 @@ class SpineSyncService:
         # Г4: тип объекта — зеркало значения СОД, второй половины ключа
         # пресета (§3.3). Стадия не перезаписывается: у СОД шкала `P`/`RD`,
         # у ГИП `EP`/`PP`/`PD`/`RD` — это поток 4A/К1, а не К0.
-        object_type_changed = project.object_type != snapshot.object_type
+        # «Тип не задан» (поле отсутствует/`null`/`""`) — не повод стирать
+        # известное значение и не повод отклонять состав: разделы применяются,
+        # а неизвестность типа остаётся замечанием и пустым полем проекта.
+        object_type_changed = (
+            snapshot.object_type is not None
+            and project.object_type != snapshot.object_type
+        )
         if object_type_changed:
             project.object_type = snapshot.object_type
             await self._project_repo.save(project)
@@ -1243,12 +1311,16 @@ class SpineSyncService:
             external_ids=[project_code],
             payload_version=payload_version,
             status=SpineCallStatus.OK if changed else SpineCallStatus.SKIPPED,
+            # Замечания разбора (например, пустой `object_type`) — в журнал
+            # применения: это единственная текстовая графа строки `from_sod`.
+            error="; ".join(parse_diagnostics) or None,
             request_id=request.request_id,
             http_status=response.http_status,
         )
         return K0SectionsPullResult(
             status=status,
             project_code=project_code,
+            object_type=project.object_type,
             created=created,
             updated=updated,
             archived=archived,
@@ -1304,41 +1376,74 @@ class SpineSyncService:
             external_ids=[preset_key],
             request_id=uuid.uuid4().hex,
         )
-        response = await self._call_service.execute(request)
+        try:
+            response = await self._call_service.execute(request)
+        except SpineNotFoundError as err:
+            return await self._preset_rejected(
+                f"пресет не найден в СОД (404): {err}",
+                preset_key=preset_key,
+                request_id=request.request_id,
+                status=PULL_STATUS_NOT_FOUND,
+            )
+        except SpineUnavailableError as err:
+            return await self._preset_rejected(
+                f"СОД недоступен: {err}",
+                preset_key=preset_key,
+                request_id=request.request_id,
+                status=PULL_STATUS_UNAVAILABLE,
+            )
+        except (
+            SpineAuthError,
+            SpineScopeError,
+            SpinePayloadRejectedError,
+            SpinePayloadConflictError,
+        ) as err:
+            return await self._preset_rejected(
+                f"СОД отклонил вызов: {err}",
+                preset_key=preset_key,
+                request_id=request.request_id,
+            )
         if response.final_status == SpineCallStatus.SKIPPED:
-            return K0PresetPullResult(
+            return await self._preset_rejected(
+                "спайн отключён (skipped)",
+                preset_key=preset_key,
+                request_id=request.request_id,
                 status=MIRROR_STATUS_SKIPPED,
-                diagnostics=["спайн отключён (skipped)"],
+                call_status=SpineCallStatus.SKIPPED,
             )
         body = response.body
         if not isinstance(body, dict) or not body:
-            return K0PresetPullResult(
-                status=PULL_STATUS_REJECTED,
-                diagnostics=["ответ СОД пуст или не является объектом"],
+            return await self._preset_rejected(
+                "ответ СОД пуст или не является объектом",
+                preset_key=preset_key,
+                request_id=request.request_id,
+                http_status=response.http_status,
             )
         schema = str(body.get("schema_version") or K0_PRESET_SCHEMA)
         if schema != K0_PRESET_SCHEMA:
-            return K0PresetPullResult(
-                status=PULL_STATUS_REJECTED,
-                diagnostics=[
-                    f"неизвестная версия схемы: {schema} "
-                    f"(поддерживается: {K0_PRESET_SCHEMA})"
-                ],
+            return await self._preset_rejected(
+                f"неизвестная версия схемы: {schema} "
+                f"(поддерживается: {K0_PRESET_SCHEMA})",
+                preset_key=preset_key,
+                request_id=request.request_id,
+                http_status=response.http_status,
             )
         try:
             snapshot = parse_k0_preset(body)
         except PullValidationError as err:
-            return K0PresetPullResult(
-                status=PULL_STATUS_REJECTED,
-                diagnostics=[f"пресет отклонён: {err}"],
+            return await self._preset_rejected(
+                f"пресет отклонён: {err}",
+                preset_key=preset_key,
+                request_id=request.request_id,
+                http_status=response.http_status,
             )
         if snapshot.preset_key != preset_key:
-            return K0PresetPullResult(
-                status=PULL_STATUS_REJECTED,
-                diagnostics=[
-                    "пресет относится к другой паре «стадия + тип объекта»: "
-                    f"{snapshot.preset_key} ≠ {preset_key}"
-                ],
+            return await self._preset_rejected(
+                "пресет относится к другой паре «стадия + тип объекта»: "
+                f"{snapshot.preset_key} ≠ {preset_key}",
+                preset_key=preset_key,
+                request_id=request.request_id,
+                http_status=response.http_status,
             )
         payload_version = snapshot.payload_version or message_payload_version(
             K0_PRESET_SCHEMA, body
@@ -1359,17 +1464,64 @@ class SpineSyncService:
             fetched_at=received_at,
         )
 
-    @staticmethod
-    def _mirror_rejected(
+    async def _mirror_rejected(
+        self,
         project_code: str,
         reason: str,
         *,
         payload_version: str | None,
+        http_status: int | None = None,
+        request_id: str | None = None,
+        status: str = PULL_STATUS_REJECTED,
+        call_status: SpineCallStatus = SpineCallStatus.FAILED,
     ) -> K0SectionsPullResult:
-        """Отказ применения снимка: зеркало не меняется, статус `rejected`."""
+        """Отказ применения снимка: зеркало не меняется, строка журнала — да.
+
+        Журнал ведётся на **каждый** исход pull (успех, отказ, ошибка): иначе
+        число вызовов (`to_sod`) и число применений (`from_sod`) расходится и
+        по журналу нельзя понять, чем кончилась отправка (найдено живым
+        прогоном: 7 отправок против 6 применений). `reason` уходит в графу
+        `error` строки `from_sod` вместе с `http_status`, если он известен.
+        """
+        await self._call_service.record_inbound(
+            contract=SpineContract.K0,
+            external_ids=[project_code],
+            payload_version=payload_version,
+            status=call_status,
+            error=reason,
+            request_id=request_id,
+            http_status=http_status,
+        )
         return K0SectionsPullResult(
-            status=PULL_STATUS_REJECTED,
+            status=status,
             project_code=project_code,
+            diagnostics=[reason],
+            payload_version=payload_version,
+        )
+
+    async def _preset_rejected(
+        self,
+        reason: str,
+        *,
+        preset_key: str,
+        payload_version: str | None = None,
+        http_status: int | None = None,
+        request_id: str | None = None,
+        status: str = PULL_STATUS_REJECTED,
+        call_status: SpineCallStatus = SpineCallStatus.FAILED,
+    ) -> K0PresetPullResult:
+        """Отказ получения пресета: строка применения пишется так же, как у К0-a."""
+        await self._call_service.record_inbound(
+            contract=SpineContract.K0,
+            external_ids=[preset_key],
+            payload_version=payload_version,
+            status=call_status,
+            error=reason,
+            request_id=request_id,
+            http_status=http_status,
+        )
+        return K0PresetPullResult(
+            status=status,
             diagnostics=[reason],
             payload_version=payload_version,
         )

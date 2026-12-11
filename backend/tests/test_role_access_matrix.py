@@ -177,6 +177,16 @@ BODY_SAMPLES = {
     ("PATCH", "/api/projects/{project_id}/members/{member_id}"): {
         "role_in_project": "observer"
     },
+    # Контракт К0 (ред. 2.1 §3, живой прогон 12.12.2026): тело у триггеров
+    # своё, и `release_stage_id`-заготовка давала 422 от Pydantic ещё до
+    # `require_gip_or_admin` — кейс измерял бы валидацию, а не права.
+    ("POST", "/api/spine/pull/k0-sections"): {
+        "project_code": "MATRIX-SPINE"
+    },
+    ("POST", "/api/spine/pull/k0-presets"): {
+        "stage": "P",
+        "object_type": "residential",
+    },
     ("PATCH", "/api/projects/{project_id}/owner"): {
         "new_owner_id": str(uuid4())
     },

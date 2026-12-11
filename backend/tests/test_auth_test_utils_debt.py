@@ -63,15 +63,20 @@ GUARD_STUB_MODULES = {
     "test_rfis_routes.py": 19,
     "test_route_200.py": 1,
     "test_spine_pull_routes.py": 6,
+    "test_spine_k0_routes.py": 15,
     "test_spine_routes.py": 6,
 }
 
-BASELINE_MODULES = 19
+BASELINE_MODULES = 20
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
 #: проверяет именно отсутствие 403 по роли — то есть заглушка гварда не влияет
 #: на измерение. Рост реестра — следствие нового кейса, а не нового долга.
-BASELINE_TEST_FUNCTIONS = 157
+#: 12.12.2026: `test_spine_k0_routes.py` (15) — роут-тесты исходов применения
+#: К0 (HTTP-коды, тело, отсутствие UUID); изоляцию они не измеряют, гвард
+#: заглушён так же, как в уже учтённых `test_spine_pull_routes.py`/
+#: `test_spine_routes.py`, поэтому модуль в реестре, а не вне его.
+BASELINE_TEST_FUNCTIONS = 172
 
 
 def _test_functions(tree: ast.AST) -> int:

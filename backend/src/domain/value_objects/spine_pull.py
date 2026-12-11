@@ -20,6 +20,12 @@ from backend.src.domain.value_objects.enums import (
 PULL_STATUS_OK = "ok"
 PULL_STATUS_DUPLICATE = "duplicate"
 PULL_STATUS_REJECTED = "rejected"
+#: Вызов дошёл до СОД, но источника там нет (404, §2.3): это не отказ данных,
+#: а честное «не найдено» — приёмник обязан отличать его от `rejected`.
+PULL_STATUS_NOT_FOUND = "not_found"
+#: Вызов не состоялся (транспорт, таймаут, недоступность СОД): применение не
+#: начиналось, но строка журнала с причиной пишется как на любой исход.
+PULL_STATUS_UNAVAILABLE = "unavailable"
 
 
 @dataclass

@@ -15,6 +15,7 @@ from backend.src.domain.ports.repositories import SpineCallLogRepository
 from backend.src.domain.ports.spine_port import (
     SpineAttempt,
     SpineAuthError,
+    SpineNotFoundError,
     SpinePayloadConflictError,
     SpinePayloadRejectedError,
     SpinePort,
@@ -152,6 +153,8 @@ class SpineCallService:
             raise SpineAuthError(response.error or "unauthorized")
         if code == 403:
             raise SpineScopeError(response.error or "forbidden")
+        if code == 404:
+            raise SpineNotFoundError(response.error or "not found")
         if code == 409:
             raise SpinePayloadConflictError(response.error or "conflict")
         if code in (400, 422):

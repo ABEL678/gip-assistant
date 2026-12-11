@@ -37,6 +37,10 @@ PROVISIONAL_CONTRACT_SCOPES: dict[SpineContract, str] = {
 _MAX_ERROR_LEN = 500
 _MAX_BODY_CHARS = 2000
 
+#: Предел краткой причины в тексте ошибки: тело ответа СОД (HTML-страница
+#: прокси, длинный JSON) не должно съедать журнал и диагностику.
+_MAX_REASON_CHARS = 200
+
 
 class SpineClient(SpinePort):
     """HTTP-клиент СОД: Bearer, scopes-префлайт, ретраи с лимитом."""
@@ -79,6 +83,46 @@ class SpineClient(SpinePort):
         if self._api_token:
             text = text.replace(self._api_token, "***")
         return text[:_MAX_ERROR_LEN]
+
+    @classmethod
+    def _brief_reason(cls, response: httpx.Response) -> str:
+        """Краткая причина из тела ответа: `error`/`detail`, иначе текст.
+
+        Пустое тело — не повод отдавать пустую строку (живой прогон:
+        `SpineUnavailableError("HTTP 503: ")`, причина потеряна). Порядок
+        источников: поле конверта ошибок §2.2 (`error`, `detail`, `message`),
+        затем тело как текст, затем `reason_phrase` протокола, и только потом
+        явное «пустой ответ».
+        """
+        text = response.text or ""
+        parsed = cls._parse_body(text)
+        brief = text
+        if isinstance(parsed, dict) and "raw" not in parsed:
+            for key in ("error", "detail", "message"):
+                value = parsed.get(key)
+                if isinstance(value, str) and value.strip():
+                    brief = value
+                    break
+        brief = " ".join(brief.split())[:_MAX_REASON_CHARS]
+        return (
+            brief
+            or (response.reason_phrase or "").strip()
+            or "пустой ответ"
+        )
+
+    def _http_error(
+        self, status_code: int, url: str, response: httpx.Response
+    ) -> str:
+        """Текст ошибки HTTP: код, статус, URL и краткая причина (§2.2).
+
+        Токена в тексте нет (он не входит ни в URL, ни в `reason_phrase`), а
+        `_sanitize` страхует случай, когда СОД эхом вернул присланный заголовок.
+        """
+        reason = (response.reason_phrase or "").strip()
+        head = f"HTTP {status_code} {reason}".rstrip()
+        return self._sanitize(
+            f"{head} {url}: {self._brief_reason(response)}"
+        )
 
     def _scope_preflight(self, contract: SpineContract) -> str | None:
         """Вернуть причину пропуска, если scope отсутствует (пусто = off)."""
@@ -192,9 +236,7 @@ class SpineClient(SpinePort):
                     attempts=attempts,
                 )
 
-            last_error = self._sanitize(
-                f"HTTP {status_code}: {response.text}"
-            )
+            last_error = self._http_error(status_code, url, response)
             retryable = status_code == 429 or status_code >= 500
             attempts.append(
                 SpineAttempt(

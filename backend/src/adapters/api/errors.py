@@ -4,6 +4,9 @@
 `SpinePayloadConflictError`/`ExternalIdLinkConflictError` → 409,
 `SpinePayloadRejectedError` → 400, `SpineScopeError` → 403,
 `SpineAuthError` → 502, `SpineUnavailableError` → 202 (`queued`).
+`SpineNotFoundError` (404 от СОД, §2.3) отдельного обработчика не имеет:
+pull К0 разбирает его в домене и отдаёт исходом `not_found`, а для остальных
+контуров он попадает в нейтральный `SpineError` → 502.
 
 Инвариант §6.2 плана 5.3: текст исключения в тело ответа **не попадает** —
 `detail` фиксирован для каждого обработчика. Диагностический текст (уже

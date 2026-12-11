@@ -32,6 +32,80 @@ class SpinePullRequest(BaseModel):
     release_stage_id: UUID
 
 
+class SpineK0SectionsPullRequest(BaseModel):
+    """Тело запроса pull состава разделов проекта (К0-a, действие ГИПа)."""
+
+    project_code: str = Field(min_length=1, max_length=100)
+
+
+class SpineK0PresetPullRequest(BaseModel):
+    """Тело запроса пресета-образца (К0-b): пара «стадия + тип объекта» (§3.3).
+
+    Пара, а не одна стадия: матрица СОД — `PRESETS[(stage, object_type)]`.
+    Тип объекта задаётся явно, потому что у проекта ГИПа он может быть ещё
+    неизвестен (К0-a не применялся или СОД его не сообщил).
+    """
+
+    stage: str = Field(min_length=1, max_length=10)
+    object_type: str = Field(min_length=1, max_length=20)
+
+
+class SpineK0SectionsPullResult(BaseModel):
+    """Ответ pull К0-a: счётчики применения зеркала, без UUID и без id БД.
+
+    `status`: `ok`, `duplicate`, `rejected` (отказ до записи), `skipped`
+    (зеркало/спайн не сконфигурированы), `not_found` (в СОД нет состава
+    проекта, 404) и `unavailable` (вызов не состоялся).
+    `object_type` — тип объекта проекта после применения; `null` значит
+    «СОД его не сообщил»: состав применён, пресет по проекту недоступен.
+    """
+
+    status: Literal[
+        "ok", "duplicate", "rejected", "skipped", "not_found", "unavailable"
+    ]
+    contract: SpineContract
+    project_code: str
+    object_type: str | None = None
+    created: int = 0
+    updated: int = 0
+    archived: int = 0
+    orphan_referenced: int = 0
+    diagnostics: list[str] = Field(default_factory=list)
+    payload_version: str | None = None
+    fetched_at: datetime | None = None
+
+
+class SpineK0PresetSectionRead(BaseModel):
+    """Строка пресета-образца К0-b в ответе роута (§3.3)."""
+
+    code: str
+    name: str
+    order: int
+    parent_code: str | None = None
+    canonical_mark: str | None = None
+    note: str | None = None
+
+
+class SpineK0PresetPullResult(BaseModel):
+    """Ответ pull К0-b: разобранный пресет-образец либо отказ.
+
+    К0-b — образец, а не правда проекта: запись в БД не выполняется (§3.3).
+    """
+
+    status: Literal[
+        "ok", "rejected", "skipped", "not_found", "unavailable"
+    ]
+    contract: SpineContract
+    preset_key: str | None = None
+    stage: str | None = None
+    object_type: str | None = None
+    template: str | None = None
+    sections: list[SpineK0PresetSectionRead] = Field(default_factory=list)
+    diagnostics: list[str] = Field(default_factory=list)
+    payload_version: str | None = None
+    fetched_at: datetime | None = None
+
+
 class SpinePullResult(BaseModel):
     """Единый ответ pull-роутов: без UUID и без внутренних идентификаторов.
 

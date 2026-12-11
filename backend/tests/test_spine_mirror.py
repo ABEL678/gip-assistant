@@ -34,13 +34,16 @@ from backend.src.domain.services.spine_sync_service import SpineSyncService
 from backend.src.domain.value_objects.enums import (
     ObjectType,
     SectionMirrorState,
+    SpineCallStatus,
     SpineContract,
 )
 from backend.src.domain.value_objects.spine_mirror import MIRROR_STATUS_SKIPPED
 from backend.src.domain.value_objects.spine_pull import (
     PULL_STATUS_DUPLICATE,
+    PULL_STATUS_NOT_FOUND,
     PULL_STATUS_OK,
     PULL_STATUS_REJECTED,
+    PULL_STATUS_UNAVAILABLE,
 )
 from backend.tests.spine_test_utils import (
     SodMock,
@@ -403,3 +406,205 @@ async def test_project_object_type_not_reset_by_other_stage(spine_session):
     fresh = await bundle.project_repo.get_by_id(project.id)
     assert fresh.object_type is ObjectType.INDUSTRIAL
     assert fresh.stage == "PD", "стадия приходит потоком 4A/К1, не К0"
+
+
+# ----------------------------------------------------------------------
+# Живой прогон 12.12.2026: незаполненный `object_type` не роняет пакет (§3.1)
+# ----------------------------------------------------------------------
+
+
+async def _inbound_rows(bundle, external_id: str):
+    """Строки журнала применения (`from_sod`) по одному идентификатору."""
+    log_repo = SqlAlchemySpineCallLogRepository(bundle.session)
+    entries = await log_repo.list_recent(
+        30, contract=SpineContract.K0, external_id=external_id
+    )
+    return [entry for entry in entries if entry.direction.value == "from_sod"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_pull_sections_absent_object_type_applies_sections(spine_session):
+    """Поля `object_type` нет: состав применяется, тип проекта остаётся пустым."""
+    project = await seed_project(spine_session)
+    body = k0_sections_body(project.code)
+    del body["object_type"]
+    sod = SodMock()
+    sod.bodies["sections"] = body
+    bundle = make_pull_bundle(spine_session, sod)
+
+    result = await bundle.sync.pull_sections(project.code)
+
+    assert result.status == PULL_STATUS_OK
+    assert result.created == 2, "разделы применяются и без типа объекта"
+    assert result.object_type is None
+    assert "АР" in await _mirror(bundle, project.id)
+    fresh = await bundle.project_repo.get_by_id(project.id)
+    assert fresh.object_type is None, "тип не подставляется локальной правдой"
+    assert any("object_type не задан" in line for line in result.diagnostics)
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_pull_sections_null_object_type_applies_sections(spine_session):
+    """`object_type: null` — тот же исход, что и отсутствие поля."""
+    project = await seed_project(spine_session)
+    sod = SodMock()
+    sod.bodies["sections"] = k0_sections_body(project.code, object_type=None)
+    bundle = make_pull_bundle(spine_session, sod)
+
+    result = await bundle.sync.pull_sections(project.code)
+
+    assert result.status == PULL_STATUS_OK
+    assert result.created == 2
+    assert result.object_type is None
+    fresh = await bundle.project_repo.get_by_id(project.id)
+    assert fresh.object_type is None
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_pull_sections_empty_object_type_warns_but_applies(spine_session):
+    """Пустая строка (дефект СОД): пакет не рушится, но замечание в журнале."""
+    project = await seed_project(spine_session)
+    sod = SodMock()
+    sod.bodies["sections"] = k0_sections_body(project.code, object_type="")
+    bundle = make_pull_bundle(spine_session, sod)
+
+    result = await bundle.sync.pull_sections(project.code)
+
+    assert result.status == PULL_STATUS_OK
+    assert result.created == 2
+    assert result.object_type is None
+    assert any("пустая строка" in line for line in result.diagnostics)
+    rows = await _inbound_rows(bundle, project.code)
+    assert len(rows) == 1
+    assert rows[0].status == SpineCallStatus.OK
+    assert "пустая строка" in (rows[0].error or ""), (
+        "предупреждение обязано попасть в журнал применения"
+    )
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_pull_sections_unknown_object_type_still_rejected(spine_session):
+    """Непустое неизвестное значение — чужая правда, а не «не задано»."""
+    project = await seed_project(spine_session)
+    sod = SodMock()
+    sod.bodies["sections"] = k0_sections_body(project.code, object_type="bridge")
+    bundle = make_pull_bundle(spine_session, sod)
+
+    result = await bundle.sync.pull_sections(project.code)
+
+    assert result.status == PULL_STATUS_REJECTED
+    assert "object_type" in result.diagnostics[0]
+    assert await _mirror(bundle, project.id) == {}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_pull_sections_absent_object_type_keeps_known_type(spine_session):
+    """Известный тип объекта не стирается приходом «не задано»."""
+    project = await seed_project(spine_session)
+    sod = SodMock()
+    sod.bodies["sections"] = k0_sections_body(
+        project.code, object_type="industrial"
+    )
+    bundle = make_pull_bundle(spine_session, sod)
+    await bundle.sync.pull_sections(project.code)
+
+    body = k0_sections_body(project.code)
+    del body["object_type"]
+    sod.bodies["sections"] = body
+    second = await bundle.sync.pull_sections(project.code)
+
+    fresh = await bundle.project_repo.get_by_id(project.id)
+    assert fresh.object_type is ObjectType.INDUSTRIAL
+    assert second.status == PULL_STATUS_DUPLICATE
+
+
+# ----------------------------------------------------------------------
+# Живой прогон 12.12.2026: любой исход оставляет строку применения (§2.3)
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_pull_sections_schema_refusal_writes_journal_row(spine_session):
+    """Отказ по схеме пишет `from_sod` с причиной, зеркало не меняется."""
+    project = await seed_project(spine_session)
+    sod = SodMock()
+    sod.bodies["sections"] = k0_sections_body(
+        project.code, schema="k0-sections-v2"
+    )
+    bundle = make_pull_bundle(spine_session, sod)
+
+    result = await bundle.sync.pull_sections(project.code)
+
+    assert result.status == PULL_STATUS_REJECTED
+    rows = await _inbound_rows(bundle, project.code)
+    assert len(rows) == 1, "на отказ — ровно одна строка применения"
+    assert rows[0].status == SpineCallStatus.FAILED
+    assert "неизвестная версия схемы" in (rows[0].error or "")
+    assert await _mirror(bundle, project.id) == {}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_pull_sections_404_is_not_found_and_journaled(spine_session):
+    """404 от СОД — отдельный исход `not_found`, а не «СОД недоступен»."""
+    project = await seed_project(spine_session)
+    sod = SodMock()
+    sod.status_codes["sections"] = 404
+    bundle = make_pull_bundle(spine_session, sod)
+
+    result = await bundle.sync.pull_sections(project.code)
+
+    assert result.status == PULL_STATUS_NOT_FOUND
+    assert "404" in result.diagnostics[0]
+    assert await _mirror(bundle, project.id) == {}
+    rows = await _inbound_rows(bundle, project.code)
+    assert len(rows) == 1
+    assert rows[0].status == SpineCallStatus.FAILED
+    assert rows[0].http_status == 404
+    assert "404" in (rows[0].error or "")
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_pull_sections_sod_down_is_unavailable_and_journaled(spine_session):
+    """Недоступность СОД: исход `unavailable` и причина в журнале."""
+    project = await seed_project(spine_session)
+    sod = SodMock()
+    sod.status_codes["sections"] = 503
+    bundle = make_pull_bundle(spine_session, sod)
+
+    result = await bundle.sync.pull_sections(project.code)
+
+    assert result.status == PULL_STATUS_UNAVAILABLE
+    assert "503" in result.diagnostics[0]
+    rows = await _inbound_rows(bundle, project.code)
+    assert len(rows) == 1
+    assert rows[0].status == SpineCallStatus.FAILED
+    assert "503" in (rows[0].error or "")
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_pull_presets_404_is_not_found(spine_session):
+    """К0-b: 404 по паре «стадия + тип объекта» — `not_found`, не падение."""
+    sod = SodMock()
+    sod.status_codes["section-presets"] = 404
+    bundle = make_pull_bundle(spine_session, sod)
+
+    result = await bundle.sync.pull_presets("P", ObjectType.LINEAR)
+
+    assert result.status == PULL_STATUS_NOT_FOUND
+    rows = await _inbound_rows(bundle, "P:linear")
+    assert len(rows) == 1
+    assert rows[0].status == SpineCallStatus.FAILED
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_pull_presets_refusal_writes_journal_row(spine_session):
+    """К0-b: отказ по другой паре тоже оставляет строку применения."""
+    sod = SodMock()
+    sod.bodies["section-presets"] = k0_preset_body(stage="RD", object_type="linear")
+    bundle = make_pull_bundle(spine_session, sod)
+
+    await bundle.sync.pull_presets("P", ObjectType.LINEAR)
+
+    rows = await _inbound_rows(bundle, "P:linear")
+    assert len(rows) == 1
+    assert "другой паре" in (rows[0].error or "")

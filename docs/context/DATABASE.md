@@ -5,7 +5,9 @@
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
 **Версия:** 2.3
-**Обновлено:** 11.12.2026 (контракт спайна ред. 2.1, шаги Г4/Г5: `projects.object_type` (enum `object_type`), `project_sections.mirror_state` (enum `section_mirror_state`), значение `K0` в enum `spine_contract`; миграции `f0a1b2c3d4e5`, `f1b2c3d4e5f6`, `f2c3d4e5f6a7`; ранее — 10.12.2026 (гейты П-1 «двойная запись владельца» и TOCTOU разделов: **схема не менялась, миграции нет** — инвариант владельца и атомарные `DELETE`/`UPDATE` разделов; ранее — 10.12.2026, пакет «модель ролей», R1.2: `organizations`, `project_members`, `organization_id` у `users`/`projects`, backfill владельцев, миграция `b8c9d0e1f2a3`; 09.12.2026, шаг 5.3: pull К3/К4/К5 — `stage_progress`, `presentation_outcomes`, `backlog_item_rfi_links`, миграция `d5f6a7b8c9d0`; шаг 5.2: спайн-клиент, К1/К2 вниз, очередь `spine_outbox`, решения со следом, миграция `c3d4e5f6a7b8`; шаг 5.1: модели состава работ + реестр `external_id` + журнал спайна, миграция `97e9e6e85214`; fix/type-drift: `project_standards.value` JSON→JSONB, миграция `8f3c1a7d2b64`))
+**Обновлено:** 12.12.2026 (дефекты живого прогона: **схема не менялась,
+миграции не нужны** — `object_type` у `projects` уже nullable, новые исходы
+пишутся в существующие графы `spine_call_log`; ранее — 11.12.2026 (контракт спайна ред. 2.1, шаги Г4/Г5: `projects.object_type` (enum `object_type`), `project_sections.mirror_state` (enum `section_mirror_state`), значение `K0` в enum `spine_contract`; миграции `f0a1b2c3d4e5`, `f1b2c3d4e5f6`, `f2c3d4e5f6a7`; ранее — 10.12.2026 (гейты П-1 «двойная запись владельца» и TOCTOU разделов: **схема не менялась, миграции нет** — инвариант владельца и атомарные `DELETE`/`UPDATE` разделов; ранее — 10.12.2026, пакет «модель ролей», R1.2: `organizations`, `project_members`, `organization_id` у `users`/`projects`, backfill владельцев, миграция `b8c9d0e1f2a3`; 09.12.2026, шаг 5.3: pull К3/К4/К5 — `stage_progress`, `presentation_outcomes`, `backlog_item_rfi_links`, миграция `d5f6a7b8c9d0`; шаг 5.2: спайн-клиент, К1/К2 вниз, очередь `spine_outbox`, решения со следом, миграция `c3d4e5f6a7b8`; шаг 5.1: модели состава работ + реестр `external_id` + журнал спайна, миграция `97e9e6e85214`; fix/type-drift: `project_standards.value` JSON→JSONB, миграция `8f3c1a7d2b64`))
 
 **СУБД:** PostgreSQL 15+
 **ORM:** SQLAlchemy 2.0 async
@@ -796,13 +798,23 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 
 ### 2.32. spine_call_log
 
-**Назначение:** каркас журнала вызовов спайна (К1–К5, шаг 5.1). `external_ids` —
+**Назначение:** каркас журнала вызовов спайна (К0–К5, шаг 5.1). `external_ids` —
 только идентификаторы обмена, внутренние UUID не пишутся.
+
+**Инвариант строк (уточнён 12.12.2026 по живому прогону):** на логический
+вызов pull пишется строка `to_sod` на каждую HTTP-попытку **и ровно одна**
+строка применения `from_sod` — при любом исходе: успех, отказ (схема/разбор/
+чужой проект/404) и ошибка (недоступность СОД). В отказе причина лежит в
+`error`, код ответа — в `http_status`; для успешного применения с замечаниями
+(например, пустой `object_type` в К0-a) замечание также пишется в `error`,
+потому что это единственная текстовая графа строки `from_sod`. Иначе число
+отправок и число применений в журнале расходится и по нему нельзя понять,
+чем кончился вызов.
 
 | Поле | Тип | Обяз. | Комментарий |
 |---|---|---|---|
 | id | UUID | да | PK |
-| contract | spine_contract | да | PG enum: `K1`…`K5` |
+| contract | spine_contract | да | PG enum: `K0`…`K5` |
 | direction | spine_direction | да | PG enum: `to_sod` / `from_sod` |
 | external_ids | JSONB (`list[str]`) | да | набор external_id вызова; server_default `'[]'::jsonb` |
 | status | spine_call_status | да | PG enum: `ok`/`failed`/`timeout`/`skipped` |

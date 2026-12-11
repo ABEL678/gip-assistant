@@ -608,6 +608,13 @@ psycopg2), MCP SDK `mcp==1.30.0`, FastMCP + Streamable HTTP, `GET /healthz`
 **Журнал:** `domain/services/spine_call_service.py` — на каждую попытку пишет
 `spine_call_log` (контракт, направление, `external_ids`, статус, длительность,
 ошибка, `http_status`, `request_id`); пропуски без сети — `record_skipped`.
+Классы ошибок различают исходы контракта, а не сваливают их в «недоступен»:
+`SpineNotFoundError` — 404 (§2.3, «источника нет»), `SpineAuthError` — 401,
+`SpineScopeError` — 403, `SpinePayloadRejectedError` — 400/422,
+`SpinePayloadConflictError` — 409, `SpineUnavailableError` — транспорт, таймаут,
+5xx. Текст ошибки HTTP несёт код, `reason_phrase`, URL и краткую причину из
+конверта §2.2 (`error`/`detail`), без токена; пустое тело даёт «пустой ответ»,
+а не пустую строку.
 
 **Очередь:** `spine_outbox` + `SpineOutboxService` — отказ СОД не блокирует
 производственный контур; дедуп по `call_key`, supersede по режиму/решению,
@@ -630,7 +637,17 @@ psycopg2), MCP SDK `mcp==1.30.0`, FastMCP + Streamable HTTP, `GET /healthz`
 «стадия + тип объекта», **только чтение** (образец, не правда проекта; запись
 пресетов — шаг Г1). `object_type` проекта — тоже зеркало значения СОД.
 Разбор — чистые функции `spine_pull_validation.py` (`parse_k0_sections`,
-`parse_k0_preset`), домен без I/O.
+`parse_k0_preset`), домен без I/O. Устойчивость разбора (живой прогон
+12.12.2026): `object_type` может отсутствовать, быть `null` или прийти пустой
+строкой — состав применяется, «тип объекта неизвестен» остаётся замечанием
+(`K0SectionsPullResult.object_type is None`, диагностика и графа `error` строки
+`from_sod`), проект не получает выдуманного значения, пресет по нему
+недоступен; неизвестное непустое значение — по-прежнему отказ снимка.
+Исходы применения (`ok`/`duplicate`/`rejected`/`skipped`/`not_found`/
+`unavailable`) отдаются роутами `POST /api/spine/pull/k0-sections` и
+`/k0-presets` (ГИП/`ADMIN`; у К0-a — ещё и членство в проекте), отказ
+возвращается `JSONResponse`, а не `raise`: иначе `get_db_session` откатил бы
+строку журнала.
 
 **Решения со следом:** `ManagementDecisionService` + `implementation_plans`/
 `implementation_plan_items`; «решение без следа вниз не передаётся»; статусы

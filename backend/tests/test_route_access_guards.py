@@ -140,6 +140,18 @@ NO_OWNERSHIP_PARAM_ROUTES = {
         "то же, что pull/k3: проверка по телу запроса, не гвардом — решено в "
         "R2.3 (членство в проекте этапа)",
     ),
+    ("POST", "/api/spine/pull/k0-sections"): (
+        "тело-запроса",
+        "владение проверяется в обработчике по телу (project_code → "
+        "_ensure_project_access): код проекта приходит телом, гвард его не "
+        "видит — проверка по членству, отказ 404 (R2.3)",
+    ),
+    ("POST", "/api/spine/pull/k0-presets"): (
+        "инфраструктура",
+        "К0-b — глобальный пресет-образец СОД, не данные проекта (на состав "
+        "созданного проекта не влияет): проекта для проверки членства нет, "
+        "доступ require_gip_or_admin (как у остальных pull-триггеров)",
+    ),
     ("GET", "/api/spine/call-log"): (
         "инфраструктура",
         "глобальный журнал вызовов спайна (не проектный объект): доступ "
@@ -334,7 +346,7 @@ def test_no_ownership_inventory_size():
     означает, что решение приняли не до правки, а после.
     """
     without_param = _routes_without_ownership_param()
-    assert len(without_param) == len(NO_OWNERSHIP_PARAM_ROUTES) == 19, (
+    assert len(without_param) == len(NO_OWNERSHIP_PARAM_ROUTES) == 21, (
         f"маршрутов без параметра владения: {len(without_param)}, "
         f"пунктов инвентаризации: {len(NO_OWNERSHIP_PARAM_ROUTES)} — "
         "обновите NO_OWNERSHIP_PARAM_ROUTES и пересмотрите решения R3.1"

@@ -13,6 +13,7 @@ from backend.src.adapters.db.repositories.spine_call_log_repo import (
 from backend.src.adapters.spine.client import SpineClient
 from backend.src.domain.ports.spine_port import (
     SpineAuthError,
+    SpineNotFoundError,
     SpineRequest,
     SpineScopeError,
     SpineUnavailableError,
@@ -303,3 +304,87 @@ async def test_jitter_never_exceeds_backoff_max(spine_session, log_repo):
     with pytest.raises(SpineUnavailableError):
         await service.execute(_request())
     assert sleeps == [pytest.approx(6.4)]  # 0.8 · cap
+
+
+# ----------------------------------------------------------------------
+# Живой прогон 12.12.2026: 404 — отдельный класс, текст ошибки осмысленный
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_404_raises_not_found(spine_session, log_repo):
+    """404 — `SpineNotFoundError`, а не общий «СОД недоступен» (§2.3)."""
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(
+            404, json={"status": "error", "code": "not_found", "error": "нет"}
+        )
+
+    client = _client(handler, scopes={"backlog:sync"})
+    service = SpineCallService(port=client, log_repo=log_repo)
+    with pytest.raises(SpineNotFoundError) as exc:
+        await service.execute(_request())
+    assert "404" in str(exc.value)
+    assert not isinstance(exc.value, SpineUnavailableError), (
+        "404 не должен выдаваться за недоступность транспорта"
+    )
+    assert calls["n"] == 1, "404 не ретраится"
+    entries = await log_repo.list_recent(10)
+    assert entries[0].http_status == 404
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_error_text_not_empty_when_body_is_empty(spine_session, log_repo):
+    """Пустое тело 503 не даёт `HTTP 503: ` — код, URL и причина на месте."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503)
+
+    client = _client(handler, scopes={"backlog:sync"}, max_attempts=1)
+    service = SpineCallService(port=client, log_repo=log_repo)
+    with pytest.raises(SpineUnavailableError) as exc:
+        await service.execute(_request())
+    text = str(exc.value)
+    assert "503" in text
+    assert "sod.test" in text, "URL вызова нужен для диагностики"
+    assert "Service Unavailable" in text, "причина из протокола обязана остаться"
+    assert not text.rstrip().endswith(":"), "причина не должна быть пустой"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_error_text_uses_envelope_error_field(spine_session, log_repo):
+    """Причина берётся из конверта ошибок §2.2 (`error`), а не из HTML."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            503,
+            json={
+                "status": "error",
+                "code": "unavailable",
+                "error": "СОД на обслуживании",
+            },
+        )
+
+    client = _client(handler, scopes={"backlog:sync"}, max_attempts=1)
+    service = SpineCallService(port=client, log_repo=log_repo)
+    with pytest.raises(SpineUnavailableError) as exc:
+        await service.execute(_request())
+    assert "СОД на обслуживании" in str(exc.value)
+    entries = await log_repo.list_recent(10)
+    assert "СОД на обслуживании" in (entries[0].error or "")
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_error_text_masks_token_in_body(spine_session, log_repo):
+    """Токен из тела ошибки маскируется и в новом тексте (§6.2)."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            503, json={"error": "bad gateway for secret-token"}
+        )
+
+    client = _client(handler, scopes={"backlog:sync"}, max_attempts=1)
+    service = SpineCallService(port=client, log_repo=log_repo)
+    with pytest.raises(SpineUnavailableError) as exc:
+        await service.execute(_request())
+    assert "secret-token" not in str(exc.value)
+    assert "***" in str(exc.value)

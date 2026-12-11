@@ -25,8 +25,10 @@ from backend.src.domain.value_objects.enums import (
 )
 from backend.src.domain.value_objects.spine_pull import (
     PULL_STATUS_DUPLICATE,
+    PULL_STATUS_NOT_FOUND,
     PULL_STATUS_OK,
     PULL_STATUS_REJECTED,
+    PULL_STATUS_UNAVAILABLE,
 )
 
 #: Схемы двух ресурсов К0 (§3.1, §3.3). Одна константа на ресурс: имя схемы
@@ -83,6 +85,9 @@ class K0SectionsSnapshot:
         project_code: Код проекта, к которому относится снимок (сверяется).
         project_stage: Стадия проекта по СОД (`P`/`RD`).
         object_type: Тип объекта — вторая половина ключа пресета (§3.3).
+            `None` — тип в снимке **не задан** (поле отсутствует, `null` или
+            пришла пустая строка): состав применяется, тип проекта не
+            обновляется, пресет по такому проекту недоступен (§3.1).
         preset_key: Какой пресет применён при создании (`P:residential`).
         payload_version: Агрегатная версия снимка.
         generated_at: Момент формирования снимка в СОД.
@@ -91,7 +96,7 @@ class K0SectionsSnapshot:
 
     project_code: str
     project_stage: str
-    object_type: ObjectType
+    object_type: ObjectType | None
     preset_key: str
     payload_version: str | None = None
     generated_at: datetime | None = None
@@ -152,9 +157,12 @@ class K0SectionsPullResult:
     """Результат применения снимка К0-a к зеркалу разделов (Г5).
 
     Attributes:
-        status: `ok` / `duplicate` / `rejected` / `skipped` (см. §3.4).
+        status: `ok` / `duplicate` / `rejected` / `skipped` / `not_found` /
+            `unavailable` (см. §3.4 и `PULL_STATUS_*`).
         project_code: Периметр вызова.
         contract: Всегда К0.
+        object_type: Тип объекта проекта после применения (`None` — СОД его
+            не сообщил: пресет по проекту недоступен).
         created: Сколько новых строк зеркала создано.
         updated: Сколько строк перезаписано данными СОД (в т.ч. возвращённых
             из архива).
@@ -169,6 +177,7 @@ class K0SectionsPullResult:
     status: str = PULL_STATUS_OK
     project_code: str = ""
     contract: SpineContract = SpineContract.K0
+    object_type: ObjectType | None = None
     created: int = 0
     updated: int = 0
     archived: int = 0
@@ -210,7 +219,15 @@ class K0PresetPullResult:
 
 
 #: Статусы применения снимка, экспортируемые для вызывающего слоя: те же
-#: строки, что у К3/К4/К5, плюс `skipped` (см. `MIRROR_STATUS_SKIPPED`).
+#: строки, что у К3/К4/К5, плюс `skipped` (см. `MIRROR_STATUS_SKIPPED`),
+#: `not_found` (источника в СОД нет) и `unavailable` (вызов не состоялся).
 MIRROR_STATUSES: frozenset[str] = frozenset(
-    {PULL_STATUS_OK, PULL_STATUS_DUPLICATE, PULL_STATUS_REJECTED, MIRROR_STATUS_SKIPPED}
+    {
+        PULL_STATUS_OK,
+        PULL_STATUS_DUPLICATE,
+        PULL_STATUS_REJECTED,
+        PULL_STATUS_NOT_FOUND,
+        PULL_STATUS_UNAVAILABLE,
+        MIRROR_STATUS_SKIPPED,
+    }
 )

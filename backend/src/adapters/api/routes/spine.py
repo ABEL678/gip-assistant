@@ -40,6 +40,11 @@ from backend.src.application.dto.management_decision import (
 from backend.src.application.dto.spine import SpineCallLogRead
 from backend.src.application.dto.spine_pull import (
     SpineHealthRead,
+    SpineK0PresetPullRequest,
+    SpineK0PresetPullResult,
+    SpineK0PresetSectionRead,
+    SpineK0SectionsPullRequest,
+    SpineK0SectionsPullResult,
     SpinePullRequest,
     SpinePullResult,
 )
@@ -55,7 +60,11 @@ from backend.src.domain.value_objects.enums import (
 )
 from backend.src.domain.value_objects.permissions import Operation
 from backend.src.domain.value_objects.spine import GoalCandidate
-from backend.src.domain.value_objects.spine_pull import PULL_STATUS_REJECTED
+from backend.src.domain.value_objects.spine_pull import (
+    PULL_STATUS_NOT_FOUND,
+    PULL_STATUS_REJECTED,
+    PULL_STATUS_UNAVAILABLE,
+)
 
 router = APIRouter(
     prefix="/api",
@@ -90,6 +99,22 @@ def _require_gip_or_admin(user: User) -> None:
     require_operation(user, Operation.READ_GLOBAL_JOURNALS)
 
 
+async def _ensure_project_access(project, user: User, member_repo) -> None:
+    """Проект доступен актору по **членству** — та же доменная политика (R2.3).
+
+    Нужна pull-триггерам, у которых проекта нет в path: К3/К4/К5 берут этап
+    телом запроса, К0-a — код проекта телом, поэтому `enforce_ownership` до
+    них не доходит (fail-open гварда). Отказ — 404 с тем же телом, что и «нет
+    проекта»: существование чужого проекта по ответу не определяется
+    (fail-closed, правило П-3).
+    """
+    membership = await project_membership(project, user, member_repo)
+    try:
+        ensure_access(project, user, membership)
+    except AccessDeniedError as err:
+        raise _not_found(NOT_FOUND_DETAIL) from err
+
+
 async def _ensure_stage_access(
     stage, user: User, project_repo, member_repo
 ) -> None:
@@ -107,11 +132,7 @@ async def _ensure_stage_access(
     project = await project_repo.get_by_id(stage.project_id)
     if project is None:
         raise _not_found(NOT_FOUND_DETAIL)
-    membership = await project_membership(project, user, member_repo)
-    try:
-        ensure_access(project, user, membership)
-    except AccessDeniedError as err:
-        raise _not_found(NOT_FOUND_DETAIL) from err
+    await _ensure_project_access(project, user, member_repo)
 
 
 def _not_found(detail: str) -> HTTPException:
@@ -449,6 +470,147 @@ async def pull_k5(
         project_repo,
         member_repo,
     )
+
+
+# ---------- Pull К0-a/К0-b (ред. 2.1 §3: зеркало разделов) ----------
+
+
+def _k0_sections_dto(result: Any) -> SpineK0SectionsPullResult:
+    """Доменный результат К0-a → ответ роута (без UUID и без id БД)."""
+    return SpineK0SectionsPullResult(
+        status=result.status,
+        contract=result.contract,
+        project_code=result.project_code,
+        object_type=(
+            result.object_type.value if result.object_type is not None else None
+        ),
+        created=result.created,
+        updated=result.updated,
+        archived=result.archived,
+        orphan_referenced=result.orphan_referenced,
+        diagnostics=list(result.diagnostics or []),
+        payload_version=result.payload_version,
+        fetched_at=result.fetched_at,
+    )
+
+
+def _k0_preset_dto(result: Any) -> SpineK0PresetPullResult:
+    """Доменный результат К0-b → ответ роута; образец не пишется в БД."""
+    preset = result.preset
+    return SpineK0PresetPullResult(
+        status=result.status,
+        contract=result.contract,
+        preset_key=preset.preset_key if preset is not None else None,
+        stage=preset.stage if preset is not None else None,
+        object_type=(
+            preset.object_type.value if preset is not None else None
+        ),
+        template=preset.template if preset is not None else None,
+        sections=(
+            [
+                SpineK0PresetSectionRead(
+                    code=row.code,
+                    name=row.name,
+                    order=row.order,
+                    parent_code=row.parent_code,
+                    canonical_mark=row.canonical_mark,
+                    note=row.note,
+                )
+                for row in preset.sections
+            ]
+            if preset is not None
+            else []
+        ),
+        diagnostics=list(result.diagnostics or []),
+        payload_version=result.payload_version,
+        fetched_at=result.fetched_at,
+    )
+
+
+#: Статус применения К0 → HTTP-код. Отсутствие в таблице — 200: успех,
+#: повтор (`duplicate`) и отключённый pull (`skipped`) — не ошибки запроса.
+_K0_HTTP_STATUS: dict[str, int] = {
+    PULL_STATUS_NOT_FOUND: 404,
+    PULL_STATUS_REJECTED: 422,
+    PULL_STATUS_UNAVAILABLE: 503,
+}
+
+
+def _k0_response(dto: Any) -> Any:
+    """Отдать ответ по исходу применения К0 без `raise` на отказе.
+
+    `raise` через `HTTPException` откатил бы транзакцию зависимости
+    `get_db_session` вместе со строкой журнала применения, поэтому отказы
+    возвращаются `JSONResponse` (то же решение, что у pull К3/К4/К5).
+    Для 503 тело фиксированное: текст исключения и диагностика в ответ не
+    попадают (§6.2 плана 5.3), причина остаётся в журнале `spine_call_log`.
+    """
+    code = _K0_HTTP_STATUS.get(dto.status)
+    if code is None:
+        return dto
+    if code == status.HTTP_503_SERVICE_UNAVAILABLE:
+        return JSONResponse(
+            status_code=code,
+            content={"detail": "СОД недоступен: повторите позже"},
+        )
+    return JSONResponse(status_code=code, content=dto.model_dump(mode="json"))
+
+
+@router.post(
+    "/spine/pull/k0-sections",
+    response_model=SpineK0SectionsPullResult,
+    summary="Прочитать состав разделов проекта из СОД (К0-a, действие ГИПа)",
+)
+async def pull_k0_sections(
+    payload: SpineK0SectionsPullRequest,
+    user: CurrentUserDep,
+    sync_service: SpineSyncServiceDep,
+    project_repo: ProjectRepoDep,
+    member_repo: ProjectMemberRepoDep,
+) -> Any:
+    """Pull К0-a: привести зеркало разделов проекта к составу СОД (§3.4).
+
+    Права — как у остальных pull-триггеров: действие «вниз/из СОД» доступно
+    ГИПу или администратору (`require_gip_or_admin`), плюс **членство** в
+    проекте, чей состав запрашивается: код проекта приходит телом, поэтому
+    изоляцию проекта проверяем явно (`_ensure_project_access`), иначе любой ГИП
+    читал бы зеркало чужого проекта по коду.
+    """
+    require_gip_or_admin(user)
+    project = await project_repo.get_by_code(payload.project_code)
+    if project is None:
+        raise _not_found(NOT_FOUND_DETAIL)
+    await _ensure_project_access(project, user, member_repo)
+
+    result = await sync_service.pull_sections(payload.project_code)
+    return _k0_response(_k0_sections_dto(result))
+
+
+@router.post(
+    "/spine/pull/k0-presets",
+    response_model=SpineK0PresetPullResult,
+    summary="Прочитать пресет-образец разделов из СОД (К0-b, действие ГИПа)",
+)
+async def pull_k0_presets(
+    payload: SpineK0PresetPullRequest,
+    user: CurrentUserDep,
+    sync_service: SpineSyncServiceDep,
+) -> Any:
+    """Pull К0-b: пресет-образец по паре «стадия + тип объекта» (§3.3).
+
+    Права — `require_gip_or_admin`, как у остальных pull-триггеров. Проверки
+    членства здесь нет и она не нужна: К0-b — **глобальный образец** СОД, а не
+    данные проекта (на состав уже созданного проекта он не влияет), поэтому
+    проекта, к которому можно было бы привязать членство, у маршрута нет.
+    """
+    require_gip_or_admin(user)
+    try:
+        result = await sync_service.pull_presets(
+            payload.stage, payload.object_type
+        )
+    except ValueError as err:
+        raise _bad_request(err) from err
+    return _k0_response(_k0_preset_dto(result))
 
 
 @router.get(

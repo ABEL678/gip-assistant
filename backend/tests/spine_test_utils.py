@@ -347,12 +347,17 @@ def k0_sections_body(
     project_code: str,
     *,
     schema: str = "k0-sections-v1",
-    object_type: str = "residential",
+    object_type: str | None = "residential",
     project_stage: str = "P",
     preset_key: str = "P:residential",
     sections: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Конверт снимка К0-a (состав разделов проекта, §3.1)."""
+    """Конверт снимка К0-a (состав разделов проекта, §3.1).
+
+    `object_type=None` даёт `"object_type": null`; чтобы проверить **отсутствие**
+    поля, ключ удаляется в самом тесте (`del body["object_type"]`) — это
+    отдельный случай контракта (§3.1), который не сводится к `null`.
+    """
     return {
         "schema_version": schema,
         "project_code": project_code,

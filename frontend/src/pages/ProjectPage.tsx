@@ -96,20 +96,21 @@ export function ProjectPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-4">
         <Link to="/">
           <Button variant="ghost" size="icon">
             <ArrowLeft className="h-4 w-4" />
           </Button>
         </Link>
-        <div>
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold">{project.name}</h1>
           <p className="text-sm text-muted-foreground">
-            Код: {project.code} • Стадия: {project.stage}
+            Код: {project.code} • Стадия:{" "}
+            {dictionaryLabel(STAGE_TYPE_LABELS, project.stage)}
           </p>
         </div>
-        <Badge className="ml-auto" variant="secondary">
-          {project.stage}
+        <Badge className="ml-auto" variant="secondary" title={project.stage}>
+          {dictionaryLabel(STAGE_TYPE_LABELS, project.stage)}
         </Badge>
       </div>
 

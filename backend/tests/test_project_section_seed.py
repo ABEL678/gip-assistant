@@ -27,6 +27,8 @@ from backend.src.domain.value_objects.enums import StageType
 from backend.src.domain.value_objects.section_presets import (
     DEFAULT_SECTION_PRESET,
     PD_PRESET_19,
+    PD_STAGES,
+    PP_PRESET_5,
     RD_PRESET_11,
     preset_codes,
     preset_for_stage,
@@ -80,13 +82,20 @@ async def _codes(project_id: UUID) -> list[str]:
 
 
 def test_presets_by_stage() -> None:
-    """ПД-стадии (EP/PP/PD) — 19 кодов, РД — 11; неизвестная стадия — ПД."""
+    """ПП → 5 кодов, ПД → 19, РД → 11; неизвестная стадия — ПД.
+
+    Контракт ред. 2.3, §1.3/§1.3.1: перечень стадий `PP`/`PD`/`RD`, у ПП свой
+    пресет из пяти кодов. `EP` из перечня исключён, поэтому его код — уже
+    «неизвестная стадия» и даёт ПД-пресет как дефолт сида.
+    """
     assert preset_for_stage("PD") == PD_PRESET_19
-    assert preset_for_stage("EP") == PD_PRESET_19
-    assert preset_for_stage("PP") == PD_PRESET_19
+    assert preset_for_stage(StageType.PD) == PD_PRESET_19
+    assert preset_for_stage("PP") == PP_PRESET_5
+    assert preset_for_stage(StageType.PP) == PP_PRESET_5
     assert preset_for_stage(StageType.RD) == RD_PRESET_11
     assert preset_for_stage(None) == DEFAULT_SECTION_PRESET
     assert preset_for_stage("XX") == DEFAULT_SECTION_PRESET
+    assert preset_for_stage("EP") == DEFAULT_SECTION_PRESET
 
     rd_codes = preset_codes(RD_PRESET_11)
     assert len(RD_PRESET_11) == 11
@@ -94,6 +103,29 @@ def test_presets_by_stage() -> None:
         rd_codes
     )
     assert [item.order for item in RD_PRESET_11] == list(range(1, 12))
+
+
+def test_pp_preset_is_exactly_five_sod_codes() -> None:
+    """ПП-пресет — ровно пять кодов справочников СОД (§1.3.1).
+
+    Коды и наименования — как в справочнике стадии ПД у СОД. Подмножеством
+    `PD_PRESET_19` набор при этом **не** является: legacy ПД-пресет ГИП держит
+    старые обозначения тех же смыслов (`СХ` вместо `ПЗУ`, `ИО` вместо `ИОС`),
+    расхождение зафиксировано в шапке `section_presets.py` и снимается
+    синхронизацией с СОД, а не переименованием кодов в этом пакете.
+    """
+    assert preset_codes(PP_PRESET_5) == {"ПЗ", "ПЗУ", "АР", "КР", "ИОС"}
+    assert len(PP_PRESET_5) == 5
+    assert [item.order for item in PP_PRESET_5] == list(range(1, 6))
+    assert [item.code for item in PP_PRESET_5] == ["ПЗ", "ПЗУ", "АР", "КР", "ИОС"]
+    assert all(item.name.strip() for item in PP_PRESET_5)
+
+
+def test_pd_preset_keeps_nineteen_codes() -> None:
+    """ПД-пресет не изменился: 19 кодов, включая ИОС-соседей ПП-пресета."""
+    assert len(PD_PRESET_19) == 19
+    assert DEFAULT_SECTION_PRESET is PD_PRESET_19
+    assert PD_STAGES == {"PD"}
 
 
 # ---------- Сид нового проекта ----------

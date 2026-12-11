@@ -3,6 +3,7 @@ import { useProjects } from "@/hooks/useProjects"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { STAGE_TYPE_LABELS, dictionaryLabel } from "@/api/spineDictionary"
 
 export function ProjectsPage() {
   const { data: projects, isLoading, isError, error, refetch } = useProjects()
@@ -41,9 +42,11 @@ export function ProjectsPage() {
           <Link key={project.id} to={`/projects/${project.id}`}>
             <Card className="hover:border-primary/50 transition-colors cursor-pointer h-full">
               <CardHeader>
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-wrap items-start justify-between gap-2">
                   <CardTitle className="text-lg">{project.name}</CardTitle>
-                  <Badge variant="secondary">{project.stage}</Badge>
+                  <Badge variant="secondary" title={project.stage}>
+                    {dictionaryLabel(STAGE_TYPE_LABELS, project.stage)}
+                  </Badge>
                 </div>
               </CardHeader>
               <CardContent className="text-sm text-muted-foreground space-y-1">

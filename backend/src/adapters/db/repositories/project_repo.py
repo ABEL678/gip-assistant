@@ -11,7 +11,11 @@ from backend.src.adapters.db.models.project_member import (
 )
 from backend.src.domain.entities.project import Project
 from backend.src.domain.ports.repositories import ProjectRepository
-from backend.src.domain.value_objects.enums import DataSecurityLevel, ObjectType
+from backend.src.domain.value_objects.enums import (
+    DataSecurityLevel,
+    ObjectType,
+    stage_from_db,
+)
 
 
 class SqlAlchemyProjectRepository(ProjectRepository):
@@ -84,7 +88,11 @@ class SqlAlchemyProjectRepository(ProjectRepository):
             id=model.id,
             name=model.name,
             code=model.code,
-            stage=model.stage,
+            # Терпимое чтение (Д2): строка стадии в БД может содержать
+            # значение, которого домен не знает (бэкап, ручная правка).
+            # Молчаливая строка вместо `StageType` давала бы `500` уже на
+            # сериализации ответа — отказываем явно и с объектом.
+            stage=stage_from_db(model.stage, object_label=f"проект {model.id}"),
             object_type=(
                 ObjectType(model.object_type) if model.object_type else None
             ),

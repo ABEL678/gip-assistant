@@ -13,6 +13,15 @@ pull К0 разбирает его в домене и отдаёт исходо�
 маскированный клиентом спайна) пишется только в `spine_call_log`/логи.
 Причина: у подклассов `SpineAuthError`/`SpineScopeError`/… свои обработчики,
 поэтому фикс базового `SpineError` инвариант «не светить токен» не закрывает.
+
+Отдельно от спайна — `UnknownStageError` (контракт ред. 2.3, §1.3): неизвестная
+стадия в строке БД. Это не ошибка транспорта и не отказ схемы запроса, а
+расхождение данных: строку нельзя прочитать как стадию. Поэтому 409
+`state_conflict` (та же логика, что у §5.2.1: «данные разошлись, повтори после
+исправления»), а в `detail` — фактическое значение и объект: без них дефект
+данных не чинится. Токенов и внутренних UUID в тексте нет — `object_label`
+содержит только идентификатор объекта домена (`релиз-этап <uuid>`), он и так
+адресуется вызывающим.
 """
 
 from __future__ import annotations
@@ -31,6 +40,7 @@ from backend.src.domain.ports.spine_port import (
     SpineScopeError,
     SpineUnavailableError,
 )
+from backend.src.domain.value_objects.enums import UnknownStageError
 
 # Фиксированные безопасные тексты: без str(exc) и без токена.
 _SPINE_DETAIL = "ошибка контура спайна"
@@ -73,6 +83,16 @@ async def _queued(_: Request, exc: Exception) -> JSONResponse:
     )
 
 
+async def _unknown_stage(_: Request, exc: Exception) -> JSONResponse:
+    """Неизвестная стадия в данных: 409 и текст с фактическим значением.
+
+    `str(exc)` здесь безопасен: это доменный текст с кодом стадии и
+    идентификатором объекта, секретов в нём нет (§1.3 контракта требует
+    назвать фактическое значение, иначе дефект данных не диагностируется).
+    """
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
 def register_spine_exception_handlers(app: FastAPI) -> None:
     """Подключить маппинг ошибок спайна/реестра к приложению."""
     app.add_exception_handler(SpinePayloadConflictError, _conflict)
@@ -82,3 +102,12 @@ def register_spine_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(SpineAuthError, _bad_gateway)
     app.add_exception_handler(SpineUnavailableError, _queued)
     app.add_exception_handler(SpineError, _spine_generic)
+
+
+def register_domain_exception_handlers(app: FastAPI) -> None:
+    """Подключить маппинг доменных ошибок данных (не спайна).
+
+    Отдельная функция, а не строка в `register_spine_exception_handlers`:
+    там ошибки контура обмена, здесь — дефект собственных данных ГИП.
+    """
+    app.add_exception_handler(UnknownStageError, _unknown_stage)

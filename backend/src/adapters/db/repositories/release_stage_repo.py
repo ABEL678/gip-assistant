@@ -11,7 +11,7 @@ from backend.src.adapters.db.models.release_stage_result import (
 )
 from backend.src.domain.entities.release_stage import ReleaseStage
 from backend.src.domain.ports.repositories import ReleaseStageRepository
-from backend.src.domain.value_objects.enums import StageType
+from backend.src.domain.value_objects.enums import stage_from_db
 
 
 class SqlAlchemyReleaseStageRepository(ReleaseStageRepository):
@@ -109,7 +109,12 @@ class SqlAlchemyReleaseStageRepository(ReleaseStageRepository):
             id=model.id,
             project_id=model.project_id,
             name=model.name,
-            stage=StageType(model.stage),
+            # Терпимое чтение (Д2): неизвестная стадия в строке — внятный
+            # отказ домена с фактическим значением, а не `ValueError` из
+            # конструктора `StageType` и не молчаливая подмена на `PD`.
+            stage=stage_from_db(
+                model.stage, object_label=f"релиз-этап {model.id}"
+            ),
             status=model.status,
             planned_start_date=model.planned_start_date,
             planned_end_date=model.planned_end_date,

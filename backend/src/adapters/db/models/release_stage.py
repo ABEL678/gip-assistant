@@ -43,8 +43,10 @@ class ReleaseStageModel(Base, TimestampMixin):
         nullable=False,
     )
     name: Mapped[str] = mapped_column(String(300), nullable=False)
-    # StageType в БД — строка с именем члена (EP/PP/PD/RD), как tasks.status:
-    # отдельный PG-тип для стадии не вводим (план 5.1 §2).
+    # StageType в БД — строка с именем члена (PP/PD/RD), как tasks.status:
+    # отдельный PG-тип для стадии не вводим (план 5.1 §2). Стадии `EP` нет
+    # (контракт спайна ред. 2.3, §1.3); неизвестная строка читается отказом
+    # домена (409), а не 500 — см. `stage_from_db`.
     stage: Mapped[str] = mapped_column(String(10), nullable=False, default="PD")
     status: Mapped[ReleaseStageStatus] = mapped_column(
         Enum(

@@ -84,10 +84,12 @@ ImportLog) + пользовательские (EntityType + Entity в JSONB). П
 
 | 9. Спайн-клиент и К1/К2 вниз (шаг 5.2) | `SpinePort` + `SpineCallService` (журнал на каждую попытку) + `SpineClient` (httpx, Bearer, scopes, ретраи), очередь `spine_outbox` (дедуп, backoff, `reset_dead`, догонка статусов), К1 вниз/вверх, К2 (стабильные `spine_external_id`, кандидат цели только от ГИПа), `ManagementDecision`/`ImplementationPlan` со следом, `DecisionType`; 4 таблицы, миграция `c3d4e5f6a7b8`; 6 эндпоинтов. 09.12.2026. |
 | 10. Контракты вверх К3/К4/К5 (шаг 5.3, PULL) | `pull_k3/k4/k5` через `SpinePort` (схемы `k3-sets-v1`/`k4-speed-v1`/`k5-presentations-v1`, PROVISIONAL), идемпотентность `source+external_id+payload_version`, отказ при откате версий (422, без частичной записи), `stage_progress`/`presentation_outcomes`/`backlog_item_rfi_links` (миграция `d5f6a7b8c9d0`), замечания → `Task`/`Decision(presentation, proposed)` без правки фактов, страница `ReleaseStagePage` с burn-up/исходами/решениями/health. 09.12.2026. |
+| 11. Стадии ПП/ПД/РД (контракт спайна ред. 2.3, §1.3/§1.3.1) | `StageType`: `EP` удалён (удаление, не алиас), `PP` = «Предпроектная проработка» (концепция, эскиз), перечень `PP`/`PD`/`RD` один-к-одному со СОД; `PP_PRESET_5` (ровно 5 кодов `ПЗ`, `ПЗУ`, `АР`, `КР`, `ИОС`) и `preset_for_stage()` по трём стадиям (ПД 19 и РД 11 сохранены, локальная копия зеркала — решение Д4); терпимое чтение неизвестной стадии — `UnknownStageError` → `409` с фактическим значением и объектом вместо `500` (решение Д2); legacy `P` от СОД принимается как `PD` на границе чтения, в БД не пишется и в СОД не отправляется. 13.12.2026. |
 
-**Текущее состояние:** 810 тестов pytest (шаг 5.3: +62), ruff 184 (baseline 184,
-новых 0), frontend `npm run build` зелёный, 48 таблиц БД (47 прикладных +
-служебная `alembic_version`, голова `d5f6a7b8c9d0`; DATABASE.md §2). Слой данных LLM
+**Текущее состояние (13.12.2026):** 1516 тестов pytest passed (0 failed;
+6 ERROR — sandbox-baseline `test_storage_adapters.py`), ruff `backend/` — 23
+(pre-existing baseline 23, новых 0), frontend `npm run build` — по прошлому шагу
+зелёный (в шаге стадий фронтенд не менялся). Слой данных LLM
 (6.14a), адаптеры (6.14b), админка LLM (6.14c-d), хранение файлов (M4), агент RFI
 (6.12e), модели состава работ/спайна (5.1), контур вниз К1/К2 (5.2) и контракты
 вверх К3/К4/К5 с UI релиз-этапа (5.3) готовы.

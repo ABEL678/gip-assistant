@@ -6,7 +6,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi_offline import FastAPIOffline
 
 from backend.src.adapters.api.dependencies import CurrentUserDep
-from backend.src.adapters.api.errors import register_spine_exception_handlers
+from backend.src.adapters.api.errors import (
+    register_domain_exception_handlers,
+    register_spine_exception_handlers,
+)
 from backend.src.adapters.api.routes import (
     actions_router,
     admin_llm_router,
@@ -102,6 +105,8 @@ app.include_router(spine_router)
 
 # Единый маппинг доменных ошибок спайна (409/400/403/502/202).
 register_spine_exception_handlers(app)
+# Дефект данных домена (неизвестная стадия в БД) — 409, не 500 (Д2).
+register_domain_exception_handlers(app)
 
 
 # ---------- System routes ----------

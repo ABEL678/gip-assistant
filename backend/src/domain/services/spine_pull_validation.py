@@ -19,6 +19,8 @@ from backend.src.domain.value_objects.enums import (
     PresentationOutcomeStatus,
     SectionOrigin,
     SectionState,
+    UnknownStageError,
+    normalize_incoming_stage,
 )
 from backend.src.domain.value_objects.spine_mirror import (
     K0PresetSection,
@@ -448,6 +450,37 @@ def _optional_text(
     return text, None
 
 
+def _parse_stage(value: Any, field_name: str) -> str:
+    """Стадия из конверта СОД → канонический код ГИП (`P` → `PD`).
+
+    Контракт ред. 2.3, §1.3: перечень стадий у сторон единый — `PP`/`PD`/`RD`,
+    стадия `ЭП` исключена полностью. Единственное расхождение обозначений —
+    код ПД в модели СОД до пакета С15 (`Project.stage = "P"`); ГИП обязан
+    принимать **оба** обозначения, отправлять — только `PD` (§1.3 п. 4).
+    Нормализация делается здесь, на границе чтения: дальше по коду `P` не
+    встречается (в БД не пишется, в payload не уходит).
+
+    Алиасов, кроме `P`, нет. Неизвестное значение (в т.ч. `EP`) отклоняет
+    **весь** конверт: `PullValidationError` → исход `rejected`, ноль записи
+    (§3.4). Причина называется в тексте — `unknown_stage`.
+
+    Args:
+        value: Значение поля стадии из конверта.
+        field_name: Имя поля контракта (попадает в диагностику).
+
+    Returns:
+        Канонический код стадии ГИП.
+
+    Raises:
+        PullValidationError: значение не из перечня `PP`/`PD`/`RD`.
+    """
+    text = _require_str(value, field_name)
+    try:
+        return normalize_incoming_stage(text, field_name=field_name).value
+    except UnknownStageError as err:
+        raise PullValidationError(str(err)) from err
+
+
 def parse_k0_sections(
     body: dict[str, Any],
 ) -> tuple[K0SectionsSnapshot, list[str]]:
@@ -492,7 +525,9 @@ def parse_k0_sections(
         diagnostics.append(K0_PRESET_KEY_UNKNOWN)
     snapshot = K0SectionsSnapshot(
         project_code=_require_str(body.get("project_code"), "project_code"),
-        project_stage=_require_str(body.get("project_stage"), "project_stage"),
+        project_stage=_parse_stage(
+            body.get("project_stage"), "project_stage"
+        ),
         object_type=object_type,
         preset_key=preset_key,
         payload_version=_optional_str(
@@ -565,7 +600,7 @@ def parse_k0_preset(body: dict[str, Any]) -> K0PresetSnapshot:
     """
     snapshot = K0PresetSnapshot(
         preset_key=_require_str(body.get("preset_key"), "preset_key"),
-        stage=_require_str(body.get("stage"), "stage"),
+        stage=_parse_stage(body.get("stage"), "stage"),
         object_type=_require_enum(
             ObjectType, body.get("object_type"), "object_type"
         ),

@@ -74,7 +74,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | id | UUID | PK, default=uuid4 | ID |
 | name | VARCHAR(500) | NOT NULL | Название |
 | code | VARCHAR(50) | NOT NULL | Шифр проекта |
-| stage | VARCHAR(10) | NOT NULL, default='PD' | Стадия (EP/PP/PD/RD) |
+| stage | VARCHAR(10) | NOT NULL, default='PD' | Стадия (`PP`/`PD`/`RD`) — перечень контракта спайна ред. 2.3, §1.3; `EP` исключён. Неизвестное значение при чтении → `UnknownStageError` → 409, а не 500 |
 | client | VARCHAR(300) | nullable | Заказчик |
 | contract_number | VARCHAR(100) | nullable | № договора |
 | owner_user_id | UUID | nullable, **deprecated**, FK → users.id ON DELETE RESTRICT | Владелец проекта; вытесняется членством `project_members(role_in_project='gip')` (решение D2), но пока продолжает писаться (П-1) |
@@ -672,7 +672,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | id | UUID | да | PK, `uuid4` в приложении |
 | project_id | UUID | да | FK → `projects.id` (CASCADE), периметр |
 | name | str(300) | да | название этапа договора |
-| stage | VARCHAR(10) | да | стадия ПД/РД — строкой с именем члена `StageType` (`PD`), как `tasks.status`; отдельный PG-тип не вводится |
+| stage | VARCHAR(10) | да | стадия `PP`/`PD`/`RD` — строкой с именем члена `StageType`, как `tasks.status`; отдельный PG-тип не вводится. Стадия `EP` исключена (контракт ред. 2.3, §1.3); неизвестная строка читается отказом `UnknownStageError` → 409, не 500 и не подменой на `PD` (решение владельца Д2) |
 | status | release_stage_status | да | PG enum: `plan`/`in_progress`/`accepted`/`closed`/`cancelled`; server_default `plan` |
 | planned_start_date, planned_end_date | DATE | нет | плановая рамка (К2) |
 | actual_start_date, actual_end_date | DATE | нет | факт |
@@ -1024,7 +1024,7 @@ UUID только в БД).
 
 | Enum | Значения | Где используется |
 |------|----------|------------------|
-| StageType | EP, PP, PD, RD | projects.stage |
+| StageType | PP, PD, RD | projects.stage, release_stages.stage (стадия `EP` исключена — контракт спайна ред. 2.3, §1.3) |
 | TaskStatus | NOT_STARTED, IN_PROGRESS, REVIEW, REWORK, DONE, CANCELLED | tasks.status |
 | CrossTaskStatus | NOT_STARTED, IN_PROGRESS, WAITING_INFO, DONE, OVERDUE | cross_tasks.status |
 | ExecutorType | STAFF, CONTRACTOR | executors.type |
@@ -1170,10 +1170,17 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 
 **Точки вызова:** `POST /api/projects` (новый проект получает пресет по стадии
 сразу) и скрипт `backend/scripts/seed_project_sections.py`
-(`--project <ID|CODE>`, `--all`, `--dry-run`, `--preset auto|pd|rd`).
+(`--project <ID|CODE>`, `--all`, `--dry-run`, `--preset auto|pp|pd|rd`).
 Точка истины логики — доменная функция
 `ensure_project_sections(section_repo, project_id, preset, *, include_fact_codes=True, apply=True)`
 (`domain/services/project_section_seed_service.py`).
+
+**Пресет по стадии** (`section_presets.preset_for_stage`, контракт спайна ред.
+2.3, §1.3/§1.3.1): `PP` → `PP_PRESET_5` (ровно 5 кодов `ПЗ`, `ПЗУ`, `АР`, `КР`,
+`ИОС`), `RD` → `RD_PRESET_11` (11 марок), `PD`/неизвестная/пустая → `PD_PRESET_19`
+(19 кодов, прежний дефолт). ПП-пресет — **локальная копия зеркала** (решение
+владельца Д4), как ПД/РД: набор перезапишется pull'ом К0-b, когда пресет ПП
+появится в матрице СОД (там он пока планируемый, §1.3.1).
 
 **Идемпотентность:** создаются только отсутствующие коды; существующие строки
 **не обновляются**, поэтому ручные правки `name`/`order` переживают повторный

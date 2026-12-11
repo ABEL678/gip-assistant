@@ -210,7 +210,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | telegram_id | BIGINT | UNIQUE, nullable | Telegram ID |
 | role | VARCHAR(20) | NOT NULL, default='OBSERVER' | GIP / ORG_HEAD / GROUP_LEAD / ADMIN / OBSERVER |
 | is_active | BOOLEAN | NOT NULL, default=true | Активен |
-| is_admin | BOOLEAN | NOT NULL, default=false, **deprecated** | Флаг вытеснен ролью `ADMIN` (пакет R1.1); проверки прав его не читают |
+| is_admin | BOOLEAN | NOT NULL, default=false, **deprecated** | Флаг вытеснен ролью `ADMIN` (пакет R1.1); с шага R2.x проверки прав его не читают нигде, а ответы API вычисляют `is_admin` из роли. Колонка остаётся до снятия поля из контракта (вместе с фронтом) |
 | created_at | TIMESTAMPTZ | NOT NULL | Создано |
 
 **Ограничения:** `ck_users_role_valid` — `CHECK (role IN ('GIP', 'ORG_HEAD',
@@ -1233,7 +1233,10 @@ autogenerate тянет pre-existing дрейф типов, см. TASKS.md §4).
 
 - `users.is_admin` — boolean NOT NULL DEFAULT false; первый `role='GIP'` получает true в миграции `e6a7b8c9d0e1`.
   **Deprecated с пакета R1.1** (миграция `a7b8c9d0e1f2`): источник истины привилегий —
-  роль `ADMIN`; колонка остаётся в схеме, но `require_admin` её не читает.
+  роль `ADMIN`; колонка остаётся в схеме, но ни `require_admin`, ни остальные проверки
+  прав (`_project`, `require_admin_on_write`, журналы спайна/агента, смена владельца)
+  её не читают (шаг R2.x); `bootstrap_admin` выставляет только роль. `is_admin` в
+  ответах auth-роутов вычисляется из роли.
 - `projects.owner_user_id` — UUID NULL, FK `users.id` ON DELETE RESTRICT, индекс `ix_projects_owner_user_id`; legacy-проекты назначаются первому админу.
   **Deprecated с пакета R1.2** (решение D2): источник истины — членство
   `project_members(role_in_project='gip')`; колонка пока продолжает писаться (П-1).

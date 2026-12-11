@@ -86,7 +86,7 @@ async def list_projects(
     limit: int = 100,
     offset: int = 0,
 ) -> list[ProjectRead]:
-    if current_user.is_admin:
+    if current_user.is_administrator():
         projects = await repo.get_all(limit=limit, offset=offset)
     else:
         projects = await repo.get_by_owner(

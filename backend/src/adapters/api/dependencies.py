@@ -497,7 +497,8 @@ async def require_admin(current_user: CurrentUserDep) -> User:
     """403, если пользователь не администратор.
 
     Пакет R1.1: привилегия определяется ролью `ADMIN`; флаг `users.is_admin`
-    deprecated и в проверке не участвует.
+    с шага R2.x не читается ни одной проверкой прав (остался полем модели и
+    полем ответа `AuthUserRead`, где вычисляется из роли).
     """
     if current_user.role != UserRole.ADMIN:
         raise HTTPException(

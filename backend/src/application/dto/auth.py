@@ -5,7 +5,7 @@ password_hash не входит ни в один DTO: наружу хэш не �
 
 import uuid
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 from backend.src.domain.value_objects.enums import UserRole
 
@@ -34,7 +34,16 @@ class AuthUserRead(BaseModel):
     name: str
     email: str | None = None
     role: UserRole
+    #: Легаси-поле контракта (фронт читает `is_admin`): не удаляется на шаге
+    #: R2.x, но **вычисляется из роли**, а не из `users.is_admin`. Снятие поля
+    #: из ответа — отдельный шаг вместе с правкой фронта.
     is_admin: bool = False
+
+    @model_validator(mode="after")
+    def _admin_flag_is_derived_from_role(self) -> "AuthUserRead":
+        """`is_admin` в ответе — производное от роли (шаг R2.x)."""
+        self.is_admin = self.role == UserRole.ADMIN
+        return self
 
 
 class AuthUserProfileRead(AuthUserRead):

@@ -1,18 +1,20 @@
-"""Сквозной тест: `bootstrap_admin` не расщепляет администратора (BLOCKER B-1).
+"""Сквозной тест: `bootstrap_admin` даёт рабочего администратора (R2.x).
 
-Пакет R1.1 перевёл `require_admin` (админские LLM-роуты) на роль `ADMIN`, но
-проверки прав в `adapters/api/access.py` (`_project`, `require_admin_on_write`),
-`domain/services/project_access.py:13` и роутах `projects`/`spine` по-прежнему
-решают по флагу `users.is_admin`. Поэтому скрипт бутстрапа выставляет **оба**
-носителя — роль и флаг (deprecated-совместимость до R2.x).
+До R2.x проверки прав в `adapters/api/access.py` (`_project`,
+`require_admin_on_write`), `domain/services/project_access.py` и роутах
+`projects`/`spine` решали по легаси-флагу `users.is_admin`, поэтому скрипт
+бутстрапа выставлял **оба** носителя — роль и флаг (шим B-1). Шаг R2.x снял
+чтение флага: привилегия — роль `ADMIN`, и скрипт выставляет только её.
 
-Тест важен тем, что проверяет не атрибут доменной сущности, а **поведение
-проверок, которые читают флаг**: если шим из `bootstrap_admin.py` убрать,
-администратор с чистой установки снова получит 403 на чужой проект и на
-запись глобального справочника — и этот файл упадёт. Негативный контроль
-(`test_non_admin_before_bootstrap_is_rejected`) доказывает, что проверки
-действительно всё ещё читают флаг, то есть позитивные тесты не проходят
-безосновательно.
+Тест проверяет **поведение**, а не атрибут: администратор с чистой установки
+(`role=ADMIN`, флаг не выставлен) проходит чужой проект и запись глобального
+справочника, а тот же пользователь до скрипта (`role=OBSERVER`) — 403.
+Негативный контроль важен: без него позитивные кейсы не доказывали бы, что
+решение принимает роль.
+
+Поле `users.is_admin` осталось в модели (легаси-колонка, удаляется вместе с
+контрактом `AuthUserRead.is_admin` отдельным шагом), но в проверках прав не
+участвует — тест это и стережёт: если вернуть чтение флага, кейсы упадут.
 
 Отличие от `test_bootstrap_admin.py`: там `AsyncMock`-репозитории, здесь
 живая БД `gip_assistant` (данные тестовые, как в `test_project_members.py`):
@@ -136,40 +138,41 @@ async def _reload(email: str) -> User:
     return user
 
 
-async def test_bootstrap_persists_role_and_flag(world: BootstrapWorld) -> None:
-    """После скрипта в БД и роль `ADMIN`, и флаг `is_admin = true`."""
+async def test_bootstrap_persists_admin_role(world: BootstrapWorld) -> None:
+    """После скрипта в БД роль `ADMIN`; легаси-флаг не выставляется."""
     result = await _run_bootstrap(world.admin_email)
 
     assert result.role == UserRole.ADMIN.value
     user = await _reload(world.admin_email)
     assert user.role == UserRole.ADMIN
-    assert user.is_admin is True
+    # Шим B-1 снят: администратор не нуждается во втором носителе привилегии.
+    assert user.is_admin is False
 
 
 async def test_bootstrap_is_idempotent_on_live_db(world: BootstrapWorld) -> None:
-    """Повторный запуск не меняет состояние и не снимает флаг."""
+    """Повторный запуск не меняет состояние: роль та же, флаг не появляется."""
     await _run_bootstrap(world.admin_email)
     again = await _run_bootstrap(world.admin_email)
 
     assert again.promoted is False
     user = await _reload(world.admin_email)
     assert user.role == UserRole.ADMIN
-    assert user.is_admin is True
+    assert user.is_admin is False
 
 
 async def test_admin_from_bootstrap_passes_require_admin_on_write(
     world: BootstrapWorld,
 ) -> None:
-    """Запись глобального справочника не 403: `require_admin_on_write` читает флаг."""
+    """Запись глобального справочника не 403: гейт читает роль `ADMIN`."""
     await _run_bootstrap(world.admin_email)
     admin = await _reload(world.admin_email)
 
-    # Не должно бросить HTTPException: до шима здесь был 403 «Требуется администратор».
+    # Не должно бросить HTTPException: при чтении флага здесь был 403.
     await require_admin_on_write(_post_request(), admin)
 
 
 async def test_admin_from_bootstrap_sees_foreign_project(world: BootstrapWorld) -> None:
-    """Доступ к чужому проекту не 403: `access._project` читает флаг."""
+    """Доступ к чужому проекту не 403: `access._project` читает роль `ADMIN`."""
     await _run_bootstrap(world.admin_email)
     admin = await _reload(world.admin_email)
 
@@ -180,12 +183,11 @@ async def test_admin_from_bootstrap_sees_foreign_project(world: BootstrapWorld) 
 
 
 async def test_non_admin_before_bootstrap_is_rejected(world: BootstrapWorld) -> None:
-    """Негативный контроль: проверки по-прежнему читают флаг, а не роль.
+    """Негативный контроль: решение принимает роль, а не легаси-флаг.
 
     Тот же пользователь **до** bootstrap (`role=OBSERVER`, `is_admin=false`)
     получает 403 и на запись справочника, и на чужой проект. Значит,
-    позитивные тесты выше проходят именно за счёт флага, выставленного
-    скриптом, — то есть стерегут возврат расщепления.
+    позитивные тесты выше проходят именно за счёт роли, выставленной скриптом.
     """
     not_admin = await _reload(world.admin_email)
     assert not_admin.role == UserRole.OBSERVER
@@ -201,11 +203,15 @@ async def test_non_admin_before_bootstrap_is_rejected(world: BootstrapWorld) -> 
     assert project_error.value.status_code == 403
 
 
-async def test_role_gip_does_not_grant_admin_flag(world: BootstrapWorld) -> None:
-    """`--role GIP` не выдаёт админских прав: роль `GIP`, флаг `false`."""
+async def test_role_gip_does_not_grant_admin_rights(world: BootstrapWorld) -> None:
+    """`--role GIP` не выдаёт админских прав: роль `GIP` отдаёт 403 на admin-гейте."""
     result = await _run_bootstrap(world.admin_email, role_gip=True)
 
     assert result.role == UserRole.GIP.value
     user = await _reload(world.admin_email)
     assert user.role == UserRole.GIP
     assert user.is_admin is False
+
+    with pytest.raises(HTTPException) as write_error:
+        await require_admin_on_write(_post_request(), user)
+    assert write_error.value.status_code == 403

@@ -156,7 +156,8 @@ async def test_non_rfi_task_id_404():
 
 async def test_admin_sees_foreign_rfi():
     """Admin по-прежнему видит RFI чужого проекта (политика не изменилась)."""
-    admin = User(id=uuid4(), name="admin", is_admin=True)
+    # R2.x: админ-привилегия — роль, а не легаси-флаг `is_admin`.
+    admin = User(id=uuid4(), name="admin", role=UserRole.ADMIN)
     project = _project(uuid4())
     rfi = _rfi(project.id)
     app = _app(admin, project=project, rfi=rfi)

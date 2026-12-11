@@ -14,6 +14,7 @@ from backend.src.adapters.api import routes as routes_ns
 from backend.src.adapters.api.dependencies import get_current_user
 from backend.src.domain.entities.project import Project
 from backend.src.domain.entities.user import User
+from backend.src.domain.value_objects.enums import UserRole
 
 
 def _project(owner_id, *, name="P"):
@@ -66,7 +67,9 @@ async def test_project_foreign_403_and_missing_404():
 
 @pytest.mark.asyncio
 async def test_admin_sees_foreign_project():
-    admin = User(id=uuid4(), name="a", is_admin=True)
+    # Привилегия администратора — роль `ADMIN` (R2.x: флаг `is_admin` в
+    # проверках прав не читается, поэтому тест-пользователь получает роль).
+    admin = User(id=uuid4(), name="a", role=UserRole.ADMIN)
     project = _project(uuid4())
     app = _app(routes_ns.projects_router, admin)
     repo = AsyncMock()

@@ -20,6 +20,7 @@ from backend.src.domain.services.project_access import (
     can_access_project,
     ensure_access,
 )
+from backend.src.domain.value_objects.enums import UserRole
 
 # Одна GET-операция на каждый из 20 роутеров §3.1.
 ROUTES = [
@@ -193,7 +194,7 @@ async def test_refresh_rotation_single_use() -> None:
 def test_project_access_policy() -> None:
     owner_id = uuid4()
     owner = User(id=owner_id, name="owner")
-    admin = User(name="admin", is_admin=True)
+    admin = User(name="admin", role=UserRole.ADMIN)
     project = Project(name="p", code="P", owner_user_id=owner_id)
     assert can_access_project(project, owner)
     assert can_access_project(project, admin)
@@ -204,7 +205,7 @@ def test_project_access_policy() -> None:
 
 
 def test_legacy_project_only_admin() -> None:
-    admin = User(name="admin", is_admin=True)
+    admin = User(name="admin", role=UserRole.ADMIN)
     member = User(name="member")
     project = Project(name="legacy", code="L")
     assert can_access_project(project, admin)

@@ -40,6 +40,10 @@ from backend.src.domain.services.permission_service import (
     PermissionDeniedError,
     PermissionService,
 )
+from backend.src.domain.services.project_access import (
+    AccessDeniedError,
+    ensure_access,
+)
 from backend.src.domain.value_objects.enums import UserRole
 from backend.src.domain.value_objects.permissions import (
     Operation,
@@ -94,8 +98,11 @@ async def _project(project_id: UUID, user: User, repo) -> Project:
     project = await repo.get_by_id(project_id)
     if project is None:
         raise _not_found(f"Project {project_id} not found")
-    if not user.is_admin and project.owner_user_id != user.id:
-        raise _forbidden()
+    try:
+        # Политика «админ или владелец» — в домене (R2.x: роль, не флаг).
+        ensure_access(project, user)
+    except AccessDeniedError as err:
+        raise _forbidden() from err
     return project
 
 
@@ -353,9 +360,13 @@ async def enforce_ownership(
         await _project(stage.project_id, user, project_repo)
         return
 
-    # журнал агента без project_id — только admin
-    if path.startswith("/api/agents/rfi/log") and not user.is_admin:
-        raise _forbidden()
+    # Журнал агента без project_id — чтение глобального журнала: решает
+    # матрица (`READ_GLOBAL_JOURNALS` у `GIP`/`ADMIN`), а не легаси-флаг
+    # (R2.x, аудит R3.1 F5). Анонимного доступа это не открывает: гейт
+    # `get_current_user` в `AUTH_GUARDED` отвергает запрос без токена (401)
+    # раньше, чем сюда доходит управление.
+    if path.startswith("/api/agents/rfi/log"):
+        require_operation(user, Operation.READ_GLOBAL_JOURNALS)
 
     # fail-open: если в маршруте нет ни одного имени из OWNERSHIP_PATH_PARAMS,
     # guard пропускает запрос (сервисные/административные роуты без владельца).
@@ -366,8 +377,10 @@ async def enforce_ownership(
 async def require_admin_on_write(
     request: Request, user: CurrentUserDep
 ) -> None:
-    """Для глобального справочника: чтение — JWT, запись — admin."""
-    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not user.is_admin:
+    """Для глобального справочника: чтение — JWT, запись — роль `ADMIN`."""
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not (
+        user.is_administrator()
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Требуется администратор",
@@ -381,12 +394,45 @@ _PERMISSIONS = PermissionService()
 def effective_role(user: User) -> UserRole:
     """Роль пользователя для матрицы.
 
-    Устаревший флаг `users.is_admin` здесь приравнивается к роли `ADMIN`
-    (R1.1: привилегия определяется ролью `ADMIN`, флаг — легаси). Перевод
-    остальных чтений флага (`access.py:88,348,361`, `projects.py:85`,
-    `spine.py:80,91`) — отдельный шаг R2.x, гейт его не опережает.
+    Легаси-флаг `users.is_admin` в правах больше не участвует (R2.x): его
+    чтение снято из всех проверок, привилегия — только роль `ADMIN`
+    (`User.is_administrator`). Функция оставлена точкой нормализации роли для
+    гейта: сюда же придёт вычисляемая роль, если она станет производной.
     """
-    return UserRole.ADMIN if user.is_admin else user.role
+    return user.role
+
+
+def require_operation(user: User, operation: Operation) -> None:
+    """Проверить операцию матрицы; отказ — 403 (для гейтов в обработчиках).
+
+    Тот же `PermissionService`, что и у `require_permission`, но вызывается
+    явно и с явной операцией: так гейт читает матрицу в местах, где операция
+    не выводится из HTTP-метода (`READ_GLOBAL_JOURNALS` у журналов без
+    проекта).
+    """
+    try:
+        _PERMISSIONS.require(effective_role(user), operation)
+    except PermissionDeniedError as err:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Недостаточно прав: {err}",
+        ) from err
+
+
+def require_gip_or_admin(user: User) -> None:
+    """Действие «вниз» по спайну: ГИП проекта или администратор (R2.x).
+
+    Матрица (`ROLE_OPERATIONS`) даёт `ADMIN` полный доступ, поэтому прежнее
+    `role != GIP` отдавало администратору 403 на девяти мутациях спайна
+    (аудит R3.1, F3). `GROUP_LEAD`/`ORG_HEAD`/`OBSERVER` остаются вне гейта:
+    это глаголы публикации наружу, сужение их до матрицы `CREATE/UPDATE` —
+    отдельное решение, а не побочный эффект перевода флага на роль.
+    """
+    if not (user.is_administrator() or user.role == UserRole.GIP):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="действие доступно только ГИПу или администратору",
+        )
 
 
 def explicit_operation(operation: Operation):
@@ -422,7 +468,7 @@ async def require_permission(
 
     Операция берётся из явного объявления маршрута (`explicit_operation`),
     иначе из HTTP-метода (`operation_for_method`); роль — из `CurrentUserDep`
-    (флаг `is_admin` → роль `ADMIN`, см. `effective_role`). Неизвестный
+    (`effective_role`, привилегия — только роль `ADMIN`, R2.x). Неизвестный
     методу операции метод отвергается: гейт fail-closed, иначе новый метод
     (`PUT`/`TRACE`) прошёл бы без проверки.
 
@@ -440,13 +486,7 @@ async def require_permission(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Операция для метода {request.method} не определена",
         )
-    try:
-        _PERMISSIONS.require(effective_role(user), operation)
-    except PermissionDeniedError as err:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Недостаточно прав: {err}",
-        ) from err
+    require_operation(user, operation)
 
 
 AUTH_GUARDED = [

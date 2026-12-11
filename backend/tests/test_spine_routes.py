@@ -230,6 +230,47 @@ async def test_endpoints_require_auth_and_gip():
 
 
 @pytest.mark.asyncio(loop_scope="function")
+async def test_admin_passes_all_spine_mutations():
+    """R2.x: `ADMIN` проходит девять мутаций спайна (аудит R3.1, F3).
+
+    До шага `_require_gip` сравнивал `user.role != GIP`, и администратор
+    получал 403 на действиях «вниз», хотя матрица (`ROLE_OPERATIONS`) даёт
+    `ADMIN` полный доступ. Тест не проверяет бизнес-исход (404/400/200 — шум
+    заглушек), только отсутствие 403: отказ по роли — единственное, что здесь
+    измеряется, как и в `test_role_access_matrix.py`.
+    """
+    stage_id = uuid4()
+    decision_id = uuid4()
+    paths = [
+        ("post", f"/api/release-stages/{stage_id}/sync", {"contracts": []}),
+        ("post", f"/api/management-decisions/{decision_id}/approve", None),
+        ("post", f"/api/management-decisions/{decision_id}/send", None),
+        ("patch", f"/api/management-decisions/{decision_id}", {"status": "implemented"}),
+        ("post", "/api/spine/outbox/flush", {}),
+        ("post", "/api/spine/pull/k3", {"release_stage_id": str(stage_id)}),
+        ("post", "/api/spine/pull/k4", {"release_stage_id": str(stage_id)}),
+        ("post", "/api/spine/pull/k5", {"release_stage_id": str(stage_id)}),
+    ]
+    admin = _user(UserRole.ADMIN)
+    assert admin.is_admin is False  # легаси-флаг: привилегия только ролью
+    app = _app(
+        admin,
+        {
+            get_spine_sync_service: lambda: _SyncStub(),
+            get_management_decision_service: lambda: _DecisionStub(),
+            get_spine_call_log_repo: lambda: _LogStub(),
+            get_spine_outbox_service: lambda: _OutboxStub(),
+        },
+    )
+    async with _client(app) as client:
+        for method, path, body in paths:
+            response = await client.request(method, path, json=body)
+            assert response.status_code != 403, (path, response.text)
+        # Журналы открыты администратору матрицей, а не флагом.
+        assert (await client.get("/api/spine/call-log")).status_code == 200
+
+
+@pytest.mark.asyncio(loop_scope="function")
 async def test_sync_send_calllog_errors():
     stage_id = uuid4()
     decision_id = uuid4()

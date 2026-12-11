@@ -4,20 +4,18 @@
 доменную роль ГИПа вместо администратора; при `--assign-legacy-projects` —
 владельцем всех проектов с `owner_user_id IS NULL`.
 
-Привилегия администратора — роль `ADMIN` (решение D3, пакет R1.1), но часть
-проверок прав в рантайме **всё ещё читает флаг** `users.is_admin`, а не роль:
-`adapters/api/access.py` (`_project`, `require_admin_on_write`),
-`domain/services/project_access.py`, роуты `projects`/`spine`, гейт админки во
-фронте. Поэтому скрипт выставляет **оба носителя сразу** — `role = ADMIN` и
-`is_admin = True`: иначе админ, созданный на чистом деплое, получает 403 на
-чужие проекты и на запись справочников. Флаг — deprecated-совместимость до
-R2.x, где все проверки перейдут на роль; после этого строку выставления флага
-удалить. Повторный запуск идемпотентен: роль и флаг приводятся к целевому
-значению, проекты — только с `owner_user_id IS NULL`.
+Привилегия администратора — роль `ADMIN` (решение D3, пакет R1.1). Шаг R2.x
+снял с флага `users.is_admin` последние чтения в рантайме
+(`adapters/api/access.py`, `routes/projects.py`, `routes/spine.py`,
+`routes/release_stages.py`, `domain/services/project_access.py`), поэтому
+скрипт выставляет **только роль**: флаг и раньше не должен был расширять
+права сверх роли, а теперь он и не читается ни одной проверкой. Повторный
+запуск идемпотентен: роль приводится к целевому значению, проекты — только
+с `owner_user_id IS NULL`.
 
-`--role GIP` выдаёт роль ГИПа вместо администратора и флага `is_admin` **не
-выставляет**: админских прав, которые до R2.x читаются из флага, такой
-пользователь не получает (флаг не должен расширять права сверх роли).
+`--role GIP` выдаёт роль ГИПа вместо администратора; админских прав такой
+пользователь не получает, потому что админ-привилегия — это роль `ADMIN`, а
+не отдельное поле.
 
 **Правило П-1 (двойная запись владельца).** Назначение владельца идёт через
 доменный `ProjectService.change_owner`, а не прямой записью колонки: там же в
@@ -95,16 +93,12 @@ async def bootstrap_admin(
         raise ValueError(f"Пользователь {email} не найден")
 
     # Решение D3 (R1.1): привилегия администратора — это роль ADMIN;
-    # --role GIP выдаёт роль ГИПа вместо администратора.
+    # --role GIP выдаёт роль ГИПа вместо администратора. Легаси-флаг
+    # `users.is_admin` не выставляется: после R2.x его не читает ни одна
+    # проверка прав, а роль `ADMIN` даёт полный доступ сама по себе.
     target_role = UserRole.GIP if role_gip else UserRole.ADMIN
     promoted = user.role != target_role
     user.role = target_role
-    # Deprecated-совместимость до R2.x: часть проверок прав (access.py,
-    # project_access.py, роуты projects/spine, гейт админки во фронте) ещё
-    # читает флаг, а не роль, — без этой строки админ с чистой установки
-    # получает 403 на чужие проекты и на запись справочников.
-    # После перехода всех проверок на роль (R2.x) строку удалить.
-    user.is_admin = target_role is UserRole.ADMIN
     saved = await user_repo.save(user)
 
     assigned = 0
@@ -120,18 +114,17 @@ async def bootstrap_admin(
                 # проверяет право актора (F-1): CLI действует от имени
                 # промоутируемого пользователя. Для безвладельного проекта
                 # правило сервиса — глобальная роль GIP/ORG_HEAD/ADMIN; с
-                # --role GIP это GIP, без него — ADMIN.
+                # --role GIP это GIP, без него — ADMIN (привилегия по роли).
                 await project_service.change_owner(
                     project.id, saved.id, actor=saved
                 )
                 assigned += 1
 
     logger.info(
-        "bootstrap_admin: email=%s promoted=%s role=%s is_admin=%s projects=%d",
+        "bootstrap_admin: email=%s promoted=%s role=%s projects=%d",
         email,
         promoted,
         target_role.value,
-        saved.is_admin,
         assigned,
     )
     return BootstrapResult(

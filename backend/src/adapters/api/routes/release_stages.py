@@ -1,8 +1,9 @@
 """Роуты чтения релиз-этапа и привязки RFI (шаг 5.3).
 
 Чтение — `get_current_user` (любой аутентифицированный); привязка RFI —
-действие ГИПа (403 иначе). Расчёта прогноза нет: прогноз приёмки — факт СОД
-(К4), в тексте UI подписан источником.
+действие ГИПа или администратора (403 иначе; роль, а не легаси-флаг, R2.x).
+Расчёта прогноза нет: прогноз приёмки — факт СОД (К4), в тексте UI подписан
+источником.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from backend.src.adapters.api.access import AUTH_GUARDED
+from backend.src.adapters.api.access import AUTH_GUARDED, require_gip_or_admin
 from backend.src.adapters.api.dependencies import (
     BacklogItemRfiLinkServiceDep,
     CurrentUserDep,
@@ -37,8 +38,6 @@ from backend.src.application.dto.spine_pull import (
     StageProgressRead,
 )
 from backend.src.domain.entities.presentation_outcome import PresentationOutcome
-from backend.src.domain.entities.user import User
-from backend.src.domain.value_objects.enums import UserRole
 from backend.src.domain.value_objects.release_stage_overview import (
     BacklogItemOverview,
     ReleaseStageOverview,
@@ -50,14 +49,6 @@ router = APIRouter(
     tags=["release-stages"],
     dependencies=AUTH_GUARDED,
 )
-
-
-def _require_gip(user: User) -> None:
-    if user.role != UserRole.GIP:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="действие доступно только ГИПу",
-        )
 
 
 def _rfi_link_read(view: RfiLinkView) -> BacklogItemRfiLinkRead:
@@ -260,7 +251,7 @@ async def create_backlog_item_rfi_link(
     link_service: BacklogItemRfiLinkServiceDep,
     task_repo: TaskRepoDep,
 ) -> BacklogItemRfiLinkRead:
-    _require_gip(user)
+    require_gip_or_admin(user)
     try:
         link = await link_service.create(
             item_id,

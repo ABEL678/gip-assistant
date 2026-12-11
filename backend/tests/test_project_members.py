@@ -791,14 +791,15 @@ async def test_project_admin_can_change_owner(
     await _assert_owner_unchanged(project_id, new_owner_id)
 
 
-async def test_deprecated_admin_flag_still_allows_change(
+async def test_deprecated_admin_flag_no_longer_allows_change(
     gate_ctx: dict[str, list[UUID]],
 ) -> None:
-    """Совместимость F-5: флаг `is_admin` пока равнозначен роли `ADMIN`.
+    """R2.x: легаси-флаг `is_admin` прав не даёт — нужна роль `ADMIN`.
 
-    Пока часть рантайм-проверок (`access.py`, `project_access.py`) читает флаг,
-    администратор без роли должен сохранять право; ветка уйдёт вместе с F-5 в
-    R3.1.
+    До R2.x `_is_admin` в `ProjectService` читал флаг как совместимость F-5.
+    После вытеснения флага единственный носитель привилегии — роль, поэтому
+    актор с `role=OBSERVER` и флагом `is_admin=True` получает отказ, а не
+    право смены владельца.
     """
     owner_id = await _make_user(gate_ctx)
     new_owner_id = await _make_user(gate_ctx)
@@ -806,14 +807,16 @@ async def test_deprecated_admin_flag_still_allows_change(
     project_id = await _project_with_owner(gate_ctx, owner_id)
 
     async with AsyncSessionLocal() as session:
-        await _service(session).change_owner(
-            project_id,
-            new_owner_id,
-            actor=_actor(flag_admin_id, UserRole.OBSERVER, is_admin=True),
-        )
-        await session.commit()
+        with pytest.raises(ProjectOwnerChangeDeniedError):
+            await _service(session).change_owner(
+                project_id,
+                new_owner_id,
+                actor=_actor(flag_admin_id, UserRole.OBSERVER, is_admin=True),
+            )
+        await session.rollback()
 
-    await _assert_owner_unchanged(project_id, new_owner_id)
+    # Отказ не оставил следов: владелец остался прежним (owner_id).
+    await _assert_owner_unchanged(project_id, owner_id)
 
 
 async def test_project_gip_member_can_restore_owner_column(

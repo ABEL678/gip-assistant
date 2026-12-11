@@ -57,21 +57,25 @@ from backend.src.domain.value_objects.permissions import (
 #: Роутеры под `AUTH_GUARDED`, которым ролевой гейт ещё не объявлен.
 #: Причина обязательна: молчаливый список неотличим от забытой проверки.
 #: После итерации 2 шага R3.1 здесь остались **только** роутеры со своими
-#: действующими гейтами — их переезд на матрицу это шаг R2.x (флаг
-#: `users.is_admin` и `_require_gip*`), и матрица его не опережает.
+#: действующими гейтами; шаг R2.x перевёл эти гейты с легаси-флага
+#: `users.is_admin` на роль (`require_admin_on_write`, `require_gip_or_admin`,
+#: `require_operation(READ_GLOBAL_JOURNALS)`), но на `ROLE_GUARD` их пока не
+#: перевёл — объявление матрицы на уровне роутера для них отдельный шаг.
 ROUTERS_WITHOUT_ROLE_GUARD = {
     "document_types_router": (
         "глобальный справочник ГОСТ: запись уже закрыта "
-        "require_admin_on_write на уровне роутера, переезд на операцию "
-        "MANAGE_DICTIONARIES — шаг R2.x (флаг is_admin в access.py:361)"
+        "require_admin_on_write на уровне роутера (роль `ADMIN`, с R2.x без "
+        "флага); переезд на операцию MANAGE_DICTIONARIES — отдельный шаг"
     ),
     "release_stages_router": (
-        "точечные гейты в обработчиках (_require_gip); запись уже закрыта "
-        "для наблюдателя, переезд на матрицу — шаг R2.x"
+        "точечные гейты в обработчиках (require_gip_or_admin: ГИП или ADMIN); "
+        "запись уже закрыта для наблюдателя, переезд на ROLE_GUARD — "
+        "отдельный шаг"
     ),
     "spine_router": (
-        "глобальные журналы/очереди спайна: доступ _require_gip_or_admin в "
-        "обработчике (списки READ_DENIED_BY_DESIGN в test_role_access_matrix)"
+        "глобальные журналы/очереди спайна: доступ require_operation"
+        "(READ_GLOBAL_JOURNALS) и require_gip_or_admin в обработчиках "
+        "(списки READ_DENIED_BY_DESIGN в test_role_access_matrix)"
     ),
 }
 
@@ -250,10 +254,20 @@ async def test_gate_denies_unknown_method():
     assert err.value.status_code == 403
 
 
-def test_admin_flag_maps_to_admin_role():
-    """Флаг `users.is_admin` даёт полный доступ, пока не переведён на R2.x."""
+def test_admin_privilege_comes_from_role_not_flag():
+    """R2.x: админ-права даёт роль `ADMIN`, легаси-флаг `is_admin` — нет.
+
+    До R2.x `effective_role` приравнивал флаг к роли `ADMIN`, и пользователь
+    с флагом без роли получал полный доступ матрицы. После вытеснения флага
+    (все проверки переведены на роль) единственный источник привилегии —
+    роль; тест стережёт возврат чтения флага в гейт.
+    """
     flagged = User(name="Админ", role=UserRole.OBSERVER, is_admin=True)
-    assert effective_role(flagged) is UserRole.ADMIN
+    assert effective_role(flagged) is UserRole.OBSERVER
+    assert not PermissionService().can(
+        effective_role(flagged), Operation.MANAGE_DICTIONARIES
+    )
+    assert effective_role(User(name="Админ", role=UserRole.ADMIN)) is UserRole.ADMIN
     assert effective_role(User(name="ГИП", role=UserRole.GIP)) is UserRole.GIP
 
 

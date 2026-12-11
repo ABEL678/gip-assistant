@@ -61,8 +61,10 @@
 (`ROLE_OPERATIONS`); проверка — `domain/services/permission_service.py`
 (сервис), HTTP-перевод — `adapters/api/access.py` (`ROLE_GUARD`).
 
-- `ADMIN` — полный доступ; флаг `users.is_admin = true` приравнивается к роли
-  `ADMIN` (`access.effective_role`).
+- `ADMIN` — полный доступ. Легаси-флаг `users.is_admin` **не читается** ни
+  одной проверкой прав (шаг R2.x): привилегия — роль; поле `is_admin` в
+  ответах auth-роутов осталось ради совместимости фронта и вычисляется из
+  роли (`AuthUserRead.is_admin = role == ADMIN`), а не из колонки.
 - `GIP`, `GROUP_LEAD`, `ORG_HEAD` — чтение и запись проектных данных (границу
   проекта держит существующая изоляция `enforce_ownership`).
 - `OBSERVER` — только чтение.
@@ -77,9 +79,12 @@ import (Excel), agents, matrix, tasks (итерация 2). Запись
 (`backend/tests/test_role_access_matrix.py`, `BASELINE_MUTATION_DEBT = 0`).
 Три роутера остались со своими действующими гейтами и перечислены с причинами
 в `backend/tests/test_permission_gate.py::ROUTERS_WITHOUT_ROLE_GUARD`:
-`document_types` (`require_admin_on_write`), `release_stages` (`_require_gip`
-в обработчиках), `spine` (`_require_gip_or_admin`) — их переезд на матрицу
-это R2.x. Новый роутер без гейта и без записи в этом реестре роняет тест.
+`document_types` (`require_admin_on_write`), `release_stages`
+(`require_gip_or_admin` в обработчиках), `spine` (`require_operation` с
+`READ_GLOBAL_JOURNALS` для журналов, `require_gip_or_admin` для действий
+«вниз»). Шаг R2.x перевёл эти гейты с легаси-флага `users.is_admin` на роль;
+объявление `ROLE_GUARD` на уровне роутера для них — отдельный шаг. Новый
+роутер без гейта и без записи в этом реестре роняет тест.
 
 **Практические следствия для клиента:** `OBSERVER` получает `403`
 `Недостаточно прав: …` на создание проекта/цели/RFI/результата/действия
@@ -1098,7 +1103,8 @@ RFI по ID. — 200: `RfiRead`; 404.
 ## 10. Аутентификация
 
 **Статус: полный Auth (шаг 6.1, 09.12.2026).** JWT (HS256) + Argon2,
-refresh-ротация, роли `is_admin`, изоляция по владельцу проекта.
+refresh-ротация, роль `ADMIN` (легаси-флаг `users.is_admin` — поле модели,
+проверками не читается), изоляция по владельцу проекта.
 **Все бизнес-эндпоинты требуют `Authorization: Bearer <access_token>`**;
 без токена — 401. Без Bearer работают только `POST /api/auth/register|login`
 (и `refresh|logout`, принимающие refresh-токен в теле), а также
@@ -1172,9 +1178,11 @@ login, с новым `refresh_token`. 401 — битый/просроченны�
 
 ## 21a. Admin LLM (админка 6.14c-d)
 
-Все эндпоинты требуют Bearer-токен **и** `is_admin=true` (`require_admin`):
-без токена 401, member — 403. Plaintext API-ключ не возвращается никогда:
-только `api_key_last4`.
+Все эндпоинты требуют Bearer-токен **и** роль `ADMIN` (`require_admin`):
+без токена 401, member — 403. Легаси-поле `is_admin` в ответах auth-роутов
+вычисляется из роли (шаг R2.x), а не из колонки `users.is_admin`; снятие поля
+из контракта — отдельный шаг вместе с фронтом. Plaintext API-ключ не
+возвращается никогда: только `api_key_last4`.
 
 ### GET /api/admin/llm/status
 
@@ -1262,6 +1270,8 @@ failed: [uuid], log_id}`.
 **Описание:** журнал действий агента (последние записи, `created_at DESC`).
 
 **Query:** `project_id` (UUID, опционально — по умолчанию все проекты), `limit` (1–200, по умолчанию 50).
+**Без `project_id` — глобальный журнал:** требуется право `READ_GLOBAL_JOURNALS`
+(роли `GIP` и `ADMIN`, шаг R2.x); остальные роли получают 403, без токена — 401.
 **Ответ 200:** `[{id, agent_name, actor_user_id, project_id, action, entity_type, entity_id,
 result, error, evidence, created_at}]`; `action` — `run` / `list_overdue` / `escalate_rfi`,
 `result` — `success` / `partial` / `failed` / `skipped`.
@@ -1329,7 +1339,8 @@ result, error, evidence, created_at}]`; `action` — `run` / `list_overdue` / `e
 ## 21d. Спайн и решения со следом (шаг 5.2)
 
 Все эндпоинты — под `get_current_user`; действия «вниз» (`sync`, `approve`,
-`send`, `PATCH`, `flush`) — только ГИП (`403` иначе). Контракты —
+`send`, `PATCH`, `flush`) — ГИП или `ADMIN` (`403` иначе; шаг R2.x: привилегия
+по роли, легаси-флаг `users.is_admin` не читается). Контракты —
 `docs/specs/SPINE_CONTRACTS_K1_K5.md` (не меняются).
 
 **Коды ошибок спайна (единый маппинг `adapters/api/errors.py`):**
@@ -1387,8 +1398,8 @@ JSONB-вхождение). Доступно любому аутентифици�
 `presentation_outcomes`), замечания К5 не редактируются — из них создаются
 `Task`/`Decision(decision_type=presentation, state=proposed)`.
 
-Все эндпоинты — под `get_current_user`; pull и привязка RFI — только ГИП
-(`403` иначе). Идемпотентность — `source + external_id + payload_version`,
+Все эндпоинты — под `get_current_user`; pull и привязка RFI — ГИП или `ADMIN`
+(`403` иначе; шаг R2.x: роль, не легаси-флаг). Идемпотентность — `source + external_id + payload_version`,
 где версия считается **на факт** (`schema + hash(факта)`): инкрементальный
 ответ не дублирует неизменные комплекты/протоколы. Повторный pull того же
 ответа дублей не создаёт; пустой список фактов → `status="duplicate"`.

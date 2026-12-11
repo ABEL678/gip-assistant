@@ -71,14 +71,13 @@ from backend.src.domain.value_objects.enums import (
 
 
 def _is_admin(actor: User) -> bool:
-    """Администратор: роль `ADMIN` (решение D3) либо deprecated-флаг `is_admin`.
+    """Администратор платформы — роль `ADMIN` (шаг R2.x).
 
-    Флаг — совместимость до R3.1/F-5: пока часть рантайм-проверок (`access.py`,
-    `project_access.py`) читает флаг, а не роль, администратор без флага
-    получил бы 403 на смене владельца. После перевода проверок на роль
-    (R3.1, находка F-5) ветку с флагом убрать.
+    Легаси-флаг `users.is_admin` больше не читается: все рантайм-проверки
+    переведены на роль (`User.is_administrator`), поэтому флаг без роли
+    администраторских прав не даёт.
     """
-    return actor.role is UserRole.ADMIN or actor.is_admin
+    return actor.is_administrator()
 
 
 #: Глобальные роли, которым разрешено назначить владельца **безвладельному**

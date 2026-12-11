@@ -2,7 +2,8 @@
 
 Правило: «решение без следа вниз не передаётся» (МАСТЕР-СПЕКА §0.6).
 Статусы: предложено → утверждено → передано → реализовано → проверено.
-«Реализовано/проверено» до 5.3 меняются только вручную ГИПом.
+«Реализовано/проверено» до 5.3 меняются только вручную ГИПом (или
+администратором — шаг R2.x, привилегия по роли, а не по флагу).
 """
 
 from __future__ import annotations
@@ -261,7 +262,15 @@ class ManagementDecisionService:
 
     @staticmethod
     def _require_gip(user: User) -> None:
-        if user.role != UserRole.GIP:
+        """Переходы решения — ГИП или администратор (R2.x: роль, не флаг).
+
+        Матрица прав (`ROLE_OPERATIONS`) даёт `ADMIN` полный доступ, поэтому
+        прежняя проверка «только `GIP`» отдавала администратору отказ на
+        approve/send/implemented/verified (аудит R3.1, F3). Дубль остаётся
+        осознанно: сервис вызывается и в обход роутов (тесты, скрипты), и
+        граница API не единственный вход.
+        """
+        if not (user.is_administrator() or user.role == UserRole.GIP):
             raise PermissionError("действие доступно только ГИПу")
 
     async def _validate_trace(self, plan: ImplementationPlan) -> None:

@@ -1,9 +1,10 @@
 """Роуты спайна и управленческих решений (5.2) + pull К3/К4/К5 (5.3).
 
 Все эндпоинты — под `get_current_user`; действия «вниз» (sync/approve/send/
-PATCH/flush) и pull-триггеры — только ГИП (403 иначе): на границе уходит
-утверждённое. Pull К3/К4/К5 — **чтение фактов СОД** через `SpinePort`
-(решение владельца 09.12.2026, план 5.3 ред. 5), не приём извне.
+PATCH/flush) и pull-триггеры — ГИП или администратор (403 иначе): на границе
+уходит утверждённое. Право — роль, а не легаси-флаг `users.is_admin`
+(шаг R2.x, аудит R3.1 F3). Pull К3/К4/К5 — **чтение фактов СОД** через
+`SpinePort` (решение владельца 09.12.2026, план 5.3 ред. 5), не приём извне.
 """
 
 from typing import Any
@@ -13,7 +14,11 @@ from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from backend.src.adapters.api.access import AUTH_GUARDED
+from backend.src.adapters.api.access import (
+    AUTH_GUARDED,
+    require_gip_or_admin,
+    require_operation,
+)
 from backend.src.adapters.api.dependencies import (
     CurrentUserDep,
     ManagementDecisionServiceDep,
@@ -37,11 +42,15 @@ from backend.src.application.dto.spine_pull import (
 )
 from backend.src.domain.entities.user import User
 from backend.src.domain.ports.spine_port import SpineUnavailableError
+from backend.src.domain.services.project_access import (
+    AccessDeniedError,
+    ensure_access,
+)
 from backend.src.domain.value_objects.enums import (
     SpineCallStatus,
     SpineContract,
-    UserRole,
 )
+from backend.src.domain.value_objects.permissions import Operation
 from backend.src.domain.value_objects.spine import GoalCandidate
 from backend.src.domain.value_objects.spine_pull import PULL_STATUS_REJECTED
 
@@ -68,31 +77,29 @@ class OutboxFlushResult(BaseModel):
     revived: bool = False
 
 
-def _require_gip(user: User) -> None:
-    if user.role != UserRole.GIP:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="действие доступно только ГИПу",
-        )
-
-
 def _require_gip_or_admin(user: User) -> None:
-    if user.role != UserRole.GIP and not user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="действие доступно только ГИПу или администратору",
-        )
+    """Журналы/health спайна: чтение глобальных журналов по матрице (R2.x).
+
+    Право `READ_GLOBAL_JOURNALS` есть у `GIP` и `ADMIN`; у остальных ролей —
+    нет, поэтому `ORG_HEAD`/`GROUP_LEAD`/`OBSERVER` остаются вне доступа, как
+    и до перевода (это глобальная диагностика, а не проектные данные).
+    """
+    require_operation(user, Operation.READ_GLOBAL_JOURNALS)
 
 
 async def _ensure_stage_access(stage, user: User, project_repo) -> None:
     project = await project_repo.get_by_id(stage.project_id)
     if project is None:
         raise _not_found(f"Project {stage.project_id} not found")
-    if not user.is_admin and project.owner_user_id != user.id:
+    try:
+        # Та же политика «админ или владелец», что и в `access._project`
+        # (R2.x: один источник вместо второй inline-копии).
+        ensure_access(project, user)
+    except AccessDeniedError as err:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Нет доступа к проекту",
-        )
+        ) from err
 
 
 def _not_found(detail: str) -> HTTPException:
@@ -119,7 +126,7 @@ async def sync_release_stage(
     stage_repo: ReleaseStageRepoDep,
     sync_service: SpineSyncServiceDep,
 ) -> SpineSyncResult:
-    _require_gip(user)
+    require_gip_or_admin(user)
     stage = await stage_repo.get(stage_id)
     if stage is None:
         raise _not_found(f"ReleaseStage {stage_id} not found")
@@ -178,7 +185,7 @@ async def approve_management_decision(
     user: CurrentUserDep,
     service: ManagementDecisionServiceDep,
 ) -> ManagementDecisionRead:
-    _require_gip(user)
+    require_gip_or_admin(user)
     if await service.get(decision_id) is None:
         raise _not_found(f"ManagementDecision {decision_id} not found")
     try:
@@ -198,7 +205,7 @@ async def send_management_decision(
     user: CurrentUserDep,
     service: ManagementDecisionServiceDep,
 ) -> SpineSyncResult:
-    _require_gip(user)
+    require_gip_or_admin(user)
     if await service.get(decision_id) is None:
         raise _not_found(f"ManagementDecision {decision_id} not found")
     try:
@@ -235,7 +242,7 @@ async def patch_management_decision(
     user: CurrentUserDep,
     service: ManagementDecisionServiceDep,
 ) -> ManagementDecisionRead:
-    _require_gip(user)
+    require_gip_or_admin(user)
     if await service.get(decision_id) is None:
         raise _not_found(f"ManagementDecision {decision_id} not found")
     try:
@@ -279,7 +286,7 @@ async def flush_spine_outbox(
     user: CurrentUserDep,
     outbox_service: SpineOutboxServiceDep,
 ) -> OutboxFlushResult:
-    _require_gip(user)
+    require_gip_or_admin(user)
     revived = False
     if payload.call_key:
         revived = await outbox_service.reset_dead(payload.call_key)
@@ -325,7 +332,7 @@ async def _run_pull(
     `to_sod` + одна строка применения `from_sod`) сохраняются. Через
     `HTTPException` это невозможно (rollback унесёт журнал).
     """
-    _require_gip(user)
+    require_gip_or_admin(user)
     stage = await stage_repo.get(payload.release_stage_id)
     if stage is None:
         raise _not_found(

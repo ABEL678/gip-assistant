@@ -768,6 +768,60 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 11.12.2026 — шаг R2.x: вытеснение легаси-флага `users.is_admin` и расхождений ролей
+
+Ветка `refactor/drop-is-admin` (от `main` = `8924a8c`). Флаг остался полем
+модели/БД и полем ответа `AuthUserRead`, но **ни одна проверка прав его не
+читает**: привилегия администратора — роль `ADMIN`.
+
+- ✅ **`access.py`:** `_project` переведён на доменную политику
+  `project_access.ensure_access` (дубль I4 устранён, а не удалён — политика
+  подключена к живому гварду); `require_admin_on_write` и `enforce_ownership`
+  читают роль (`User.is_administrator`); `effective_role` больше не
+  приравнивает флаг к `ADMIN`; добавлены `require_operation` (гейт по матрице
+  в обработчике) и `require_gip_or_admin`.
+- ✅ **Журнал без проекта (`GET /api/agents/rfi/log`):** ветка `not user.is_admin`
+  заменена правом `READ_GLOBAL_JOURNALS` — `GIP` и `ADMIN` читают (200),
+  `OBSERVER` — 403, без токена — 401 (`AUTH_GUARDED` не менялся). Право,
+  которое матрица объявляла, наконец потребляется (аудит R3.1, F5).
+- ✅ **`spine.py`/`release_stages.py`:** `_require_gip` заменён на
+  `require_gip_or_admin` — `ADMIN` проходит 9 мутаций (sync/approve/send/PATCH/
+  flush/pull K3–K5, rfi-links), `GIP` — по прежним правилам,
+  `GROUP_LEAD`/`ORG_HEAD`/`OBSERVER` — 403. Журналы/health спайна
+  (`_require_gip_or_admin`) читают `READ_GLOBAL_JOURNALS`; доступ к этапу —
+  та же политика `ensure_access`. Дубль проверки в
+  `management_decision_service._require_gip` тоже допускает `ADMIN`.
+- ✅ **`projects.py:89`:** «вижу все проекты» — по роли `ADMIN`.
+  **`project_service._is_admin`** — только роль.
+- ✅ **Шим `bootstrap_admin` снят:** скрипт выставляет только роль; докстринг и
+  лог обновлены. `--role GIP` по-прежнему не даёт админских прав.
+- ✅ **API-контракт:** `AuthUserRead.is_admin` продолжает возвращаться, но
+  вычисляется из роли (`model_validator`); снятие поля — отдельный шаг с
+  фронтом. Фронтенд не тронут.
+- ✅ **Тесты:** новый `test_admin_role_eviction.py` (29 кейсов) + кейс
+  `test_admin_passes_all_spine_mutations`; обновлены
+  `test_bootstrap_admin{,_end_to_end}.py`, `test_permission_gate.py`,
+  `test_project_members.py` (флаг больше не даёт прав),
+  `test_auth_coverage.py`, `test_ownership_routes.py`, `test_rfis_isolation.py`,
+  `auth_test_utils.TEST_USER` (`role=ADMIN`, `is_admin=False` — возврат чтения
+  флага роняет роут-тесты). Реестр `test_auth_test_utils_debt.py`: 156 → 157
+  (следствие нового кейса, не долга).
+- ✅ **Мутационная проверка:** возврат чтения флага в `_project` → падают
+  `test_project_guard_*`, `test_admin_from_bootstrap_sees_foreign_project`,
+  `test_admin_sees_foreign_project`; в `require_admin_on_write` →
+  `test_admin_on_write_*`, `test_admin_from_bootstrap_passes_require_admin_on_write`;
+  `effective_role` → `test_agent_journal_denies_flag_without_journal_right`,
+  `test_effective_role_ignores_flag`,
+  `test_admin_privilege_comes_from_role_not_flag`; «только ГИП» в
+  `require_gip_or_admin` → `test_spine_mutations_allow_admin_and_gip[ADMIN]`,
+  `test_admin_passes_all_spine_mutations`.
+- ✅ **Полный прогон:** **1392 passed, 0 xfailed**, 6 ERROR в
+  `test_storage_adapters.py` (песочница, baseline 1362+0). `ruff check
+  --no-cache` по изменённым файлам — чисто.
+- ⏭ Не вытеснено: колонка `users.is_admin` (модель/миграция/поле ответа) и
+  гейт админки во фронте — снимаются вместе с фронтом отдельным шагом;
+  изоляция по-прежнему по `owner_user_id` (переезд на членство — R2.3).
+
 ### 11.12.2026 — шаг R3.1, итерация 3: правка MAJOR F1 аудита (роль из БД — строка) и двух MINOR
 
 Правки по отчёту аудита слоя авторизации (ветка `feat/authz-enforcement`,
@@ -2032,7 +2086,7 @@ API не проверялся нигде, кроме трёх точечных �
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 1362 passed + 0 xfailed (11.12.2026, после R3.1: 1315+31 → 1356+0 → 1362+0 — правки F1/F6/F7 аудита; 6 ERROR в `test_storage_adapters.py` — sandbox без записи в `backend/uploads/`) | — |
+| Тесты pytest (backend) | 1392 passed + 0 xfailed (11.12.2026, после R2.x: 1362 → 1392 — +29 `test_admin_role_eviction.py` и `test_admin_passes_all_spine_mutations`, правки реестров долга; 6 ERROR в `test_storage_adapters.py` — sandbox без записи в `backend/uploads/`) | — |
 | `ruff check backend/` | 184 (baseline 184; шаг 5.3 — новых 0) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
 | Таблиц в БД | 53 = 52 прикладных + служебная `alembic_version` (10.12.2026; R1.3: +2 — `project_sections`, `project_member_sections`) | — |

@@ -15,8 +15,17 @@
 Отказ — **404**, а не 403 (fail-closed, правило П-3): и отсутствующий
 проект, и чужой дают один и тот же ответ с тем же телом, поэтому по статусу
 нельзя узнать о существовании чужого проекта.
+
+Дефект данных (`UnknownStageError`, аудит Г12 S-3) в этот инвариант встроен
+явно: гейт **сначала** решает доступ (роль/членство), и только потом дефект
+строки выходит наружу доменным `409`. Без этого чужая испорченная строка
+отвечала `409` с фактическим значением стадии и UUID, то есть гейт сам
+становился каналом утечки. Декодирование стадии — после проверки доступа:
+`raise_unreadable_stage` вызывается только из веток, где доступ уже решён
+(или решается в нём самом по членству, без чтения стадии).
 """
 
+import logging
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request, status
@@ -58,11 +67,13 @@ from backend.src.domain.services.project_access import (
     AccessDeniedError,
     ensure_access,
 )
-from backend.src.domain.value_objects.enums import UserRole
+from backend.src.domain.value_objects.enums import UnknownStageError, UserRole
 from backend.src.domain.value_objects.permissions import (
     Operation,
     operation_for_method,
 )
+
+logger = logging.getLogger(__name__)
 
 #: Единственное тело ответа на «объекта для вас нет»: и отсутствие объекта,
 #: и отказ изоляции (R2.3). Вынесено в константу, чтобы роуты спайна,
@@ -132,8 +143,18 @@ async def _project(
     Один ответ на «нет проекта» и «нет членства»: 404 с телом
     `_NOT_FOUND`. Разные ответы (403 на чужой, 404 на отсутствующий) сами
     раскрывали бы существование проекта, поэтому ветки неразличимы снаружи.
+
+    Дефект строки (`projects.stage` не из перечня) не ломает инвариант:
+    решение о доступе принимается по `project_id` и членству, без чтения
+    стадии, и только после него дефект уходит доменным `409` (S-3).
     """
-    project = await repo.get_by_id(project_id)
+    try:
+        project = await repo.get_by_id(project_id)
+    except UnknownStageError as err:
+        # Доступа ещё не проверили — но он проверяется здесь же, по членству,
+        # без декодирования стадии (`raise_unreadable_stage`).
+        await raise_unreadable_stage(project_id, user, member_repo, err)
+        raise err  # pragma: no cover - хелпер всегда бросает исключение
     if project is None:
         raise _not_found()
     membership = await project_membership(project, user, member_repo)
@@ -142,6 +163,65 @@ async def _project(
     except AccessDeniedError as err:
         raise _not_found() from err
     return project
+
+
+async def raise_unreadable_stage(
+    project_id: UUID,
+    user: User,
+    member_repo,
+    err: UnknownStageError,
+) -> None:
+    """Дефект стадии строки проекта наружу — только тому, кому проект доступен.
+
+    Инвариант изоляции (П-3): по ответу нельзя определить существование
+    чужого проекта. Поэтому дефект строки не может подменять отказ доступа и
+    становиться источником данных о чужом объекте. Порядок такой:
+
+    1. администратор — да, видит дефект (`409`) по любому проекту;
+    2. есть членство в проекте — да, видит дефект (`409`);
+    3. членства нет — тот же `404` с телом `NOT_FOUND_DETAIL`, что и у
+       здорового чужого/отсутствующего проекта.
+
+    Членство читается по `project_id`, то есть **до** декодирования стадии —
+    поэтому проверка выполнима и тогда, когда строку проекта прочитать как
+    домен нельзя. Полный текст дефекта пишется в лог; в тело ответа его
+    собирает обработчик (`errors.py::_unknown_stage`) из полей, без
+    `str(exc)`.
+
+    Raises:
+        UnknownStageError: доступ есть — дефект выходит наружу доменом (409).
+        HTTPException: доступа нет — унифицированный `404`.
+    """
+    if not user.is_administrator():
+        membership = await member_repo.get_by_project_and_user(
+            project_id, user.id
+        )
+        if membership is None:
+            logger.warning(
+                "дефект стадии в недоступном проекте %s: %r — ответ 404",
+                project_id,
+                err.value,
+            )
+            raise _not_found() from err
+    raise err
+
+
+async def stage_for_access(stage_repo, stage_id: UUID, user: User, member_repo):
+    """Прочитать этап для решения о доступе; дефект стадии — после гейта.
+
+    Как и у проекта, дефект строки этапа не должен отвечать раньше проверки
+    доступа: иначе гейт сам сообщает о существовании чужого объекта (S-3).
+    Проект этапа берётся запросом только по id (`project_id_of`) — стадия при
+    этом не декодируется.
+    """
+    try:
+        return await stage_repo.get(stage_id)
+    except UnknownStageError as err:
+        project_id = await stage_repo.project_id_of(stage_id)
+        if project_id is None:
+            raise _not_found() from err
+        await raise_unreadable_stage(project_id, user, member_repo, err)
+
 
 
 def _query_uuid(value: str, name: str) -> UUID:
@@ -372,7 +452,9 @@ async def enforce_ownership(
         return
 
     if "stage_id" in params:
-        stage = await stage_repo.get(UUID(str(params["stage_id"])))
+        stage = await stage_for_access(
+            stage_repo, UUID(str(params["stage_id"])), user, member_repo
+        )
         if stage is None:
             raise _not_found()
         await _project(stage.project_id, user, project_repo, member_repo)
@@ -398,8 +480,11 @@ async def enforce_ownership(
 
     release_stage_id = request.query_params.get("release_stage_id")
     if release_stage_id:
-        stage = await stage_repo.get(
-            _query_uuid(release_stage_id, "release_stage_id")
+        stage = await stage_for_access(
+            stage_repo,
+            _query_uuid(release_stage_id, "release_stage_id"),
+            user,
+            member_repo,
         )
         if stage is None:
             raise _not_found()

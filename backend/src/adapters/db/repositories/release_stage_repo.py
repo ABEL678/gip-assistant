@@ -98,6 +98,19 @@ class SqlAlchemyReleaseStageRepository(ReleaseStageRepository):
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
+    async def project_id_of(self, stage_id: UUID) -> UUID | None:
+        """Проект этапа без чтения стадии (гейт доступа, S-3 аудита Г12).
+
+        `get()` маппит стадию и на дефектной строке бросает
+        `UnknownStageError`; для решения о доступе нужен только
+        `project_id`, поэтому он читается отдельным запросом.
+        """
+        stmt = select(ReleaseStageModel.project_id).where(
+            ReleaseStageModel.id == stage_id
+        )
+        result = await self._session.execute(stmt)
+        return result.scalars().first()
+
     # ---------- Mapping ----------
 
     def _to_domain(

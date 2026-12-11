@@ -38,6 +38,7 @@ from backend.src.domain.services.project_section_seed_service import (
     SectionSeedResult,
     ensure_project_sections,
 )
+from backend.src.domain.value_objects.enums import UnknownStageError
 from backend.src.domain.value_objects.section_presets import (
     PD_PRESET_19,
     PP_PRESET_5,
@@ -69,14 +70,28 @@ def _resolve_preset(name: str, project: Project) -> tuple[SectionPreset, ...]:
 
 
 async def _find_project(session, ref: str) -> Project | None:
-    """Проект по UUID или по коду (`projects.code`)."""
+    """Проект по UUID или по коду (`projects.code`).
+
+    Дефект стадии строки не рвёт прогон: проект пропускается с предупреждением
+    (`--all` обрабатывает остальные), потому что починка строки — ручная
+    операция в БД (аудит Г12, S-1).
+    """
     project_repo = SqlAlchemyProjectRepository(session)
     try:
         project_id = UUID(ref)
     except ValueError:
         projects = await project_repo.get_all(limit=10_000)
         return next((p for p in projects if p.code == ref), None)
-    return await project_repo.get_by_id(project_id)
+    try:
+        return await project_repo.get_by_id(project_id)
+    except UnknownStageError as err:
+        logger.warning(
+            "проект %s: стадия не читается (%r) — пропущен; "
+            "укажите --preset явно или почините строку в БД",
+            ref,
+            err.value,
+        )
+        return None
 
 
 def _log_result(label: str, result: SectionSeedResult) -> None:
@@ -120,6 +135,18 @@ async def seed(
                     projects.append(project)
 
             for project in projects:
+                # Строка с нечитаемой стадией (дефект данных, аудит Г12 S-1):
+                # `--preset auto` не должен молча подставлять ПД-пресет —
+                # это была бы подмена значения стадии. Проект пропускается с
+                # предупреждением, остальные обрабатываются (`--all` не рвётся).
+                if preset_name == "auto" and project.stage is None:
+                    logger.warning(
+                        "%s: стадия не читается (%r) — пропущен; "
+                        "укажите --preset явно или почините строку в БД",
+                        project.code,
+                        project.stage_raw,
+                    )
+                    continue
                 result = await ensure_project_sections(
                     section_repo,
                     project.id,

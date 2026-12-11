@@ -18,8 +18,10 @@ from backend.src.adapters.api.access import (
     AUTH_GUARDED,
     NOT_FOUND_DETAIL,
     project_membership,
+    raise_unreadable_stage,
     require_gip_or_admin,
     require_operation,
+    stage_for_access,
 )
 from backend.src.adapters.api.dependencies import (
     CurrentUserDep,
@@ -57,6 +59,7 @@ from backend.src.domain.services.project_access import (
 from backend.src.domain.value_objects.enums import (
     SpineCallStatus,
     SpineContract,
+    UnknownStageError,
 )
 from backend.src.domain.value_objects.permissions import Operation
 from backend.src.domain.value_objects.spine import GoalCandidate
@@ -127,12 +130,45 @@ async def _ensure_stage_access(
     вторая inline-копия условия.
 
     Отказ — 404 с тем же телом, что и «этапа нет»: существование чужого
-    этапа по ответу не определяется (fail-closed, правило П-3).
+    этапа по ответу не определяется (fail-closed, правило П-3). Дефект
+    строки проекта (`UnknownStageError`) в этот инвариант встроен: сначала
+    доступ по членству, потом доменный `409` (аудит Г12, S-3).
     """
-    project = await project_repo.get_by_id(stage.project_id)
+    try:
+        project = await project_repo.get_by_id(stage.project_id)
+    except UnknownStageError as err:
+        await raise_unreadable_stage(
+            stage.project_id, user, member_repo, err
+        )
+        raise  # pragma: no cover - хелпер всегда бросает исключение
     if project is None:
         raise _not_found(NOT_FOUND_DETAIL)
     await _ensure_project_access(project, user, member_repo)
+
+
+async def _project_by_code_for_access(
+    project_code: str, user: User, project_repo, member_repo
+):
+    """Проект по коду для решения о доступе; дефект стадии — после гейта.
+
+    Код проекта приходит **телом** и угадывается (в отличие от UUID), поэтому
+    отвечать дефектом строки до проверки членства нельзя: по ответу можно
+    было бы перечислять чужие проекты и видеть их стадию (аудит Г12, S-3).
+    Если строку нельзя прочитать как домен, `project_id` берётся запросом
+    только по id (`get_id_by_code`), и доступ решается по нему: участник
+    видит дефект как `409`, остальные — как унифицированный `404`.
+    """
+    try:
+        project = await project_repo.get_by_code(project_code)
+    except UnknownStageError as err:
+        project_id = await project_repo.get_id_by_code(project_code)
+        if project_id is None:
+            raise _not_found(NOT_FOUND_DETAIL) from err
+        await raise_unreadable_stage(project_id, user, member_repo, err)
+        raise  # pragma: no cover - хелпер всегда бросает исключение
+    if project is None:
+        raise _not_found(NOT_FOUND_DETAIL)
+    return project
 
 
 def _not_found(detail: str) -> HTTPException:
@@ -197,6 +233,12 @@ async def sync_release_stage(
                 result.outbox_ids.append(k2.outbox_id)
             if k2.skipped:
                 result.skipped = True
+    except UnknownStageError:
+        # Дефект строки (`UnknownStageError`) не должен уходить в `400`
+        # «плохой запрос»: клиент не виноват в дефекте своих данных. Правка
+        # по аудиту Г12 (M1/S-2): раньше он наследовал `ValueError` и этот
+        # широкий перехват подменял обещанный `409` на `400`.
+        raise
     except ValueError as err:
         raise _bad_request(err) from err
 
@@ -370,10 +412,15 @@ async def _run_pull(
     `release_stage_id` приходит телом, поэтому гвард изоляции его не видит.
     Отсутствующий этап и чужой этап отвечают одинаково (404, тело
     `NOT_FOUND_DETAIL`): по ответу нельзя определить, существует ли чужой
-    этап (fail-closed, R2.3).
+    этап (fail-closed, R2.3). Дефект стадии строки (`UnknownStageError`) до
+    проверки доступа не выходит: сначала доступ по `project_id`/членству,
+    потом доменный `409` (аудит Г12, S-3) — поэтому здесь `stage_for_access`,
+    а не прямой `stage_repo.get`.
     """
     require_gip_or_admin(user)
-    stage = await stage_repo.get(payload.release_stage_id)
+    stage = await stage_for_access(
+        stage_repo, payload.release_stage_id, user, member_repo
+    )
     if stage is None:
         raise _not_found(NOT_FOUND_DETAIL)
     await _ensure_stage_access(stage, user, project_repo, member_repo)
@@ -577,9 +624,9 @@ async def pull_k0_sections(
     читал бы зеркало чужого проекта по коду.
     """
     require_gip_or_admin(user)
-    project = await project_repo.get_by_code(payload.project_code)
-    if project is None:
-        raise _not_found(NOT_FOUND_DETAIL)
+    project = await _project_by_code_for_access(
+        payload.project_code, user, project_repo, member_repo
+    )
     await _ensure_project_access(project, user, member_repo)
 
     result = await sync_service.pull_sections(payload.project_code)
@@ -608,6 +655,11 @@ async def pull_k0_presets(
         result = await sync_service.pull_presets(
             payload.stage, payload.object_type
         )
+    except UnknownStageError:
+        # Стадия в обозначении СОД уходит в путь запроса, поэтому дефект
+        # стадии (если появится разбор стадии на этом пути) обязан давать
+        # доменный `409`, а не `400` от широкого перехвата (M1/S-2).
+        raise
     except ValueError as err:
         raise _bad_request(err) from err
     return _k0_response(_k0_preset_dto(result))

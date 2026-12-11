@@ -36,10 +36,24 @@ class ProjectUpdate(BaseModel):
 
 
 class ProjectRead(ProjectBase):
-    """Чтение проекта (GET /api/projects/{id})."""
+    """Чтение проекта (GET /api/projects, GET /api/projects/{id}).
+
+    Терпимый список (аудит Г12, S-1): в агрегирующем ответе строка с
+    нечитаемой стадией приходит с `stage=null` и фактическим кодом в
+    `stage_raw` — строка не скрывается и список не пустеет. Для здоровой
+    строки `stage` — `PP`/`PD`/`RD`, `stage_raw` — `null`.
+
+    Поля DTO **аддитивны**: `stage_raw` появилось правкой по вердикту,
+    `stage` стало необязательным. Карточка проекта (`GET
+    /api/projects/{id}`) на дефектной строке по-прежнему отвечает `409`
+    (`unknown_stage`), а не отдаёт `null`: `409` остаётся у карточки и
+    синхронизации.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
+    stage: StageType | None = None
+    stage_raw: str | None = None
     id: uuid.UUID
     owner_user_id: uuid.UUID | None = None
     created_at: datetime

@@ -65,10 +65,9 @@ GUARD_STUB_MODULES = {
     "test_spine_pull_routes.py": 6,
     "test_spine_k0_routes.py": 15,
     "test_spine_routes.py": 6,
-    "test_stages_pp_pd_rd.py": 16,
 }
 
-BASELINE_MODULES = 21
+BASELINE_MODULES = 20
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
 #: проверяет именно отсутствие 403 по роли — то есть заглушка гварда не влияет
@@ -81,7 +80,11 @@ BASELINE_MODULES = 21
 #: legacy `P` от СОД, терпимое чтение неизвестной стадии). Роут-кейсы поднимают
 #: роутер этапов на подменённом репозитории, поэтому `enforce_ownership`
 #: заглушён; изоляцию они не измеряют — долг тот же, что у соседних модулей.
-BASELINE_TEST_FUNCTIONS = 188
+#: 14.12.2026 (правка по вердикту аудита Г12, S-8): долг **закрыт** — роут-кейсы
+#: переведены на живой `enforce_ownership` (образец `test_rfis_isolation.py`),
+#: подменяются только актор и репозитории; `test_stages_pp_pd_rd.py` из реестра
+#: убран (21 → 20 модулей, 188 → 172 тест-функции).
+BASELINE_TEST_FUNCTIONS = 172
 
 
 def _test_functions(tree: ast.AST) -> int:

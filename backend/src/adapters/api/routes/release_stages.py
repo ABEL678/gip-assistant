@@ -38,6 +38,7 @@ from backend.src.application.dto.spine_pull import (
     StageProgressRead,
 )
 from backend.src.domain.entities.presentation_outcome import PresentationOutcome
+from backend.src.domain.value_objects.enums import UnknownStageError
 from backend.src.domain.value_objects.release_stage_overview import (
     BacklogItemOverview,
     ReleaseStageOverview,
@@ -194,8 +195,20 @@ async def get_release_stage_overview(
     user: CurrentUserDep,
     view_service: ReleaseStageViewServiceDep,
 ) -> ReleaseStageOverviewRead:
+    """Обзор этапа; отказ домена чтения — 404, дефект стадии — 409.
+
+    `UnknownStageError` перехватывается **до** широкого `except ValueError`:
+    раньше он наследовал `ValueError`, и дефект строки БД (`EP` в
+    `release_stages.stage`) выдавался за «этапа нет» — 404 (аудит Г12, M1/S-2).
+    Теперь причина дефекта отличается от отсутствия объекта: 409 от общего
+    обработчика (`errors.py::_unknown_stage`), 404 — только «не найден».
+    """
     try:
         overview = await view_service.build_overview(stage_id)
+    except UnknownStageError:
+        # Страховка на случай, если класс снова станет `ValueError`-наследником:
+        # дефект данных не должен превращаться в «объекта нет».
+        raise
     except ValueError as err:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(err)

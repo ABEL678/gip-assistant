@@ -1,5 +1,6 @@
 """SQLAlchemy-реализация ProjectRepository."""
 
+import logging
 from uuid import UUID
 
 from sqlalchemy import delete, select
@@ -14,8 +15,13 @@ from backend.src.domain.ports.repositories import ProjectRepository
 from backend.src.domain.value_objects.enums import (
     DataSecurityLevel,
     ObjectType,
+    StageType,
+    UnknownStageError,
+    safe_stage_code,
     stage_from_db,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class SqlAlchemyProjectRepository(ProjectRepository):
@@ -36,7 +42,19 @@ class SqlAlchemyProjectRepository(ProjectRepository):
         model = result.scalars().first()
         return self._to_domain(model) if model else None
 
+    async def get_id_by_code(self, code: str) -> UUID | None:
+        """id проекта по коду без чтения стадии (гейт доступа, S-3)."""
+        stmt = select(ProjectModel.id).where(ProjectModel.code == code)
+        result = await self._session.execute(stmt)
+        return result.scalars().first()
+
     async def get_all(self, limit: int = 100, offset: int = 0) -> list[Project]:
+        """Все проекты; стадия читается терпимо (S-1, аудит Г12).
+
+        Одна испорченная строка `projects.stage` не роняет список: строка
+        приходит с `stage=None` и фактическим кодом в `stage_raw`. Скрывать
+        её нельзя — иначе дефект данных нечем найти.
+        """
         stmt = (
             select(ProjectModel)
             .order_by(ProjectModel.created_at)
@@ -44,7 +62,10 @@ class SqlAlchemyProjectRepository(ProjectRepository):
             .offset(offset)
         )
         result = await self._session.execute(stmt)
-        return [self._to_domain(m) for m in result.scalars().all()]
+        return [
+            self._to_domain(m, tolerant_stage=True)
+            for m in result.scalars().all()
+        ]
 
     async def get_by_member(
         self, user_id: UUID, limit: int = 100, offset: int = 0
@@ -53,6 +74,7 @@ class SqlAlchemyProjectRepository(ProjectRepository):
 
         `UNIQUE(project_id, user_id)` в `project_members` не даёт дублей,
         поэтому `DISTINCT` не нужен: одна строка членства — один проект.
+        Стадия читается терпимо — как в `get_all` (S-1).
         """
         stmt = (
             select(ProjectModel)
@@ -66,7 +88,10 @@ class SqlAlchemyProjectRepository(ProjectRepository):
             .offset(offset)
         )
         result = await self._session.execute(stmt)
-        return [self._to_domain(m) for m in result.scalars().all()]
+        return [
+            self._to_domain(m, tolerant_stage=True)
+            for m in result.scalars().all()
+        ]
 
     async def save(self, project: Project) -> Project:
         model = self._to_model(project)
@@ -83,16 +108,47 @@ class SqlAlchemyProjectRepository(ProjectRepository):
     # ---------- Mapping ----------
 
     @staticmethod
-    def _to_domain(model: ProjectModel) -> Project:
+    def _to_domain(model: ProjectModel, *, tolerant_stage: bool = False) -> Project:
+        """Строка БД → домен; стадия — строго или терпимо.
+
+        Терпимый режим (`tolerant_stage=True`) — только для агрегирующего
+        чтения (`get_all`/`get_by_member`): неизвестная стадия не роняет весь
+        список, строка помечается `stage=None` + `stage_raw`. Карточка
+        (`get_by_id`/`get_by_code`) остаётся строгой: у неё доменный `409`
+        (`UnknownStageError`) — это и есть внятный отказ.
+
+        Args:
+            model: Строка `projects`.
+            tolerant_stage: Не бросать на неизвестной стадии (список).
+
+        Returns:
+            Доменную сущность проекта.
+
+        Raises:
+            UnknownStageError: стадия не из перечня и режим строгий.
+        """
+        stage: StageType | None
+        stage_raw: str | None = None
+        try:
+            stage = stage_from_db(
+                model.stage, object_label=f"проект {model.id}"
+            )
+        except UnknownStageError as err:
+            if not tolerant_stage:
+                raise
+            logger.warning(
+                "дефект данных: список проектов, строка %s — %r; "
+                "строка помечена как «стадия неизвестна»",
+                model.id,
+                err.value,
+            )
+            stage, stage_raw = None, safe_stage_code(err.value) or None
         return Project(
             id=model.id,
             name=model.name,
             code=model.code,
-            # Терпимое чтение (Д2): строка стадии в БД может содержать
-            # значение, которого домен не знает (бэкап, ручная правка).
-            # Молчаливая строка вместо `StageType` давала бы `500` уже на
-            # сериализации ответа — отказываем явно и с объектом.
-            stage=stage_from_db(model.stage, object_label=f"проект {model.id}"),
+            stage=stage,
+            stage_raw=stage_raw,
             object_type=(
                 ObjectType(model.object_type) if model.object_type else None
             ),
@@ -107,6 +163,15 @@ class SqlAlchemyProjectRepository(ProjectRepository):
 
     @staticmethod
     def _to_model(domain: Project) -> ProjectModel:
+        if domain.stage is None:
+            # Строка, чья стадия не читается, — только для чтения: запись
+            # `None` упёрлась бы в `NOT NULL`, а подстановка `PD` была бы
+            # подменой управленческого значения (Д2). Ремонт такой строки —
+            # вне приложения (аудит Г12, S-1).
+            raise ValueError(
+                "нельзя сохранить проект с неизвестной стадией: "
+                f"{domain.id} требует ручной правки строки в БД"
+            )
         return ProjectModel(
             id=domain.id,
             name=domain.name,

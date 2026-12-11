@@ -19,6 +19,6 @@ TEST_USER = User(
 
 
 def apply_auth_overrides(app: FastAPI, user: User | None = None) -> None:
-    """Замокать JWT и owner-guard для тестового приложения."""
+    """Замокать JWT и guard изоляции проекта для тестового приложения."""
     app.dependency_overrides[get_current_user] = lambda: user or TEST_USER
     app.dependency_overrides[enforce_ownership] = lambda: None

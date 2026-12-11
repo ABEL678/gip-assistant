@@ -86,10 +86,18 @@ async def list_projects(
     limit: int = 100,
     offset: int = 0,
 ) -> list[ProjectRead]:
+    """Проекты, где актор участник; администратор видит все.
+
+    Выборка — по **членству** (`repo.get_by_member`), а не по
+    `projects.owner_user_id` (R2.3, решение D2): участник `group_lead`/
+    `observer` своего проекта обязан видеть его в списке, а владелец видит
+    проект потому, что двойная запись (П-1) дала ему членство `gip`. Проект
+    без членства не видит никто, кроме администратора (fail-closed, П-3).
+    """
     if current_user.is_administrator():
         projects = await repo.get_all(limit=limit, offset=offset)
     else:
-        projects = await repo.get_by_owner(
+        projects = await repo.get_by_member(
             current_user.id, limit=limit, offset=offset
         )
     return [ProjectRead.model_validate(p, from_attributes=True) for p in projects]

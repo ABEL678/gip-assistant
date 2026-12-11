@@ -1,8 +1,20 @@
-"""Проверка владельца проекта на границе API (шаг 6.1).
+"""Изоляция доступа к проекту по членству на границе API (6.1 → R2.3).
 
 Один router-level guard `enforce_ownership` читает path/query-параметры
-маршрута и проверяет владельца соответствующего проекта. Это единая точка
-изоляции: сервисы остаются без знания о текущем пользователе.
+маршрута, находит проект ресурса и проверяет, что у актора есть **членство**
+в этом проекте (`project_members`). Это единая точка изоляции: сервисы
+остаются без знания о текущем пользователе.
+
+Переезд с `projects.owner_user_id` на членство (R2.3, решение D2): колонка
+владельца осталась в схеме как deprecated и в решении об доступе **не
+участвует**. Владелец видит проект потому, что двойная запись (правило П-1)
+создала ему членство `role_in_project='gip'`. Политика — в домене
+(`domain/services/project_access.py`), здесь только чтение членства и
+отображение отказа в HTTP.
+
+Отказ — **404**, а не 403 (fail-closed, правило П-3): и отсутствующий
+проект, и чужой дают один и тот же ответ с тем же телом, поэтому по статусу
+нельзя узнать о существовании чужого проекта.
 """
 
 from uuid import UUID
@@ -26,6 +38,7 @@ from backend.src.adapters.api.dependencies import (
     ManagementDecisionRepoDep,
     NormRepoDep,
     PremiseRepoDep,
+    ProjectMemberRepoDep,
     ProjectRepoDep,
     ProjectStandardRepoDep,
     ReleaseStageRepoDep,
@@ -35,6 +48,7 @@ from backend.src.adapters.api.dependencies import (
     get_current_user,
 )
 from backend.src.domain.entities.project import Project
+from backend.src.domain.entities.project_member import ProjectMember
 from backend.src.domain.entities.user import User
 from backend.src.domain.services.permission_service import (
     PermissionDeniedError,
@@ -50,10 +64,12 @@ from backend.src.domain.value_objects.permissions import (
     operation_for_method,
 )
 
-_NOT_FOUND = "Объект не найден"
-_FORBIDDEN = "Нет доступа к проекту"
+#: Единственное тело ответа на «объекта для вас нет»: и отсутствие объекта,
+#: и отказ изоляции (R2.3). Вынесено в константу, чтобы роуты спайна,
+#: проверяющие доступ по телу запроса, отвечали тем же телом.
+NOT_FOUND_DETAIL = "Объект не найден"
 
-# Path-параметры, для которых enforce_ownership проверяет владельца проекта.
+# Path-параметры, для которых enforce_ownership проверяет доступ к проекту.
 # Единственный источник истины: ветки ниже реагируют только на эти имена, а
 # сторожевой тест backend/tests/test_route_access_guards.py сверяет с ним
 # path-параметры всех маршрутов под AUTH_GUARDED.
@@ -84,25 +100,47 @@ OWNERSHIP_PATH_PARAMS = frozenset(
 )
 
 
-def _not_found(detail: str = _NOT_FOUND) -> HTTPException:
+def _not_found(detail: str = NOT_FOUND_DETAIL) -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
 
 
-def _forbidden() -> HTTPException:
-    return HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN, detail=_FORBIDDEN
-    )
+async def project_membership(
+    project: Project,
+    user: User,
+    member_repo,
+) -> ProjectMember | None:
+    """Членство актора в проекте — вход доменной политики (R2.3).
+
+    Для `ADMIN` строка не читается: привилегия администратора живёт в
+    политике (`project_access.can_access_project`), а не в выборке из БД, и
+    лишний `SELECT` на каждый админский запрос ни к чему. `None` здесь
+    означает «членства нет» — политика отвечает отказом (fail-closed).
+    """
+    if user.is_administrator():
+        return None
+    return await member_repo.get_by_project_and_user(project.id, user.id)
 
 
-async def _project(project_id: UUID, user: User, repo) -> Project:
+async def _project(
+    project_id: UUID,
+    user: User,
+    repo,
+    member_repo,
+) -> Project:
+    """Проект доступен актору: членство или администратор.
+
+    Один ответ на «нет проекта» и «нет членства»: 404 с телом
+    `_NOT_FOUND`. Разные ответы (403 на чужой, 404 на отсутствующий) сами
+    раскрывали бы существование проекта, поэтому ветки неразличимы снаружи.
+    """
     project = await repo.get_by_id(project_id)
     if project is None:
-        raise _not_found(f"Project {project_id} not found")
+        raise _not_found()
+    membership = await project_membership(project, user, member_repo)
     try:
-        # Политика «админ или владелец» — в домене (R2.x: роль, не флаг).
-        ensure_access(project, user)
+        ensure_access(project, user, membership)
     except AccessDeniedError as err:
-        raise _forbidden() from err
+        raise _not_found() from err
     return project
 
 
@@ -120,6 +158,7 @@ async def enforce_ownership(
     request: Request,
     user: CurrentUserDep,
     project_repo: ProjectRepoDep,
+    member_repo: ProjectMemberRepoDep,
     document_repo: DocumentRepoDep,
     version_repo: DocumentVersionRepoDep,
     revision_repo: RevisionRepoDep,
@@ -141,7 +180,11 @@ async def enforce_ownership(
     stage_repo: ReleaseStageRepoDep,
     backlog_repo: BacklogItemRepoDep,
 ) -> None:
-    """404/403 по ресурсу из path/query; нет ресурса — пропустить."""
+    """404 по ресурсу из path/query; нет ресурса в маршруте — пропустить.
+
+    Отказ изоляции и отсутствие объекта дают один и тот же 404 (R2.3):
+    существование чужого проекта по ответу не определяется.
+    """
     path = request.url.path
     # Берём только имена, для которых ниже есть ветка (OWNERSHIP_PATH_PARAMS):
     # остальные path-параметры маршрута владельца проекта не определяют.
@@ -152,7 +195,7 @@ async def enforce_ownership(
     }
 
     if "project_id" in params:
-        await _project(UUID(str(params["project_id"])), user, project_repo)
+        await _project(UUID(str(params["project_id"])), user, project_repo, member_repo)
         return
 
     if "document_id" in params:
@@ -161,14 +204,14 @@ async def enforce_ownership(
         )
         if document is None:
             raise _not_found()
-        await _project(document.project_id, user, project_repo)
+        await _project(document.project_id, user, project_repo, member_repo)
         return
 
     if "guid" in params:
         document = await document_repo.get_by_guid(UUID(str(params["guid"])))
         if document is None:
             raise _not_found()
-        await _project(document.project_id, user, project_repo)
+        await _project(document.project_id, user, project_repo, member_repo)
         return
 
     if "version_id" in params:
@@ -180,7 +223,7 @@ async def enforce_ownership(
         document = await document_repo.get_by_id(version.document_id)
         if document is None:
             raise _not_found()
-        await _project(document.project_id, user, project_repo)
+        await _project(document.project_id, user, project_repo, member_repo)
         return
 
     if "revision_id" in params:
@@ -192,7 +235,7 @@ async def enforce_ownership(
         document = await document_repo.get_by_id(revision.document_id)
         if document is None:
             raise _not_found()
-        await _project(document.project_id, user, project_repo)
+        await _project(document.project_id, user, project_repo, member_repo)
         return
 
     if "change_id" in params:
@@ -205,14 +248,14 @@ async def enforce_ownership(
         document = await document_repo.get_by_id(revision.document_id)
         if document is None:
             raise _not_found()
-        await _project(document.project_id, user, project_repo)
+        await _project(document.project_id, user, project_repo, member_repo)
         return
 
     if "goal_id" in params:
         goal = await goal_repo.get_by_id(UUID(str(params["goal_id"])))
         if goal is None:
             raise _not_found()
-        await _project(goal.project_id, user, project_repo)
+        await _project(goal.project_id, user, project_repo, member_repo)
         return
 
     if "decision_id" in params:
@@ -221,19 +264,19 @@ async def enforce_ownership(
             decision = await management_repo.get(decision_id)
             if decision is None:
                 raise _not_found()
-            await _project(decision.project_id, user, project_repo)
+            await _project(decision.project_id, user, project_repo, member_repo)
         else:
             decision = await decision_repo.get_by_id(decision_id)
             if decision is None:
                 raise _not_found()
-            await _project(decision.project_id, user, project_repo)
+            await _project(decision.project_id, user, project_repo, member_repo)
         return
 
     if "task_id" in params:
         task = await task_repo.get_by_id(UUID(str(params["task_id"])))
         if task is None:
             raise _not_found()
-        await _project(task.project_id, user, project_repo)
+        await _project(task.project_id, user, project_repo, member_repo)
         return
 
     # RFI — Task с is_rfi=true (DOMAIN.md §4.6), владелец — из task.project_id.
@@ -241,7 +284,7 @@ async def enforce_ownership(
         rfi = await task_repo.get_by_id(UUID(str(params["rfi_id"])))
         if rfi is None or not rfi.is_rfi:
             raise _not_found()
-        await _project(rfi.project_id, user, project_repo)
+        await _project(rfi.project_id, user, project_repo, member_repo)
         return
 
     if "premise_id" in params:
@@ -250,28 +293,28 @@ async def enforce_ownership(
         )
         if premise is None:
             raise _not_found()
-        await _project(premise.project_id, user, project_repo)
+        await _project(premise.project_id, user, project_repo, member_repo)
         return
 
     if "action_id" in params:
         action = await action_repo.get_by_id(UUID(str(params["action_id"])))
         if action is None:
             raise _not_found()
-        await _project(action.project_id, user, project_repo)
+        await _project(action.project_id, user, project_repo, member_repo)
         return
 
     if "result_id" in params:
         result = await result_repo.get_by_id(UUID(str(params["result_id"])))
         if result is None:
             raise _not_found()
-        await _project(result.project_id, user, project_repo)
+        await _project(result.project_id, user, project_repo, member_repo)
         return
 
     if "norm_id" in params:
         norm = await norm_repo.get_by_id(UUID(str(params["norm_id"])))
         if norm is None:
             raise _not_found()
-        await _project(norm.project_id, user, project_repo)
+        await _project(norm.project_id, user, project_repo, member_repo)
         return
 
     if "entity_type_id" in params:
@@ -280,14 +323,14 @@ async def enforce_ownership(
         )
         if entity_type is None:
             raise _not_found()
-        await _project(entity_type.project_id, user, project_repo)
+        await _project(entity_type.project_id, user, project_repo, member_repo)
         return
 
     if "entity_id" in params:
         entity = await entity_repo.get_by_id(UUID(str(params["entity_id"])))
         if entity is None:
             raise _not_found()
-        await _project(entity.project_id, user, project_repo)
+        await _project(entity.project_id, user, project_repo, member_repo)
         return
 
     if "cross_task_id" in params:
@@ -296,7 +339,7 @@ async def enforce_ownership(
         )
         if cross_task is None:
             raise _not_found()
-        await _project(cross_task.project_id, user, project_repo)
+        await _project(cross_task.project_id, user, project_repo, member_repo)
         return
 
     if "standard_id" in params:
@@ -308,7 +351,7 @@ async def enforce_ownership(
         premise = await premise_repo.get_by_id(standard.premise_id)
         if premise is None:
             raise _not_found()
-        await _project(premise.project_id, user, project_repo)
+        await _project(premise.project_id, user, project_repo, member_repo)
         return
 
     if "link_id" in params:
@@ -320,33 +363,36 @@ async def enforce_ownership(
             document = await document_repo.get_by_id(link.source_document_id)
             if document is None:
                 raise _not_found()
-            await _project(document.project_id, user, project_repo)
+            await _project(document.project_id, user, project_repo, member_repo)
         else:
             link = await decision_link_repo.get_by_id(link_id)
             if link is None:
                 raise _not_found()
-            await _project(link.project_id, user, project_repo)
+            await _project(link.project_id, user, project_repo, member_repo)
         return
 
     if "stage_id" in params:
         stage = await stage_repo.get(UUID(str(params["stage_id"])))
         if stage is None:
             raise _not_found()
-        await _project(stage.project_id, user, project_repo)
+        await _project(stage.project_id, user, project_repo, member_repo)
         return
 
     if "item_id" in params:
         item = await backlog_repo.get(UUID(str(params["item_id"])))
         if item is None:
             raise _not_found()
-        await _project(item.project_id, user, project_repo)
+        await _project(item.project_id, user, project_repo, member_repo)
         return
 
     # query-параметры (списки агентов и релиз-этапов)
     project_id = request.query_params.get("project_id")
     if project_id:
         await _project(
-            _query_uuid(project_id, "project_id"), user, project_repo
+            _query_uuid(project_id, "project_id"),
+            user,
+            project_repo,
+            member_repo,
         )
         return
 
@@ -357,7 +403,7 @@ async def enforce_ownership(
         )
         if stage is None:
             raise _not_found()
-        await _project(stage.project_id, user, project_repo)
+        await _project(stage.project_id, user, project_repo, member_repo)
         return
 
     # Журнал агента без project_id — чтение глобального журнала: решает

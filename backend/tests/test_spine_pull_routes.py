@@ -13,6 +13,7 @@ from fastapi import FastAPI
 
 from backend.src.adapters.api.dependencies import (
     get_current_user,
+    get_project_member_repo,
     get_project_repo,
     get_release_stage_repo,
     get_spine_sync_service,
@@ -98,6 +99,22 @@ class _ProjectRepoStub:
         )
 
 
+class _MemberRepoStub:
+    """Членство актора в проекте этапа (R2.3): доступ решает `project_members`.
+
+    Без этой строки `_ensure_stage_access` отвергает запрос (404): в тестах
+    нет данных `project_members`, а политика fail-closed. Тестируется
+    поведение pull-роутов, а не изоляция, поэтому членство подставляется —
+    сама изоляция проверяется в `test_membership_isolation.py`.
+    """
+
+    def __init__(self, user_id: UUID) -> None:
+        self.user_id = user_id
+
+    async def get_by_project_and_user(self, project_id, user_id):
+        return SimpleNamespace(project_id=project_id, user_id=user_id or self.user_id)
+
+
 def _app(user: User | None, service: _PullStub) -> FastAPI:
     app = FastAPI()
     app.include_router(router)
@@ -108,6 +125,9 @@ def _app(user: User | None, service: _PullStub) -> FastAPI:
         app.dependency_overrides[enforce_ownership] = lambda: None
         app.dependency_overrides[get_project_repo] = lambda: _ProjectRepoStub(
             user.id
+        )
+        app.dependency_overrides[get_project_member_repo] = lambda: (
+            _MemberRepoStub(user.id)
         )
     app.dependency_overrides[get_spine_sync_service] = lambda: service
     app.dependency_overrides[get_release_stage_repo] = lambda: _StageStub()

@@ -8,9 +8,13 @@
 `list_projects`, `effective_role`, `AuthUserRead`.
 
 Как читаются кейсы: пользователь с `role=OBSERVER` и `is_admin=True` обязан
-получать **403**, а пользователь с `role=ADMIN` и `is_admin=False` —
+получать отказ, а пользователь с `role=ADMIN` и `is_admin=False` —
 проходить. Если вернуть чтение флага в любое из мест, соответствующий тест
 падает; это и есть мутационная проверка шага (см. отчёт).
+
+Отказ изоляции в R2.3 — **404** (fail-closed, правило П-3), поэтому у кейсов
+`_project`/`_ensure_stage_access` ожидается 404, а не 403: изоляция больше не
+различает «чужой» и «несуществующий» объект.
 
 Тесты юнит-уровня: репозитории — `AsyncMock`, запросы — синтетический
 `Request`. БД не нужна, поэтому файл не зависит от состояния
@@ -39,8 +43,9 @@ from backend.src.adapters.api.routes.projects import list_projects
 from backend.src.adapters.api.routes.spine import _ensure_stage_access
 from backend.src.application.dto.auth import AuthUserProfileRead, AuthUserRead
 from backend.src.domain.entities.project import Project
+from backend.src.domain.entities.project_member import ProjectMember
 from backend.src.domain.entities.user import User
-from backend.src.domain.value_objects.enums import UserRole
+from backend.src.domain.value_objects.enums import ProjectMemberRole, UserRole
 from backend.src.domain.value_objects.permissions import Operation
 
 
@@ -94,12 +99,28 @@ def _request(
     )
 
 
+def _member_repo(membership=None):
+    """Репозиторий членства: `membership` или «членства нет» (R2.3)."""
+    return AsyncMock(
+        get_by_project_and_user=AsyncMock(return_value=membership)
+    )
+
+
+def _membership(project_id, user_id):
+    return ProjectMember(
+        project_id=project_id,
+        user_id=user_id,
+        role_in_project=ProjectMemberRole.GIP,
+    )
+
+
 async def _enforce(user: User, path: str = "/api/agents/rfi/log", query: str = ""):
     """Прогнать `enforce_ownership` с фейковыми репозиториями."""
     kwargs = {
         name: AsyncMock()
         for name in (
             "project_repo",
+            "member_repo",
             "document_repo",
             "version_repo",
             "revision_repo",
@@ -129,33 +150,48 @@ async def _enforce(user: User, path: str = "/api/agents/rfi/log", query: str = "
 
 
 async def test_project_guard_allows_admin_role_without_flag():
-    """`_project`: роль `ADMIN` открывает чужой проект (флаг не нужен)."""
+    """`_project`: роль `ADMIN` открывает чужой проект без членства и флага."""
     project = _make_project(owner_id=uuid4())
     repo = AsyncMock()
     repo.get_by_id.return_value = project
 
-    assert await _project(project.id, _admin(), repo) is project
+    assert (
+        await _project(project.id, _admin(), repo, _member_repo()) is project
+    )
 
 
 async def test_project_guard_denies_flag_without_admin_role():
-    """`_project`: флаг без роли `ADMIN` доступа не даёт (403)."""
+    """`_project`: флаг без роли `ADMIN` доступа не даёт — 404 (fail-closed)."""
     project = _make_project(owner_id=uuid4())
     repo = AsyncMock()
     repo.get_by_id.return_value = project
 
     with pytest.raises(HTTPException) as err:
-        await _project(project.id, _flag_only(), repo)
-    assert err.value.status_code == 403
+        await _project(project.id, _flag_only(), repo, _member_repo())
+    assert err.value.status_code == 404
 
 
-async def test_project_guard_allows_owner_regardless_of_role():
-    """`_project`: владелец проходит по владению, а не по админ-привилегии."""
+async def test_project_guard_allows_member_regardless_of_role():
+    """`_project`: доступ даёт членство, а не владение и не админ-привилегия."""
+    owner = _owner(UserRole.GIP)
+    project = _make_project(owner_id=owner.id)
+    repo = AsyncMock()
+    repo.get_by_id.return_value = project
+    member_repo = _member_repo(_membership(project.id, owner.id))
+
+    assert await _project(project.id, owner, repo, member_repo) is project
+
+
+async def test_project_guard_denies_owner_column_without_membership():
+    """`_project`: колонка владельца без членства доступа не даёт (R2.3)."""
     owner = _owner(UserRole.GIP)
     project = _make_project(owner_id=owner.id)
     repo = AsyncMock()
     repo.get_by_id.return_value = project
 
-    assert await _project(project.id, owner, repo) is project
+    with pytest.raises(HTTPException) as err:
+        await _project(project.id, owner, repo, _member_repo())
+    assert err.value.status_code == 404
 
 
 async def test_project_guard_keeps_404_for_missing_project():
@@ -164,7 +200,7 @@ async def test_project_guard_keeps_404_for_missing_project():
     repo.get_by_id.return_value = None
 
     with pytest.raises(HTTPException) as err:
-        await _project(uuid4(), _admin(), repo)
+        await _project(uuid4(), _admin(), repo, _member_repo())
     assert err.value.status_code == 404
 
 
@@ -264,18 +300,35 @@ async def test_stage_access_allows_admin_role_on_foreign_project():
     repo = AsyncMock()
     repo.get_by_id.return_value = _make_project(owner_id=uuid4())
 
-    assert await _ensure_stage_access(stage, _admin(), repo) is None
+    assert (
+        await _ensure_stage_access(stage, _admin(), repo, _member_repo())
+        is None
+    )
+
+
+async def test_stage_access_allows_member_of_project():
+    """`_ensure_stage_access`: доступ к этапу — по членству в проекте (R2.3)."""
+    user = _owner(UserRole.GROUP_LEAD)
+    project = _make_project(owner_id=uuid4())
+    stage = SimpleNamespace(project_id=project.id)
+    repo = AsyncMock()
+    repo.get_by_id.return_value = project
+    member_repo = _member_repo(_membership(project.id, user.id))
+
+    assert (
+        await _ensure_stage_access(stage, user, repo, member_repo) is None
+    )
 
 
 async def test_stage_access_denies_flag_without_admin_role():
-    """`_ensure_stage_access`: флаг без роли — 403."""
+    """`_ensure_stage_access`: флаг без роли и без членства — 404 (fail-closed)."""
     stage = SimpleNamespace(project_id=uuid4())
     repo = AsyncMock()
     repo.get_by_id.return_value = _make_project(owner_id=uuid4())
 
     with pytest.raises(HTTPException) as err:
-        await _ensure_stage_access(stage, _flag_only(), repo)
-    assert err.value.status_code == 403
+        await _ensure_stage_access(stage, _flag_only(), repo, _member_repo())
+    assert err.value.status_code == 404
 
 
 # ---------- список проектов: ветка «видит все» ----------
@@ -285,22 +338,24 @@ async def test_list_projects_admin_branch_is_role_based():
     """`list_projects`: роль `ADMIN` → `get_all` (все проекты)."""
     repo = AsyncMock()
     repo.get_all.return_value = []
-    repo.get_by_owner.return_value = []
+    repo.get_by_member.return_value = []
 
     assert await list_projects(repo, _admin(), limit=10, offset=0) == []
     repo.get_all.assert_awaited_once()
-    repo.get_by_owner.assert_not_awaited()
+    repo.get_by_member.assert_not_awaited()
 
 
-async def test_list_projects_flag_only_gets_own_projects():
+async def test_list_projects_flag_only_gets_member_projects():
     """`list_projects`: флаг без роли `ADMIN` не расширяет выборку до всех."""
     repo = AsyncMock()
     repo.get_all.return_value = []
-    repo.get_by_owner.return_value = []
+    repo.get_by_member.return_value = []
     user = _flag_only()
 
     assert await list_projects(repo, user, limit=10, offset=0) == []
-    repo.get_by_owner.assert_awaited_once_with(user.id, limit=10, offset=0)
+    repo.get_by_member.assert_awaited_once_with(
+        user.id, limit=10, offset=0
+    )
     repo.get_all.assert_not_awaited()
 
 

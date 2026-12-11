@@ -58,6 +58,10 @@ class Project:
     client: str | None = None
     contract_number: str | None = None
     data_security_level: DataSecurityLevel = DataSecurityLevel.GREEN
+    # Deprecated (решение D2, шаг R2.3): колонка остаётся в схеме и пишется
+    # правилом П-1 «двойная запись», но в решении об доступе не участвует —
+    # доступ решает членство (`project_members`). Доступ по колонке вернуть
+    # нельзя: это третий путь изоляции и он роняет test_membership_isolation.
     owner_user_id: UUID | None = None
     # Организация-заказчик работ (пакет R1.2). None — организация не задана.
     organization_id: UUID | None = None

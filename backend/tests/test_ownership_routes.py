@@ -1,4 +1,19 @@
-"""Route-level изоляция: чужой → 403, нет → 404, admin — всё (6.1)."""
+"""Route-level изоляция по членству: свой → 200, чужой → 404, admin — всё.
+
+Переезд R2.3: граница проекта — **членство** в `project_members`, а не
+`projects.owner_user_id`. Проверки идут через **реальный**
+`enforce_ownership` (заглушка `auth_test_utils` здесь не применяется):
+подменяются только `get_current_user` и репозитории, поэтому отказ приходит
+из политики `domain/services/project_access.py`, а не из мока.
+
+Отказ — 404, а не 403 (fail-closed, правило П-3): тело ответа у «чужого» и у
+«несуществующего» проекта совпадает, поэтому по ответу нельзя установить
+существование чужого проекта.
+
+Колонка `owner_user_id` в решении об доступе не участвует: кейс
+`test_owner_column_alone_grants_nothing` — регресс на возврат владельческой
+проверки (при возврате он получает 200 и падает).
+"""
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -11,10 +26,12 @@ from fastapi import FastAPI
 
 from backend.src.adapters.api import dependencies as deps
 from backend.src.adapters.api import routes as routes_ns
+from backend.src.adapters.api.access import NOT_FOUND_DETAIL
 from backend.src.adapters.api.dependencies import get_current_user
 from backend.src.domain.entities.project import Project
+from backend.src.domain.entities.project_member import ProjectMember
 from backend.src.domain.entities.user import User
-from backend.src.domain.value_objects.enums import UserRole
+from backend.src.domain.value_objects.enums import ProjectMemberRole, UserRole
 
 
 def _project(owner_id, *, name="P"):
@@ -28,7 +45,16 @@ def _project(owner_id, *, name="P"):
     )
 
 
-def _app(router, user):
+def _membership(project_id, user_id, role=ProjectMemberRole.GIP):
+    """Строка `project_members` — единственное основание доступа (R2.3)."""
+    return ProjectMember(
+        project_id=project_id,
+        user_id=user_id,
+        role_in_project=role,
+    )
+
+
+def _app(router, user, *, membership=None):
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_current_user] = lambda: user
@@ -37,6 +63,9 @@ def _app(router, user):
         yield None
 
     app.dependency_overrides[deps.get_db_session] = _empty
+    app.dependency_overrides[deps.get_project_member_repo] = lambda: AsyncMock(
+        get_by_project_and_user=AsyncMock(return_value=membership)
+    )
     return app
 
 
@@ -48,7 +77,28 @@ async def _get(app, path):
 
 
 @pytest.mark.asyncio
-async def test_project_foreign_403_and_missing_404():
+async def test_member_sees_own_project():
+    """Участник видит свой проект: основание — членство, роль любая."""
+    member = User(id=uuid4(), name="m", role=UserRole.OBSERVER)
+    project = _project(uuid4())  # владелец в колонке — другой человек
+    app = _app(
+        routes_ns.projects_router,
+        member,
+        membership=_membership(project.id, member.id, ProjectMemberRole.OBSERVER),
+    )
+    repo = AsyncMock()
+    repo.get_by_id.return_value = project
+    app.dependency_overrides[deps.get_project_repo] = lambda: repo
+
+    response = await _get(app, f"/api/projects/{project.id}")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["id"] == str(project.id)
+
+
+@pytest.mark.asyncio
+async def test_non_member_gets_404_not_403():
+    """Нет членства — 404, и тело то же, что у несуществующего проекта."""
     member = User(id=uuid4(), name="m")
     foreign = _project(uuid4())
 
@@ -56,22 +106,44 @@ async def test_project_foreign_403_and_missing_404():
     repo = AsyncMock()
     repo.get_by_id.return_value = foreign
     app.dependency_overrides[deps.get_project_repo] = lambda: repo
-    assert (await _get(app, f"/api/projects/{foreign.id}")).status_code == 403
+    denied = await _get(app, f"/api/projects/{foreign.id}")
+    assert denied.status_code == 404, denied.text
+    assert denied.json()["detail"] == NOT_FOUND_DETAIL
 
     app = _app(routes_ns.projects_router, member)
     repo = AsyncMock()
     repo.get_by_id.return_value = None
     app.dependency_overrides[deps.get_project_repo] = lambda: repo
-    assert (await _get(app, f"/api/projects/{uuid4()}")).status_code == 404
+    missing = await _get(app, f"/api/projects/{uuid4()}")
+    assert missing.status_code == 404
+    # Существование проекта не определяется по ответу: тела совпадают.
+    assert missing.json() == denied.json()
+
+
+@pytest.mark.asyncio
+async def test_owner_column_alone_grants_nothing():
+    """Регресс R2.3: `owner_user_id == user.id` без членства доступа не даёт.
+
+    Пока изоляция читает колонку владельца, кейс получает 200 и падает.
+    """
+    owner = User(id=uuid4(), name="owner", role=UserRole.GIP)
+    project = _project(owner.id)  # колонка владельца указывает на актора
+    app = _app(routes_ns.projects_router, owner)  # членства нет
+    repo = AsyncMock()
+    repo.get_by_id.return_value = project
+    app.dependency_overrides[deps.get_project_repo] = lambda: repo
+
+    response = await _get(app, f"/api/projects/{project.id}")
+
+    assert response.status_code == 404, response.text
 
 
 @pytest.mark.asyncio
 async def test_admin_sees_foreign_project():
-    # Привилегия администратора — роль `ADMIN` (R2.x: флаг `is_admin` в
-    # проверках прав не читается, поэтому тест-пользователь получает роль).
+    """`ADMIN` видит любой проект: привилегия в политике, а не в обход гварда."""
     admin = User(id=uuid4(), name="a", role=UserRole.ADMIN)
     project = _project(uuid4())
-    app = _app(routes_ns.projects_router, admin)
+    app = _app(routes_ns.projects_router, admin)  # членства у админа нет
     repo = AsyncMock()
     repo.get_by_id.return_value = project
     app.dependency_overrides[deps.get_project_repo] = lambda: repo
@@ -80,17 +152,34 @@ async def test_admin_sees_foreign_project():
 
 
 @pytest.mark.asyncio
-async def test_list_projects_filters_foreign_for_member():
+async def test_list_projects_selects_by_membership():
+    """Список проектов — выборка по членству, а не по владельцу (R2.3)."""
     member = User(id=uuid4(), name="m")
     own = _project(member.id, name="Own")
     app = _app(routes_ns.projects_router, member)
     repo = AsyncMock()
-    repo.get_by_owner.return_value = [own]
+    repo.get_by_member.return_value = [own]
     app.dependency_overrides[deps.get_project_repo] = lambda: repo
     response = await _get(app, "/api/projects")
     assert response.status_code == 200
     assert [p["name"] for p in response.json()] == ["Own"]
-    repo.get_by_owner.assert_awaited_once()
+    repo.get_by_member.assert_awaited_once()
+    assert repo.get_by_member.await_args.args[0] == member.id
+    repo.get_by_owner.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_list_projects_admin_sees_all():
+    """`ADMIN` в списке получает `get_all`, а не выборку по членству."""
+    admin = User(id=uuid4(), name="a", role=UserRole.ADMIN)
+    app = _app(routes_ns.projects_router, admin)
+    repo = AsyncMock()
+    repo.get_all.return_value = [_project(uuid4())]
+    app.dependency_overrides[deps.get_project_repo] = lambda: repo
+    response = await _get(app, "/api/projects")
+    assert response.status_code == 200
+    repo.get_all.assert_awaited_once()
+    repo.get_by_member.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -104,7 +193,8 @@ async def test_list_projects_filters_foreign_for_member():
         ("premises", "/api/premises/{premise_id}", "premise_id", deps.get_premise_repo, "project_id"),
     ],
 )
-async def test_child_foreign_403(router_name, path, param, repo_getter, attr):
+async def test_child_foreign_404(router_name, path, param, repo_getter, attr):
+    """Дочерний ресурс чужого проекта: 404 из политики по членству."""
     member = User(id=uuid4(), name="m")
     project = Project(id=uuid4(), name="P", code="P", owner_user_id=uuid4())
     entity = SimpleNamespace(**{attr: project.id})
@@ -115,9 +205,8 @@ async def test_child_foreign_403(router_name, path, param, repo_getter, attr):
     app.dependency_overrides[deps.get_project_repo] = lambda: AsyncMock(
         get_by_id=AsyncMock(return_value=project)
     )
-    assert (
-        await _get(app, path.format(**{param: uuid4()}))
-    ).status_code == 403
+    response = await _get(app, path.format(**{param: uuid4()}))
+    assert response.status_code == 404, response.text
 
 
 @pytest.mark.asyncio
@@ -153,7 +242,7 @@ async def test_revision_missing_404():
 
 
 @pytest.mark.asyncio
-async def test_revision_foreign_403():
+async def test_revision_foreign_404():
     member = User(id=uuid4(), name="m")
     project = Project(id=uuid4(), name="P", code="P", owner_user_id=uuid4())
     document = SimpleNamespace(project_id=project.id)
@@ -168,7 +257,7 @@ async def test_revision_foreign_403():
     app.dependency_overrides[deps.get_project_repo] = lambda: AsyncMock(
         get_by_id=AsyncMock(return_value=project)
     )
-    assert (await _get(app, f"/api/revisions/{uuid4()}")).status_code == 403
+    assert (await _get(app, f"/api/revisions/{uuid4()}")).status_code == 404
 
 
 @pytest.mark.asyncio

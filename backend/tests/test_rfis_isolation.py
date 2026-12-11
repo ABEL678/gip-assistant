@@ -1,8 +1,12 @@
-"""Изоляция RFI по владельцу проекта (B1 приёмочного аудита 6.1).
+"""Изоляция RFI по членству в проекте (B1 приёмочного аудита 6.1 → R2.3).
 
 `/api/rfis/{rfi_id}` — четыре операции, изоляция обеспечивается реальным
 `enforce_ownership` (в отличие от auth_test_utils, здесь guard НЕ глушится).
 Подменяются только `get_current_user`, репозитории и сервис RFI.
+
+Переезд R2.3: доступ решает **членство** в `project_members`, а не
+`projects.owner_user_id`; отказ — 404 с телом `NOT_FOUND_DETAIL`, как у
+несуществующего RFI (существование чужого объекта по ответу не определяется).
 """
 
 from datetime import UTC, datetime
@@ -15,11 +19,17 @@ from fastapi import FastAPI
 
 from backend.src.adapters.api import dependencies as deps
 from backend.src.adapters.api import routes as routes_ns
+from backend.src.adapters.api.access import NOT_FOUND_DETAIL
 from backend.src.adapters.api.dependencies import get_current_user
 from backend.src.domain.entities.project import Project
+from backend.src.domain.entities.project_member import ProjectMember
 from backend.src.domain.entities.task import Task
 from backend.src.domain.entities.user import User
-from backend.src.domain.value_objects.enums import RfiState, UserRole
+from backend.src.domain.value_objects.enums import (
+    ProjectMemberRole,
+    RfiState,
+    UserRole,
+)
 
 # Роль участника в этом файле — ГИП, и это осознанно: предмет проверки здесь —
 # изоляция проекта, а не ролевая матрица. Порядок зависимостей —
@@ -62,11 +72,19 @@ def _rfi(project_id, *, is_rfi=True):
     )
 
 
+def _membership(project_id, user_id):
+    return ProjectMember(
+        project_id=project_id,
+        user_id=user_id,
+        role_in_project=ProjectMemberRole.GIP,
+    )
+
+
 async def _empty_session():
     yield None
 
 
-def _app(user, *, project, rfi):
+def _app(user, *, project, rfi, membership=None):
     """Приложение с реальным guard'ом и моками репозиториев/сервиса."""
     app = FastAPI()
     app.include_router(routes_ns.rfis_router)
@@ -78,6 +96,10 @@ def _app(user, *, project, rfi):
     )
     app.dependency_overrides[deps.get_project_repo] = lambda: AsyncMock(
         get_by_id=AsyncMock(return_value=project)
+    )
+    # Членство — единственное основание доступа (R2.3); None — «нет членства».
+    app.dependency_overrides[deps.get_project_member_repo] = lambda: AsyncMock(
+        get_by_project_and_user=AsyncMock(return_value=membership)
     )
     service = AsyncMock()
     service.get.return_value = rfi
@@ -96,16 +118,17 @@ async def _request(app, method, path, body=None):
 
 
 @pytest.mark.parametrize("method,suffix,body", RFI_OPERATIONS)
-async def test_foreign_project_rfi_forbidden(method, suffix, body):
-    """Member не читает/меняет/удаляет/эскалирует RFI чужого проекта."""
+async def test_foreign_project_rfi_404(method, suffix, body):
+    """Нет членства — RFI чужого проекта не виден и не меняется: 404."""
     member = User(id=uuid4(), name="member", role=ACTOR_ROLE)
-    project = _project(uuid4())  # владелец — другой пользователь
+    project = _project(uuid4())  # владелец в колонке — другой пользователь
     rfi = _rfi(project.id)
     app = _app(member, project=project, rfi=rfi)
 
     response = await _request(app, method, f"/api/rfis/{rfi.id}{suffix}", body)
 
-    assert response.status_code == 403, response.text
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"] == NOT_FOUND_DETAIL
 
 
 @pytest.mark.parametrize(
@@ -117,12 +140,17 @@ async def test_foreign_project_rfi_forbidden(method, suffix, body):
         ("POST", "/escalate", None, 200),
     ],
 )
-async def test_own_project_rfi_allowed(method, suffix, body, expected):
-    """Владелец проекта проходит те же четыре операции."""
+async def test_member_project_rfi_allowed(method, suffix, body, expected):
+    """Участник проекта проходит те же четыре операции (основание — членство)."""
     owner = User(id=uuid4(), name="owner", role=ACTOR_ROLE)
     project = _project(owner.id)
     rfi = _rfi(project.id)
-    app = _app(owner, project=project, rfi=rfi)
+    app = _app(
+        owner,
+        project=project,
+        rfi=rfi,
+        membership=_membership(project.id, owner.id),
+    )
 
     response = await _request(app, method, f"/api/rfis/{rfi.id}{suffix}", body)
 
@@ -147,7 +175,12 @@ async def test_non_rfi_task_id_404():
     member = User(id=uuid4(), name="member", role=ACTOR_ROLE)
     project = _project(member.id)
     task = _rfi(project.id, is_rfi=False)
-    app = _app(member, project=project, rfi=task)
+    app = _app(
+        member,
+        project=project,
+        rfi=task,
+        membership=_membership(project.id, member.id),
+    )
 
     response = await _request(app, "GET", f"/api/rfis/{task.id}")
 
@@ -155,8 +188,7 @@ async def test_non_rfi_task_id_404():
 
 
 async def test_admin_sees_foreign_rfi():
-    """Admin по-прежнему видит RFI чужого проекта (политика не изменилась)."""
-    # R2.x: админ-привилегия — роль, а не легаси-флаг `is_admin`.
+    """Admin видит RFI чужого проекта и без членства (исключение в политике)."""
     admin = User(id=uuid4(), name="admin", role=UserRole.ADMIN)
     project = _project(uuid4())
     rfi = _rfi(project.id)

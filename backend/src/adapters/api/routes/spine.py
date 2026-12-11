@@ -16,12 +16,15 @@ from pydantic import BaseModel, Field
 
 from backend.src.adapters.api.access import (
     AUTH_GUARDED,
+    NOT_FOUND_DETAIL,
+    project_membership,
     require_gip_or_admin,
     require_operation,
 )
 from backend.src.adapters.api.dependencies import (
     CurrentUserDep,
     ManagementDecisionServiceDep,
+    ProjectMemberRepoDep,
     ProjectRepoDep,
     ReleaseStageRepoDep,
     SpineCallLogRepoDep,
@@ -87,19 +90,28 @@ def _require_gip_or_admin(user: User) -> None:
     require_operation(user, Operation.READ_GLOBAL_JOURNALS)
 
 
-async def _ensure_stage_access(stage, user: User, project_repo) -> None:
+async def _ensure_stage_access(
+    stage, user: User, project_repo, member_repo
+) -> None:
+    """Этап доступен, если у актора есть членство в проекте этапа (R2.3).
+
+    Нужна pull-триггерам К3/К4/К5: этап приходит **телом** запроса
+    (`release_stage_id`), path-параметра владения у этих маршрутов нет,
+    поэтому `enforce_ownership` до них не доходит (fail-open гварда).
+    Решение — та же доменная политика, что и в `access._project`, а не
+    вторая inline-копия условия.
+
+    Отказ — 404 с тем же телом, что и «этапа нет»: существование чужого
+    этапа по ответу не определяется (fail-closed, правило П-3).
+    """
     project = await project_repo.get_by_id(stage.project_id)
     if project is None:
-        raise _not_found(f"Project {stage.project_id} not found")
+        raise _not_found(NOT_FOUND_DETAIL)
+    membership = await project_membership(project, user, member_repo)
     try:
-        # Та же политика «админ или владелец», что и в `access._project`
-        # (R2.x: один источник вместо второй inline-копии).
-        ensure_access(project, user)
+        ensure_access(project, user, membership)
     except AccessDeniedError as err:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Нет доступа к проекту",
-        ) from err
+        raise _not_found(NOT_FOUND_DETAIL) from err
 
 
 def _not_found(detail: str) -> HTTPException:
@@ -324,6 +336,7 @@ async def _run_pull(
     sync_service: Any,
     stage_repo: Any,
     project_repo: Any,
+    member_repo: Any,
 ) -> SpinePullResult | JSONResponse:
     """Выполнить pull и отдать 200/422 без `raise` на отказе.
 
@@ -331,14 +344,18 @@ async def _run_pull(
     `get_db_session` коммитит транзакцию, поэтому строки журнала (попытки
     `to_sod` + одна строка применения `from_sod`) сохраняются. Через
     `HTTPException` это невозможно (rollback унесёт журнал).
+
+    Доступ к этапу проверяется по **членству** (`_ensure_stage_access`):
+    `release_stage_id` приходит телом, поэтому гвард изоляции его не видит.
+    Отсутствующий этап и чужой этап отвечают одинаково (404, тело
+    `NOT_FOUND_DETAIL`): по ответу нельзя определить, существует ли чужой
+    этап (fail-closed, R2.3).
     """
     require_gip_or_admin(user)
     stage = await stage_repo.get(payload.release_stage_id)
     if stage is None:
-        raise _not_found(
-            f"ReleaseStage {payload.release_stage_id} not found"
-        )
-    await _ensure_stage_access(stage, user, project_repo)
+        raise _not_found(NOT_FOUND_DETAIL)
+    await _ensure_stage_access(stage, user, project_repo, member_repo)
     try:
         if contract is SpineContract.K3:
             result = await sync_service.pull_k3(payload.release_stage_id)
@@ -373,6 +390,7 @@ async def pull_k3(
     sync_service: SpineSyncServiceDep,
     stage_repo: ReleaseStageRepoDep,
     project_repo: ProjectRepoDep,
+    member_repo: ProjectMemberRepoDep,
 ) -> Any:
     return await _run_pull(
         SpineContract.K3,
@@ -381,6 +399,7 @@ async def pull_k3(
         sync_service,
         stage_repo,
         project_repo,
+        member_repo,
     )
 
 
@@ -395,6 +414,7 @@ async def pull_k4(
     sync_service: SpineSyncServiceDep,
     stage_repo: ReleaseStageRepoDep,
     project_repo: ProjectRepoDep,
+    member_repo: ProjectMemberRepoDep,
 ) -> Any:
     return await _run_pull(
         SpineContract.K4,
@@ -403,6 +423,7 @@ async def pull_k4(
         sync_service,
         stage_repo,
         project_repo,
+        member_repo,
     )
 
 
@@ -417,6 +438,7 @@ async def pull_k5(
     sync_service: SpineSyncServiceDep,
     stage_repo: ReleaseStageRepoDep,
     project_repo: ProjectRepoDep,
+    member_repo: ProjectMemberRepoDep,
 ) -> Any:
     return await _run_pull(
         SpineContract.K5,
@@ -425,6 +447,7 @@ async def pull_k5(
         sync_service,
         stage_repo,
         project_repo,
+        member_repo,
     )
 
 

@@ -69,9 +69,18 @@ class ProjectRepository(ABC):
     async def get_all(self, limit: int = 100, offset: int = 0) -> list[Project]: ...
 
     @abstractmethod
-    async def get_by_owner(
-        self, owner_id: UUID, limit: int = 100, offset: int = 0
-    ) -> list[Project]: ...
+    async def get_by_member(
+        self, user_id: UUID, limit: int = 100, offset: int = 0
+    ) -> list[Project]:
+        """Проекты, в которых у пользователя есть членство (`project_members`).
+
+        Заменил `get_by_owner` в R2.3: изоляция и список проектов решаются
+        членством, а не колонкой `projects.owner_user_id` (deprecated, D2).
+        Владелец попадает в выборку через членство `role_in_project='gip'`,
+        которое пишет двойная запись (П-1). Проекты без членства не видны
+        никому, кроме администратора (fail-closed, П-3).
+        """
+        ...
 
     @abstractmethod
     async def save(self, project: Project) -> Project: ...
@@ -180,8 +189,11 @@ class UserRepository(ABC):
 class ProjectMemberRepository(ABC):
     """Репозиторий членства пользователей в проектах (`project_members`).
 
-    Введён подзадачей R1.2: таблица и backfill владельцев. Проверка доступа
-    пока остаётся в `access.enforce_ownership` (подзадача R3.1).
+    Введён подзадачей R1.2 (таблица и backfill владельцев); с шага R2.3 —
+    основание изоляции: `access.enforce_ownership` читает пару
+    «проект + пользователь» этим портом и передаёт результат в доменную
+    политику `project_access.ensure_access`. `projects.owner_user_id` в
+    решении об доступе не участвует (deprecated, решение D2).
     """
 
     @abstractmethod

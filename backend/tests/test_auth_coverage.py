@@ -9,6 +9,7 @@ from fastapi import FastAPI
 
 from backend.src.adapters.api.dependencies import get_current_user
 from backend.src.domain.entities.project import Project
+from backend.src.domain.entities.project_member import ProjectMember
 from backend.src.domain.entities.user import User
 from backend.src.domain.ports.token_service_port import (
     InvalidTokenError,
@@ -20,7 +21,7 @@ from backend.src.domain.services.project_access import (
     can_access_project,
     ensure_access,
 )
-from backend.src.domain.value_objects.enums import UserRole
+from backend.src.domain.value_objects.enums import ProjectMemberRole, UserRole
 
 # Одна GET-операция на каждый из 20 роутеров §3.1.
 ROUTES = [
@@ -192,21 +193,30 @@ async def test_refresh_rotation_single_use() -> None:
 
 
 def test_project_access_policy() -> None:
+    """Политика доступа (R2.3): членство даёт доступ, владелец колонки — нет."""
     owner_id = uuid4()
     owner = User(id=owner_id, name="owner")
     admin = User(name="admin", role=UserRole.ADMIN)
     project = Project(name="p", code="P", owner_user_id=owner_id)
-    assert can_access_project(project, owner)
-    assert can_access_project(project, admin)
+    membership = ProjectMember(
+        project_id=project.id,
+        user_id=owner_id,
+        role_in_project=ProjectMemberRole.GIP,
+    )
+    assert can_access_project(project, owner, membership)
+    assert can_access_project(project, admin, None)
     foreign = User(name="foreign")
-    assert not can_access_project(project, foreign)
+    assert not can_access_project(project, foreign, None)
+    # Колонка владельца доступа не даёт: основание — только членство.
+    assert not can_access_project(project, owner, None)
     with pytest.raises(AccessDeniedError):
-        ensure_access(project, foreign)
+        ensure_access(project, foreign, None)
 
 
 def test_legacy_project_only_admin() -> None:
+    """Проект без членства (легаси, `owner_user_id IS NULL`) видит только ADMIN."""
     admin = User(name="admin", role=UserRole.ADMIN)
     member = User(name="member")
     project = Project(name="legacy", code="L")
-    assert can_access_project(project, admin)
-    assert not can_access_project(project, member)
+    assert can_access_project(project, admin, None)
+    assert not can_access_project(project, member, None)

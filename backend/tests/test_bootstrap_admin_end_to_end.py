@@ -177,7 +177,12 @@ async def test_admin_from_bootstrap_sees_foreign_project(world: BootstrapWorld) 
     admin = await _reload(world.admin_email)
 
     async with AsyncSessionLocal() as session:
-        project = await _project(world.project_id, admin, SqlAlchemyProjectRepository(session))
+        project = await _project(
+            world.project_id,
+            admin,
+            SqlAlchemyProjectRepository(session),
+            SqlAlchemyProjectMemberRepository(session),
+        )
 
     assert project.id == world.project_id
 
@@ -186,8 +191,10 @@ async def test_non_admin_before_bootstrap_is_rejected(world: BootstrapWorld) -> 
     """Негативный контроль: решение принимает роль, а не легаси-флаг.
 
     Тот же пользователь **до** bootstrap (`role=OBSERVER`, `is_admin=false`)
-    получает 403 и на запись справочника, и на чужой проект. Значит,
-    позитивные тесты выше проходят именно за счёт роли, выставленной скриптом.
+    получает 403 на запись справочника и 404 на чужой проект (R2.3: изоляция
+    по членству fail-closed, чужой и несуществующий проект неразличимы).
+    Значит, позитивные тесты выше проходят именно за счёт роли, выставленной
+    скриптом.
     """
     not_admin = await _reload(world.admin_email)
     assert not_admin.role == UserRole.OBSERVER
@@ -199,8 +206,13 @@ async def test_non_admin_before_bootstrap_is_rejected(world: BootstrapWorld) -> 
 
     async with AsyncSessionLocal() as session:
         with pytest.raises(HTTPException) as project_error:
-            await _project(world.project_id, not_admin, SqlAlchemyProjectRepository(session))
-    assert project_error.value.status_code == 403
+            await _project(
+                world.project_id,
+                not_admin,
+                SqlAlchemyProjectRepository(session),
+                SqlAlchemyProjectMemberRepository(session),
+            )
+    assert project_error.value.status_code == 404
 
 
 async def test_role_gip_does_not_grant_admin_rights(world: BootstrapWorld) -> None:

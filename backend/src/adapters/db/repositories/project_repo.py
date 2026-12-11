@@ -6,6 +6,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.src.adapters.db.models.project import Project as ProjectModel
+from backend.src.adapters.db.models.project_member import (
+    ProjectMember as ProjectMemberModel,
+)
 from backend.src.domain.entities.project import Project
 from backend.src.domain.ports.repositories import ProjectRepository
 from backend.src.domain.value_objects.enums import DataSecurityLevel
@@ -33,12 +36,21 @@ class SqlAlchemyProjectRepository(ProjectRepository):
         result = await self._session.execute(stmt)
         return [self._to_domain(m) for m in result.scalars().all()]
 
-    async def get_by_owner(
-        self, owner_id: UUID, limit: int = 100, offset: int = 0
+    async def get_by_member(
+        self, user_id: UUID, limit: int = 100, offset: int = 0
     ) -> list[Project]:
+        """Проекты пользователя по членству (R2.3), а не по владельцу.
+
+        `UNIQUE(project_id, user_id)` в `project_members` не даёт дублей,
+        поэтому `DISTINCT` не нужен: одна строка членства — один проект.
+        """
         stmt = (
             select(ProjectModel)
-            .where(ProjectModel.owner_user_id == owner_id)
+            .join(
+                ProjectMemberModel,
+                ProjectMemberModel.project_id == ProjectModel.id,
+            )
+            .where(ProjectMemberModel.user_id == user_id)
             .order_by(ProjectModel.created_at)
             .limit(limit)
             .offset(offset)

@@ -89,6 +89,8 @@ class K0SectionsSnapshot:
             пришла пустая строка): состав применяется, тип проекта не
             обновляется, пресет по такому проекту недоступен (§3.1).
         preset_key: Какой пресет применён при создании (`P:residential`).
+            `None` — ключ в снимке **не задан** (поля нет, `null` или пустая
+            строка): состав применяется, ключ пресета остаётся неизвестным.
         payload_version: Агрегатная версия снимка.
         generated_at: Момент формирования снимка в СОД.
         sections: Строки состава, сортировка `order asc, code asc`.
@@ -97,7 +99,7 @@ class K0SectionsSnapshot:
     project_code: str
     project_stage: str
     object_type: ObjectType | None
-    preset_key: str
+    preset_key: str | None
     payload_version: str | None = None
     generated_at: datetime | None = None
     sections: list[K0Section] = field(default_factory=list)

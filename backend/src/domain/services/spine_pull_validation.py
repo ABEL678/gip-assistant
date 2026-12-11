@@ -410,6 +410,43 @@ K0_OBJECT_TYPE_UNKNOWN = (
     "пресет по проекту недоступен (§3.1)"
 )
 
+#: Замечание применения, когда `preset_key` в снимке не задан (поле
+#: отсутствует, `null` или пустая строка): состав проекта применяется, ключ
+#: пресета остаётся неизвестным. Снимок не отклоняется — `preset_key`
+#: информационное поле, состав проекта от него не зависит (§3.1).
+K0_PRESET_KEY_UNKNOWN = (
+    "preset_key не задан в снимке СОД: пресет по проекту неизвестен, "
+    "состав применён (§3.1)"
+)
+
+
+def _optional_text(
+    value: Any, field_name: str, *, max_len: int = MAX_ID_LEN
+) -> tuple[str | None, str | None]:
+    """Необязательный текст; отсутствие/`null`/`''` → «значения нет».
+
+    Та же семантика, что у `_optional_enum`: две первые формы — штатное «не
+    сообщили», пустая строка — дефект стороны СОД, о котором пишем замечание.
+    Для `preset_key` «неизвестного» значения не существует: это свободная
+    строка `<стадия>:<тип>`, реестра пресетов в ГИП нет, поэтому непустое
+    значение принимается как есть.
+
+    Returns:
+        Пару «значение либо None» и «замечание либо None».
+    """
+    if value is None:
+        return None, None
+    text = str(value).strip()
+    if not text:
+        return None, (
+            f"{field_name}: пустая строка — трактуется как «не задано» (§3.1)"
+        )
+    if len(text) > max_len:
+        raise PullValidationError(
+            f"{field_name}: длиннее {max_len} символов"
+        )
+    return text, None
+
 
 def parse_k0_sections(
     body: dict[str, Any],
@@ -426,6 +463,11 @@ def parse_k0_sections(
     (`diagnostics`), потому что от него зависит только доступность пресета,
     а не состав проекта.
 
+    Так же необязателен `preset_key` (живой прогон 12.12.2026: СОД присылает
+    `null` при незаданном типе объекта): отсутствие/`null`/`''` → `None`
+    плюс замечание `K0_PRESET_KEY_UNKNOWN`, снимок не отклоняется. Поле
+    информационное: на применение состава оно не влияет (§3.1).
+
     Args:
         body: Тело ответа СОД.
 
@@ -438,14 +480,21 @@ def parse_k0_sections(
     object_type, object_warning = _optional_enum(
         ObjectType, body.get("object_type"), "object_type"
     )
-    diagnostics = [object_warning] if object_warning else []
+    preset_key, preset_warning = _optional_text(
+        body.get("preset_key"), "preset_key"
+    )
+    diagnostics = [
+        line for line in (object_warning, preset_warning) if line is not None
+    ]
     if object_type is None:
         diagnostics.append(K0_OBJECT_TYPE_UNKNOWN)
+    if preset_key is None:
+        diagnostics.append(K0_PRESET_KEY_UNKNOWN)
     snapshot = K0SectionsSnapshot(
         project_code=_require_str(body.get("project_code"), "project_code"),
         project_stage=_require_str(body.get("project_stage"), "project_stage"),
         object_type=object_type,
-        preset_key=_require_str(body.get("preset_key"), "preset_key"),
+        preset_key=preset_key,
         payload_version=_optional_str(
             body.get("payload_version"), max_len=MAX_ID_LEN
         ),

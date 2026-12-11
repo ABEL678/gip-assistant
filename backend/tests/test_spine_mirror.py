@@ -519,6 +519,99 @@ async def test_pull_sections_absent_object_type_keeps_known_type(spine_session):
 
 
 # ----------------------------------------------------------------------
+# Живой прогон 12.12.2026: незаполненный `preset_key` не роняет пакет (§3.1)
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_pull_sections_null_preset_key_applies_sections(spine_session):
+    """`preset_key: null` (и тип не задан): состав применяется, замечание в журнале."""
+    project = await seed_project(spine_session)
+    sod = SodMock()
+    sod.bodies["sections"] = k0_sections_body(
+        project.code, object_type=None, preset_key=None
+    )
+    bundle = make_pull_bundle(spine_session, sod)
+
+    result = await bundle.sync.pull_sections(project.code)
+
+    assert result.status == PULL_STATUS_OK
+    assert result.created == 2, "ключ пресета не влияет на применение состава"
+    assert "АР" in await _mirror(bundle, project.id)
+    fresh = await bundle.project_repo.get_by_id(project.id)
+    assert fresh.object_type is None
+    assert any("preset_key не задан" in line for line in result.diagnostics)
+    rows = await _inbound_rows(bundle, project.code)
+    assert len(rows) == 1
+    assert rows[0].status == SpineCallStatus.OK
+    assert "preset_key не задан" in (rows[0].error or ""), (
+        "замечание обязано попасть в журнал применения"
+    )
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_pull_sections_absent_preset_key_applies_sections(spine_session):
+    """Поля `preset_key` нет — тот же исход, что и `null`."""
+    project = await seed_project(spine_session)
+    body = k0_sections_body(project.code)
+    del body["preset_key"]
+    sod = SodMock()
+    sod.bodies["sections"] = body
+    bundle = make_pull_bundle(spine_session, sod)
+
+    result = await bundle.sync.pull_sections(project.code)
+
+    assert result.status == PULL_STATUS_OK
+    assert result.created == 2
+    assert "АР" in await _mirror(bundle, project.id)
+    assert any("preset_key не задан" in line for line in result.diagnostics)
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_pull_sections_empty_preset_key_warns_but_applies(spine_session):
+    """Пустая строка (дефект СОД): пакет не рушится, но замечание в журнале."""
+    project = await seed_project(spine_session)
+    sod = SodMock()
+    sod.bodies["sections"] = k0_sections_body(project.code, preset_key="")
+    bundle = make_pull_bundle(spine_session, sod)
+
+    result = await bundle.sync.pull_sections(project.code)
+
+    assert result.status == PULL_STATUS_OK
+    assert result.created == 2
+    assert any(
+        "preset_key" in line and "пустая строка" in line
+        for line in result.diagnostics
+    )
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_pull_sections_freetext_preset_key_accepted_without_warning(
+    spine_session,
+):
+    """Непустой `preset_key` не сверяется с реестром: свободная строка, не отказ.
+
+    В отличие от `object_type` (закрытый enum контракта) `preset_key` — просто
+    строка `<стадия>:<тип>`; реестра пресетов в ГИП нет (запись пресетов —
+    шаг Г1), поле информационное, поэтому «неизвестного» значения здесь не
+    бывает: принимаем как есть и замечание не пишем.
+    """
+    project = await seed_project(spine_session)
+    sod = SodMock()
+    sod.bodies["sections"] = k0_sections_body(
+        project.code, preset_key="P:residential:legacy"
+    )
+    bundle = make_pull_bundle(spine_session, sod)
+
+    result = await bundle.sync.pull_sections(project.code)
+
+    assert result.status == PULL_STATUS_OK
+    assert result.created == 2
+    assert not any("preset_key" in line for line in result.diagnostics)
+    assert await _mirror(bundle, project.id) != {}
+
+
+# ----------------------------------------------------------------------
 # Живой прогон 12.12.2026: любой исход оставляет строку применения (§2.3)
 # ----------------------------------------------------------------------
 

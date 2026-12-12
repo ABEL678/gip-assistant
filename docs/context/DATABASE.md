@@ -4,21 +4,24 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически через
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
-**Версия:** 2.8
-**Изменения 2.8 (15.12.2026):** зеркало К0 — стадия из снимка применяется,
-признаки задания разбираются и хранятся: `projects.object_type_source` (enum
-`object_type_source`: `sod`/`gip`), `project_sections.origin` (enum
-`section_origin`: `preset`/`manual`/`assigned`), `project_sections.
-assigned_by_label`/`assigned_at` — ревизия `8d4b2f7c1a90`, **head
-`8d4b2f7c1a90`**. `projects.stage` схемой не менялась: значение `project_stage`
-снимка К0-a пишется в существующую `VARCHAR(10)` (`PP`/`PD`/`RD`).
 **Версия:** 2.9
-**Изменения 2.9 (12.12.2026):** долг №2 «рассинхрон тип поля ↔ перечисление» —
+**Изменения 2.9 (15.12.2026):** долг №2 «рассинхрон тип поля ↔ перечисление» —
 четыре колонки переведены с `VARCHAR` на PG enum-типы: `tasks.status` →
 `task_status`, `projects.stage` → `stage_type`, `cross_tasks.status` →
 `cross_task_status`, `import_logs.status` → `import_status`; ревизия
-`848492512dbf`, **head `848492512dbf`**. Значения, длины/`NOT NULL`/индексы и
-контракт API не менялись; downgrade возвращает `VARCHAR` без потери данных.
+`848492512dbf`, **head `848492512dbf`**. Правки по вердикту аудита пакета:
+шаг 0 миграции (нормализация значений до создания типов, `REWORK` →
+`IN_PROGRESS` в `cross_tasks.status`, остальное нераспознанное → `NULL`),
+`NOT NULL` снят с четырёх колонок, терпимое чтение статуса у трёх сущностей
+(`status=None` + `status_raw`), эта же дата относится к правкам пакета.
+Длины и индексы не менялись; downgrade возвращает `VARCHAR` без потери данных.
+**Изменения 2.8 (15.12.2026, история):** зеркало К0 — стадия из снимка
+применяется, признаки задания разбираются и хранятся:
+`projects.object_type_source` (enum `object_type_source`: `sod`/`gip`),
+`project_sections.origin` (enum `section_origin`: `preset`/`manual`/`assigned`),
+`project_sections.assigned_by_label`/`assigned_at` — ревизия `8d4b2f7c1a90`.
+`projects.stage` в том пакете схемой не менялась (`VARCHAR(10)`), перевод на
+enum `stage_type` выполнен позже, в 2.9.
 **Обновлено:** 12.12.2026 (долг №2: enum-типы четырёх колонок, ревизия `848492512dbf`; ранее — 15.12.2026 (пакет Г11 «задание сверху», правки по аудиту 14.12.2026: значение `K6` в enum `spine_contract` — ревизия `f3c4d5e6a7b8` и **новая таблица** `spine_assignment` (+ PG-типы `assignment_kind`/`assignment_outcome`) — ревизия `7c1d9e3a5b02`; head `7c1d9e3a5b02`; ранее — 15.12.2026 (правки по вердикту аудита пакета `feat/preset-codes-alignment`:
 **схема не менялась**; добавлен рецепт лечения базы, у которой в `alembic_version`
 осталась удалённая ревизия `c4e6a8b0d2f4` (M1), счётчики таблиц/индексов сверены с

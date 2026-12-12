@@ -179,8 +179,14 @@ async def _unknown_enum_value(_: Request, exc: Exception) -> JSONResponse:
     не находится, а секрета в имени колонки нет.
     """
     if not isinstance(exc, UnknownEnumValueError):  # pragma: no cover - защита
+        # Конверт ровный: машинная причина есть и в fallback-ветке, иначе
+        # клиент не отличит этот ответ от любого другого 409 (аудит, m-3).
         return JSONResponse(
-            status_code=409, content={"detail": _ENUM_CONFLICT_DETAIL}
+            status_code=409,
+            content={
+                "detail": _ENUM_CONFLICT_DETAIL,
+                "reason": UNKNOWN_ENUM_VALUE_REASON,
+            },
         )
     value = safe_stage_code(exc.value) or "?"
     field = safe_stage_code(exc.field, limit=80) or "?"

@@ -10,7 +10,7 @@ from backend.src.adapters.db.models.task import Task as TaskModel
 from backend.src.adapters.db.repositories.task_mapping import to_domain
 from backend.src.adapters.db.repositories.task_repo import SqlAlchemyTaskRepository
 from backend.src.domain.entities.task import Task
-from backend.src.domain.value_objects.enums import RfiState
+from backend.src.domain.value_objects.enums import RfiState, TaskStatus
 
 
 @pytest.fixture
@@ -44,7 +44,7 @@ def test_task_rfi_to_domain(mock_session):
         id=uuid4(),
         project_id=uuid4(),
         title="test",
-        status="NOT_STARTED",
+        status=TaskStatus.NOT_STARTED,
         is_rfi=True,
         rfi_cause_decision_id=uuid4(),
         rfi_cause_goal_id=uuid4(),
@@ -76,7 +76,7 @@ def test_task_non_rfi_to_domain(mock_session):
         id=uuid4(),
         project_id=uuid4(),
         title="test",
-        status="NOT_STARTED",
+        status=TaskStatus.NOT_STARTED,
         is_rfi=False,
         rfi_state=None,
     )

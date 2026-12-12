@@ -397,6 +397,42 @@
   23 ошибки (baseline до правки 23, дельта 0 — pre-existing долг вне пакета).
 - ℹ️ `users.role`, `executors.type`, `documents.lifecycle_status`,
   `release_stages.stage` остались `VARCHAR` — вне долга №2.
+- ✅ **Правки по вердикту аудита пакета «долг №2»** (`docs/audit/2026-12-15-gip-enum-mismatch.md`,
+  CHANGES REQUIRED: B-1, M-1…M-3, m-1…m-4, i-1…i-5), ветка `fix/gip-enum-mismatch`:
+  - **B-1:** `matrix_service._aggregate_status` больше не возвращает
+    `CrossTaskStatus.REWORK` (такого члена нет — было `500` на задаче на
+    доработке). `TaskStatus.REWORK` агрегируется как незавершённая задача:
+    `IN_PROGRESS`, при просроченном сроке — `OVERDUE` (просрочка проверяется
+    раньше, порядок проверок прежний). Докстрока переписана. Два теста:
+    полнота отображения всех `TaskStatus` и приоритет просрочки. i-4: сравнения
+    с литералами `"DONE"`/`"REWORK"` → члены `TaskStatus`.
+  - **M-3 (решение владельца):** единая политика терпимого чтения —
+    `enums.status_from_db` → `(status, status_raw)` для `tasks.status`,
+    `cross_tasks.status`, `import_logs.status` (как `stage_raw` у
+    `projects.stage`); применено во всех потребителях (список/карточка, сводка
+    матрицы, просрочка, отчётная строка ячейки), защитный тест на каждом
+    (`backend/tests/test_status_tolerance.py`). Запись строки с нераспознанным
+    статусом — `enums.status_for_write` → `409 unknown_enum_value` со строкой и
+    значением. Фильтр `?status=` такие строки не показывает, общий список —
+    показывает.
+  - **M-3, миграция:** шаг 0 в `848492512dbf` — нормализация до создания типов
+    (`cross_tasks.status` `REWORK` → `IN_PROGRESS`, остальное нераспознанное →
+    `NULL`) + `DROP NOT NULL` на четырёх колонках. Числа до/после на dev-базе
+    `gip_assistant` (15.12.2026): `tasks` 0/0, `projects` 0/0, `cross_tasks` 0/0,
+    `import_logs` 0/0; логика проверена на живой БД в откатанной транзакции
+    (`REWORK`→`IN_PROGRESS`, `GARBAGE`→`NULL`). `upgrade` → `downgrade` →
+    `upgrade head`, голова одна — `848492512dbf`.
+  - **M-1:** `DATABASE.md:39` «Текущая миграция» → `848492512dbf`.
+    **M-2:** тест-привязка `_COLUMNS` миграции ↔ доменные перечисления ↔ имя
+    типа колонки (рассинхрон ломает прогон, а не рантайм).
+  - **MINOR/INFO:** m-1 (один блок версий в шапке `DATABASE.md`), m-2
+    (`unknown_enum_value` в `API.md`), m-3 (`reason` в fallback-ветке
+    обработчика `409`), m-4 (стиль ruff в новой миграции), i-3 (операционный
+    рецепт в `DATABASE.md`), i-5 (члены перечислений в тестах вместо строк).
+  - **Прогоны:** `pytest backend/tests/ -q` — **1665 passed**, 0 failed;
+    `ruff check backend/` — 23 ошибки (baseline 23, дельта 0); `alembic heads` —
+    одна голова; frontend `tsc --noEmit` + `npm run build` — зелёные.
+
 
 ---
 

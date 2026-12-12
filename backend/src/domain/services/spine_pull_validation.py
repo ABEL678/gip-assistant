@@ -322,10 +322,14 @@ def parse_k3_coverage(
     if not applied and scope is not None:
         # Обратная несогласованность: эхо области есть (в том числе пустое
         # `[]`), а применённой области нет; `null` — единственный штатный
-        # способ сказать «этап по всем разделам» (§5.8).
+        # способ сказать «этап по всем разделам» (§5.8). В сообщении —
+        # разобранный список (`_code_list`: коды нормализованы и
+        # дедуплицированы, поэтому для входа `["АР","АР"]` видно `['АР']`);
+        # сырое эхо остаётся в `spine_call_log.response_body`.
         raise PullValidationError(
-            "coverage_applied=false, но section_scope не null: область "
-            f"объявлена (section_scope={scope!r}), но не применена (§5.8)"
+            "coverage_applied=false, но section_scope передан "
+            f"(разобрано как section_scope={scope!r}): область не применена — "
+            "при `false` поле обязано быть `null` (§5.8)"
         )
 
     rows_raw = body.get("section_coverage")
@@ -455,7 +459,10 @@ def parse_k3_coverage(
     # не попадал ни в один факт, а отчёт выглядел полным. Здесь обратное
     # направление: на каждый код эха обязана быть строка. Отказ, а не
     # диагностика: дыра в покрытии — искажение отчёта, а не шумный факт.
-    if applied and scope is not None:
+    # `scope` здесь гарантированно непуст: `null` отсечён выше (ветка
+    # `applied and scope is None`), пустое эхо — тоже (ветка `applied and not
+    # scope`), поэтому проверка полноты — это ровно `if applied`.
+    if applied and scope:
         covered_codes = {row.code for row in rows or ()}
         missing = [code for code in scope if code not in covered_codes]
         if missing:

@@ -245,6 +245,28 @@ export const SECTION_STATE_TONE: Record<string, StatusTone> = {
   missing: "danger",
 }
 
+/**
+ * Предикат `missing` — рядом со словарём, а не литералом на странице.
+ *
+ * `missing` (К3-4 вариант (б)) — раздела нет в составе проекта. Единственное
+ * место, где это значение сравнивается на фронте; палитра берётся из
+ * `SECTION_STATE_TONE` (один источник тона).
+ */
+export function sectionIsMissing(state: string | null | undefined): boolean {
+  return state === "missing"
+}
+
+/**
+ * Тон бейджа непокрытого раздела: отсутствие — из словаря палитры,
+ * остальные непокрытые разделы — предупреждение (не ошибка).
+ */
+export function uncoveredSectionTone(
+  state: string | null | undefined,
+): StatusTone {
+  if (!sectionIsMissing(state)) return "warning"
+  return SECTION_STATE_TONE.missing ?? "danger"
+}
+
 export function toneClass(tone: StatusTone | undefined | null): string {
   return STATUS_TONE[tone ?? "neutral"]
 }

@@ -49,6 +49,8 @@ import {
   STAGE_TYPE_LABELS,
   STATUS_TONE,
   dictionaryLabel,
+  sectionIsMissing,
+  uncoveredSectionTone,
 } from "@/api/spineDictionary"
 import {
   usePullContract,
@@ -504,19 +506,15 @@ export function ReleaseStagePage() {
             <ul className="flex flex-wrap gap-2">
               {coverageSnapshot.uncovered_sections.map((code) => {
                 const state = sectionStateOf(code)
-                const isMissing = state === "missing"
+                const isMissing = sectionIsMissing(state)
                 return (
                   <li key={code} className="flex items-center gap-1">
-                    <Badge
-                      className={
-                        isMissing ? STATUS_TONE.danger : STATUS_TONE.warning
-                      }
-                    >
+                    <Badge className={STATUS_TONE[uncoveredSectionTone(state)]}>
                       {code}
                     </Badge>
                     {isMissing && (
                       <span className="text-xs text-muted-foreground">
-                        раздел отсутствует в составе проекта
+                        {SECTION_STATE_LABELS.missing}
                       </span>
                     )}
                   </li>

@@ -35,10 +35,17 @@ TESTS_DIR = Path(__file__).resolve().parent
 AUTH_UTILS_MODULE = "auth_test_utils.py"
 
 # Признак заглушки в модуле: импорт общего хелпера или прямая подмена guard'а.
+# Префикс модуля в скобках — любой (`deps.`, `access.`, без префикса):
+# сужение до `deps.` пропускало `dependency_overrides[access.enforce_ownership]`.
+# Это **две обязательные формы**, а не полный перечень: непокрытые формы
+# (`.update({enforce_ownership: …})`, условная подмена под `os.getenv(...)`)
+# перечислены в комментарии `_stubs_guard` и в отчёте
+# `docs/audit/2026-12-15-gip-isolation-batch6.md` как известное ограничение.
 _GUARD_OVERRIDE = re.compile(
-    r"dependency_overrides\s*\[\s*(?:deps\.)?enforce_ownership\s*\]"
+    r"dependency_overrides\s*\[\s*[\w.]*enforce_ownership\s*\]"
 )
 _AUTH_HELPER = "apply_auth_overrides"
+_AUTH_HELPER_MODULE = "auth_test_utils"
 
 # Зафиксированный реестр долга (baseline 10.12.2026, ветка refactor/roles-model).
 # Значение — число тест-функций модуля, которые выполняются с заглушённым
@@ -249,13 +256,45 @@ def _test_functions(tree: ast.AST) -> int:
     )
 
 
+def _helper_module_aliases(tree: ast.AST) -> set[str]:
+    """Локальные имена модуля `auth_test_utils` (`import … as u`)."""
+    aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.rsplit(".", 1)[-1] == _AUTH_HELPER_MODULE:
+                    aliases.add(alias.asname or _AUTH_HELPER_MODULE)
+    return aliases
+
+
 def _stubs_guard(source: str, tree: ast.AST) -> bool:
-    """Модуль подменяет `enforce_ownership` заглушкой?"""
+    """Модуль подменяет `enforce_ownership` заглушкой?
+
+    Три распознаваемые формы: (1) `from …auth_test_utils import
+    apply_auth_overrides`; (2) `import …auth_test_utils as u` + вызов
+    `u.apply_auth_overrides(...)`; (3) строка подмены
+    `dependency_overrides[<любой префикс>.]enforce_ownership`.
+
+    Известное ограничение (осознанно, аудит батча 6, MINOR): не покрыты
+    `dependency_overrides.update({enforce_ownership: …})`, условная подмена под
+    `os.getenv(...)` и передача хелпера в модуль параметром. Скан — эвристика
+    по исходнику, а не анализ потока данных; реестр долга — вторая линия.
+    """
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and any(
             alias.name == _AUTH_HELPER for alias in node.names
         ):
             return True
+    aliases = _helper_module_aliases(tree)
+    if aliases:
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Attribute)
+                and node.attr == _AUTH_HELPER
+                and isinstance(node.value, ast.Name)
+                and node.value.id in aliases
+            ):
+                return True
     return bool(_GUARD_OVERRIDE.search(source))
 
 
@@ -280,7 +319,9 @@ def _detects(source: str) -> bool:
 #: Синтетические источники для сторожа детектора: после батча 6 в реестре не
 #: осталось модулей, глушащих гвард через общий хелпер (`apply_auth_overrides`),
 #: поэтому import-ветка скана проверяется на минимальном исходнике, а не на
-#: живом модуле. Обе строки — ровно те формы, которые скан обязан узнавать.
+#: живом модуле. Каждая строка — **обязательная** форма, которую скан обязан
+#: узнавать; полноты перечня они не обещают (непокрытые формы — в докстринге
+#: `_stubs_guard`).
 _STUB_BY_HELPER_IMPORT = (
     "from backend.tests.auth_test_utils import apply_auth_overrides\n"
     "\n"
@@ -288,6 +329,18 @@ _STUB_BY_HELPER_IMPORT = (
     "    apply_auth_overrides(app)\n"
 )
 _STUB_BY_OVERRIDE = "app.dependency_overrides[enforce_ownership] = lambda: None\n"
+#: Та же подмена, но с префиксом модуля — до правки по аудиту батча 6
+#: (MINOR) regex допускал только `deps.`, и такая строка проходила мимо.
+_STUB_BY_OVERRIDE_PREFIXED = (
+    "app.dependency_overrides[access.enforce_ownership] = lambda: None\n"
+)
+#: Хелпер вызывается через алиас модуля, а не импортируется по имени.
+_STUB_BY_ALIASED_HELPER = (
+    "import backend.tests.auth_test_utils as helpers\n"
+    "\n"
+    "def test_x():\n"
+    "    helpers.apply_auth_overrides(app)\n"
+)
 
 
 def test_detector_finds_known_stub_modules():
@@ -295,8 +348,10 @@ def test_detector_finds_known_stub_modules():
 
     Долг №1, батч 6: сторож опирается на модули, которые **остаются** в
     реестре (spine-тройка), а не на выбывший `test_decisions_routes.py`.
-    Обе ветки скана под сторожем: реальные модули реестра — для прямой
-    подмены гварда, синтетический источник — для импорта общего хелпера.
+    Все ветки скана под сторожем: реальные модули реестра — для прямой
+    подмены гварда, синтетические источники — для импорта общего хелпера, для
+    алиаса модуля и для подмены с префиксом модуля. Плюс проверка, что скан
+    не теряет подпакеты.
     """
     found = _guard_stub_modules()
     for name in GUARD_STUB_MODULES:
@@ -314,6 +369,24 @@ def test_detector_finds_known_stub_modules():
     assert _detects(_STUB_BY_OVERRIDE), (
         "сломана ветка прямой подмены: строка "
         "`dependency_overrides[enforce_ownership]` больше не распознаётся"
+    )
+    assert _detects(_STUB_BY_OVERRIDE_PREFIXED), (
+        "сломана ветка прямой подмены с префиксом модуля: строка "
+        "`dependency_overrides[access.enforce_ownership]` больше не "
+        "распознаётся"
+    )
+    assert _detects(_STUB_BY_ALIASED_HELPER), (
+        "сломана ветка вызова хелпера через алиас модуля: "
+        "`import … auth_test_utils as helpers` + "
+        "`helpers.apply_auth_overrides(...)` больше не распознаётся"
+    )
+    # Скан не рекурсивный (`glob("*.py")`): модуль-заглушка в подпакете выпал
+    # бы из метрики молча. Сейчас подпакетов нет — сторож держит это состояние.
+    nested = sorted(path.name for path in TESTS_DIR.glob("*/test_*.py"))
+    assert not nested, (
+        "в backend/tests появился подпакет с тестами — скан долга (`glob`) его "
+        f"не видит: {nested}. Переведите скан на рекурсивный обход вместе с "
+        "ключом реестра (сейчас ключ — `path.name`)."
     )
 
 
@@ -343,7 +416,7 @@ def test_stub_test_functions_within_baseline():
     grew = {
         name: count
         for name, count in measured.items()
-        if count > GUARD_STUB_MODULES[name]
+        if count > GUARD_STUB_MODULES.get(name, 0)
     }
     assert total <= BASELINE_TEST_FUNCTIONS, (
         f"тестов с заглушённым enforce_ownership: {total}, "

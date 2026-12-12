@@ -8,13 +8,17 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from sqlalchemy import text
 
 from backend.src.domain.value_objects.enums import SpineCallStatus, SpineContract
-from backend.src.domain.value_objects.spine_pull import PULL_STATUS_REJECTED
+from backend.src.domain.value_objects.spine_pull import (
+    KNOWN_K3_SECTION_STATES,
+    PULL_STATUS_REJECTED,
+    K3SectionState,
+)
 from backend.tests.spine_test_utils import (
     SodMock,
     k3_body,
@@ -434,6 +438,10 @@ async def test_applied_with_empty_scope_rejected_with_body(spine_session):
     # Сообщение называет поле и фактическое значение.
     assert "section_scope" in result.diagnostics[0]
     assert "[]" in result.diagnostics[0]
+    # Привязка к **этой** ветке отказа: «пусто» есть только в сообщении
+    # пустого эха ГИП-4 (ни текст про `null`, ни П5 его не содержат), иначе
+    # подмена причины отказа на соседнюю оставила бы тест зелёным.
+    assert "(пусто)" in result.diagnostics[0]
     assert await _count_progress(bundle, stage.id) == 0
     logs = await _from_sod(bundle)
     assert logs[0].status is SpineCallStatus.FAILED
@@ -679,3 +687,35 @@ async def test_missing_section_state_keeps_coverage_arithmetic(spine_session):
 
     assert rejected.status == PULL_STATUS_REJECTED
     assert "has_gap" in rejected.diagnostics[0]
+
+    # Сверка `uncovered_sections` ↔ `has_gap`-множество (§5.8.1 п. 4) на
+    # строках со `section_state="missing"` — отдельно от правила «`has_gap` ⇔
+    # `increments_count = 0`»: здесь счётчики и `has_gap` согласованы по
+    # строкам (обе строки без `has_gap`), а расходится только эхо непокрытых
+    # разделов. Отказ обязан прийти из сверки, а не из правила счёта.
+    mismatched = [
+        row("АР", "missing", waves=3, increments=2, accepted=1),
+        row("КР", "missing", waves=1, increments=1, accepted=1),
+    ]
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code,
+        coverage_block(scope=["АР", "КР"], rows=mismatched, uncovered=["АР"]),
+    )
+    unmatched = await bundle.sync.pull_k3(stage.id)
+
+    assert unmatched.status == PULL_STATUS_REJECTED
+    assert "uncovered_sections" in unmatched.diagnostics[0]
+    # Причина — именно сверка множеств, а не правило счёта `has_gap`.
+    assert "не совпадает с разделами" in unmatched.diagnostics[0]
+    assert "пропущены []" in unmatched.diagnostics[0]
+
+
+def test_k3_section_state_literal_matches_known_set():
+    """Страж: `K3SectionState` и `KNOWN_K3_SECTION_STATES` — один перечень.
+
+    `Literal` обслуживает аннотации и читаемость, `frozenset` — рантайм-приём
+    (значение вне набора сохраняется с диагностикой, а не теряется). Два
+    параллельных перечня расходятся молча, поэтому новое состояние контракта
+    (§5.8.1) обязано попасть в оба — иначе падает этот тест, а не отчёт.
+    """
+    assert set(get_args(K3SectionState)) == set(KNOWN_K3_SECTION_STATES)

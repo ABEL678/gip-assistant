@@ -2,6 +2,13 @@
 
 Используем httpx.AsyncClient + AsyncFixtures для обхода проблемы
 FastAPI 0.143.x + TestClient (middleware не инициализирует AsyncExitStack).
+
+Пилот долга №1: гвард (`enforce_ownership`) здесь **живой**, общего хелпера
+`apply_auth_overrides` в модуле нет. Подменены только актор, сессия и
+репозитории, которые читает гвард; решение о доступе принимает доменная
+политика (`domain/services/project_access.py`). Кейсы ниже проверяют три
+ветки гварда: `project_id` (список/создание), `premise_id` (GET/PATCH/DELETE)
+и их парность «участник → 200 / чужой → 404».
 """
 
 from datetime import UTC, date, datetime
@@ -12,8 +19,156 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from backend.src.domain.value_objects.enums import PremiseCategory
-from backend.tests.auth_test_utils import apply_auth_overrides
+from backend.src.adapters.api import dependencies as deps
+from backend.src.adapters.api.access import (
+    NOT_FOUND_DETAIL,
+    enforce_ownership,
+    require_permission,
+)
+from backend.src.adapters.api.dependencies import (
+    get_current_user,
+    get_premise_service,
+    get_storage_port,
+)
+from backend.src.adapters.api.routes.premises import router as premises_router
+from backend.src.domain.entities.project import Project
+from backend.src.domain.entities.project_member import ProjectMember
+from backend.src.domain.entities.user import User
+from backend.src.domain.value_objects.enums import (
+    PremiseCategory,
+    ProjectMemberRole,
+    UserRole,
+)
+from backend.tests.auth_test_utils import TEST_USER
+
+# Роль участника в изоляционных кейсах — ГИП: порядок зависимостей
+# `[*AUTH_GUARDED, *ROLE_GUARD]`, поэтому с ролью ниже ГИП парный
+# положительный кейс ловил бы 403 от ролевого гейта, а негативный — 403
+# вместо 404 от гварда (риск 6 отчёта по инвентаризации).
+ACTOR_ROLE = UserRole.GIP
+
+#: (метод, суффикс пути, JSON-тело, ожидаемый код для участника) — операции
+#: над вводной (ветка гварда `premise_id`).
+PREMISE_OPERATIONS = [
+    ("GET", "", None, 200),
+    ("PATCH", "", {"name": "Обновлённая вводная", "category": "tz"}, 200),
+    ("DELETE", "", None, 204),
+]
+
+#: Те же операции над вводной проекта (ветка гварда `project_id`).
+PROJECT_PREMISE_OPERATIONS = [
+    ("GET", "", None, 200),
+    (
+        "POST",
+        "",
+        {
+            "category": "contract",
+            "name": "Новая вводная",
+            "source": "test",
+            "date": None,
+            "actual": True,
+            "mandatory": True,
+        },
+        201,
+    ),
+]
+
+
+async def _empty_session():
+    """Сессия-заглушка: гварду в этих кейсах БД не нужна."""
+    yield None
+
+
+def _project(project_id: UUID) -> Project:
+    return Project(
+        id=project_id,
+        name="P",
+        code="P",
+        owner_user_id=uuid4(),
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+
+def _project_repo_stub() -> AsyncMock:
+    """Репозиторий проекта для гварда: проект с запрошенным id существует."""
+
+    async def _get_by_id(project_id):
+        return _project(project_id)
+
+    return AsyncMock(get_by_id=AsyncMock(side_effect=_get_by_id))
+
+
+def _member_repo_stub(member_project_id: UUID | None) -> AsyncMock:
+    """Членство только в проекте `member_project_id`.
+
+    Ключ по id проекта — предмет проверки, а не подгонка: фейк, начавший
+    отдавать членство на любой проект (мутация M3), обязан ронять негативные
+    кейсы. `None` — «членства нет нигде».
+    """
+
+    async def _get_by_project_and_user(project_id, user_id):
+        if member_project_id is not None and project_id == member_project_id:
+            return ProjectMember(
+                project_id=project_id,
+                user_id=user_id,
+                role_in_project=ProjectMemberRole.GIP,
+            )
+        return None
+
+    return AsyncMock(
+        get_by_project_and_user=AsyncMock(side_effect=_get_by_project_and_user)
+    )
+
+
+def _premise_repo_stub(premise=None) -> AsyncMock:
+    """Репозиторий вводной для гварда.
+
+    `premise` задан — гвард видит ровно эту вводную (так проверяется отказ по
+    её проекту); иначе вводная «существует» с запрошенным id — бизнес-кейсы
+    модуля проверяют сервис, а не отсутствие строки.
+    """
+    if premise is not None:
+        return AsyncMock(get_by_id=AsyncMock(return_value=premise))
+
+    async def _get_by_id(premise_id):
+        return _make_premise(id=premise_id)
+
+    return AsyncMock(get_by_id=AsyncMock(side_effect=_get_by_id))
+
+
+def _app(
+    mock_service,
+    fake_storage,
+    *,
+    actor: User = TEST_USER,
+    member_project_id: UUID | None = None,
+    premise=None,
+) -> FastAPI:
+    """Приложение из роутера вводных с живым гвардом и моками сервиса/хранилища."""
+    app = FastAPI()
+    app.include_router(premises_router)
+
+    app.dependency_overrides[get_current_user] = lambda: actor
+    app.dependency_overrides[deps.get_db_session] = _empty_session
+    app.dependency_overrides[deps.get_project_repo] = _project_repo_stub
+    app.dependency_overrides[deps.get_project_member_repo] = lambda: (
+        _member_repo_stub(member_project_id)
+    )
+    app.dependency_overrides[deps.get_premise_repo] = lambda: _premise_repo_stub(
+        premise
+    )
+
+    app.dependency_overrides[get_premise_service] = lambda: mock_service
+    app.dependency_overrides[get_storage_port] = lambda: fake_storage
+    return app
+
+
+async def _request(app: FastAPI, method: str, path: str, body=None):
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        return await client.request(method, path, json=body)
 
 
 def _make_premise(
@@ -70,23 +225,7 @@ class TestPremisesRoutes:
     @pytest.fixture
     async def client(self, mock_service, fake_storage):
         """Создаём AsyncClient с моками зависимостей."""
-        # Создаём тестовый FastAPI app
-        from backend.src.adapters.api.dependencies import (
-            get_premise_service,
-            get_storage_port,
-        )
-        from backend.src.adapters.api.routes.premises import router as premises_router
-
-        app = FastAPI()
-        app.include_router(premises_router)
-        apply_auth_overrides(app)
-
-        # Мокируем зависимости: сервис — AsyncMock, хранилище — in-memory fake
-        def override_get_service():
-            return mock_service
-
-        app.dependency_overrides[get_premise_service] = override_get_service
-        app.dependency_overrides[get_storage_port] = lambda: fake_storage
+        app = _app(mock_service, fake_storage)
 
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as ac:
@@ -359,3 +498,135 @@ class TestPremisesRoutes:
 
         assert response.status_code == 404
 
+    # ---------- Изоляция вводной по членству (пилот долга №1) ----------
+
+    def test_guard_is_not_stubbed(self, mock_service, fake_storage):
+        """Защита от повторной тихой заглушки гварда (долг №1, п.4).
+
+        Кейс падает, если кто-то снова наденет общий хелпер-заглушку или
+        снимет гвард с роутера: тогда изоляционные кейсы снова ничего не
+        докажут.
+        """
+        app = _app(mock_service, fake_storage)
+
+        assert enforce_ownership not in app.dependency_overrides
+        assert require_permission not in app.dependency_overrides
+        router_guards = {item.dependency for item in premises_router.dependencies}
+        assert enforce_ownership in router_guards, (
+            "роутер вводных потерял гвард изоляции: изоляционные кейсы модуля "
+            "перестанут что-либо доказывать"
+        )
+
+    async def test_foreign_project_premise_404(
+        self, mock_service, fake_storage
+    ):
+        """Чужая вводная не видна и не меняется: 404 с телом гварда.
+
+        Сервис-мок отдаёт «найденную» вводную, поэтому при снятой или
+        подменённой защите кейс получает 200/204 и падает — он измеряет
+        именно отказ гварда (мутации M1–M3).
+        """
+        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        own_project_id = uuid4()
+        foreign_project_id = uuid4()
+        premise = _make_premise(project_id=foreign_project_id)
+        mock_service.get.return_value = premise
+        mock_service.update.return_value = premise
+        app = _app(
+            mock_service,
+            fake_storage,
+            actor=actor,
+            member_project_id=own_project_id,
+            premise=premise,
+        )
+
+        for method, suffix, body, _ in PREMISE_OPERATIONS:
+            response = await _request(
+                app, method, f"/api/premises/{premise.id}{suffix}", body
+            )
+            assert response.status_code == 404, (method, response.text)
+            assert response.json()["detail"] == NOT_FOUND_DETAIL, method
+
+    @pytest.mark.parametrize("method,suffix,body,expected", PREMISE_OPERATIONS)
+    async def test_member_premise_operations_allowed(
+        self, method, suffix, body, expected, mock_service, fake_storage
+    ):
+        """Парный кейс: участник проекта проходит те же операции."""
+        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        project_id = uuid4()
+        premise = _make_premise(project_id=project_id)
+        mock_service.get.return_value = premise
+        mock_service.update.return_value = premise
+        app = _app(
+            mock_service,
+            fake_storage,
+            actor=actor,
+            member_project_id=project_id,
+            premise=premise,
+        )
+
+        response = await _request(
+            app, method, f"/api/premises/{premise.id}{suffix}", body
+        )
+
+        assert response.status_code == expected, (method, response.text)
+
+    async def test_foreign_project_premises_list_and_create_404(
+        self, mock_service, fake_storage
+    ):
+        """Список и создание вводных чужого проекта — 404 от гварда."""
+        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        own_project_id = uuid4()
+        foreign_project_id = uuid4()
+        mock_service.list_by_project.return_value = []
+        mock_service.create.return_value = _make_premise(
+            project_id=foreign_project_id
+        )
+        app = _app(
+            mock_service,
+            fake_storage,
+            actor=actor,
+            member_project_id=own_project_id,
+        )
+
+        for method, suffix, body, _ in PROJECT_PREMISE_OPERATIONS:
+            response = await _request(
+                app, method, f"/api/projects/{foreign_project_id}/premises{suffix}", body
+            )
+            assert response.status_code == 404, (method, response.text)
+            assert response.json()["detail"] == NOT_FOUND_DETAIL, method
+
+    @pytest.mark.parametrize("method,suffix,body,expected", PROJECT_PREMISE_OPERATIONS)
+    async def test_member_project_premises_list_and_create_allowed(
+        self, method, suffix, body, expected, mock_service, fake_storage
+    ):
+        """Парный кейс: вводные своего проекта доступны участнику."""
+        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        project_id = uuid4()
+        mock_service.list_by_project.return_value = []
+        mock_service.create.return_value = _make_premise(project_id=project_id)
+        app = _app(
+            mock_service,
+            fake_storage,
+            actor=actor,
+            member_project_id=project_id,
+        )
+
+        response = await _request(
+            app, method, f"/api/projects/{project_id}/premises", body
+        )
+
+        assert response.status_code == expected, (method, response.text)
+
+    async def test_admin_reads_foreign_premise(
+        self, mock_service, fake_storage
+    ):
+        """Администратор видит чужую вводную без членства (исключение политики)."""
+        admin = User(id=uuid4(), name="admin", role=UserRole.ADMIN)
+        premise = _make_premise(project_id=uuid4())
+        mock_service.get.return_value = premise
+        app = _app(mock_service, fake_storage, actor=admin, premise=premise)
+
+        response = await _request(app, "GET", f"/api/premises/{premise.id}")
+
+        assert response.status_code == 200, response.text

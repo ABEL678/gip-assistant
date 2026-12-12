@@ -41,12 +41,17 @@ export function useSyncStage(stageId: string) {
   })
 }
 
-/** Pull К3/К4/К5 из СОД: «Обновить из СОД». */
-export function usePullContract(stageId: string) {
+/** Pull К3/К4/К5 из СОД: «Обновить из СОД».
+ *
+ * `projectCode` — код проекта из маршрута страницы: адрес pull-триггера
+ * называет проект (`/spine/projects/{code}/pull/k3`), и по нему сервер
+ * проверяет членство. `stageId` остаётся ключом этапа в теле запроса.
+ */
+export function usePullContract(projectCode: string, stageId: string) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (contract: PullContract) =>
-      releaseStageApi.pullContract(stageId, contract),
+      releaseStageApi.pullContract(projectCode, stageId, contract),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["release-stage", stageId] })
       queryClient.invalidateQueries({ queryKey: ["spine-health"] })

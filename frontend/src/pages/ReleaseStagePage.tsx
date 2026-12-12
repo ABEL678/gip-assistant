@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { Link, useParams } from "react-router-dom"
+import { useQuery } from "@tanstack/react-query"
 import { ArrowLeft } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -52,6 +53,7 @@ import {
   useReleaseStageOverview,
   useSyncStage,
 } from "@/hooks/useReleaseStage"
+import { projectsApi } from "@/api/projectsApi"
 
 const PULL_CONTRACTS: PullContract[] = ["K3", "K4", "K5"]
 
@@ -153,8 +155,16 @@ export function ReleaseStagePage() {
   const { data: overview, isLoading, isError, error } = useReleaseStageOverview(
     stageId!,
   )
+  // Код проекта нужен pull-триггерам: адрес называет проект
+  // (`/spine/projects/{code}/pull/k3`), по нему сервер проверяет членство.
+  // Кэш общий с ProjectPage (`queryKey: ["project", id]`) — лишнего запроса нет.
+  const { data: project } = useQuery({
+    queryKey: ["project", projectId],
+    queryFn: () => projectsApi.getById(projectId!),
+    enabled: !!projectId,
+  })
   const syncStage = useSyncStage(stageId!)
-  const pullContract = usePullContract(stageId!)
+  const pullContract = usePullContract(project?.code ?? "", stageId!)
 
   const [errorText, setErrorText] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)

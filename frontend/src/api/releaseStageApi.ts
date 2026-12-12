@@ -429,10 +429,13 @@ export interface RfiLinkCreate {
 
 // ====== API-клиент ======
 
+// Pull-маршруты адресуются **кодом проекта в пути** (вариант A смены
+// адресации): адрес называет периметр, по которому гвард изоляции проверяет
+// членство, и он же уходит в СОД. `stageId` остаётся телом — ключ этапа.
 const PULL_PATHS: Record<PullContract, string> = {
-  K3: "/spine/pull/k3",
-  K4: "/spine/pull/k4",
-  K5: "/spine/pull/k5",
+  K3: "k3",
+  K4: "k4",
+  K5: "k5",
 }
 
 export const releaseStageApi = {
@@ -482,12 +485,14 @@ export const releaseStageApi = {
   },
 
   async pullContract(
+    projectCode: string,
     stageId: string,
     contract: PullContract,
   ): Promise<SpinePullResult> {
-    const { data } = await apiClient.post<SpinePullResult>(PULL_PATHS[contract], {
-      release_stage_id: stageId,
-    })
+    const { data } = await apiClient.post<SpinePullResult>(
+      `/spine/projects/${encodeURIComponent(projectCode)}/pull/${PULL_PATHS[contract]}`,
+      { release_stage_id: stageId },
+    )
     return data
   },
 

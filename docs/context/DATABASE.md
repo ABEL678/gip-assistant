@@ -4,8 +4,10 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически через
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
-**Версия:** 2.6
-**Обновлено:** 15.12.2026 (правки по вердикту аудита пакета `feat/preset-codes-alignment`:
+**Версия:** 2.7
+**Обновлено:** 15.12.2026 (пакет Г11 «задание сверху»: значение `K6` в enum
+`spine_contract` — ревизия `f3c4d5e6a7b8`, `ALTER TYPE … ADD VALUE`, новых
+таблиц и колонок нет; head `f3c4d5e6a7b8`; ранее — 15.12.2026 (правки по вердикту аудита пакета `feat/preset-codes-alignment`:
 **схема не менялась**; добавлен рецепт лечения базы, у которой в `alembic_version`
 осталась удалённая ревизия `c4e6a8b0d2f4` (M1), счётчики таблиц/индексов сверены с
 живой БД (i3), описание пресета — построчное зеркало К0-b: 19/11 строк, в
@@ -22,7 +24,7 @@
 
 **СУБД:** PostgreSQL 15+
 **ORM:** SQLAlchemy 2.0 async
-**Текущая миграция:** `f2c3d4e5f6a7` (head)
+**Текущая миграция:** `f3c4d5e6a7b8` (head)
 
 > **Если alembic падает с `Can't locate revision identified by 'c4e6a8b0d2f4'`** —
 > это копия, поднятая из промежуточного коммита `bfe8737` (ревизия удалена).
@@ -841,7 +843,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | Поле | Тип | Обяз. | Комментарий |
 |---|---|---|---|
 | id | UUID | да | PK |
-| contract | spine_contract | да | PG enum: `K0`…`K5` |
+| contract | spine_contract | да | PG enum: `K0`…`K6` (с 15.12.2026, пакет Г11: `K6` — задание сверху, ревизия `f3c4d5e6a7b8`) |
 | direction | spine_direction | да | PG enum: `to_sod` / `from_sod` |
 | external_ids | JSONB (`list[str]`) | да | набор external_id вызова; server_default `'[]'::jsonb` |
 | status | spine_call_status | да | PG enum: `ok`/`failed`/`timeout`/`skipped` |

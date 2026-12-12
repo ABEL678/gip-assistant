@@ -112,11 +112,14 @@ export const BACKLOG_ITEM_STATE_LABELS: Record<BacklogItemState, string> = {
 }
 
 export const SPINE_CONTRACT_LABELS: Record<SpineContract, string> = {
+  K0: "К0 Состав разделов",
   K1: "К1 Состав работ",
   K2: "К2 Календарь этапа",
   K3: "К3 Комплекты",
   K4: "К4 Скорость",
   K5: "К5 Предъявления",
+  // Г11 (§3.7): разовое задание ГИП → СОД — исходящий поток, не pull.
+  K6: "К6 Задание в СОД",
 }
 
 export const SPINE_CALL_STATUS_LABELS: Record<SpineCallStatus, string> = {

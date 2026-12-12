@@ -671,6 +671,34 @@ psycopg2), MCP SDK `mcp==1.30.0`, FastMCP + Streamable HTTP, `GET /healthz`
 `implementation_plan_items`; «решение без следа вниз не передаётся»; статусы
 proposed → approved → sent → implemented → verified.
 
+**Задание сверху (пакет Г11, контракт ред. 2.5 §1.4/§3.7):**
+`SpineAssignmentService` — **единственный исходящий поток, в котором ГИП
+меняет правду СОД**, и потому исключение, а не режим: задать пустой в СОД
+`object_type` либо раздел/марку вне набора. Один вызов — ровно один объект
+(пакетной отправки нет); обязательны `reason`, `initiator_label`
+(отображаемое имя пользователя ГИП, не UUID) и `assigned_at` (момент
+решения); `external_id` = `gip-assign-<hex16>` и выводится из существа
+решения (проект, вид, значение, наименование, основание), поэтому присвоен
+один раз, не переиспользуется и делает повтор идемпотентным без отдельной
+таблицы: успешная строка журнала (`spine_call_log`, контракт `K6`) гасит
+повтор (`skipped`, `sent=false`), а факт (применено / уже задано / другое
+значение) решает только СОД. Схема сообщения `k6-assignment-v1`, путь
+`/projects/{code}/assignments/sync/`, write-scope `project:assign`; значения
+домена — `value_objects/spine_assignment.py` (payload §3.7, исходы
+`applied`/`duplicate`/`value_already_set`/`reason_required`/`rejected`/
+`forbidden`/`unauthorized`/`not_found`/`unavailable`/`skipped`/
+`unexpected_response`/`invalid_assignment` и человеческие тексты к ним).
+Очередь `spine_outbox` **не используется**: задание — решение человека с
+основанием, а не поток состояния; недоставленное показывается человеку как
+недоставленное. `409 value_already_set` отдаётся как **409** и читается
+человеком как расхождение («разберите расхождение»), а не как сбой сети;
+отказы возвращаются `JSONResponse`, чтобы транзакция зависимости не откатила
+строку журнала. Роут — `POST /api/spine/projects/{project_code}/assignments`
+(ГИП/`ADMIN` + членство; код проекта в пути, поэтому гвард его не сопоставляет
+— членство проверяет обработчик). Колонка `spine_call_log.contract` —
+PG-enum `spine_contract`, значение `K6` добавлено ревизией `f3c4d5e6a7b8`
+(`ALTER TYPE … ADD VALUE`).
+
 **Артефакты:** `SpineArtifactService` — только зона `exchange`, presigned GET
 TTL ≤ 900 с, выдача журналируется.
 

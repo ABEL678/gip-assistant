@@ -25,6 +25,7 @@ import {
 } from "@/api/spineDictionary"
 
 import { DocumentCard } from "@/components/DocumentCard"
+import { AssignmentPanel } from "@/components/AssignmentPanel"
 
 export function ProjectPage() {
   const { id } = useParams<{ id: string }>()
@@ -229,6 +230,9 @@ export function ProjectPage() {
           <TaskList projectId={id!} />
         </CardContent>
       </Card>
+
+      {/* Г11, §3.7: разовое задание в СОД — исключение, а не штатный поток. */}
+      <AssignmentPanel projectCode={project.code} projectId={id} />
 
       <div className="space-y-4">
         <div className="flex items-center justify-between">

@@ -54,6 +54,9 @@ from backend.src.domain.services.rfi_service import RfiService
 from backend.src.domain.services.rule_based_goal_validator import RuleBasedGoalValidator
 from backend.src.domain.services.similarity_matrix_service import SimilarityMatrixService
 from backend.src.domain.services.spine_artifact_service import SpineArtifactService
+from backend.src.domain.services.spine_assignment_service import (
+    SpineAssignmentService,
+)
 from backend.src.domain.services.spine_call_service import SpineCallService
 from backend.src.domain.services.spine_outbox_service import SpineOutboxService
 from backend.src.domain.services.spine_sync_service import SpineSyncService
@@ -102,6 +105,7 @@ __all__ = [
     "SectionSeedResult",
     "SimilarityMatrixService",
     "SpineArtifactService",
+    "SpineAssignmentService",
     "SpineCallService",
     "SpineOutboxService",
     "SpineSyncService",

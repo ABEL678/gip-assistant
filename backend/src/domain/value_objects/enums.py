@@ -453,7 +453,7 @@ class SectionMirrorState(StrEnum):
 
 
 class SpineContract(StrEnum):
-    """Контракт спайна (SPINE_CONTRACT_REV2.md, ред. 2.1)."""
+    """Контракт спайна (SPINE_CONTRACT_REV2.md, ред. 2.5)."""
 
     K0 = "K0"  # К0-a состав разделов / К0-b пресет-образец (СОД → ГИП)
     K1 = "K1"  # Контракт K1
@@ -461,6 +461,9 @@ class SpineContract(StrEnum):
     K3 = "K3"  # Контракт K3
     K4 = "K4"  # Контракт K4
     K5 = "K5"  # Контракт K5
+    # K6 — задание сверху (ГИП → СОД, разово, §3.7): отдельный входящий
+    # поток СОД, схема `k6-assignment-v1`, scope `project:assign`.
+    K6 = "K6"
 
 
 class SpineDirection(StrEnum):

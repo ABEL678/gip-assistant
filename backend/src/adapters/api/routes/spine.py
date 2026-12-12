@@ -29,6 +29,7 @@ from backend.src.adapters.api.dependencies import (
     ProjectMemberRepoDep,
     ProjectRepoDep,
     ReleaseStageRepoDep,
+    SpineAssignmentServiceDep,
     SpineCallLogRepoDep,
     SpineOutboxServiceDep,
     SpineSyncServiceDep,
@@ -40,6 +41,10 @@ from backend.src.application.dto.management_decision import (
     SpineSyncResult,
 )
 from backend.src.application.dto.spine import SpineCallLogRead
+from backend.src.application.dto.spine_assignment import (
+    SpineAssignmentRequest,
+    SpineAssignmentResult,
+)
 from backend.src.application.dto.spine_pull import (
     SpineHealthRead,
     SpineK0PresetPullRequest,
@@ -63,6 +68,9 @@ from backend.src.domain.value_objects.enums import (
 )
 from backend.src.domain.value_objects.permissions import Operation
 from backend.src.domain.value_objects.spine import GoalCandidate
+from backend.src.domain.value_objects.spine_assignment import (
+    OUTCOME_HTTP_STATUS,
+)
 from backend.src.domain.value_objects.spine_pull import (
     PULL_STATUS_NOT_FOUND,
     PULL_STATUS_REJECTED,
@@ -689,3 +697,76 @@ async def get_spine_health(
         last_calls=[SpineCallLogRead.model_validate(e) for e in recent],
         errors=errors[:10],
     )
+
+# ---------- Задание сверху (Г11, ред. 2.5 §3.7) ----------
+
+
+def _assignment_dto(result: Any) -> SpineAssignmentResult:
+    """Доменный результат задания → ответ роута (UUID и токенов нет)."""
+    return SpineAssignmentResult(
+        outcome=result.outcome,
+        ok=result.ok,
+        message=result.message,
+        external_id=result.external_id,
+        http_status=result.http_status,
+        applied_value=result.applied_value,
+        payload_version=result.payload_version,
+        sent=result.sent,
+    )
+
+
+def _assignment_response(dto: SpineAssignmentResult) -> Any:
+    """Отдать исход задания, не теряя строку журнала вызова.
+
+    `raise` через `HTTPException` откатил бы транзакцию зависимости
+    `get_db_session` вместе со строкой журнала `spine_call_log`, поэтому
+    неуспешные исходы возвращаются `JSONResponse` (то же решение, что у pull
+    К0/К3/К4/К5). `409 value_already_set` — именно 409: расхождение факта,
+    а не сбой, и человек должен увидеть это как расхождение (§3.7, §8 Г11).
+    """
+    code = OUTCOME_HTTP_STATUS.get(dto.outcome, 200)
+    if code == status.HTTP_200_OK:
+        return dto
+    return JSONResponse(status_code=code, content=dto.model_dump(mode="json"))
+
+
+@router.post(
+    "/spine/projects/{project_code}/assignments",
+    response_model=SpineAssignmentResult,
+    summary="Задать в СОД тип объекта или раздел (К6, разовое исключение)",
+)
+async def send_assignment(
+    project_code: str,
+    payload: SpineAssignmentRequest,
+    user: CurrentUserDep,
+    assignment_service: SpineAssignmentServiceDep,
+    project_repo: ProjectRepoDep,
+    member_repo: ProjectMemberRepoDep,
+) -> Any:
+    """Разовое задание сверху: один вызов — один объект (ред. 2.5 §3.7).
+
+    Это **исключение** из штатного режима (§1.4), а не поток: ГИП задаёт
+    пустой в СОД тип объекта или раздел/марку вне набора, указывая основание.
+    Права — ГИП/ADMIN (`require_gip_or_admin`), плюс членство в проекте: код
+    проекта приходит путём и угадывается, поэтому чужой проект отвечает тем
+    же 404, что и несуществующий (fail-closed).
+
+    `initiator_label` берётся из текущего пользователя ГИП (отображаемое имя),
+    `assigned_at` — момент решения на сервере: внутренние UUID наружу не
+    уходят (§1.1, §3.7).
+    """
+    require_gip_or_admin(user)
+    project = await _project_by_code_for_access(
+        project_code, user, project_repo, member_repo
+    )
+    await _ensure_project_access(project, user, member_repo)
+
+    result = await assignment_service.send(
+        project_code=project.code,
+        kind=payload.kind,
+        value=payload.value,
+        name=payload.name,
+        reason=payload.reason,
+        initiator_label=user.name,
+    )
+    return _assignment_response(_assignment_dto(result))

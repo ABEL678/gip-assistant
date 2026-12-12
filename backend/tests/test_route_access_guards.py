@@ -46,6 +46,13 @@ UNGUARDED_PATH_PARAMS = {
         "адресуется вместе с project_id: гвард проверяет проект, "
         "сервис — пару (member_id, project_id)"
     ),
+    # Г11: код проекта в пути задания сверху (не UUID). Гвард сопоставляет
+    # только UUID-параметры, поэтому членство проверяет обработчик:
+    # `_project_by_code_for_access` + `_ensure_project_access` → 404.
+    "project_code": (
+        "код проекта (не UUID): членство проверяется в обработчике "
+        "(_project_by_code_for_access + _ensure_project_access), отказ 404"
+    ),
 }
 
 # Виды пунктов инвентаризации (машинно-читаемый тег причины).
@@ -55,6 +62,10 @@ OWNERSHIP_SOURCES = frozenset(
         "справочник",  # глобальный справочник, не принадлежит проекту
         "сам-к-себе",  # объект принадлежит самому актору
         "тело-запроса",  # владение проверяется по телу запроса, не guard'ом
+        # Владение приходит path-параметром-**кодом** проекта (не UUID):
+        # гвард разрешает только UUID-идентификаторы, поэтому обработчик
+        # проверяет членство сам (`_project_by_code_for_access`).
+        "path-параметр-код",
         "инфраструктура",  # глобальные журналы/очереди, доступ по роли
     }
 )
@@ -165,6 +176,13 @@ NO_OWNERSHIP_PARAM_ROUTES = {
     ("GET", "/api/spine/health"): (
         "инфраструктура",
         "health-панель спайна (не проектный объект): доступ _require_gip_or_admin",
+    ),
+    ("POST", "/api/spine/projects/{project_code}/assignments"): (
+        "path-параметр-код",
+        "владение проверяется в обработчике по коду проекта из пути "
+        "(_project_by_code_for_access + _ensure_project_access): гвард "
+        "сопоставляет только UUID-параметры, код проекта он не разрешает; "
+        "отказ — 404 (пакет Г11, §3.7)",
     ),
 }
 
@@ -346,7 +364,7 @@ def test_no_ownership_inventory_size():
     означает, что решение приняли не до правки, а после.
     """
     without_param = _routes_without_ownership_param()
-    assert len(without_param) == len(NO_OWNERSHIP_PARAM_ROUTES) == 21, (
+    assert len(without_param) == len(NO_OWNERSHIP_PARAM_ROUTES) == 22, (
         f"маршрутов без параметра владения: {len(without_param)}, "
         f"пунктов инвентаризации: {len(NO_OWNERSHIP_PARAM_ROUTES)} — "
         "обновите NO_OWNERSHIP_PARAM_ROUTES и пересмотрите решения R3.1"

@@ -60,7 +60,7 @@ export type DecisionState =
   | "cancelled"
   | "replaced"
 
-export type SpineContract = "K1" | "K2" | "K3" | "K4" | "K5"
+export type SpineContract = "K0" | "K1" | "K2" | "K3" | "K4" | "K5" | "K6"
 
 /** Контракты, которые можно запросить через pull. */
 export type PullContract = "K3" | "K4" | "K5"

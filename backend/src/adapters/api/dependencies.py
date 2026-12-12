@@ -171,6 +171,7 @@ from backend.src.domain.services import (
     RuleBasedGoalValidator,
     SimilarityMatrixService,
     SpineArtifactService,
+    SpineAssignmentService,
     SpineCallService,
     SpineOutboxService,
     SpineSyncService,
@@ -1111,6 +1112,26 @@ def get_spine_sync_service(
 
 SpineSyncServiceDep = Annotated[
     SpineSyncService, Depends(get_spine_sync_service)
+]
+
+
+def get_spine_assignment_service(
+    log_repo: SpineCallLogRepoDep,
+    call_service: SpineCallServiceDep,
+) -> SpineAssignmentService:
+    """Задание сверху (Г11, §3.7): журнал + единая точка вызова СОД.
+
+    Репозиториев состояния не требует: задание — разовое решение, а не
+    поток состояния; «уже применено» видно по журналу вызовов (`last_ok`).
+    """
+    return SpineAssignmentService(
+        log_repo=log_repo,
+        call_service=call_service,
+    )
+
+
+SpineAssignmentServiceDep = Annotated[
+    SpineAssignmentService, Depends(get_spine_assignment_service)
 ]
 
 

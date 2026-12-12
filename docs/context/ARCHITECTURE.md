@@ -691,8 +691,9 @@ sync/` и scope `release-stage:sync` не менялись. Правила гр�
 `from_sod`), проект не получает выдуманного значения, пресет по нему
 недоступен; неизвестное непустое значение — по-прежнему отказ снимка.
 Исходы применения (`ok`/`duplicate`/`rejected`/`skipped`/`not_found`/
-`unavailable`) отдаются роутами `POST /api/spine/pull/k0-sections` и
-`/k0-presets` (ГИП/`ADMIN`; у К0-a — ещё и членство в проекте), отказ
+`unavailable`) отдаются роутами `POST /api/spine/projects/{project_code}/pull/k0-sections`
+и `/spine/pull/k0-presets` (ГИП/`ADMIN`; у К0-a — ещё и членство в проекте;
+код проекта приходит путём, владельца разрешает гвард изоляции), отказ
 возвращается `JSONResponse`, а не `raise`: иначе `get_db_session` откатил бы
 строку журнала.
 

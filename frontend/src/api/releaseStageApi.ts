@@ -188,10 +188,20 @@ export interface StageProgress {
   updated_at?: string | null
 }
 
+/**
+ * Состояние раздела в строке `section_coverage[]` контракта К3 (§5.8.1).
+ *
+ * `missing` — К3-4 вариант (б): раздела **нет** в актуальном составе проекта
+ * (СОД не подставляет `archived`, а честно сообщает отсутствие). Значение вне
+ * этого перечня контракт не описывает; приём его не отклоняет, поэтому тип
+ * открыт — неизвестное состояние выводится как есть.
+ */
+export type SectionState = "active" | "archived" | "missing"
+
 /** Строка `section_coverage[]` контракта К3 (§5.8.1). */
 export interface SectionCoverageRow {
   code: string
-  section_state: string
+  section_state: SectionState | (string & {})
   waves_count: number
   increments_count: number
   accepted_count: number

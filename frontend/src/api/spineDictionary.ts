@@ -226,6 +226,25 @@ export const SPINE_CALL_STATUS_TONE: Record<SpineCallStatus, StatusTone> = {
   skipped: "muted",
 }
 
+/**
+ * Подписи состояния раздела в строке покрытия К3 (§5.8.1 ред. 2.6).
+ *
+ * `missing` (К3-4 вариант (б)) — раздела нет в составе проекта: это не «архив»
+ * и не «действует», человек должен видеть именно отсутствие.
+ */
+export const SECTION_STATE_LABELS: Record<string, string> = {
+  active: "действующий",
+  archived: "архив — раздел есть в проекте, не выпускается",
+  missing: "раздел отсутствует в составе проекта",
+}
+
+/** Палитра состояний раздела: отсутствие заметнее архива. */
+export const SECTION_STATE_TONE: Record<string, StatusTone> = {
+  active: "success",
+  archived: "muted",
+  missing: "danger",
+}
+
 export function toneClass(tone: StatusTone | undefined | null): string {
   return STATUS_TONE[tone ?? "neutral"]
 }

@@ -43,6 +43,8 @@ import {
   PRESENTATION_OUTCOME_LABELS,
   RELEASE_STAGE_STATUS_LABELS,
   RELEASE_STAGE_STATUS_TONE,
+  SECTION_STATE_LABELS,
+  SECTION_STATE_TONE,
   SEVERITY_LABELS,
   STAGE_TYPE_LABELS,
   STATUS_TONE,
@@ -259,6 +261,16 @@ export function ReleaseStagePage() {
         item.coverage_applied !== undefined,
     )
     .sort((a, b) => b.received_at.localeCompare(a.received_at))[0]
+
+  const coverageRows = coverageSnapshot?.section_coverage ?? []
+  // К3-4 (б): `missing` — раздела нет в составе проекта; показывается отдельно
+  // от `archived`, чтобы «архив» не читался как «удалён». Неизвестное значение
+  // (терпимость приёма) выводится как есть, без подписи из словаря.
+  const nonActiveStateRows = coverageRows.filter(
+    (row) => row.section_state !== "active",
+  )
+  const sectionStateOf = (code: string): string | null =>
+    coverageRows.find((row) => row.code === code)?.section_state ?? null
 
   const normAccepted = latestK4 ? toNumber(latestK4.norm_hours_accepted) : null
   const normTotal = latestK4 ? toNumber(latestK4.norm_hours_total) : null
@@ -490,12 +502,53 @@ export function ReleaseStagePage() {
             </p>
           ) : (
             <ul className="flex flex-wrap gap-2">
-              {coverageSnapshot.uncovered_sections.map((code) => (
-                <li key={code}>
-                  <Badge className={STATUS_TONE.warning}>{code}</Badge>
-                </li>
-              ))}
+              {coverageSnapshot.uncovered_sections.map((code) => {
+                const state = sectionStateOf(code)
+                const isMissing = state === "missing"
+                return (
+                  <li key={code} className="flex items-center gap-1">
+                    <Badge
+                      className={
+                        isMissing ? STATUS_TONE.danger : STATUS_TONE.warning
+                      }
+                    >
+                      {code}
+                    </Badge>
+                    {isMissing && (
+                      <span className="text-xs text-muted-foreground">
+                        раздел отсутствует в составе проекта
+                      </span>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
+          )}
+          {nonActiveStateRows.length > 0 && (
+            <div className="space-y-1 border-t pt-2">
+              <p className="text-xs text-muted-foreground">
+                Состояние разделов области по снимку К3 (§5.8.1):
+              </p>
+              <ul className="flex flex-wrap gap-x-3 gap-y-1">
+                {nonActiveStateRows.map((row) => (
+                  <li key={row.code} className="flex items-center gap-1">
+                    <Badge
+                      className={
+                        STATUS_TONE[
+                          SECTION_STATE_TONE[row.section_state] ?? "neutral"
+                        ]
+                      }
+                    >
+                      {row.code}
+                    </Badge>
+                    <span className="text-xs text-muted-foreground">
+                      {SECTION_STATE_LABELS[row.section_state] ??
+                        `неизвестное состояние «${row.section_state}» (сохранено как есть)`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           {coverageSnapshot && (coverageSnapshot.out_of_scope_waves ?? 0) > 0 && (
             <p className="text-xs text-muted-foreground">

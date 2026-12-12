@@ -46,7 +46,6 @@ _AUTH_HELPER = "apply_auth_overrides"
 # снижение — долг закрыт, и об этом надо сказать в отчёте.
 GUARD_STUB_MODULES = {
     "test_decisions_routes.py": 9,
-    "test_document_versions_routes.py": 7,
     "test_release_stage_read_routes.py": 5,
     "test_release_stage_scope_route.py": 6,
     "test_rfis_routes.py": 19,
@@ -74,7 +73,7 @@ GUARD_STUB_MODULES = {
 #: относится; вынесена в `test_storage_port_contract.py` (вне реестра).
 #: `test_document_versions_routes.py` 8 → 7 тест-функций, 17 модулей,
 #: 133 → 132.
-BASELINE_MODULES = 8
+BASELINE_MODULES = 7
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
 #: проверяет именно отсутствие 403 по роли — то есть заглушка гварда не влияет
@@ -185,9 +184,17 @@ BASELINE_MODULES = 8
 #: `standard_id` (чтение/правка/удаление; гвард идёт по цепочке стандарт →
 #: вводная → проект) (участник → 200/201/204, чужой → 404 с
 #: `NOT_FOUND_DETAIL`) и мета-тестом «гвард не заглушён». 9 / 80 → 8 / 73.
+#: 12.12.2026 (долг №1, батч 5, ветка fix/gip-isolation-batch5), шаг 1: из
+#: реестра выбыл `test_document_versions_routes.py` (7) — модуль переведён на
+#: живой гвард с парными кейсами на ветки `document_id` (загрузка версии) и
+#: `version_id` (чтение и скачивание; гвард идёт по цепочке версия → документ
+#: → проект) (участник → 200/201, чужой → 404 с `NOT_FOUND_DETAIL`) и
+#: мета-тестом «гвард не заглушён». 8 / 73 → 7 / 66. Доказательство — мутации
+#: M1 (`ensure_access` → `return`) и M2 (404 гварда → 200) в записке
+#: `_analysis/gip_debt1_batch5.md`.
 #: Строки spine-модулей ниже остаются в реестре осознанно (изоляция по телу
 #: запроса — отдельное решение владельца).
-BASELINE_TEST_FUNCTIONS = 73
+BASELINE_TEST_FUNCTIONS = 66
 
 
 def _test_functions(tree: ast.AST) -> int:

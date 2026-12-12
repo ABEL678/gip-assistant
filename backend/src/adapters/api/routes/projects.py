@@ -23,7 +23,7 @@ from backend.src.application.dto.project import (
 from backend.src.domain.services.project_section_seed_service import (
     ensure_project_sections,
 )
-from backend.src.domain.value_objects.section_presets import preset_for_stage
+from backend.src.domain.value_objects.section_presets import preset_for
 
 router = APIRouter(
     prefix="/api/projects",
@@ -54,9 +54,12 @@ async def create_project(
     недоступен даже владельцу).
 
     Разделы создаются доменным сервисом (`ensure_project_sections`), роутер
-    только передаёт проект и пресет по стадии: без разделов проект не может
-    принять ни одну задачу — валидатор гранулярности требует код раздела
-    проекта. Сид идемпотентен и повторный вызов не затирает правки.
+    только передаёт проект и пресет по паре «стадия + тип объекта»: без
+    разделов проект не может принять ни одну задачу — валидатор гранулярности
+    требует код раздела проекта. Пресет — зеркало СОД (§8 Г1/Г2): состав
+    выбирается как К0-b, а тип объекта у нового проекта ещё `None` (приходит
+    из СОД pull'ом К0-a, §3.1.1), поэтому до первого pull действует пресет
+    стадии по умолчанию. Сид идемпотентен и повторный вызов не затирает правки.
     """
     saved = await service.create_project(
         name=payload.name,
@@ -70,7 +73,7 @@ async def create_project(
     await ensure_project_sections(
         section_repo,
         saved.id,
-        preset_for_stage(saved.stage),
+        preset_for(saved.stage, saved.object_type),
     )
     return ProjectRead.model_validate(saved, from_attributes=True)
 

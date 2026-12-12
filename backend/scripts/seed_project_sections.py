@@ -1,10 +1,11 @@
 """Идемпотентный сид разделов проекта (подзадача R1.5).
 
-Стартовый набор разделов зависит от стадии проекта (решение владельца;
-перечень стадий — контракт спайна ред. 2.3, §1.3): стадия `PP` — ПП-пресет из
-5 кодов (§1.3.1), стадия `PD` (и неизвестная/пустая стадия — прежний дефолт) —
-19 кодов ПД-пресета, стадия `RD` — 11 базовых марок РД. Пресет можно задать
-принудительно.
+Стартовый набор разделов — **зеркало пресетов СОД** (контракт спайна ред. 2.5,
+§3.3/§3.3.1, шаг Г1): набор выбирается парой «стадия + тип объекта» проекта,
+как К0-b. Размеры: ПП — 5 кодов, ПД — 13 (линейный объект — 10), РД — 10
+(жилой) / 11 (общественный, производственный) / 2 (линейный). Тип объекта у
+проекта приходит из СОД pull'ом К0-a; пока он `NULL`, берётся пресет стадии по
+умолчанию (ПД — 13, РД — 11, ПП — 5). Пресет можно задать принудительно.
 
 Запуск из корня репозитория::
 
@@ -40,33 +41,36 @@ from backend.src.domain.services.project_section_seed_service import (
 )
 from backend.src.domain.value_objects.enums import UnknownStageError
 from backend.src.domain.value_objects.section_presets import (
-    PD_PRESET_19,
+    PD_PRESET_13,
     PP_PRESET_5,
     RD_PRESET_11,
     SectionPreset,
-    preset_for_stage,
+    preset_for,
 )
 
 logger = logging.getLogger(__name__)
 
 # Доступные значения `--preset`.
 PRESET_CHOICES: dict[str, str] = {
-    "auto": "по стадии проекта (PP — ПП-пресет, PD — ПД-пресет, RD — РД-пресет)",
+    "auto": (
+        "как К0-b — по паре «стадия + тип объекта» проекта "
+        "(PP — ПП, PD — ПД, RD — РД)"
+    ),
     "pp": "ПП-пресет (5 кодов), независимо от стадии",
-    "pd": "ПД-пресет (19 кодов), независимо от стадии",
+    "pd": "ПД-пресет нелинейного объекта (13 кодов), независимо от стадии",
     "rd": "РД-пресет (11 марок), независимо от стадии",
 }
 
 
 def _resolve_preset(name: str, project: Project) -> tuple[SectionPreset, ...]:
-    """Пресет по ключу `--preset`: `auto` — по стадии проекта."""
+    """Пресет по ключу `--preset`: `auto` — пара «стадия + тип объекта»."""
     if name == "pp":
         return PP_PRESET_5
     if name == "pd":
-        return PD_PRESET_19
+        return PD_PRESET_13
     if name == "rd":
         return RD_PRESET_11
-    return preset_for_stage(project.stage)
+    return preset_for(project.stage, project.object_type)
 
 
 async def _find_project(session, ref: str) -> Project | None:

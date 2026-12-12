@@ -339,7 +339,7 @@ async def test_seed_code_from_preset_is_not_duplicated(
         await session.commit()
 
     assert result.created_outside_preset == 0
-    assert result.created == 19
+    assert result.created == 13
 
 
 async def test_fact_codes_are_trimmed(refs_ctx: dict[str, UUID]) -> None:

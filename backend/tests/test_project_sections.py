@@ -40,7 +40,7 @@ from backend.src.domain.services.backlog_item_service import validate_granularit
 from backend.src.domain.services.project_section_service import ProjectSectionService
 from backend.src.domain.value_objects.section_presets import (
     DEFAULT_SECTION_PRESET,
-    PD_PRESET_19,
+    PD_PRESET_13,
     preset_codes,
 )
 
@@ -122,14 +122,35 @@ async def sections_ctx() -> dict[str, UUID]:
 # ---------- Пресеты ----------
 
 
-def test_preset_has_nineteen_unique_codes() -> None:
-    """19 кодов перенесены как есть; `DEFAULT_SECTION_PRESET` — тот же набор."""
-    codes = preset_codes(PD_PRESET_19)
-    assert len(PD_PRESET_19) == 19
-    assert len(codes) == 19
-    assert DEFAULT_SECTION_PRESET == PD_PRESET_19
-    assert {"ПЗ", "АР", "КР", "ИД"} <= codes
-    assert [item.order for item in PD_PRESET_19] == list(range(1, 20))
+def test_preset_has_thirteen_sod_codes() -> None:
+    """ПД-пресет нелинейного объекта — 13 кодов справочника СОД (§3.3.1).
+
+    До шага Г1 здесь стояло 19 кодов с legacy-обозначениями (`СХ`, `ИО`, `ЭОМ`,
+    `ПОД`, …). Пресет — зеркало СОД (контракт ред. 2.5, §8 Г1/Г2), поэтому
+    проверяется не «сколько было», а точное множество кодов справочника и
+    отсутствие кодов вне него.
+    """
+    codes = preset_codes(PD_PRESET_13)
+    assert len(PD_PRESET_13) == 13
+    assert len(codes) == 13
+    assert DEFAULT_SECTION_PRESET == PD_PRESET_13
+    assert codes == {
+        "ПЗ",
+        "ПЗУ",
+        "АР",
+        "КР",
+        "ИОС",
+        "ТХ",
+        "ПОС",
+        "ООС",
+        "ПБ",
+        "ТБЭ",
+        "ОДИ",
+        "СМ",
+        "ИД",
+    }
+    assert not codes & {"СХ", "ИО", "ЭС", "ЭОМ", "ОВ", "ВК", "СС", "ГС", "ТК", "ПОД"}
+    assert [item.order for item in PD_PRESET_13] == list(range(1, 14))
 
 
 # ---------- Ограничения БД ----------

@@ -147,7 +147,12 @@ async def test_create_project_writes_gip_membership_for_owner():
 
 @pytest.mark.asyncio
 async def test_create_project_seeds_sections_by_stage():
-    """Новый проект ПД получает 19 разделов пресета, РД — 11 (решение R1.5)."""
+    """Новый проект ПД получает 13 разделов пресета СОД, РД — 11 (Г1).
+
+    Пресет — зеркало СОД (контракт ред. 2.5, §8 Г1/Г2): ПД-набор нелинейного
+    объекта — 13 кодов справочника, РД — 11 марок. Кодов вне словаря СОД (`СХ`,
+    `ИО`, `ЭС`, `ЭОМ`, `ОВ`, `ВК`, `СС`, `ГС`, `ТК`, `ПОД`) в пресете больше нет.
+    """
     repo = _repo_mock()
     section_repo = _section_repo_mock()
 
@@ -165,13 +170,24 @@ async def test_create_project_seeds_sections_by_stage():
 
     assert pd_response.status_code == 201
     assert rd_response.status_code == 201
-    # Первый вызов — ПД-пресет (19 разделов), второй — РД-пресет (11).
+    # Первый вызов — ПД-пресет (13 разделов), второй — РД-пресет (11).
     created_codes = [
         call.args[0].code for call in section_repo.save.await_args_list
     ]
-    assert len(created_codes) == 30
-    assert {"ПЗ", "СХ", "ПОД", "СМ"} <= set(created_codes)
-    assert {"КЖ", "КМ", "СПА", "АК", "ТХ"} <= set(created_codes)
+    assert len(created_codes) == 24
+    pd_project_id = repo.save.await_args_list[0].args[0].id
+    pd_sections = [
+        call.args[0].code
+        for call in section_repo.save.await_args_list
+        if call.args[0].project_id == pd_project_id
+    ]
+    assert {"ПЗ", "ПЗУ", "ИОС", "ТХ", "ТБЭ", "СМ", "ИД"} <= set(pd_sections)
+    # Коды вне словаря СОД из пресета убраны (Г1). `ВК`/`ОВ`/`СС` — законные
+    # марки РД, поэтому проверка ограничена ПД-проектом.
+    assert not {"СХ", "ИО", "ЭС", "ЭОМ", "ОВ", "ВК", "СС", "ГС", "ТК", "ПОД"} & set(
+        pd_sections
+    )
+    assert {"КЖ", "КМ", "СПА", "АК"} <= set(created_codes)
 
     # Пресет выбран по стадии: РД-проект не получил ПЗ (он есть только в ПД).
     rd_project_id = repo.save.await_args_list[1].args[0].id
@@ -186,7 +202,7 @@ async def test_create_project_seeds_sections_by_stage():
 
 @pytest.mark.asyncio
 async def test_create_project_keeps_stage_default():
-    """Без стадии проект создаётся как ПД и получает ПД-пресет."""
+    """Без стадии проект создаётся как ПД и получает ПД-пресет (13 кодов)."""
     repo = _repo_mock()
     section_repo = _section_repo_mock()
 
@@ -200,4 +216,4 @@ async def test_create_project_keeps_stage_default():
 
     assert response.status_code == 201
     assert repo.save.await_args.args[0].stage is StageType.PD
-    assert len(section_repo.save.await_args_list) == 19
+    assert len(section_repo.save.await_args_list) == 13

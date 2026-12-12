@@ -61,7 +61,7 @@
     ├── value_objects/      # Enum'ы, VO
     │   ├── enums.py
     │   ├── permissions.py  # матрица «роль × операция» (R3.1)
-    │   └── section_presets.py   # PD_PRESET_19 / DEFAULT_SECTION_PRESET (R1.3)
+    │   └── section_presets.py   # пресеты — зеркало СОД (Г1): PRESETS[(stage, object_type)], preset_for()
     ├── ports/              # ABC-интерфейсы
     │   ├── repositories.py # Репозитории (TaskRepository, ...)
     │   ├── ai_port.py      # AI-порт (заглушка)
@@ -486,8 +486,9 @@ rfis, actions/cross-tasks, projects, import (Excel), agents, matrix, tasks
    `validate_granularity(..., allowed_section_codes)` — чистая функция, коды
    приходят аргументом от `BacklogItemService`, который читает
    `project_sections` через порт; домен I/O не делает. `SECTION_CODE_REGISTRY`
-   удалён из домена: 19 кодов ПП № 87 переехали в
-   `domain/value_objects/section_presets.py` как стартовый набор для сида.
+   удалён из домена: 19 кодов ПП № 87 (набор того времени; с шага Г1 модуль —
+   зеркало СОД) переехали в `domain/value_objects/section_presets.py` как
+   стартовый набор для сида.
 6. **Дисциплины участника — join-таблица, а не массив кодов** (R1.4).
    `ProjectMemberService` работает через порт `ProjectMemberSectionRepository`;
    «раздел чужого проекта» отсекается доменным правилом (409) до записи, а
@@ -496,13 +497,17 @@ rfis, actions/cross-tasks, projects, import (Excel), agents, matrix, tasks
    NOTHING` в адаптере), а `group_lead` без дисциплин не запрещается, а
    попадает в `warnings`: права без дисциплин — видимое состояние, а не
    молчаливый отказ.
-7. **Стартовый набор разделов — пресет по стадии** (R1.5).
-   `preset_for_stage(stage)` (`domain/value_objects/section_presets.py`):
-   `EP`/`PP`/`PD` → `PD_PRESET_19`, `RD` → `RD_PRESET_11`. Заполнение проекта —
-   доменная функция `ensure_project_sections` (вызов из `POST /api/projects`,
-   CLI и data-миграции `d0e1f2a3b4c5`): создаются только отсутствующие коды,
+7. **Стартовый набор разделов — пресет СОД по паре «стадия × тип объекта»**
+   (R1.5; шаг Г1, контракт спайна ред. 2.5 §3.3/§8). `preset_for(stage,
+   object_type)` (`domain/value_objects/section_presets.py`) отдаёт **зеркало**
+   пресета СОД: ПД — 13 (линейный объект — 10), РД — 10/11/2, ПП — 5 кодов;
+   `preset_for_stage(stage)` — обёртка на случай, когда тип объекта ещё не
+   пришёл из СОД. Заполнение проекта — доменная функция
+   `ensure_project_sections` (вызов из `POST /api/projects`, CLI и
+   data-миграции `d0e1f2a3b4c5`): создаются только отсутствующие коды,
    существующие строки не обновляются, поэтому ручные `name`/`order`
-   переживают повторный запуск.
+   переживают повторный запуск. Локальная правка пресета запрещена (шаг Г2):
+   код вне справочника своей стадии роняет импорт модуля.
 
 ---
 

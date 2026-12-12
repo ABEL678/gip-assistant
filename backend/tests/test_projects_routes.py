@@ -5,43 +5,122 @@
 `project_members(role_in_project='gip')`. Роут проверяется через подмену
 `get_project_service` — сама двойная запись проверяется на живой БД в
 `test_project_members.py`.
+
+Пилот долга №1: гвард (`enforce_ownership`) здесь **живой**, общего хелпера
+`apply_auth_overrides` в модуле нет. Подменены только актор, сессия и
+репозитории, которые гвард читает, поэтому решение о доступе принимает
+доменная политика (`domain/services/project_access.py`). `POST /api/projects`
+не несёт path-идентификатора, для гварда это fail-open; ветка `project_id`
+(чтение проекта) проверяется парными кейсами ниже.
 """
 
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from backend.src.adapters.api import dependencies as deps
+from backend.src.adapters.api.access import (
+    NOT_FOUND_DETAIL,
+    enforce_ownership,
+    require_permission,
+)
 from backend.src.adapters.api.dependencies import (
-    get_project_repo,
+    get_current_user,
     get_project_section_repo,
     get_project_service,
 )
 from backend.src.adapters.api.routes.projects import router
 from backend.src.domain.entities.project import Project
 from backend.src.domain.entities.project_member import ProjectMember
+from backend.src.domain.entities.user import User
 from backend.src.domain.services.project_service import ProjectService
 from backend.src.domain.value_objects.enums import (
     DataSecurityLevel,
     ProjectMemberRole,
     StageType,
+    UserRole,
 )
-from backend.tests.auth_test_utils import TEST_USER, apply_auth_overrides
+from backend.tests.auth_test_utils import TEST_USER
+
+# Роль участника в изоляционных кейсах — ГИП: порядок зависимостей
+# `[*AUTH_GUARDED, *ROLE_GUARD]`, поэтому с ролью ниже ГИП парный
+# положительный кейс ловил бы 403 от ролевого гейта, а негативный — 403
+# вместо 404 от гварда (риск 6 отчёта по инвентаризации).
+ACTOR_ROLE = UserRole.GIP
+
+
+async def _empty_session():
+    """Сессия-заглушка: гварду в этих кейсах БД не нужна."""
+    yield None
+
+
+def _project(project_id: UUID | None = None, owner_user_id: UUID | None = None):
+    return Project(
+        id=project_id or uuid4(),
+        name="P",
+        code="P",
+        owner_user_id=owner_user_id or uuid4(),
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+
+def _project_repo_stub() -> AsyncMock:
+    """Репозиторий проекта для гварда: проект с запрошенным id существует."""
+
+    async def _get_by_id(project_id):
+        return _project(project_id)
+
+    return AsyncMock(get_by_id=AsyncMock(side_effect=_get_by_id))
+
+
+def _member_repo_stub(member_project_id: UUID | None) -> AsyncMock:
+    """Членство только в проекте `member_project_id`.
+
+    Ключ по id проекта — не подгонка, а предмет проверки: если фейк начнёт
+    отдавать членство на любой проект (мутация M3), негативные кейсы обязаны
+    упасть. `None` — «членства нет нигде».
+    """
+
+    async def _get_by_project_and_user(project_id, user_id):
+        if member_project_id is not None and project_id == member_project_id:
+            return ProjectMember(
+                project_id=project_id,
+                user_id=user_id,
+                role_in_project=ProjectMemberRole.GIP,
+            )
+        return None
+
+    return AsyncMock(
+        get_by_project_and_user=AsyncMock(side_effect=_get_by_project_and_user)
+    )
 
 
 def _app(
     repo: AsyncMock,
     section_repo: AsyncMock,
     member_repo: AsyncMock,
+    *,
+    actor: User = TEST_USER,
+    member_project_id: UUID | None = None,
 ) -> FastAPI:
-    """Приложение из одного роутера с замоканными репозиториями."""
+    """Приложение из одного роутера с замоканными репозиториями.
+
+    Гвард живой: подменяются `get_current_user`, `get_db_session` и те
+    репозитории, которые читает `enforce_ownership`.
+    """
     app = FastAPI()
     app.include_router(router)
-    apply_auth_overrides(app)
-    app.dependency_overrides[get_project_repo] = lambda: repo
+    app.dependency_overrides[get_current_user] = lambda: actor
+    app.dependency_overrides[deps.get_db_session] = _empty_session
+    app.dependency_overrides[deps.get_project_repo] = _project_repo_stub
+    app.dependency_overrides[deps.get_project_member_repo] = lambda: (
+        _member_repo_stub(member_project_id)
+    )
     app.dependency_overrides[get_project_section_repo] = lambda: section_repo
     app.dependency_overrides[get_project_service] = lambda: ProjectService(
         project_repo=repo,
@@ -88,6 +167,13 @@ def _section_repo_mock(codes: list[str] | None = None) -> AsyncMock:
 
     section_repo.save.side_effect = _save
     return section_repo
+
+
+async def _request(app: FastAPI, method: str, path: str, body=None):
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        return await client.request(method, path, json=body)
 
 
 @pytest.mark.asyncio
@@ -217,3 +303,77 @@ async def test_create_project_keeps_stage_default():
     assert response.status_code == 201
     assert repo.save.await_args.args[0].stage is StageType.PD
     assert len(section_repo.save.await_args_list) == 13
+
+
+# ============================================================
+# Изоляция чтения проекта по членству (пилот долга №1)
+# ============================================================
+
+
+def test_guard_is_not_stubbed():
+    """Защита от повторной тихой заглушки гварда (долг №1, п.4).
+
+    Кейс падает, если кто-то снова наденет общий хелпер-заглушку или снимет
+    гвард с роутера: тогда изоляционные кейсы модуля снова ничего не докажут.
+    """
+    app = _app(_repo_mock(), _section_repo_mock(), _member_repo_mock())
+
+    assert enforce_ownership not in app.dependency_overrides
+    assert require_permission not in app.dependency_overrides
+    router_guards = {item.dependency for item in router.dependencies}
+    assert enforce_ownership in router_guards, (
+        "роутер проектов потерял гвард изоляции: изоляционные кейсы модуля "
+        "перестанут что-либо доказывать"
+    )
+
+
+async def test_member_reads_own_project():
+    """Участник проекта видит его: основание — членство, роль ГИП."""
+    actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+    project_id = uuid4()
+    app = _app(
+        _repo_mock(),
+        _section_repo_mock(),
+        _member_repo_mock(),
+        actor=actor,
+        member_project_id=project_id,
+    )
+
+    response = await _request(app, "GET", f"/api/projects/{project_id}")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["id"] == str(project_id)
+
+
+async def test_foreign_project_returns_404_not_403():
+    """Нет членства — 404 с телом гварда, а не 403 от ролевого гейта.
+
+    Тело `NOT_FOUND_DETAIL` отличает отказ изоляции от собственного 404
+    роута («Project ... not found»): иначе кейс зеленел бы по чужой причине.
+    """
+    actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+    own_project_id = uuid4()
+    foreign_project_id = uuid4()
+    app = _app(
+        _repo_mock(),
+        _section_repo_mock(),
+        _member_repo_mock(),
+        actor=actor,
+        member_project_id=own_project_id,
+    )
+
+    response = await _request(app, "GET", f"/api/projects/{foreign_project_id}")
+
+    assert response.status_code == 404, response.text
+    assert response.status_code != 403
+    assert response.json()["detail"] == NOT_FOUND_DETAIL
+
+
+async def test_admin_reads_foreign_project():
+    """Администратор видит чужой проект без членства (исключение политики)."""
+    admin = User(id=uuid4(), name="admin", role=UserRole.ADMIN)
+    app = _app(_repo_mock(), _section_repo_mock(), _member_repo_mock(), actor=admin)
+
+    response = await _request(app, "GET", f"/api/projects/{uuid4()}")
+
+    assert response.status_code == 200, response.text

@@ -56,7 +56,6 @@ GUARD_STUB_MODULES = {
     "test_norms_routes.py": 6,
     "test_premises_routes.py": 15,
     "test_project_standards_routes.py": 7,
-    "test_projects_routes.py": 4,
     "test_release_stage_read_routes.py": 5,
     "test_release_stage_scope_route.py": 6,
     "test_results_routes.py": 7,
@@ -68,7 +67,15 @@ GUARD_STUB_MODULES = {
     "test_spine_routes.py": 6,
 }
 
-BASELINE_MODULES = 21
+#: 2026-07-05, пилот долга №1 (ветка fix/gip-isolation-pilot), шаг 1:
+#: `test_projects_routes.py` (4) переведён на живой `enforce_ownership` —
+#: 21 → 20 модулей, 178 → 174 тест-функции. Модуль больше не строит
+#: приложение с заглушённым гвардом: подменяются только актор, сессия и
+#: репозитории, которые гвард читает, а отказ изоляции проверяется парными
+#: кейсами (участник → 200 / чужой → 404 с телом `NOT_FOUND_DETAIL`) плюс
+#: мета-тестом «гвард не заглушён». Доказательство — мутации M1–M3 в записке
+#: пилота (`_analysis/gip_debt1_pilot.md`): тесты падают при снятой защите.
+BASELINE_MODULES = 20
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
 #: проверяет именно отсутствие 403 по роли — то есть заглушка гварда не влияет
@@ -98,7 +105,11 @@ BASELINE_MODULES = 21
 #: исход отказа и не рапортует ложное «в очереди». Гвард заглушён так же, как
 #: в остальных кейсах модуля (изоляция не измеряется), поэтому 175 → 178
 #: тест-функций, модулей по-прежнему 21.
-BASELINE_TEST_FUNCTIONS = 178
+#: 05.07.2026 (пилот долга №1, шаг 1): `test_projects_routes.py` (4) вышел из
+#: реестра — 178 → 174 тест-функции, 21 → 20 модулей. Гвард в нём живой,
+#: изоляция чтения проекта проверяется парными кейсами; доказательство —
+#: мутации M1–M3 (записка `_analysis/gip_debt1_pilot.md`).
+BASELINE_TEST_FUNCTIONS = 174
 
 
 def _test_functions(tree: ast.AST) -> int:
@@ -137,7 +148,7 @@ def _guard_stub_modules() -> dict[str, int]:
 def test_detector_finds_known_stub_modules():
     """Скан видит долг (иначе метрика «0 модулей» означала бы сломанный скан)."""
     found = _guard_stub_modules()
-    assert "test_premises_routes.py" in found, (
+    assert "test_actions_routes.py" in found, (
         "модуль на apply_auth_overrides не найден — сломан детектор, "
         f"а не долг: {sorted(found)}"
     )

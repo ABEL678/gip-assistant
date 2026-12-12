@@ -679,25 +679,36 @@ proposed → approved → sent → implemented → verified.
 (отображаемое имя пользователя ГИП, не UUID) и `assigned_at` (момент
 решения); `external_id` = `gip-assign-<hex16>` и выводится из существа
 решения (проект, вид, значение, наименование, основание), поэтому присвоен
-один раз, не переиспользуется и делает повтор идемпотентным без отдельной
-таблицы: успешная строка журнала (`spine_call_log`, контракт `K6`) гасит
-повтор (`skipped`, `sent=false`), а факт (применено / уже задано / другое
-значение) решает только СОД. Схема сообщения `k6-assignment-v1`, путь
+один раз и не переиспользуется для другого решения. **Груз задания (тело
+§3.7 вместе с `assigned_at`) фиксируется один раз** в `spine_assignment` и
+при повторе отправляется байт-в-байт тем же: `assigned_at` входит в факт и в
+`payload_hash` на стороне СОД, поэтому пересчёт момента на каждый вызов давал
+бы тот же `external_id` с другим хешем → `409 idempotency_conflict`, который
+человек читал бы как ложное «в СОД уже задано другое значение» (аудит Г11,
+B1); та же запись хранит **разобранный исход** (`applied`/`duplicate`/…), и
+повтор гасится только доказанным успехом — `2xx` без понятного статуса
+повтор не гасит (аудит Г11, M2). Схема сообщения `k6-assignment-v1`, путь
 `/projects/{code}/assignments/sync/`, write-scope `project:assign`; значения
 домена — `value_objects/spine_assignment.py` (payload §3.7, исходы
-`applied`/`duplicate`/`value_already_set`/`reason_required`/`rejected`/
+`applied`/`duplicate`/`value_already_set`/`idempotency_conflict`/
+`reason_required`/`rejected`/
 `forbidden`/`unauthorized`/`not_found`/`unavailable`/`skipped`/
 `unexpected_response`/`invalid_assignment` и человеческие тексты к ним).
 Очередь `spine_outbox` **не используется**: задание — решение человека с
 основанием, а не поток состояния; недоставленное показывается человеку как
-недоставленное. `409 value_already_set` отдаётся как **409** и читается
-человеком как расхождение («разберите расхождение»), а не как сбой сети;
-отказы возвращаются `JSONResponse`, чтобы транзакция зависимости не откатила
-строку журнала. Роут — `POST /api/spine/projects/{project_code}/assignments`
+недоставленное. Оба вида `409` различимы: `state_conflict` с
+`details.reason="value_already_set"` читается человеком как расхождение
+(«разберите расхождение», показывается и `details.current_value`), а
+`idempotency_conflict` — как «это задание уже отправлялось, ответ не дошёл,
+сверьте состав проекта»; разбор идёт по конверту §2.2 (`code`/`details`),
+который адаптер теперь сохраняет и для не-2xx. Отказы возвращаются
+`JSONResponse`, чтобы транзакция зависимости не откатила строку журнала.
+Роут — `POST /api/spine/projects/{project_code}/assignments`
 (ГИП/`ADMIN` + членство; код проекта в пути, поэтому гвард его не сопоставляет
 — членство проверяет обработчик). Колонка `spine_call_log.contract` —
 PG-enum `spine_contract`, значение `K6` добавлено ревизией `f3c4d5e6a7b8`
-(`ALTER TYPE … ADD VALUE`).
+(`ALTER TYPE … ADD VALUE`); таблица `spine_assignment` (+ PG-типы
+`assignment_kind`/`assignment_outcome`) — ревизией `7c1d9e3a5b02`.
 
 **Артефакты:** `SpineArtifactService` — только зона `exchange`, presigned GET
 TTL ≤ 900 с, выдача журналируется.

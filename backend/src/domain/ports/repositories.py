@@ -43,6 +43,7 @@ from backend.src.domain.entities.release_stage_milestone import ReleaseStageMile
 from backend.src.domain.entities.result import Result
 from backend.src.domain.entities.revision import Revision
 from backend.src.domain.entities.revision_decision import RevisionDecision
+from backend.src.domain.entities.spine_assignment import AssignmentFact
 from backend.src.domain.entities.spine_call_log import SpineCallLog
 from backend.src.domain.entities.spine_outbox import SpineOutboxEntry
 from backend.src.domain.entities.stage_progress import StageProgress
@@ -1099,6 +1100,24 @@ class SpineCallLogRepository(ABC):
         external_id: str,
     ) -> SpineCallLog | None:
         """Последняя успешная запись контракта с данным external_id."""
+
+
+class SpineAssignmentRepository(ABC):
+    """Порт замороженных фактов заданий сверху (Г11, §3.7).
+
+    Запись — единственное место, где живёт момент решения (`assigned_at`) и
+    тело задания: без неё повтор после недоставленного ответа приносил бы в
+    СОД другой `payload_hash` при том же `external_id` и читался бы человеком
+    как расхождение (аудит Г11, B1).
+    """
+
+    @abstractmethod
+    async def get(self, external_id: str) -> AssignmentFact | None:
+        """Факт задания по `external_id` либо `None`, если задания не было."""
+
+    @abstractmethod
+    async def save(self, fact: AssignmentFact) -> AssignmentFact:
+        """Создать или обновить факт задания (merge по `external_id`)."""
 
 
 class ReleaseStageMilestoneRepository(ABC):

@@ -5,9 +5,7 @@
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
 **Версия:** 2.7
-**Обновлено:** 15.12.2026 (пакет Г11 «задание сверху»: значение `K6` в enum
-`spine_contract` — ревизия `f3c4d5e6a7b8`, `ALTER TYPE … ADD VALUE`, новых
-таблиц и колонок нет; head `f3c4d5e6a7b8`; ранее — 15.12.2026 (правки по вердикту аудита пакета `feat/preset-codes-alignment`:
+**Обновлено:** 15.12.2026 (пакет Г11 «задание сверху», правки по аудиту 14.12.2026: значение `K6` в enum `spine_contract` — ревизия `f3c4d5e6a7b8` и **новая таблица** `spine_assignment` (+ PG-типы `assignment_kind`/`assignment_outcome`) — ревизия `7c1d9e3a5b02`; head `7c1d9e3a5b02`; ранее — 15.12.2026 (правки по вердикту аудита пакета `feat/preset-codes-alignment`:
 **схема не менялась**; добавлен рецепт лечения базы, у которой в `alembic_version`
 осталась удалённая ревизия `c4e6a8b0d2f4` (M1), счётчики таблиц/индексов сверены с
 живой БД (i3), описание пресета — построчное зеркало К0-b: 19/11 строк, в
@@ -24,7 +22,7 @@
 
 **СУБД:** PostgreSQL 15+
 **ORM:** SQLAlchemy 2.0 async
-**Текущая миграция:** `f3c4d5e6a7b8` (head)
+**Текущая миграция:** `7c1d9e3a5b02` (head)
 
 > **Если alembic падает с `Can't locate revision identified by 'c4e6a8b0d2f4'`** —
 > это копия, поднятая из промежуточного коммита `bfe8737` (ревизия удалена).
@@ -37,7 +35,7 @@
 
 ## 1. Обзор
 
-**Всего таблиц:** **54** (52 прикладных + `alembic_version` + `alembic_seed_sections`;
+**Всего таблиц:** **55** (53 прикладных + `alembic_version` + `alembic_seed_sections`;
 сверено с живой базой `gip_assistant` 15.12.2026: `information_schema.tables`,
 `public`). Ранее указанное «51 (50 прикладных)» относилось к dev-БД 10.12.2026 и не
 учитывало `project_sections`, `project_member_sections` и `alembic_seed_sections`
@@ -66,8 +64,8 @@
 | Контракты вверх К3/К4/К5 (шаг 5.3) | stage_progress, presentation_outcomes, backlog_item_rfi_links |
 | Служебные | alembic_version, alembic_seed_sections (журнал строк, созданных сид-ревизией `d0e1f2a3b4c5`; исключён из autogenerate в `env.py`) |
 
-**Всего индексов:** **188** (54 PK + 25 UNIQUE + 109 прочих; сверено с живой базой
-15.12.2026, `pg_index`, схема `public`). Ранее указанное «180 (50 PK + 23 UNIQUE +
+**Всего индексов:** **192** (55 PK + 26 UNIQUE + 111 прочих; сверено с живой базой
+15.12.2026 после ревизии `7c1d9e3a5b02`, `pg_indexes`, схема `public`; до неё — 188). Ранее указанное «180 (50 PK + 23 UNIQUE +
 107 прочих; dev-БД 10.12.2026)» устарело (i3).
 R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 `uq_project_members_project_user`, `uq_project_members_id_project`,
@@ -1082,7 +1080,7 @@ UUID только в БД).
 | BacklogItemState | draft, ready, in_progress, done, cancelled | backlog_items.state |
 | ExternalIdObjectType | backlog_item, task, increment, deliverable, decision, rfi | external_id_links.object_type |
 | ExternalIdSource | sod, assistant | external_id_links.source |
-| SpineContract | K1, K2, K3, K4, K5 | spine_call_log.contract |
+| SpineContract | K0, K1, K2, K3, K4, K5, K6 | spine_call_log.contract |
 | SpineDirection | to_sod, from_sod | spine_call_log.direction |
 | SpineCallStatus | ok, failed, timeout, skipped | spine_call_log.status |
 | DecisionType | decision, presentation, retrospective | decisions.decision_type |
@@ -1092,6 +1090,8 @@ UUID только в БД).
 | SpineOutboxStatus | pending, in_flight, sent, dead | spine_outbox.status |
 | IncrementStatus | draft, ready, presented, accepted, accepted_with_remarks, rejected | stage_progress.increment_status |
 | PresentationOutcomeStatus | accepted, accepted_with_remarks, rejected | presentation_outcomes.outcome |
+| AssignmentKind | object_type, section | spine_assignment.kind |
+| AssignmentOutcome | applied, duplicate, value_already_set, idempotency_conflict, reason_required, rejected, forbidden, unauthorized, not_found, unavailable, unexpected_response, skipped, invalid_assignment | spine_assignment.outcome |
 
 **Примечание по `decision_links.link_type`:** колонка получила `values_callable`,
 PG-тип `decision_link_type` приведён к меткам `sequential`/`parallel`/`nested`
@@ -1657,3 +1657,40 @@ R1.5; до M4 защита от «висячих» кодов — доменно
 `downgrade -1` (удалено 476, таблицы разделов пусты, факты целы) →
 `upgrade head` → `current` = `d0e1f2a3b4c5 (head)`.
 
+
+## 2.43. spine_assignment (пакет Г11, миграция `7c1d9e3a5b02`)
+
+**Назначение:** замороженный факт одного задания сверху (§3.7): момент
+решения (`assigned_at`) и тело сообщения пишутся **один раз** при создании
+задания и переиспользуются при повторах. Причина: `assigned_at` входит в факт
+и в `payload_hash` на стороне СОД, поэтому пересчёт момента на каждый вызов
+давал тот же `external_id` с другим хешем → `409 idempotency_conflict`,
+который человек читал как ложное «в СОД уже задано другое значение» (аудит
+Г11, B1). Та же строка хранит **разобранный исход** ответа, поэтому повтор
+гасится только `applied`/`duplicate`, а `2xx` с непонятным телом повтор не
+гасит (аудит Г11, M2).
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| id | UUID | да | PK |
+| external_id | VARCHAR(64) | да | UNIQUE; `gip-assign-<hex16>` (§1.2) |
+| project_code | VARCHAR(50) | да | периметр задания |
+| kind | enum `assignment_kind` | да | `object_type` / `section` |
+| value | VARCHAR(255) | да | значение (для `section` — код ≤20) |
+| name | VARCHAR(255) | нет | наименование раздела (только `section`) |
+| reason | TEXT | да | основание задания (§3.7) |
+| assigned_at | TIMESTAMPTZ | да | момент решения; часть факта и хеша |
+| payload | JSONB | да | тело §3.7, замороженное при создании |
+| payload_version | VARCHAR(50) | да | `<schema>.<hash12>` того же тела |
+| outcome | enum `assignment_outcome` | нет | исход разбора: `applied`, `duplicate`, `value_already_set`, `idempotency_conflict`, `reason_required`, `rejected`, `forbidden`, `unauthorized`, `not_found`, `unavailable`, `unexpected_response`, `skipped`, `invalid_assignment`; `NULL` — ответа ещё не разбирали |
+| http_status | SMALLINT | нет | HTTP-код последнего ответа СОД |
+| created_at / updated_at | TIMESTAMPTZ | да | метки |
+
+**Индексы:** `spine_assignment_pkey` (PK), `uq_spine_assignment_external_id`
+(UNIQUE), `idx_spine_assignment_project` (`project_code`, `created_at`),
+`idx_spine_assignment_outcome` (`outcome`).
+
+**Ограничение:** проверка уникальности — по `external_id`; одновременные
+два запроса с одним решением дают гонку вставки (побеждает последняя запись).
+Практический сценарий — повторное нажатие человеком, а не параллельные
+воркеры; отдельного ключа идемпотентности не заводится.

@@ -54,6 +54,7 @@ from backend.src.adapters.db.models.result_goal import ResultGoalModel
 from backend.src.adapters.db.models.revision import RevisionModel
 from backend.src.adapters.db.models.revision_decision import RevisionDecisionModel
 from backend.src.adapters.db.models.revoked_token import RevokedTokenModel
+from backend.src.adapters.db.models.spine_assignment import SpineAssignmentModel
 from backend.src.adapters.db.models.spine_call_log import SpineCallLogModel
 from backend.src.adapters.db.models.spine_outbox import SpineOutboxModel
 from backend.src.adapters.db.models.stage_progress import StageProgressModel
@@ -108,6 +109,7 @@ __all__ = [
     "ResultGoalModel",
     "ResultModel",
     "RevokedTokenModel",
+    "SpineAssignmentModel",
     "SpineCallLogModel",
     "SpineOutboxModel",
     "StageProgressModel",

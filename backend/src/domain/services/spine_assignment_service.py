@@ -10,10 +10,20 @@
   человека с обоснованием, а не поток состояния. Недоставленное задание
   показывается человеку как недоставленное, повтор — его осознанное действие.
 
+**Факт задания фиксируется один раз** (`AssignmentFact`): `assigned_at` и
+тело §3.7 записываются при создании задания и при повторе отправляются
+байт-в-байт теми же. Иначе повтор после недоставленного ответа приносил бы в
+СОД другой `payload_hash` при том же `external_id` → `409 idempotency_conflict`
+— то есть ложное «в СОД уже задано другое значение» (аудит Г11, B1). Повтор
+без изменения намерения становится `duplicate`, а не конфликтом (§3.7
+«Повтор и идемпотентность»).
+
 **Каждый ответ разбирается в понятный человеку исход** (`AssignmentOutcome`).
 Ни один ответ не приводит ни к падению, ни к тихому успеху: неизвестный
-`200` — `unexpected_response`, `409` — расхождение факта (не сбой сети),
-`403` — нет scope `project:assign`, `422` — причина отказа.
+`200` — `unexpected_response`, `409 state_conflict`/`value_already_set` —
+расхождение факта, `409 idempotency_conflict` — «эта версия уже приходила»,
+`403` — нет scope `project:assign`, `422` — причина отказа. Повтор гасится
+только доказанным `applied`/`duplicate`, а не любым `2xx` (аудит Г11, M2).
 """
 
 from __future__ import annotations
@@ -23,7 +33,8 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from backend.src.domain.ports.repositories import SpineCallLogRepository
+from backend.src.domain.entities.spine_assignment import AssignmentFact
+from backend.src.domain.ports.repositories import SpineAssignmentRepository
 from backend.src.domain.ports.spine_port import (
     SpineAuthError,
     SpineNotFoundError,
@@ -63,8 +74,18 @@ logger = logging.getLogger(__name__)
 #: Значения, которые СОД принимает в `kind="object_type"` (§3.7).
 _OBJECT_TYPES: frozenset[str] = frozenset(t.value for t in ObjectType)
 
-#: Признак отказа «нет основания» в тексте СОД (§2.3: `reason_required`).
+#: Запасной признак отказа «нет основания» в тексте СОД (§2.3).
+#:
+#: Основной путь — `details.reason="reason_required"` конверта §2.2 (S2).
+#: Подстрока остаётся запасным путём для ответа без конверта (прокси,
+#: усечённое тело): без неё отказ показали бы как «ошибку формы».
 _REASON_MARKER = "reason"
+
+#: `details.reason` конверта §2.2, означающий «нет обоснования» (§3.7 шаг 1).
+_REASON_REQUIRED_CODE = "reason_required"
+
+#: `code` конверта §2.2: та же версия задания с другим хешем (§7.3).
+_IDEMPOTENCY_CONFLICT_CODE = "idempotency_conflict"
 
 #: Причина записи в журнале, когда повтор не уходит в сеть.
 _SKIP_REASON = "assignment already applied"
@@ -76,11 +97,14 @@ class SpineAssignmentService:
     def __init__(
         self,
         *,
-        log_repo: SpineCallLogRepository,
+        assignment_repo: SpineAssignmentRepository,
         call_service: SpineCallService,
         now: Callable[[], datetime] | None = None,
     ) -> None:
-        self._log_repo = log_repo
+        # Журнал вызовов пишет `SpineCallService` (он же ведёт строки попыток);
+        # отдельный репозиторий журнала сервису задания больше не нужен: факт
+        # задания и разобранный исход живут в `spine_assignment` (аудит Г11).
+        self._assignment_repo = assignment_repo
         self._call_service = call_service
         self._now = now or (lambda: datetime.now(UTC))
 
@@ -120,9 +144,36 @@ class SpineAssignmentService:
             name=decision.name,
             reason=decision.reason,
         )
-        body, version = decision.payload(
-            external_id=external_id, assigned_at_iso=self._assigned_at_iso()
-        )
+        fact = await self._assignment_repo.get(external_id)
+
+        # Повтор того же решения: в СОД это задание уже применено (доказано
+        # ответом `applied`/`duplicate`), второй записи быть не должно
+        # (§3.7 «Повтор и идемпотентность»). Незакрытое задание повторяется —
+        # в сеть, с тем же замороженным грузом.
+        if fact is not None and fact.settled:
+            await self._call_service.record_skipped(
+                contract=SpineContract.K6,
+                external_ids=[external_id],
+                payload_version=fact.payload_version,
+                reason=_SKIP_REASON,
+            )
+            return AssignmentResult(
+                outcome=AssignmentOutcome.DUPLICATE,
+                external_id=external_id,
+                message=ALREADY_APPLIED_MESSAGE,
+                http_status=fact.http_status,
+                applied_value=decision.value,
+                payload_version=fact.payload_version,
+                sent=False,
+            )
+
+        if fact is None:
+            fact = await self._freeze(decision, external_id)
+        # Тело и версия берутся из записи, а не собираются заново: байт-в-байт
+        # то же тело — тот же `payload_hash` в СОД.
+        body = dict(fact.payload)
+        version = fact.payload_version
+
         request = SpineRequest(
             contract=SpineContract.K6,
             path=ASSIGNMENT_PATH_TEMPLATE.format(
@@ -137,61 +188,103 @@ class SpineAssignmentService:
             request_id=uuid.uuid4().hex,
         )
 
-        # Повтор того же решения: в СОД это задание уже применено, второй
-        # записи быть не должно (§3.7 «Повтор и идемпотентность»).
-        last_ok = await self._log_repo.last_ok(SpineContract.K6, external_id)
-        if last_ok is not None:
-            await self._call_service.record_skipped(
-                contract=SpineContract.K6,
-                external_ids=[external_id],
-                payload_version=version,
-                request_id=request.request_id,
-                reason=_SKIP_REASON,
-            )
-            return AssignmentResult(
-                outcome=AssignmentOutcome.DUPLICATE,
-                external_id=external_id,
-                message=ALREADY_APPLIED_MESSAGE,
-                http_status=last_ok.http_status,
-                applied_value=decision.value,
-                payload_version=version,
-                sent=False,
-            )
-
         try:
             response = await self._call_service.execute(request)
         except SpineScopeError:
-            return self._fail(
-                AssignmentOutcome.FORBIDDEN, external_id, version, 403
+            return await self._remember(
+                fact,
+                self._fail(
+                    AssignmentOutcome.FORBIDDEN, external_id, version, 403
+                ),
             )
         except SpineAuthError:
-            return self._fail(
-                AssignmentOutcome.UNAUTHORIZED, external_id, version, 401
+            return await self._remember(
+                fact,
+                self._fail(
+                    AssignmentOutcome.UNAUTHORIZED, external_id, version, 401
+                ),
             )
         except SpineNotFoundError:
-            return self._fail(
-                AssignmentOutcome.NOT_FOUND, external_id, version, 404
+            return await self._remember(
+                fact,
+                self._fail(
+                    AssignmentOutcome.NOT_FOUND, external_id, version, 404
+                ),
             )
-        except SpinePayloadConflictError:
-            # 409: в СОД уже задано другое значение — расхождение факта,
-            # а не сбой сети. Человеку — «разберите расхождение».
-            return self._fail(
-                AssignmentOutcome.VALUE_ALREADY_SET, external_id, version, 409
+        except SpinePayloadConflictError as err:
+            # 409: два разных смысла одного кода (§2.3) — их нельзя сливать.
+            return await self._remember(
+                fact, self._conflict(err, external_id, version)
             )
         except SpinePayloadRejectedError as err:
-            return self._rejected(err, external_id, version)
+            return await self._remember(
+                fact, self._rejected(err, external_id, version)
+            )
         except SpineUnavailableError:
-            return self._fail(
-                AssignmentOutcome.UNAVAILABLE, external_id, version
+            return await self._remember(
+                fact,
+                self._fail(AssignmentOutcome.UNAVAILABLE, external_id, version),
             )
 
         if response.final_status == SpineCallStatus.SKIPPED:
-            return self._fail(
-                AssignmentOutcome.SKIPPED, external_id, version
+            return await self._remember(
+                fact,
+                self._fail(AssignmentOutcome.SKIPPED, external_id, version),
             )
-        return self._parse_success(
-            response.body, external_id, version, decision.value, response
+        return await self._remember(
+            fact,
+            self._parse_success(
+                response.body, external_id, version, decision.value, response
+            ),
         )
+
+    # ------------------------------------------------------------------
+    # Замороженный факт задания
+    # ------------------------------------------------------------------
+
+    async def _freeze(
+        self, decision: AssignmentDecision, external_id: str
+    ) -> AssignmentFact:
+        """Зафиксировать момент решения и груз задания (один раз на задание)."""
+        moment = self._now()
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=UTC)
+        moment = moment.astimezone(UTC)
+        body, version = decision.payload(
+            external_id=external_id, assigned_at_iso=_iso(moment)
+        )
+        fact = AssignmentFact(
+            external_id=external_id,
+            project_code=decision.project_code,
+            kind=decision.kind,
+            value=decision.value,
+            name=decision.name,
+            reason=decision.reason,
+            assigned_at=moment,
+            payload=body,
+            payload_version=version,
+            outcome=None,
+            http_status=None,
+        )
+        saved = await self._assignment_repo.save(fact)
+        logger.info(
+            "задание создано: %s (assigned_at=%s)", external_id, fact.assigned_at
+        )
+        return saved
+
+    async def _remember(
+        self, fact: AssignmentFact, result: AssignmentResult
+    ) -> AssignmentResult:
+        """Записать разобранный исход в факт задания и вернуть исход.
+
+        Хранится именно исход (§3.7), а не HTTP-статус: повтор гасится только
+        доказанным `applied`/`duplicate`, любой другой ответ оставляет задание
+        открытым (аудит Г11, M2).
+        """
+        fact.outcome = result.outcome
+        fact.http_status = result.http_status
+        await self._assignment_repo.save(fact)
+        return result
 
     # ------------------------------------------------------------------
     # Разбор ответа
@@ -240,16 +333,77 @@ class SpineAssignmentService:
             sent=True,
         )
 
+    def _conflict(
+        self,
+        err: SpinePayloadConflictError,
+        external_id: str,
+        version: str,
+    ) -> AssignmentResult:
+        """409: **два** разных смысла одного кода (§2.3) — не сливать в один.
+
+        - `state_conflict` / `details.reason="value_already_set"` — в СОД уже
+          задано **другое** значение: расхождение факта, его разбирает человек
+          (§3.7 шаг 3, §8 Г11);
+        - `idempotency_conflict` — та же версия задания пришла с другим
+          содержимым (§7.3): ответ прошлой отправки не дошёл. Это не
+          расхождение значений, и говорить человеку «разберите расхождение»
+          значит давать диагноз, обратный факту (аудит Г11, B1/M1).
+        """
+        detail = str(err).strip()
+        logger.warning(
+            "задание: 409 от СОД (%s, code=%s, reason=%s)",
+            external_id,
+            err.code or "без кода",
+            err.reason or "без reason",
+        )
+        if err.code == _IDEMPOTENCY_CONFLICT_CODE:
+            message = HUMAN_MESSAGES[AssignmentOutcome.IDEMPOTENCY_CONFLICT]
+            if detail:
+                message = f"{message} Ответ СОД: {detail}"
+            return AssignmentResult(
+                outcome=AssignmentOutcome.IDEMPOTENCY_CONFLICT,
+                external_id=external_id,
+                message=message,
+                http_status=409,
+                payload_version=version,
+                sent=True,
+            )
+
+        # `value_already_set`: показываем, какое значение уже задано в СОД
+        # (`details.current_value`), иначе — текст причины от СОД (S1).
+        message = HUMAN_MESSAGES[AssignmentOutcome.VALUE_ALREADY_SET]
+        current = err.current_value
+        if current:
+            message = f"{message} В СОД уже задано: «{current}»."
+        elif detail:
+            message = f"{message} Причина: {detail}"
+        return AssignmentResult(
+            outcome=AssignmentOutcome.VALUE_ALREADY_SET,
+            external_id=external_id,
+            message=message,
+            http_status=409,
+            payload_version=version,
+            sent=True,
+        )
+
     def _rejected(
         self, err: SpinePayloadRejectedError, external_id: str, version: str
     ) -> AssignmentResult:
-        """422: нет основания (`reason_required`) либо иная причина отказа."""
+        """422: нет основания (`reason_required`) либо иная причина отказа.
+
+        Признак «нет основания» берётся из конверта §2.2
+        (`details.reason="reason_required"`); подстрочный запасной путь нужен
+        только для ответа без конверта (S2).
+        """
         detail = str(err).strip()
-        outcome = (
-            AssignmentOutcome.REASON_REQUIRED
-            if _REASON_MARKER in detail.lower()
-            else AssignmentOutcome.REJECTED
-        )
+        if err.reason == _REASON_REQUIRED_CODE:
+            outcome = AssignmentOutcome.REASON_REQUIRED
+        else:
+            outcome = (
+                AssignmentOutcome.REASON_REQUIRED
+                if _REASON_MARKER in detail.lower()
+                else AssignmentOutcome.REJECTED
+            )
         message = HUMAN_MESSAGES[outcome]
         if outcome == AssignmentOutcome.REJECTED and detail:
             # Причина от СОД — человеческий текст конверта §2.2; показываем
@@ -395,9 +549,7 @@ class SpineAssignmentService:
             sent=False,
         )
 
-    def _assigned_at_iso(self) -> str:
-        """Момент решения в ГИП: ISO-8601 UTC с `Z` (§2 «Время и числа»)."""
-        moment = self._now()
-        if moment.tzinfo is None:
-            moment = moment.replace(tzinfo=UTC)
-        return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+def _iso(moment: datetime) -> str:
+    """Момент решения в ГИП: ISO-8601 UTC с `Z` (§2 «Время и числа»)."""
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

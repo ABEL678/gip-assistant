@@ -78,6 +78,9 @@ def downgrade() -> None:
             f"строк с контрактом K6 в таблицах контура — {k6_rows}. "
             "Откат потерял бы данные журнала; оставьте ревизию накатанной"
         )
+    # Остаток аварийно прерванного отката: без этой строки повторный запуск
+    # упал бы на «type spine_contract_old already exists» (аудит Г11, I1).
+    op.execute("DROP TYPE IF EXISTS spine_contract_old")
     op.execute("ALTER TYPE spine_contract RENAME TO spine_contract_old")
     op.execute(
         "CREATE TYPE spine_contract AS ENUM ("

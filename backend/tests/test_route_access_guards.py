@@ -32,24 +32,36 @@ from backend.src.adapters.api.access import (
 )
 
 # Path-параметры под AUTH_GUARDED, для которых проверка владельца проекта
-# осознанно не нужна. Не пустой молчаливый список: на каждый пункт — причина.
-UNGUARDED_PATH_PARAMS = {
+# осознанно не нужна. Не пустой молчаливый список: на каждый пункт — причина
+# **и маршрут**, на который исключение распространяется.
+#
+# Ключ — пара (`имя path-параметра`, `path` маршрута), а не одно имя (аудит
+# Г11, S6): исключение по имени молча открывало бы будущий маршрут с тем же
+# параметром (`/api/spine/projects/{project_code}/…`), и сторожевой тест этого
+# бы не заметил. Новый маршрут с исключённым именем теперь обязан добавить
+# свою пару с причиной.
+UNGUARDED_PATH_PARAMS: dict[tuple[str, str], str] = {
     # ГОСТ-справочник типов документов глобальный (не принадлежит проекту):
     # чтение — любому аутентифицированному, запись — require_admin_on_write.
-    "code": "глобальный справочник: поиск типа документа по коду",
-    "document_type_id": "глобальный справочник: тип документа по ID",
+    ("code", "/api/document-types/by-code/{code}"): (
+        "глобальный справочник: поиск типа документа по коду"
+    ),
+    (
+        "document_type_id",
+        "/api/document-types/{document_type_id}",
+    ): "глобальный справочник: тип документа по ID",
     # Членство проекта (шаг R2.5): владение проверяет `project_id` из того же
     # пути (гвард), а `member_id` адресуется сервисом **парой** «id + проект»
     # (`ProjectMemberService._require_member` → `get_by_id_and_project`):
     # членство чужого проекта даёт 404, а не открывает доступ.
-    "member_id": (
+    ("member_id", "/api/projects/{project_id}/members/{member_id}"): (
         "адресуется вместе с project_id: гвард проверяет проект, "
         "сервис — пару (member_id, project_id)"
     ),
     # Г11: код проекта в пути задания сверху (не UUID). Гвард сопоставляет
     # только UUID-параметры, поэтому членство проверяет обработчик:
     # `_project_by_code_for_access` + `_ensure_project_access` → 404.
-    "project_code": (
+    ("project_code", "/api/spine/projects/{project_code}/assignments"): (
         "код проекта (не UUID): членство проверяется в обработчике "
         "(_project_by_code_for_access + _ensure_project_access), отказ 404"
     ),
@@ -250,7 +262,10 @@ def test_all_guarded_path_params_covered():
     uncovered = []
     for route in _guarded_routes():
         for name in sorted(_path_params(route.path)):
-            if name in OWNERSHIP_PATH_PARAMS or name in UNGUARDED_PATH_PARAMS:
+            if name in OWNERSHIP_PATH_PARAMS:
+                continue
+            # Исключение действует только на **своём** маршруте (аудит Г11, S6).
+            if (name, route.path) in UNGUARDED_PATH_PARAMS:
                 continue
             methods = "/".join(sorted(route.methods))
             uncovered.append(
@@ -262,9 +277,33 @@ def test_all_guarded_path_params_covered():
 
 def test_unguarded_allowlist_has_reasons():
     """Allowlist без обоснований — не allowlist."""
-    for name, reason in UNGUARDED_PATH_PARAMS.items():
-        assert reason.strip(), f"path-параметр {name}: нужна причина исключения"
-    assert not set(UNGUARDED_PATH_PARAMS) & OWNERSHIP_PATH_PARAMS
+    for key, reason in UNGUARDED_PATH_PARAMS.items():
+        name, path = key
+        assert reason.strip(), (
+            f"path-параметр {name} ({path}): нужна причина исключения"
+        )
+        assert "{" in path, f"исключение {key}: путь должен быть шаблоном роута"
+    assert not {name for name, _path in UNGUARDED_PATH_PARAMS} & set(
+        OWNERSHIP_PATH_PARAMS
+    )
+
+
+def test_unguarded_allowlist_is_not_stale():
+    """Исключение, не совпавшее ни с одним маршрутом, — устаревшее."""
+    guarded = {
+        (route.path, name)
+        for route in _guarded_routes()
+        for name in _path_params(route.path)
+    }
+    stale = [
+        f"{name} @ {path}"
+        for (name, path) in UNGUARDED_PATH_PARAMS
+        if (path, name) not in guarded
+    ]
+    assert not stale, (
+        "исключения не совпали ни с одним маршрутом под AUTH_GUARDED: "
+        + ", ".join(sorted(stale))
+    )
 
 
 @pytest.mark.parametrize("name", sorted(OWNERSHIP_PATH_PARAMS))

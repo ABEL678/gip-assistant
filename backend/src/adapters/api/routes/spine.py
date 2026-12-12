@@ -723,8 +723,12 @@ def _assignment_response(dto: SpineAssignmentResult) -> Any:
     неуспешные исходы возвращаются `JSONResponse` (то же решение, что у pull
     К0/К3/К4/К5). `409 value_already_set` — именно 409: расхождение факта,
     а не сбой, и человек должен увидеть это как расхождение (§3.7, §8 Г11).
+
+    Неизвестный исход по умолчанию — **502**, а не 200: исход без записи в
+    словаре не должен выглядеть успехом («успех с `ok=false`» — тот же тихий
+    успех, аудит Г11, S8).
     """
-    code = OUTCOME_HTTP_STATUS.get(dto.outcome, 200)
+    code = OUTCOME_HTTP_STATUS.get(dto.outcome, status.HTTP_502_BAD_GATEWAY)
     if code == status.HTTP_200_OK:
         return dto
     return JSONResponse(status_code=code, content=dto.model_dump(mode="json"))

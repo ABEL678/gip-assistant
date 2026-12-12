@@ -149,14 +149,57 @@ class SpineCallService:
         if status == SpineCallStatus.TIMEOUT:
             raise SpineUnavailableError(response.error or "timeout")
         code = response.http_status
+        envelope_code, details = _envelope(response.body)
         if code == 401:
-            raise SpineAuthError(response.error or "unauthorized")
+            raise SpineAuthError(
+                response.error or "unauthorized",
+                code=envelope_code,
+                details=details,
+            )
         if code == 403:
-            raise SpineScopeError(response.error or "forbidden")
+            raise SpineScopeError(
+                response.error or "forbidden",
+                code=envelope_code,
+                details=details,
+            )
         if code == 404:
-            raise SpineNotFoundError(response.error or "not found")
+            raise SpineNotFoundError(
+                response.error or "not found",
+                code=envelope_code,
+                details=details,
+            )
         if code == 409:
-            raise SpinePayloadConflictError(response.error or "conflict")
+            raise SpinePayloadConflictError(
+                response.error or "conflict",
+                code=envelope_code,
+                details=details,
+            )
         if code in (400, 422):
-            raise SpinePayloadRejectedError(response.error or "rejected")
-        raise SpineUnavailableError(response.error or "spine unavailable")
+            raise SpinePayloadRejectedError(
+                response.error or "rejected",
+                code=envelope_code,
+                details=details,
+            )
+        raise SpineUnavailableError(
+            response.error or "spine unavailable",
+            code=envelope_code,
+            details=details,
+        )
+
+
+def _envelope(body: dict | None) -> tuple[str | None, dict]:
+    """Разобрать конверт ошибок §2.2: `(code, details)`.
+
+    `{"status": "error", "code": "idempotency_conflict", "error": "…",
+    "details": {"reason": "value_already_set", …}}`. Конверт необязателен
+    (прокси, старый роут): нет тела или полей — `(None, {})`, и вызывающая
+    сторона остаётся на прежнем поведении по HTTP-коду.
+    """
+    if not isinstance(body, dict):
+        return None, {}
+    code = body.get("code")
+    details = body.get("details")
+    return (
+        str(code) if isinstance(code, str) and code else None,
+        dict(details) if isinstance(details, dict) else {},
+    )

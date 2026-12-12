@@ -29,9 +29,13 @@ logger = logging.getLogger(__name__)
 
 # PROVISIONAL: scope'ы К1/К2 вниз в действующем протоколе СПАЙНА отсутствуют.
 # До Ф3/прод-интеграции СОД значения временные (блокер-долг TASKS.md §4).
+# `K6` — не временный: scope `project:assign` согласован с С14 как часть
+# контракта (§3.7), поэтому предпроверка для задания работает и не тратит
+# сетевой вызов на гарантированный 403 (аудит Г11, S7).
 PROVISIONAL_CONTRACT_SCOPES: dict[SpineContract, str] = {
     SpineContract.K1: "backlog:sync",
     SpineContract.K2: "release-stage:sync",
+    SpineContract.K6: "project:assign",
 }
 
 _MAX_ERROR_LEN = 500
@@ -171,6 +175,7 @@ class SpineClient(SpinePort):
         attempts: list[SpineAttempt] = []
         last_error: str | None = None
         last_http: int | None = None
+        last_body: dict | None = None
         last_status = SpineCallStatus.FAILED
 
         for attempt_index in range(self._max_attempts):
@@ -237,6 +242,11 @@ class SpineClient(SpinePort):
                 )
 
             last_error = self._http_error(status_code, url, response)
+            # Тело ошибки сохраняется, а не выбрасывается: конверт §2.2 несёт
+            # `code` и `details.reason`, по которым различаются ответы одного
+            # HTTP-кода (оба вида `409` Г11, `reason_required` в `422`).
+            # Без тела эти ответы неотличимы (аудит Г11, M1).
+            last_body = body
             retryable = status_code == 429 or status_code >= 500
             attempts.append(
                 SpineAttempt(
@@ -253,7 +263,7 @@ class SpineClient(SpinePort):
         return SpineResponse(
             final_status=last_status,
             http_status=last_http,
-            body=None,
+            body=last_body,
             error=last_error or "spine call failed",
             attempts=attempts,
         )

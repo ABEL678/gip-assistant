@@ -53,6 +53,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyRevisionRepository,
     SqlAlchemyRevokedTokenRepository,
     SqlAlchemyRfiRepository,
+    SqlAlchemySpineAssignmentRepository,
     SqlAlchemySpineCallLogRepository,
     SqlAlchemySpineOutboxRepository,
     SqlAlchemyStageProgressRepository,
@@ -117,6 +118,7 @@ from backend.src.domain.ports.repositories import (
     RevisionRepository,
     RevokedTokenRepository,
     RfiRepository,
+    SpineAssignmentRepository,
     SpineCallLogRepository,
     SpineOutboxRepository,
     StageProgressRepository,
@@ -1115,17 +1117,33 @@ SpineSyncServiceDep = Annotated[
 ]
 
 
+def get_spine_assignment_fact_repo(
+    session: DbSession,
+) -> SpineAssignmentRepository:
+    """Замороженные факты заданий сверху (Г11, §3.7)."""
+    return SqlAlchemySpineAssignmentRepository(session)
+
+
+SpineAssignmentFactRepoDep = Annotated[
+    SpineAssignmentRepository, Depends(get_spine_assignment_fact_repo)
+]
+
+
 def get_spine_assignment_service(
-    log_repo: SpineCallLogRepoDep,
+    assignment_repo: SpineAssignmentFactRepoDep,
     call_service: SpineCallServiceDep,
 ) -> SpineAssignmentService:
-    """Задание сверху (Г11, §3.7): журнал + единая точка вызова СОД.
+    """Задание сверху (Г11, §3.7): факт задания + вызов СОД.
 
-    Репозиториев состояния не требует: задание — разовое решение, а не
-    поток состояния; «уже применено» видно по журналу вызовов (`last_ok`).
+    Факт задания (`spine_assignment`) нужен, чтобы `assigned_at` и тело
+    фиксировались один раз: иначе повтор после недоставленного ответа даёт
+    другой `payload_hash` при том же `external_id` → `409`, который человек
+    видит как ложное расхождение (аудит Г11, B1). Он же хранит исход разбора
+    ответа, поэтому повтор гасится только доказанным `applied`/`duplicate`
+    (аудит Г11, M2). Журнал вызовов пишет `SpineCallService`.
     """
     return SpineAssignmentService(
-        log_repo=log_repo,
+        assignment_repo=assignment_repo,
         call_service=call_service,
     )
 

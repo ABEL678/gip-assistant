@@ -15,7 +15,39 @@ from backend.src.domain.value_objects.enums import SpineCallStatus, SpineContrac
 
 
 class SpineError(RuntimeError):
-    """Базовая ошибка контура спайна."""
+    """Базовая ошибка контура спайна.
+
+    `code` и `details` — конверт ошибок §2.2 (`{"status": "error", "code":
+    ..., "error": ..., "details": {...}}`), разобранный адаптером. Они нужны,
+    чтобы домен различал ответы **одного HTTP-кода** с разным смыслом: оба
+    `409` Г11 (`state_conflict` с `details.reason="value_already_set"` —
+    «в СОД уже другое значение» и `idempotency_conflict` — «эта версия уже
+    приходила с другим хешем») человеку говорят разное, а `422` без
+    `details.reason` — не «нет основания» (аудит Г11, M1/S2).
+    """
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        code: str | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code: str | None = code
+        self.details: dict[str, Any] = dict(details or {})
+
+    @property
+    def reason(self) -> str | None:
+        """`details.reason` конверта §2.2 (например `value_already_set`)."""
+        value = self.details.get("reason")
+        return str(value) if isinstance(value, str) else None
+
+    @property
+    def current_value(self) -> str | None:
+        """`details.current_value`: какое значение уже задано в СОД."""
+        value = self.details.get("current_value")
+        return str(value) if value not in (None, "") else None
 
 
 class SpineUnavailableError(SpineError):

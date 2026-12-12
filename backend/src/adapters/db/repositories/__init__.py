@@ -111,6 +111,9 @@ from backend.src.adapters.db.repositories.revoked_token_repo import (
 from backend.src.adapters.db.repositories.rfi_repository import (
     SqlAlchemyRfiRepository,
 )
+from backend.src.adapters.db.repositories.spine_assignment_repo import (
+    SqlAlchemySpineAssignmentRepository,
+)
 from backend.src.adapters.db.repositories.spine_call_log_repo import (
     SqlAlchemySpineCallLogRepository,
 )
@@ -168,6 +171,7 @@ __all__ = [
     "SqlAlchemyRevokedTokenRepository",
     "SqlAlchemyRevisionDecisionRepository",
     "SqlAlchemyRevisionRepository",
+    "SqlAlchemySpineAssignmentRepository",
     "SqlAlchemySpineCallLogRepository",
     "SqlAlchemySpineOutboxRepository",
     "SqlAlchemyStageProgressRepository",

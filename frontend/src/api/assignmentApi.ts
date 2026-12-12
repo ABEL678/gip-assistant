@@ -10,6 +10,9 @@
  * - `applied` / `duplicate` — успех (повтор новой записи не создаёт);
  * - `value_already_set` — в СОД уже другое значение: **расхождение**, которое
  *   разбирает человек, а не сбой сети;
+ * - `idempotency_conflict` — это задание уже отправлялось, ответ не дошёл:
+ *   тоже 409, но **другой** смысл (сверить состав проекта, а не «разбирать
+ *   расхождение значений»);
  * - `forbidden` — у токена спайна нет scope `project:assign`;
  * - `not_found` — проекта нет в СОД;
  * - `reason_required` / `rejected` — причина отказа (текст от СОД).
@@ -26,6 +29,7 @@ export type AssignmentOutcome =
   | "applied"
   | "duplicate"
   | "value_already_set"
+  | "idempotency_conflict"
   | "reason_required"
   | "rejected"
   | "forbidden"
@@ -60,6 +64,7 @@ export const ASSIGNMENT_OUTCOME_LABELS: Record<AssignmentOutcome, string> = {
   applied: "Применено в СОД",
   duplicate: "Уже задано",
   value_already_set: "Расхождение с СОД",
+  idempotency_conflict: "Версия уже приходила",
   reason_required: "Нужно основание",
   rejected: "Отклонено СОД",
   forbidden: "Нет права",
@@ -78,6 +83,7 @@ export const ASSIGNMENT_OUTCOME_TONE: Record<AssignmentOutcome, AssignmentTone> 
   applied: "success",
   duplicate: "muted",
   value_already_set: "warning",
+  idempotency_conflict: "warning",
   reason_required: "danger",
   rejected: "danger",
   forbidden: "danger",

@@ -13,7 +13,12 @@
 - `initiator_label` — **отображаемое имя**, внутренние UUID ГИП наружу не
   выходят (§1.1, `API.md`);
 - `external_id` = `gip-assign-<hex16>` (§1.2), присваивается один раз и не
-  переиспользуется.
+  переиспользуется;
+- **груз замораживается один раз** (`AssignmentFact`): `assigned_at` и тело
+  берутся при первом обращении и переиспользуются при повторе. Иначе повтор
+  после недоставленного ответа нёс бы другой `assigned_at` → другой
+  `payload_hash` при том же `external_id` → `409 idempotency_conflict`,
+  который человек читал бы как ложное расхождение (аудит Г11, B1).
 """
 
 from __future__ import annotations
@@ -46,6 +51,11 @@ MAX_REASON_LEN = 500
 MAX_NAME_LEN = 255
 MAX_LABEL_LEN = 255
 MAX_SECTION_CODE_LEN = 20
+#: Общий предел `value` на границе HTTP: приёмная сторона (С14) допускает до
+#: 255 и проверяет 20 только для `kind="section"`. Точная граница по виду
+#: задания — доменное правило ниже (`SpineAssignmentService._validate`), иначе
+#: длинное значение типа объекта получало бы 422 с текстом про код раздела.
+MAX_VALUE_LEN = 255
 
 #: Форма кода раздела/марки из §3.7.
 SECTION_CODE_RE = re.compile(r"^[A-Za-zА-Яа-я0-9_\-]+$")
@@ -68,11 +78,18 @@ class AssignmentOutcome(StrEnum):
     Разделение нужно, чтобы человек видел **разницу** между «СОД отказал по
     факту» (`value_already_set`), «у ГИПа нет права» (`forbidden`) и «связи
     нет» (`unavailable`): раньше все три выглядели одинаково — «ошибка».
+
+    Два вида `409` контракта (§2.3, §3.7) различаются и здесь:
+    `value_already_set` — в СОД уже **другое** значение (расхождение
+    разбирает человек), `idempotency_conflict` — то же задание пришло с
+    другим содержимым версии (ответ прошлой отправки, видимо, не дошёл).
+    Один текст на оба случая — это ложный диагноз (аудит Г11, M1/B1).
     """
 
     APPLIED = "applied"  # 200 applied — задание применено
     DUPLICATE = "duplicate"  # 200 duplicate / повтор не отправлялся
     VALUE_ALREADY_SET = "value_already_set"  # 409 — в СОД уже другое значение
+    IDEMPOTENCY_CONFLICT = "idempotency_conflict"  # 409 — та же версия, другой хеш
     REASON_REQUIRED = "reason_required"  # 422 — нет обоснования
     REJECTED = "rejected"  # 422 — прочий отказ схемы/правил СОД
     FORBIDDEN = "forbidden"  # 403 — у токена нет scope `project:assign`
@@ -99,6 +116,12 @@ HUMAN_MESSAGES: dict[AssignmentOutcome, str] = {
     AssignmentOutcome.VALUE_ALREADY_SET: (
         "В СОД уже задано другое значение — разберите расхождение. "
         "Задание не применено, правда СОД не перезаписана."
+    ),
+    AssignmentOutcome.IDEMPOTENCY_CONFLICT: (
+        "Это задание уже отправлялось в СОД, но тогдашний ответ не дошёл, и "
+        "СОД видит другую версию тех же данных. Повтор не применён: сначала "
+        "сверьте состав проекта синхронизацией — возможно, значение уже "
+        "задано и повторять задание не нужно."
     ),
     AssignmentOutcome.REASON_REQUIRED: (
         "СОД отклонил задание: не указано основание (reason). "
@@ -149,12 +172,14 @@ ALREADY_APPLIED_MESSAGE = (
 #: Исход → HTTP-код ответа ГИП (роут отдаёт `JSONResponse`).
 #:
 #: `value_already_set` — это **409**, а не 5xx: расхождение факта, а не сбой.
+#: `idempotency_conflict` — тоже 409: та же версия с другим хешем (§7.3).
 #: `unexpected_response` — 502: вышестоящий сервер ответил так, что ответ
 #: ГИП понять не может (иначе получился бы тихий успех).
 OUTCOME_HTTP_STATUS: dict[AssignmentOutcome, int] = {
     AssignmentOutcome.APPLIED: 200,
     AssignmentOutcome.DUPLICATE: 200,
     AssignmentOutcome.VALUE_ALREADY_SET: 409,
+    AssignmentOutcome.IDEMPOTENCY_CONFLICT: 409,
     AssignmentOutcome.REASON_REQUIRED: 422,
     AssignmentOutcome.REJECTED: 422,
     AssignmentOutcome.INVALID: 422,
@@ -165,6 +190,17 @@ OUTCOME_HTTP_STATUS: dict[AssignmentOutcome, int] = {
     AssignmentOutcome.UNEXPECTED: 502,
     AssignmentOutcome.SKIPPED: 503,
 }
+
+
+#: Исходы, которыми задание **закрыто**: только они гасят повтор.
+#:
+#: `200 {status:"applied"|"duplicate"}` — доказанный успех из ответа СОД
+#: (§3.7 шаг 4). Любой другой исход (в т.ч. `unexpected_response` на `2xx` с
+#: непонятным телом) закрытым не считается: повтор обязан уйти в сеть, иначе
+#: получится тихий успех «уже применено», которого никто не подтверждал.
+SETTLED_OUTCOMES: frozenset[AssignmentOutcome] = frozenset(
+    {AssignmentOutcome.APPLIED, AssignmentOutcome.DUPLICATE}
+)
 
 
 def assignment_external_id(
@@ -185,9 +221,10 @@ def assignment_external_id(
     - не переиспользуется для другого решения: другое значение или другое
       основание дают другой идентификатор, и СОД видит новое задание, а не
       «ту же версию с другим хешем» (что дало бы `409 idempotency_conflict`);
-    - делает повтор идемпотентным без отдельной таблицы: одинаковое решение
-      всегда попадает в тот же `external_id`, поэтому СОД отвечает
-      `duplicate`, а ГИП вообще не повторяет уже применённое задание.
+    - сам по себе идемпотентности **не даёт**: СОД сравнивает ещё и
+      `payload_hash`, а в факт входит `assigned_at`. Поэтому момент решения и
+      груз замораживаются один раз в записи задания (`AssignmentFact`) и
+      берутся оттуда при каждом повторе.
 
     Момент решения (`assigned_at`) и автор (`initiator_label`) в вывод не
     входят: повтор того же решения другим ГИПом — то же задание, а не новое.

@@ -5,7 +5,10 @@
 
 Проверка полей намеренно **мягкая**: пустое `reason` пропускается в домен,
 чтобы отказ пришёл в терминах контракта (`422 reason_required`) с человеку
-понятным текстом, а не как ошибка схемы FastAPI.
+понятным текстом, а не как ошибка схемы FastAPI. По той же причине `value`
+ограничен общим пределом 255 (как у приёмной стороны, С14), а точная граница
+20 применяется в домене только к `kind="section"`: иначе длинное значение
+типа объекта получало бы 422 с текстом про код раздела.
 """
 
 from pydantic import BaseModel, Field
@@ -13,7 +16,7 @@ from pydantic import BaseModel, Field
 from backend.src.domain.value_objects.spine_assignment import (
     MAX_NAME_LEN,
     MAX_REASON_LEN,
-    MAX_SECTION_CODE_LEN,
+    MAX_VALUE_LEN,
     AssignmentKind,
     AssignmentOutcome,
 )
@@ -25,7 +28,7 @@ class SpineAssignmentRequest(BaseModel):
     kind: AssignmentKind
     value: str = Field(
         ...,
-        max_length=MAX_SECTION_CODE_LEN,
+        max_length=MAX_VALUE_LEN,
         description="object_type — значение из OBJECT_TYPE_CHOICES; "
         "section — код раздела/марки (≤20).",
     )

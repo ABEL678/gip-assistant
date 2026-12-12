@@ -22,6 +22,8 @@ import {
   type AssignmentResult,
 } from "@/api/assignmentApi"
 import { useSendAssignment } from "@/hooks/useAssignment"
+import { useAuth } from "@/auth/AuthContext"
+import { getRoleLabel } from "@/api/authDictionary"
 
 interface AssignmentPanelProps {
   /** Код проекта — периметр задания; UUID проекта наружу не уходит (§1.1). */
@@ -45,9 +47,16 @@ const MAX_REASON = 500
  *
  * Ответ показывается человеческим текстом: расхождение с СОД
  * (`409 value_already_set`) — предупреждение «разберите расхождение», а не
- * «сбой сети»; отказ по праву (403) — «нет scope project:assign».
+ * «сбой сети»; `409 idempotency_conflict` — «это задание уже уходило, сверьте
+ * состав проекта» (другой смысл того же кода); отказ по праву (403) — «нет
+ * scope project:assign».
+ *
+ * Право на задание — только ГИП и администратор (`require_gip_or_admin` на
+ * роуте). Остальным ролям форма не показывается: раньше человек заполнял
+ * значение, основание и подтверждение, а получал 403 (аудит Г11, S5).
  */
 export function AssignmentPanel({ projectCode, projectId }: AssignmentPanelProps) {
+  const { user, isAdmin } = useAuth()
   const send = useSendAssignment(projectCode, projectId)
 
   const [kind, setKind] = useState<AssignmentKind>("object_type")
@@ -89,6 +98,23 @@ export function AssignmentPanel({ projectCode, projectId }: AssignmentPanelProps
   }
 
   const tone = result ? ASSIGNMENT_OUTCOME_TONE[result.outcome] : "muted"
+  const canAssign = isAdmin || user?.role === "GIP"
+
+  if (!canAssign) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Задать в СОД (исключение)</CardTitle>
+          <CardDescription>
+            Действие доступно ГИПу и администратору: задание меняет данные
+            проекта в СОД, поэтому право на него отдельное (scope
+            «project:assign»). Ваша роль — {getRoleLabel(user?.role)}; состав
+            проекта приходит штатной синхронизацией, и форма вам не нужна.
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    )
+  }
 
   return (
     <Card>

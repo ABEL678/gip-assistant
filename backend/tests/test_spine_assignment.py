@@ -3,11 +3,23 @@
 Проверяется контракт **исходящего** потока: ровно один объект на вызов,
 поля строго по §3.7, отсутствие внутренних UUID в грузе, разбор всех ответов
 СОД в человеческие исходы (`applied`/`duplicate`/`409 value_already_set`/
-`422`/`403`/`404`) и повтор, который не создаёт второго задания.
+`409 idempotency_conflict`/`422`/`403`/`404`) и повтор, который не создаёт
+второго задания.
+
+Плюс правки по аудиту Г11 (14.12.2026):
+- **B1** — повтор без изменения намерения отправляет **тот же** груз
+  (включая `assigned_at`) и потому становится `duplicate`, а не `409`
+  (тест `…repeat_after_lost_response…`), а изменённое основание даёт новое
+  задание (`…different_reason_is_new_assignment…`);
+- **M1** — два вида `409` различаются и по-разному объясняются человеку
+  (тесты через настоящий адаптер `SpineClient` с конвертом §2.2);
+- **M2** — `2xx` без понятного статуса не гасит следующий повтор
+  (`…unexpected_2xx_does_not_silence_repeat…`).
 
 Стиль — как у остальных роут-тестов спайна: `httpx.AsyncClient` +
 `ASGITransport`, без `TestClient` (AGENTS.md: FastAPI 0.143 + middleware).
-Сеть не участвует: транспорт СОД подменён записывающим портом.
+Сеть не участвует: транспорт СОД подменён записывающим портом либо
+`httpx.MockTransport` внутри настоящего `SpineClient`.
 """
 
 from __future__ import annotations
@@ -34,9 +46,13 @@ from backend.src.adapters.api.routes.spine import router
 from backend.src.adapters.db.repositories.project_repo import (
     SqlAlchemyProjectRepository,
 )
+from backend.src.adapters.db.repositories.spine_assignment_repo import (
+    SqlAlchemySpineAssignmentRepository,
+)
 from backend.src.adapters.db.repositories.spine_call_log_repo import (
     SqlAlchemySpineCallLogRepository,
 )
+from backend.src.adapters.spine.client import SpineClient
 from backend.src.domain.entities.user import User
 from backend.src.domain.ports.spine_port import (
     SpineAttempt,
@@ -69,6 +85,10 @@ _EXTERNAL_ID_RE = re.compile(r"^gip-assign-[0-9a-f]{16}$")
 #: Момент решения в тестах — фиксированный, чтобы payload был проверяем.
 _NOW = datetime(2026, 12, 15, 9, 30, tzinfo=UTC)
 
+#: Момент «следующего нажатия»: другой, чтобы доказать, что `assigned_at`
+#: берётся из записи задания, а не пересчитывается.
+_LATER = datetime(2026, 12, 15, 9, 35, tzinfo=UTC)
+
 
 class _CapturingPort(SpinePort):
     """Порт СОД, записывающий исходящие грузы и отдающий заданный ответ."""
@@ -82,11 +102,37 @@ class _CapturingPort(SpinePort):
         return self.response
 
 
+class _Clock:
+    """Часы теста: каждое обращение сдвигает момент (проверка заморозки)."""
+
+    def __init__(self, *moments: datetime) -> None:
+        self._moments = list(moments) or [_NOW]
+        self.calls = 0
+
+    def __call__(self) -> datetime:
+        moment = self._moments[min(self.calls, len(self._moments) - 1)]
+        self.calls += 1
+        return moment
+
+
 class _MemberRepo:
     """Членство актора в проекте (иначе политика отказывает, fail-closed)."""
 
     async def get_by_project_and_user(self, project_id, user_id):
         return SimpleNamespace(project_id=project_id, user_id=user_id)
+
+
+class _CapturingTransport:
+    """`httpx.MockTransport`-обработчик: отдаёт заданный ответ, помнит запросы."""
+
+    def __init__(self, status_code: int, body: dict | None) -> None:
+        self.status_code = status_code
+        self.body = body
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return httpx.Response(self.status_code, json=self.body)
 
 
 def ok_applied(applied_value: str | None = None) -> SpineResponse:
@@ -106,6 +152,31 @@ def ok_duplicate() -> SpineResponse:
 
 def error_response(status_code: int, text: str = "sod error") -> SpineResponse:
     return _response(status_code, None, error=f"HTTP {status_code} {text}")
+
+
+def conflict_envelope(
+    *,
+    code: str,
+    reason: str | None = None,
+    current_value: str | None = None,
+    human: str = "расхождение факта",
+) -> dict:
+    """Конверт ошибок §2.2 ровно в том виде, в каком его отдаёт С14."""
+    details: dict[str, object] = {}
+    if reason is not None:
+        details["reason"] = reason
+    if current_value is not None:
+        details["current_value"] = current_value
+    return {
+        "status": "error",
+        "code": code,
+        "error": human,
+        "details": details,
+    }
+
+
+async def _no_sleep(_: float) -> None:  # pragma: no cover - задержек нет
+    return None
 
 
 def _response(
@@ -128,14 +199,26 @@ def _response(
     )
 
 
-def _app(session, user: User, port: _CapturingPort) -> FastAPI:
-    """Приложение с реальными репозиториями тестовой сессии и мок-портом СОД."""
-    log_repo = SqlAlchemySpineCallLogRepository(session)
-    service = SpineAssignmentService(
-        log_repo=log_repo,
-        call_service=SpineCallService(port=port, log_repo=log_repo),
-        now=lambda: _NOW,
+def _service(session, port: SpinePort, clock: _Clock | None = None):
+    """Сервис задания на реальных репозиториях тестовой сессии."""
+    return SpineAssignmentService(
+        assignment_repo=SqlAlchemySpineAssignmentRepository(session),
+        call_service=SpineCallService(
+            port=port, log_repo=SqlAlchemySpineCallLogRepository(session)
+        ),
+        now=clock or (lambda: _NOW),
     )
+
+
+def _app(
+    session,
+    user: User,
+    port: SpinePort,
+    *,
+    clock: _Clock | None = None,
+) -> FastAPI:
+    """Приложение с реальными репозиториями тестовой сессии и мок-портом СОД."""
+    service = _service(session, port, clock)
 
     async def _session_override():
         # Транзакцию и откат держит фикстура `spine_session`: коммит здесь
@@ -565,7 +648,12 @@ async def test_assignment_repeat_does_not_create_new_assignment(
 async def test_assignment_different_reason_is_new_assignment(
     spine_session, gip_user
 ):
-    """Другое основание — другое решение: новый external_id, новый вызов."""
+    """Другое основание — другое решение: новый external_id, новый вызов.
+
+    Уточнение по аудиту Г11 (B1): новый `external_id` — это **новый** факт
+    задания, он не переиспользует замороженный груз прежнего и в сеть уходит
+    вторым вызовом (а не гасится как «уже применено»).
+    """
     project = await seed_project(spine_session)
     port = _CapturingPort(ok_applied())
     app = _app(spine_session, gip_user, port)
@@ -593,7 +681,228 @@ async def test_assignment_different_reason_is_new_assignment(
 
     assert first.status_code == 200 and second.status_code == 200
     assert first.json()["external_id"] != second.json()["external_id"]
+    assert second.json()["sent"] is True, "новое задание уходит в сеть"
+    assert second.json()["outcome"] == AssignmentOutcome.APPLIED.value
     assert len(port.requests) == 2
+    assert (
+        port.requests[0].payload["reason"]
+        != port.requests[1].payload["reason"]
+    )
+    # Записи фактов разные: у каждого задания свой замороженный груз.
+    repo = SqlAlchemySpineAssignmentRepository(spine_session)
+    first_fact = await repo.get(first.json()["external_id"])
+    second_fact = await repo.get(second.json()["external_id"])
+    assert first_fact is not None and second_fact is not None
+    assert first_fact.external_id != second_fact.external_id
+    assert first_fact.payload_version == first.json()["payload_version"]
+
+
+# ----------------------------------------------------------------------
+# B1: повтор после недоставленного ответа — тот же груз, а не 409
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_assignment_repeat_after_lost_response_reuses_frozen_payload(
+    spine_session, gip_user
+):
+    """Ответ потерян → повтор уходит с **тем же** грузом и даёт `duplicate`.
+
+    Раньше `assigned_at` считался заново на каждый вызов: тот же
+    `external_id` с другим `payload_hash` давал `409 idempotency_conflict`,
+    который человек видел как ложное «в СОД уже задано другое значение».
+    """
+    project = await seed_project(spine_session)
+    clock = _Clock(_NOW, _LATER)
+    # Первая отправка: СОД не ответил (таймаут/обрыв).
+    port = _CapturingPort(error_response(503, "upstream timeout"))
+    app = _app(spine_session, gip_user, port, clock=clock)
+    body = {
+        "kind": "section",
+        "value": "ТХ",
+        "name": "Технологические решения",
+        "reason": "Раздел отсутствует в справочнике",
+    }
+
+    first = await _post(app, project.code, body)
+    assert first.status_code == 503
+    assert first.json()["outcome"] == AssignmentOutcome.UNAVAILABLE.value
+
+    # Второе нажатие: СОД уже применил первое задание и отвечает duplicate.
+    port.response = ok_duplicate()
+    second = await _post(app, project.code, body)
+
+    assert second.status_code == 200, "повтор — не конфликт"
+    data = second.json()
+    assert data["outcome"] == AssignmentOutcome.DUPLICATE.value
+    assert data["ok"] is True
+    assert data["sent"] is True, "незакрытое задание повторяется в сеть"
+    for forbidden in ("расхождение", "409", "другое значение"):
+        assert forbidden not in data["message"].lower()
+
+    assert len(port.requests) == 2
+    assert port.requests[0].payload == port.requests[1].payload, (
+        "повтор отправляет байт-в-байт тот же груз"
+    )
+    # Момент решения зафиксирован первым обращением, хотя часы уже ушли.
+    assert port.requests[1].payload["assigned_at"] == "2026-12-15T09:30:00Z"
+    assert port.requests[0].call_key == port.requests[1].call_key
+    assert port.requests[0].payload_version == port.requests[1].payload_version
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_assignment_frozen_fact_is_single_row(spine_session, gip_user):
+    """Повтор не создаёт вторую запись задания — факт у задания один."""
+    project = await seed_project(spine_session)
+    clock = _Clock(_NOW, _LATER)
+    port = _CapturingPort(error_response(503, "upstream timeout"))
+    app = _app(spine_session, gip_user, port, clock=clock)
+    body = {
+        "kind": "object_type",
+        "value": "residential",
+        "reason": "В СОД тип объекта не задан",
+    }
+
+    first = await _post(app, project.code, body)
+    port.response = ok_applied()
+    second = await _post(app, project.code, body)
+
+    external_id = first.json()["external_id"]
+    assert second.json()["external_id"] == external_id
+    repo = SqlAlchemySpineAssignmentRepository(spine_session)
+    fact = await repo.get(external_id)
+    assert fact is not None
+    assert fact.outcome == AssignmentOutcome.APPLIED
+    assert fact.assigned_at.isoformat().startswith("2026-12-15T09:30")
+    assert fact.payload["assigned_at"] == "2026-12-15T09:30:00Z"
+    assert fact.payload_version == port.requests[0].payload_version
+
+
+# ----------------------------------------------------------------------
+# M1: два вида 409 различимы (через настоящий адаптер с конвертом §2.2)
+# ----------------------------------------------------------------------
+
+
+def _client_with(transport: _CapturingTransport) -> SpineClient:
+    """Настоящий `SpineClient` с подменённым транспортом (конверт §2.2)."""
+    return SpineClient(
+        base_url="https://sod.test",
+        api_token="test-api-token",
+        scopes=None,
+        enabled=True,
+        max_attempts=1,
+        backoff_jitter=0.0,
+        transport=httpx.MockTransport(transport),
+        sleep=_no_sleep,
+    )
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_assignment_value_already_set_shows_current_value(
+    spine_session, gip_user
+):
+    """`409 state_conflict` + `details.current_value` — «в СОД уже задано …»."""
+    project = await seed_project(spine_session)
+    transport = _CapturingTransport(
+        409,
+        conflict_envelope(
+            code="state_conflict",
+            reason="value_already_set",
+            current_value="industrial",
+            human="в проекте уже задан тип объекта",
+        ),
+    )
+    app = _app(spine_session, gip_user, _client_with(transport))
+
+    response = await _post(
+        app,
+        project.code,
+        {
+            "kind": "object_type",
+            "value": "public",
+            "reason": "В СОД тип объекта не задан",
+        },
+    )
+
+    assert response.status_code == 409
+    data = response.json()
+    assert data["outcome"] == AssignmentOutcome.VALUE_ALREADY_SET.value
+    assert "разберите расхождение" in data["message"]
+    assert "industrial" in data["message"], (
+        "человеку показано, какое значение уже задано (details.current_value)"
+    )
+    assert "уже отправлялось" not in data["message"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_assignment_idempotency_conflict_is_not_discrepancy(
+    spine_session, gip_user
+):
+    """`409 idempotency_conflict` — другой текст: «это задание уже уходило»."""
+    project = await seed_project(spine_session)
+    transport = _CapturingTransport(
+        409,
+        conflict_envelope(
+            code="idempotency_conflict",
+            human="та же версия с другим payload_hash",
+        ),
+    )
+    app = _app(spine_session, gip_user, _client_with(transport))
+
+    response = await _post(
+        app,
+        project.code,
+        {
+            "kind": "section",
+            "value": "ТХ",
+            "name": "Технологические решения",
+            "reason": "Раздел отсутствует в справочнике",
+        },
+    )
+
+    assert response.status_code == 409
+    data = response.json()
+    assert data["outcome"] == AssignmentOutcome.IDEMPOTENCY_CONFLICT.value
+    assert data["ok"] is False
+    assert "уже отправлялось" in data["message"]
+    assert "разберите расхождение" not in data["message"], (
+        "второй вид 409 нельзя объяснять как расхождение значений"
+    )
+    assert "сверьте состав проекта" in data["message"].lower()
+
+
+# ----------------------------------------------------------------------
+# M2: 2xx с непонятным телом не гасит повтор как «уже применено»
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_assignment_unexpected_2xx_does_not_silence_repeat(
+    spine_session, gip_user
+):
+    """`200` без `status` — честный 502, и повтор **уходит в сеть** снова."""
+    project = await seed_project(spine_session)
+    port = _CapturingPort(_response(200, {"ok": True}))
+    app = _app(spine_session, gip_user, port)
+    body = {
+        "kind": "section",
+        "value": "ТХ",
+        "name": "Технологические решения",
+        "reason": "Раздел отсутствует в справочнике",
+    }
+
+    first = await _post(app, project.code, body)
+    assert first.status_code == 502
+    assert first.json()["outcome"] == AssignmentOutcome.UNEXPECTED.value
+
+    second = await _post(app, project.code, body)
+    assert second.status_code == 502
+    assert second.json()["outcome"] == AssignmentOutcome.UNEXPECTED.value
+    assert second.json()["outcome"] != AssignmentOutcome.DUPLICATE.value, (
+        "неподтверждённый успех не должен превращаться в «уже применено»"
+    )
+    assert len(port.requests) == 2, "повтор обязан уйти в сеть"
+    assert port.requests[0].payload == port.requests[1].payload
 
 
 @pytest.mark.asyncio(loop_scope="function")
@@ -617,3 +926,44 @@ async def test_assignment_requires_gip_role(spine_session):
 
     assert response.status_code == 403
     assert port.requests == []
+
+
+# ----------------------------------------------------------------------
+# S4: перечень типов объекта в UI не расходится с доменом
+# ----------------------------------------------------------------------
+
+#: Пары `{ value: "…", label: "…" }` из `OBJECT_TYPE_OPTIONS` (frontend).
+_OBJECT_TYPE_OPTION_RE = re.compile(
+    r'\{\s*value:\s*"([^"]+)",\s*label:\s*"[^"]*"\s*\}'
+)
+
+
+def test_frontend_object_type_options_match_domain():
+    """`OBJECT_TYPE_OPTIONS` фронтенда == `ObjectType` домена (аудит Г11, S4).
+
+    Перечень типов объекта живёт в трёх местах (домен ГИП, `OBJECT_TYPE_CHOICES`
+    СОД, список в UI). Совпадение с СОД проверяется контрактом, а дрейф списка
+    в UI до сих пор не ловился ничем: опция, которой нет в домене, дошла бы до
+    человека и дала 422 после заполнения формы.
+    """
+    from pathlib import Path
+
+    from backend.src.domain.value_objects.enums import ObjectType
+
+    source = (
+        Path(__file__).resolve().parents[2]
+        / "frontend"
+        / "src"
+        / "api"
+        / "assignmentApi.ts"
+    )
+    assert source.exists(), f"нет файла перечня типов объекта: {source}"
+    text = source.read_text(encoding="utf-8")
+    block = text.split("OBJECT_TYPE_OPTIONS", 1)
+    assert len(block) == 2, "в assignmentApi.ts нет экспорта OBJECT_TYPE_OPTIONS"
+    values = _OBJECT_TYPE_OPTION_RE.findall(block[1])
+    assert values, "не удалось разобрать OBJECT_TYPE_OPTIONS"
+    assert values == [t.value for t in ObjectType], (
+        "перечень типов объекта в UI разошёлся с доменом: "
+        f"frontend={values}, домен={[t.value for t in ObjectType]}"
+    )

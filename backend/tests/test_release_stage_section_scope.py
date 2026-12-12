@@ -8,9 +8,15 @@
 - отказ СОД «кода нет в актуальном составе К0-a» (`409 state_conflict` с
   `details.unknown_section_codes`) показывается человеку как «обновите состав
   и повторите» со списком кодов, а **не** как сбой сети;
+- второй смысл того же кода (`details.reason="external_id_object_mismatch"`,
+  §7.1) даёт **другой** текст — совет про К0-a там был бы ложным диагнозом;
+- `state_conflict` без распознанного `reason` — общий честный текст, а не
+  «обновите состав» (аудит Г9, M1);
 - остальные ответы (`409 idempotency_conflict`, `409` без конверта, `422`,
   `403`, `404`) сохраняют прежнее поведение — их разбор не подменяется
-  диагнозом про К0-a.
+  диагнозом про К0-a;
+- груз К2 несёт **все обязательные** поля схемы `k2-stage-v1` §5.2, включая
+  `status` (аудит Г9, M3): без него приёмная сторона отвечает `422`.
 
 Формат: реальная БД + savepoint (`spine_session`), мок-СОД через `FakeSpinePort`
 — уровень доменного сервиса, роутер не поднимается. Роут-кейсы (форма `409`)
@@ -38,18 +44,39 @@ from backend.src.domain.ports.spine_port import (
     SpinePayloadRejectedError,
 )
 from backend.src.domain.services.spine_call_service import SpineCallService
-from backend.src.domain.value_objects.enums import SpineCallStatus
+from backend.src.domain.value_objects.enums import (
+    ReleaseStageStatus,
+    SpineCallStatus,
+)
 from backend.src.domain.value_objects.release_stage_scope import (
+    EXTERNAL_ID_MISMATCH_MESSAGE,
+    UNKNOWN_SECTIONS_MESSAGE,
+    UNRECOGNIZED_CONFLICT_MESSAGE,
     SectionScopeOutcome,
+    classify_section_scope_refusal,
     normalize_section_scope,
     section_scope_payload,
-    unknown_section_codes,
     unknown_sections_message,
 )
 from backend.tests.spine_test_utils import (
     FakeSpinePort,
     seed_project,
     seed_stage,
+)
+
+#: Обязательные поля схемы `k2-stage-v1` — дословно §5.2 контракта
+#: (`Обяз.` = «да»). Держится тестом `test_k2_payload_has_all_required_fields`:
+#: пропуск любого из них — `422 payload_rejected` у приёмной стороны
+#: (`sod-project`, `external_api/serializers.py`, `ReleaseStageSyncSerializer`).
+K2_REQUIRED_FIELDS = (
+    "payload_version",
+    "project_code",
+    "external_id",
+    "name",
+    "stage",
+    "status",
+    "milestones",
+    "notified_by_owner",
 )
 
 
@@ -123,8 +150,7 @@ async def test_empty_section_scope_is_never_sent(k2_bundle):
     assert "section_scope" not in payload
 
 
-@pytest.mark.asyncio(loop_scope="function")
-async def test_section_scope_none_and_absent_both_omitted(k2_bundle):
+def test_section_scope_none_and_absent_both_omitted():
     """`null` и отсутствие — одно и то же «все разделы», `null` не отправляем.
 
     Модель отдаёт `[]` (`nullable=False`, `default=list`), поэтому `None`
@@ -135,6 +161,47 @@ async def test_section_scope_none_and_absent_both_omitted(k2_bundle):
     assert normalize_section_scope(None) == []
     # Контроль: непустой список действительно попадает в груз.
     assert section_scope_payload(["АР"]) == {"section_scope": ["АР"]}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_k2_payload_has_all_required_fields(k2_bundle):
+    """Груз К2 несёт все обязательные поля §5.2, включая `status` (аудит M3).
+
+    Без `status` приёмная сторона отвечает `422 payload_rejected` на **любой**
+    К2 — то есть ни рамка, ни область до записи не доходили.
+    """
+    stage = await _seed_stage(k2_bundle, ["АР"])
+
+    await k2_bundle.sync.push_release_stage_calendar(stage.id)
+
+    payload = k2_bundle.port.calls[0].payload
+    missing = [field for field in K2_REQUIRED_FIELDS if field not in payload]
+    assert missing == [], f"груз К2 неполон: {missing}"
+    # Типы/значения обязательных полей — по таблице §5.2.
+    assert payload["payload_version"] == "k2-stage-v1"
+    assert payload["status"] == stage.status.value
+    assert payload["status"] in {
+        ReleaseStageStatus.PLAN.value,
+        ReleaseStageStatus.IN_PROGRESS.value,
+        ReleaseStageStatus.ACCEPTED.value,
+        ReleaseStageStatus.CLOSED.value,
+        ReleaseStageStatus.CANCELLED.value,
+    }
+    assert isinstance(payload["milestones"], list)
+    assert payload["notified_by_owner"] is False
+    assert payload["stage"] in {"PP", "PD", "RD"}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_k2_payload_status_follows_stage(k2_bundle):
+    """`status` — факт ГИП, а не константа: меняется вместе с этапом."""
+    stage = await _seed_stage(k2_bundle, ["АР"])
+    stage.status = ReleaseStageStatus.IN_PROGRESS
+    await k2_bundle.stage.save(stage)
+
+    await k2_bundle.sync.push_release_stage_calendar(stage.id)
+
+    assert k2_bundle.port.calls[0].payload["status"] == "in_progress"
 
 
 @pytest.mark.asyncio(loop_scope="function")
@@ -189,8 +256,29 @@ async def test_409_unknown_sections_returns_human_outcome(k2_bundle):
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_409_unknown_sections_without_list_still_explained(k2_bundle):
-    """Списка кодов нет — причина та же, текст без перечисления."""
+async def test_409_external_id_mismatch_has_its_own_message(k2_bundle):
+    """Второй смысл того же `409`: идентификатор занят, К0-a тут не поможет."""
+    stage = await _seed_stage(k2_bundle, ["АР"])
+    k2_bundle.port.raise_for["K2"] = SpinePayloadConflictError(
+        "external id already bound",
+        code="state_conflict",
+        details={"reason": "external_id_object_mismatch"},
+    )
+
+    result = await k2_bundle.sync.push_release_stage_calendar(stage.id)
+
+    assert result.outcome == SectionScopeOutcome.EXTERNAL_ID_MISMATCH.value
+    assert result.message == EXTERNAL_ID_MISMATCH_MESSAGE
+    # Главное: человеку НЕ советуют обновлять состав — это не лечит причину.
+    assert "обновите состав" not in (result.message or "").lower()
+    assert "К0-a" in (result.message or "")
+    assert result.unknown_section_codes == []
+    assert result.outbox_id is None
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_409_unrecognized_reason_is_not_blamed_on_scope(k2_bundle):
+    """`state_conflict` без известного `reason` — честный общий текст."""
     stage = await _seed_stage(k2_bundle, ["АР"])
     k2_bundle.port.raise_for["K2"] = SpinePayloadConflictError(
         "state conflict", code="state_conflict", details={}
@@ -198,10 +286,33 @@ async def test_409_unknown_sections_without_list_still_explained(k2_bundle):
 
     result = await k2_bundle.sync.push_release_stage_calendar(stage.id)
 
-    assert result.outcome == SectionScopeOutcome.UNKNOWN_SECTIONS.value
+    assert result.outcome == SectionScopeOutcome.UNRECOGNIZED_CONFLICT.value
+    assert result.message == UNRECOGNIZED_CONFLICT_MESSAGE
+    assert "обновите состав" not in (result.message or "").lower()
     assert result.unknown_section_codes == []
-    assert result.message == unknown_sections_message([])
-    assert "К0-a" in (result.message or "")
+
+
+def test_three_409_reasons_have_different_messages():
+    """Три причины одного HTTP-кода различаются и говорят разное (аудит M1)."""
+    unknown = classify_section_scope_refusal(
+        code="state_conflict", details={"unknown_section_codes": ["ТХ"]}
+    )
+    mismatch = classify_section_scope_refusal(
+        code="state_conflict", details={"reason": "external_id_object_mismatch"}
+    )
+    unrecognized = classify_section_scope_refusal(code="state_conflict", details={})
+
+    assert unknown is not None and mismatch is not None and unrecognized is not None
+    outcomes = {unknown.outcome, mismatch.outcome, unrecognized.outcome}
+    messages = {unknown.message, mismatch.message, unrecognized.message}
+    assert len(outcomes) == 3, outcomes
+    assert len(messages) == 3, messages
+    # Только отказ по области вправе советовать «обновите состав (К0-a)».
+    assert "К0-a" in unknown.message
+    assert "обновите состав" in unknown.message.lower()
+    assert "обновите состав" not in mismatch.message.lower()
+    assert "обновите состав" not in unrecognized.message.lower()
+    assert unknown.unknown_section_codes == ("ТХ",)
 
 
 @pytest.mark.asyncio(loop_scope="function")
@@ -256,14 +367,22 @@ async def test_422_keeps_previous_behaviour(k2_bundle):
 
 def test_classifier_ignores_other_conflicts():
     """Юнит-уровень классификатора: решения не зависят от порядка проверок."""
-    assert unknown_section_codes(
-        code="state_conflict",
-        reason=None,
-        details={"unknown_section_codes": ["АР"]},
-    ) == ["АР"]
+    unknown = classify_section_scope_refusal(
+        code="state_conflict", details={"unknown_section_codes": ["АР"]}
+    )
+    assert unknown is not None
+    assert unknown.outcome == SectionScopeOutcome.UNKNOWN_SECTIONS.value
+    assert unknown.unknown_section_codes == ("АР",)
     assert (
-        unknown_section_codes(code="idempotency_conflict", reason=None, details={})
+        classify_section_scope_refusal(code="idempotency_conflict", details={})
         is None
     )
-    assert unknown_section_codes(code=None, reason=None, details={}) is None
-    assert unknown_section_codes(code="value_already_set", reason=None, details={}) is None
+    assert classify_section_scope_refusal(code=None, details={}) is None
+    assert (
+        classify_section_scope_refusal(code="value_already_set", details={}) is None
+    )
+
+
+def test_message_help_keeps_documented_wording():
+    """Текст «обновите состав» остаётся дословным (§8 Г9)."""
+    assert unknown_sections_message([]) == UNKNOWN_SECTIONS_MESSAGE

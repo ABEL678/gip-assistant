@@ -134,9 +134,9 @@ function SectionScopeCard({ sectionCodes }: { sectionCodes: string[] }) {
               ))}
             </div>
             <p className="text-sm text-muted-foreground">
-              Этап ограничен этими разделами ({codes.length}). Чтобы вернуть
-              этап по всем разделам, нужно очистить область целиком — пустая
-              область в СОД не отправляется.
+              Этап ограничен этими разделами ({codes.length}). Область меняется
+              там, где этап создавался и ведётся: очистка области означает
+              «все разделы» — пустая область в СОД не отправляется.
             </p>
           </>
         )}
@@ -158,10 +158,15 @@ export function ReleaseStagePage() {
 
   const [errorText, setErrorText] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  // Отказ СОД по К2 — отдельный канал и отдельный тон: он не «успех» и не
+  // «сбой связи» (аудит Г9, m2). В Г11 для этого класса исходов уже заведено
+  // предупреждение, здесь тот же принцип.
+  const [refusalText, setRefusalText] = useState<string | null>(null)
 
   const handleSync = () => {
     setErrorText(null)
     setNotice(null)
+    setRefusalText(null)
     syncStage.mutate(
       { contracts: ["K1", "K2"], goal_candidate: null, force: false },
       {
@@ -173,17 +178,13 @@ export function ReleaseStagePage() {
                 : ""),
           ),
         onError: (err) => {
-          // `409` по области — не сбой связи и не «ошибка запроса»: СОД
-          // ответил, что разделов из области нет в составе (Г9, §8). Показываем
-          // текст СОД и список кодов, а не «проверьте сеть».
+          // `409` по К2 — не сбой связи и не «ошибка запроса»: СОД ответил
+          // отказом, и причин у этого кода несколько (Г9, §8). Показываем
+          // текст СОД **как есть**: список кодов в нём уже полный, второй раз
+          // его дописывать не нужно (аудит Г9, m1).
           const refusal = sectionScopeRefusal(err)
           if (refusal) {
-            setNotice(
-              refusal.message +
-                (refusal.unknownSectionCodes.length > 0
-                  ? ` Коды: ${refusal.unknownSectionCodes.join(", ")}.`
-                  : ""),
-            )
+            setRefusalText(refusal.message)
             return
           }
           setErrorText(describeApiError(err))
@@ -195,6 +196,7 @@ export function ReleaseStagePage() {
   const handlePull = (contract: PullContract) => {
     setErrorText(null)
     setNotice(null)
+    setRefusalText(null)
     pullContract.mutate(contract, {
       onSuccess: (result) => setNotice(pullNotice(result)),
       onError: (err) => {
@@ -290,6 +292,13 @@ export function ReleaseStagePage() {
       {errorText && (
         <Alert variant="destructive">
           <AlertDescription>{errorText}</AlertDescription>
+        </Alert>
+      )}
+      {refusalText && (
+        // Отказ СОД по К2: причина названа ответом, действие зависит от неё —
+        // поэтому не «успех» (`notice`) и не «сбой запроса» (`errorText`).
+        <Alert variant="destructive">
+          <AlertDescription>{refusalText}</AlertDescription>
         </Alert>
       )}
       {notice && (

@@ -17,23 +17,34 @@
   для «всех разделов»: `null` тоже допустим контрактом, но грузить пустой
   смысл незачем — поле `null` не отправляется;
 - «ответ `409` разбирается в UI как „раздел не найден в СОД — обновите К0-a и
-  повторите“, а не как сбой сети» → `unknown_section_codes` и
-  `unknown_sections_message` дают человеческий текст; остальные `409`
-  (в первую очередь `idempotency_conflict`, §5.5) **не** перехватываются и
+  повторите“, а не как сбой сети» → `classify_section_scope_refusal` даёт
+  человеческий текст **на каждую** причину отказа, а `409` с чужим смыслом
+  (`idempotency_conflict`, §5.5) и `409` без конверта не перехватываются и
   остаются с прежним поведением.
+
+**Почему причин `409` больше одной.** `state_conflict` в §2.3 — **семейство**
+доменных конфликтов, а не синоним «нет раздела». Приёмная сторона К2 отдаёт
+этим кодом как минимум два разных смысла: «кода нет в актуальном составе
+К0-a» (`details.unknown_section_codes`, §5.2.1) и «внешний идентификатор уже
+связан с другой записью» (`details.reason="external_id_object_mismatch"`,
+§7.1, `sod-project`: `external_api/views_release_stage.py`). Первое чинится
+обновлением состава, второе — нет, поэтому один текст на оба смысла был бы
+ложным диагнозом и предлагал бы бесполезное действие.
 
 **Почему дубли дедуплицируются, а пустые коды — нет.** Дубль смысла области
 не меняет, ошибка на нём только мешала бы (§5.2.1, строка «Дубли кодов»).
 Пустой/пробельный код — не дубль, а дефект строки: молча выбросить его значит
 расширить область (после отбрасывания всех кодов этап стал бы «по всем
 разделам», хотя человек объявил ограничение) — ровно то «молчаливое
-игнорирование», которое §5.2.1 запрещает. Поэтому такой груз не собирается
-(`ValueError`, до сети).
+игнорирование», которое §5.2.1 запрещает. Поэтому груз, в котором **после
+`trim` не осталось ни одного кода**, не собирается (`ValueError`, до сети);
+одиночные пустые элементы вперемешку с валидными отбрасываются молча.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from enum import StrEnum
 
 #: Поле груза К2, которым передаётся область этапа (§5.2).
@@ -46,6 +57,7 @@ SECTION_SCOPE_FIELD = "section_scope"
 #: `code` конверта §2.2, означающий доменное расхождение (§5.2.1: «кода нет в
 #: актуальном составе К0-a»). `422` здесь не годится: форма верна, расходится
 #: факт, и повтор после обновления состава пройдёт тем же байт-в-байт грузом.
+#: Тот же `code` несёт и другой смысл — см. `EXTERNAL_ID_OBJECT_MISMATCH_REASON`.
 STATE_CONFLICT_CODE = "state_conflict"
 
 #: `details` конверта §5.2.1: полный список неизвестных СОД кодов.
@@ -54,17 +66,26 @@ UNKNOWN_SECTION_CODES_KEY = "unknown_section_codes"
 #: `details.reason` конверта §5.2.1 — запасной признак того же отказа.
 UNKNOWN_SECTION_CODES_REASON = "unknown_section_codes"
 
-#: `code` конверта §2.2 у **другого** `409` (§5.5): та же версия этапа пришла
+#: `details.reason` **другого** `409 state_conflict` (§7.1): внешний
+#: идентификатор этапа уже связан с другой записью в СОД. К составу разделов
+#: отношения не имеет, и обновление К0-a его не лечит — поэтому свой текст.
+EXTERNAL_ID_OBJECT_MISMATCH_REASON = "external_id_object_mismatch"
+
+#: `code` конверта §2.2 у **третьего** `409` (§5.5): та же версия этапа пришла
 #: с другим содержимым. Это не расхождение области, и текст про К0-a здесь был
 #: бы ложным диагнозом — поэтому такой ответ разбирается прежним путём.
 IDEMPOTENCY_CONFLICT_CODE = "idempotency_conflict"
 
 
 class SectionScopeOutcome(StrEnum):
-    """Исход отправки области в терминах человека (не HTTP-код СОД)."""
+    """Исход отказа СОД по К2 в терминах человека (не HTTP-код СОД)."""
 
     #: `409 state_conflict`: кодов нет в актуальном составе К0-a (§5.2.1).
     UNKNOWN_SECTIONS = "unknown_sections"
+    #: `409 state_conflict`: внешний идентификатор занят другой записью (§7.1).
+    EXTERNAL_ID_MISMATCH = "external_id_mismatch"
+    #: `409 state_conflict` без распознанного `details.reason`: смысл неизвестен.
+    UNRECOGNIZED_CONFLICT = "unrecognized_state_conflict"
 
 
 #: Что человеку сказать про неизвестные разделы (§8 Г9 дословно: «обновите
@@ -75,9 +96,31 @@ UNKNOWN_SECTIONS_MESSAGE = (
     "СОД ещё нет, сначала заведите его там."
 )
 
-#: Текст, когда СОД отказал по области, но списка кодов не прислал (конверт
-#: усечён прокси): причина та же и чинится человеком так же — поэтому это тот
-#: же текст без перечисления.
+#: Второй смысл того же `409`: чинится не составом, а разбором реестра §7.1.
+EXTERNAL_ID_MISMATCH_MESSAGE = (
+    "СОД отказал: внешний идентификатор этапа уже связан с другой записью — "
+    "этап не записан. Обновление состава (К0-a) здесь не поможет: повтор той "
+    "же отправки придёт к тому же отказу. Передайте ответ СОД разработчикам — "
+    "нужен разбор реестра внешних идентификаторов (§7.1)."
+)
+
+#: Третий случай: `state_conflict` без известного `details.reason`. Честный
+#: текст: причина не детализирована, и «обновите состав» может быть ни при чём.
+UNRECOGNIZED_CONFLICT_MESSAGE = (
+    "СОД отклонил запись этапа по расхождению состояния (state_conflict) — "
+    "этап не записан. Причина в ответе СОД не детализирована, поэтому "
+    "обновление состава (К0-a) может быть ни при чём. Повторите отправку; "
+    "если отказ повторится, передайте ответ СОД разработчикам."
+)
+
+
+@dataclass(frozen=True)
+class SectionScopeRefusal:
+    """Разобранный отказ СОД: исход, текст человеку и коды области."""
+
+    outcome: str
+    message: str
+    unknown_section_codes: tuple[str, ...] = ()
 
 
 def normalize_section_scope(codes: Iterable[str] | None) -> list[str]:
@@ -94,7 +137,9 @@ def normalize_section_scope(codes: Iterable[str] | None) -> list[str]:
         ValueError: непустой вход дал пустой результат, то есть все коды пусты
             или пробельны. Молча превратить это в «этап по всем разделам»
             нельзя: человек объявил ограничение, а получил бы его отсутствие
-            (§5.2.1, «Молчаливое игнорирование запрещено»).
+            (§5.2.1, «Молчаливое игнорирование запрещено»). Одиночные пустые
+            элементы рядом с валидными кодами отбрасываются молча: область от
+            них не сужается и не расширяется.
     """
     if not codes:
         return []
@@ -128,57 +173,85 @@ def section_scope_payload(codes: Iterable[str] | None) -> dict[str, list[str]]:
     return {SECTION_SCOPE_FIELD: scope}
 
 
-def unknown_section_codes(
+def classify_section_scope_refusal(
     *,
     code: str | None,
-    reason: str | None,
+    reason: str | None = None,
     details: dict[str, object] | None = None,
-) -> list[str] | None:
-    """Разобрать `409` от СОД: это отказ по области этапа или иной конфликт?
+) -> SectionScopeRefusal | None:
+    """Разобрать `409` от СОД: что именно случилось и что сказать человеку.
 
     Признаки берутся из конверта §2.2 (тот же механизм, что в Г11), а не из
-    текста ошибки:
+    текста ошибки. Три различимых исхода — и разные тексты на каждый:
 
-    - `code == "state_conflict"` либо `details.reason` ==
-      `unknown_section_codes` — отказ валидации области (§5.2.1);
-    - `code == "idempotency_conflict"` — **другой** `409` (§5.5): та же версия
-      с другим содержимым, к составу разделов отношения не имеет;
-    - конверта нет (`code is None`) — прежнее поведение: отличить причины
-      нельзя, и подставлять диагноз про К0-a запрещено.
+    - `details.unknown_section_codes` (список) либо
+      `details.reason="unknown_section_codes"` → `UNKNOWN_SECTIONS`: раздела
+      нет в актуальном составе К0-a (§5.2.1), лечится обновлением состава;
+    - `details.reason="external_id_object_mismatch"` → `EXTERNAL_ID_MISMATCH`:
+      идентификатор занят другой записью (§7.1), состав тут ни при чём;
+    - иной `state_conflict` без распознанного `reason` → `UNRECOGNIZED_CONFLICT`:
+      честный текст «причина не детализирована», а не выдуманный диагноз.
+
+    Не перехватываются (возвращается `None`, прежний путь маппинга ошибок):
+    `idempotency_conflict` (§5.5, другой смысл) и `409` без конверта —
+    различить причины там нельзя.
 
     Args:
         code: `code` конверта §2.2 (`None`, если конверта нет).
-        reason: `details.reason` конверта.
+        reason: `details.reason` конверта (если адаптер отдал его отдельно).
         details: `details` конверта целиком.
 
     Returns:
-        Полный список неизвестных кодов (возможно пустой, если СОД его не
-        прислал) — когда отказ именно по области; `None` — во всех остальных
-        случаях (разбор остаётся прежним).
+        Разобранный отказ по К2 либо `None`, если ответ разбирается прежним
+        путём.
     """
+    envelope = dict(details or {})
+    if reason is None:
+        raw_reason = envelope.get("reason")
+        reason = raw_reason if isinstance(raw_reason, str) else None
     if code == IDEMPOTENCY_CONFLICT_CODE:
         return None
-    matched = code == STATE_CONFLICT_CODE or reason == UNKNOWN_SECTION_CODES_REASON
-    if not matched:
-        return None
-    raw = (details or {}).get(UNKNOWN_SECTION_CODES_KEY)
-    if not isinstance(raw, list):
-        return []
-    codes: list[str] = []
-    for item in raw:
-        text = str(item).strip()
-        if text and text not in codes:
-            codes.append(text)
-    return codes
+    raw_codes = envelope.get(UNKNOWN_SECTION_CODES_KEY)
+    if reason == UNKNOWN_SECTION_CODES_REASON or (
+        code == STATE_CONFLICT_CODE and isinstance(raw_codes, list)
+    ):
+        codes = _clean_codes(raw_codes if isinstance(raw_codes, list) else [])
+        return SectionScopeRefusal(
+            outcome=SectionScopeOutcome.UNKNOWN_SECTIONS.value,
+            message=unknown_sections_message(codes),
+            unknown_section_codes=tuple(codes),
+        )
+    if reason == EXTERNAL_ID_OBJECT_MISMATCH_REASON:
+        return SectionScopeRefusal(
+            outcome=SectionScopeOutcome.EXTERNAL_ID_MISMATCH.value,
+            message=EXTERNAL_ID_MISMATCH_MESSAGE,
+        )
+    if code == STATE_CONFLICT_CODE:
+        return SectionScopeRefusal(
+            outcome=SectionScopeOutcome.UNRECOGNIZED_CONFLICT.value,
+            message=UNRECOGNIZED_CONFLICT_MESSAGE,
+        )
+    return None
 
 
 def unknown_sections_message(codes: Iterable[str] | None = None) -> str:
     """Человеческий текст отказа по области: причина + что делать (+ коды).
 
     Список кодов показывается полностью (§5.2.1: «не первым найденным кодом —
-    заявка чинится одним шагом»).
+    заявка чинится одним шагом») и **один раз**: дописывать его в интерфейсе
+    повторно не нужно.
     """
-    listed = [str(code).strip() for code in (codes or []) if str(code).strip()]
+    listed = _clean_codes(codes)
     if not listed:
         return UNKNOWN_SECTIONS_MESSAGE
     return f"{UNKNOWN_SECTIONS_MESSAGE} Неизвестные коды: {', '.join(listed)}."
+
+
+def _clean_codes(raw: Iterable[object] | None) -> list[str]:
+    """Коды из ответа СОД: `trim`, без пустых, порядок сохраняется."""
+    codes: list[str] = []
+    for item in raw or []:
+        text = str(item).strip()
+        if text and text not in codes:
+            codes.append(text)
+    return codes

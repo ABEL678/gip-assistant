@@ -58,7 +58,7 @@ GUARD_STUB_MODULES = {
     "test_project_standards_routes.py": 7,
     "test_projects_routes.py": 4,
     "test_release_stage_read_routes.py": 5,
-    "test_release_stage_scope_route.py": 3,
+    "test_release_stage_scope_route.py": 6,
     "test_results_routes.py": 7,
     "test_revisions_routes.py": 10,
     "test_rfis_routes.py": 19,
@@ -93,7 +93,12 @@ BASELINE_MODULES = 21
 #: человека. Сервисные правила области (что уходит в груз) живут в
 #: `test_release_stage_section_scope.py` — без роутера и без заглушки гварда,
 #: поэтому в реестр не попадают (20 → 21 модуль, 172 → 175 тест-функций).
-BASELINE_TEST_FUNCTIONS = 175
+#: 15.12.2026 (правка по вердикту аудита Г9, M2): +3 кейса того же модуля —
+#: второй путь отправки К2 (`POST /management-decisions/{id}/send`) переносит
+#: исход отказа и не рапортует ложное «в очереди». Гвард заглушён так же, как
+#: в остальных кейсах модуля (изоляция не измеряется), поэтому 175 → 178
+#: тест-функций, модулей по-прежнему 21.
+BASELINE_TEST_FUNCTIONS = 178
 
 
 def _test_functions(tree: ast.AST) -> int:

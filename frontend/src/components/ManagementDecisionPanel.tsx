@@ -11,6 +11,7 @@ import {
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   describeApiError,
+  sectionScopeRefusal,
   type ManagementDecision,
   type ManagementDecisionStatus,
 } from "@/api/releaseStageApi"
@@ -51,6 +52,8 @@ export function ManagementDecisionPanel({ stageId }: ManagementDecisionPanelProp
 
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  // Отказ СОД по К2 (второй путь отправки): отдельный канал, не «успех».
+  const [refusal, setRefusal] = useState<string | null>(null)
 
   const pending = approve.isPending || send.isPending || updateStatus.isPending
 
@@ -66,14 +69,36 @@ export function ManagementDecisionPanel({ stageId }: ManagementDecisionPanelProp
   const handleSend = (decision: ManagementDecision) => {
     setError(null)
     setNotice(null)
+    setRefusal(null)
     send.mutate(decision.id, {
-      onSuccess: (result) =>
+      onSuccess: (result) => {
+        // `failed` при пустой очереди — не «передано»: событие не ушло и
+        // повторять его из очереди нечего (аудит Г9, M2).
+        if (result.status === "failed") {
+          setRefusal(
+            "Решение не передано: СОД отклонил вызов, повтор в очереди не создан — " +
+              (result.diagnostics.length > 0
+                ? `диагностика: ${result.diagnostics.join("; ")}`
+                : "причина в ответе СОД"),
+          )
+          return
+        }
         setNotice(
           result.status === "queued"
             ? "Решение передано, часть вызовов в очереди на повтор"
             : "Решение передано в СОД",
-        ),
-      onError: (err) => setError(describeApiError(err)),
+        )
+      },
+      onError: (err) => {
+        // Отказ СОД по К2 приходит `409` с разобранным исходом: показываем
+        // текст ответа, а не «ошибка запроса» (тот же разбор, что у sync).
+        const scopeRefusal = sectionScopeRefusal(err)
+        if (scopeRefusal) {
+          setRefusal(scopeRefusal.message)
+          return
+        }
+        setError(describeApiError(err))
+      },
     })
   }
 
@@ -150,6 +175,11 @@ export function ManagementDecisionPanel({ stageId }: ManagementDecisionPanelProp
         {error && (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+        {refusal && (
+          <Alert variant="destructive">
+            <AlertDescription>{refusal}</AlertDescription>
           </Alert>
         )}
         {notice && (

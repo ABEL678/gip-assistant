@@ -655,13 +655,22 @@ sync/` и scope `release-stage:sync` не менялись. Правила гр�
 поля **нет** («все разделы»; пустой массив не отправляется никогда), `null` тоже
 не отправляется, непустой список — `trim` + дедупликация с сохранением порядка;
 «все коды пусты» → `ValueError` → `400` до сети (молча расширить ограничение до
-«всех разделов» запрещено §5.2.1). Разбор отказа — по конверту §2.2, тем же
-механизмом, что в Г11: `SpineSyncService` ловит `SpinePayloadConflictError` и
-отличает `state_conflict` либо `details.reason="unknown_section_codes"` (исход
-`unknown_sections`, текст «раздел не найден в СОД — обновите состав (К0-a) и
-повторите» + полный список кодов) от второго смысла того же `409`
-(`idempotency_conflict`, §5.5). Роут отдаёт `409` через `JSONResponse`, а не
-`raise`: иначе `get_db_session` откатил бы строку `spine_call_log`. В
+«всех разделов» запрещено §5.2.1). Груз несёт все обязательные поля §5.2 —
+включая `status` (без него приёмная сторона отвечает `422`), плановые и
+фактические границы. Разбор отказа — по конверту §2.2, тем же механизмом, что в
+Г11: `SpineSyncService` ловит `SpinePayloadConflictError`, и
+`classify_section_scope_refusal` различает **три** смысла одного кода —
+`state_conflict` + `details.unknown_section_codes` (исход `unknown_sections`,
+текст «раздел не найден в СОД — обновите состав (К0-a) и повторите» + полный
+список кодов), `state_conflict` + `details.reason="external_id_object_mismatch"`
+(исход `external_id_mismatch`: идентификатор занят другой записью §7.1, состав
+здесь не поможет) и `state_conflict` без распознанного `reason` (исход
+`unrecognized_state_conflict`: честное «причина не детализирована»); четвёртый
+смысл — `idempotency_conflict` (§5.5) — идёт прежним путём `errors.py`. Оба пути
+отправки К2 (`/release-stages/{id}/sync` и `/management-decisions/{id}/send`)
+переносят исход одним помощником роута; `status="queued"` ставится только при
+непустом `outbox_ids`, иначе `failed`. Роут отдаёт `409` через `JSONResponse`, а
+не `raise`: иначе `get_db_session` откатил бы строку `spine_call_log`. В
 `spine_outbox` такой отказ **не** ставится — это решение СОД по факту состава, а
 не недоставка; повторять его из очереди вслепую нельзя.
 

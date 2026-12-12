@@ -337,25 +337,39 @@
   разделы» = поле отсутствует (`null` тоже не отправляем); непустой список
   уходит как есть с дедупликацией и `trim`; дефект «все коды пусты» → `400` до
   сети (молча расширять область до «всех разделов» нельзя).
-- ✅ **Разбор `409` (§5.2.1).** `state_conflict` + `details.unknown_section_codes`
-  → `409` с человеческим текстом «СОД не нашёл в составе разделы из области
-  этапа — обновите состав (К0-a) и повторите отправку» и полным списком кодов;
+- ✅ **Разбор `409` (§5.2.1, §7.1).** Причин у одного кода несколько, и тексты
+  разные: `state_conflict` + `details.unknown_section_codes` → `409` с
+  человеческим текстом «СОД не нашёл в составе разделы из области этапа —
+  обновите состав (К0-a) и повторите отправку» и полным списком кодов;
+  `details.reason="external_id_object_mismatch"` → `409` с честным «идентификатор
+  занят другой записью, состав тут не поможет»; `state_conflict` без
+  распознанного `reason` → общий честный текст «причина не детализирована».
   **не** очередь и **не** «сбой сети». Остальные `409` (в первую очередь
   `idempotency_conflict`, §5.5), `422`, `403`, `404` — прежнее поведение.
+- ✅ **Груз К2 полон по §5.2:** обязательные поля (включая `status` —
+  `plan`/`in_progress`/`accepted`/`closed`/`cancelled`) и плановые границы;
+  фактическая рамка (`actual_start_date`/`actual_end_date`) — необязательными
+  полями. Без `status` приёмная сторона отвечала `422 payload_rejected` на любой
+  К2 (аудит Г9, M3).
 - ✅ **UI:** карточка «Область этапа» на странице этапа (`SectionScopeCard`) —
   область показана как ограничение, пустая область объяснена как «все разделы,
-  поле не отправляется»; отказ по области выводится сообщением СОД со списком
-  кодов, а не «ошибкой запроса».
+  поле не отправляется»; отказ по К2 выводится сообщением СОД (список кодов уже
+  в тексте, второй раз не дописывается) в отдельном предупреждении, а не
+  «ошибкой запроса» и не в канале успеха.
 - ✅ **Файлы:** новый `backend/src/domain/value_objects/release_stage_scope.py`,
   правки `domain/services/spine_sync_service.py`, `domain/value_objects/spine.py`
   (`K2PushResult` += `outcome`/`message`/`unknown_section_codes`),
   `application/dto/management_decision.py` (`SpineSyncResult`), 
   `adapters/api/routes/spine.py`, `frontend/src/api/releaseStageApi.ts`,
-  `frontend/src/pages/ReleaseStagePage.tsx`.
-- ✅ **Тесты:** +15 в `backend/tests/test_release_stage_section_scope.py` (`[]` не
-  уходит; `null`/отсутствие; список с дедупликацией; `409` известные/неизвестные
-  коды разными текстами; `idempotency_conflict`/`422` — прежнее поведение;
-  роут `409`/`200`). Существующие тесты не удалялись и не менялись.
+  `frontend/src/pages/ReleaseStagePage.tsx`,
+  `frontend/src/components/ManagementDecisionPanel.tsx`.
+- ✅ **Тесты:** +17 (пакет Г9 — +14: 11 сервисных в
+  `backend/tests/test_release_stage_section_scope.py` (`[]` не уходит;
+  `null`/отсутствие; список с дедупликацией; состав груза §5.2 со `status`;
+  три причины `409` разными текстами; `idempotency_conflict`/`422` — прежнее
+  поведение) и 3 роут-кейса в `backend/tests/test_release_stage_scope_route.py`,
+  плюс +3 кейса второго пути К2 там же — по вердикту аудита Г9). Существующие
+  тесты не удалялись и не ослаблялись.
 - ⏳ **Не входило (следующий пакет):** Г10 — разбор отчёта о покрытии в К3
   (`coverage_applied`, `section_scope` эхо, `section_coverage[]`,
   `uncovered_sections[]`, `out_of_scope_waves`).
@@ -959,10 +973,50 @@ DecisionLink), не смешиваются с 6.11a–e.
   изоляция этими кейсами не измеряется. Существующие тесты не удалялись и не
   менялись, кроме самого реестра долга.
 - ✅ **Проверки:** `pytest backend/tests/ -q` — **1596 passed, 0 failed, 0 errors**
-  (2:11); `ruff check backend/` — 23 (baseline 23, новых нет);
+  (2:11; после правок по вердикту аудита — **1604 passed**, 1:49);
+  `ruff check backend/` — 23 (baseline 23, новых нет);
   `npx tsc -p tsconfig.app.json --noEmit` — чисто; `npm run build` — зелёный
   (`tsc -b` + `vite build`, 2968 модулей).
 - ⏳ **Дальше:** Г10 — разбор отчёта о покрытии разделов в К3 (§5.8).
+
+### 15.12.2026 — правки по вердикту аудита пакета Г9 (3 MAJOR / 11 MINOR / 8 INFO)
+
+Аудит (`docs/audit/2026-12-15-gip-g9-section-scope.md`) вынес CHANGES REQUIRED:
+`409` классифицировался по одному коду конверта (ложный диагноз на соседнем
+смысле того же кода), второй путь отправки К2 терял разобранный исход и
+рапортовал «в очереди» при пустой очереди, груз К2 не нёс обязательного
+`status` (приёмная сторона отвечала `422` на любой К2). Контрактные имена,
+путь, scope и правила области (`[]` не отправляется; `null`/отсутствие = все
+разделы) не менялись.
+
+- ✅ **M1 — три причины `409` различаются.**
+  `release_stage_scope.classify_section_scope_refusal` возвращает исход и текст:
+  `unknown_sections` (`details.unknown_section_codes` либо
+  `details.reason="unknown_section_codes"`) — «обновите состав (К0-a) и
+  повторите»; `external_id_mismatch` (`details.reason=
+  "external_id_object_mismatch"`, §7.1) — «идентификатор занят другой записью,
+  состав тут не поможет»; `unrecognized_state_conflict` (иной `state_conflict`) —
+  «причина не детализирована». `idempotency_conflict` и `409` без конверта идут
+  прежним путём `errors.py`.
+- ✅ **M2 — второй путь К2 без тихого успеха.** Роут
+  `POST /api/management-decisions/{id}/send` переносит `outcome`/`message`/
+  `unknown_section_codes` тем же помощником, что `/release-stages/{id}/sync`
+  (`_carry_k2_outcome`), отвечает `409` при отказе и ставит `status="queued"`
+  **только** при непустом `outbox_ids` (иначе `failed`). Тот же разбор показан
+  в `ManagementDecisionPanel`, а не только в UI синхронизации этапа.
+- ✅ **M3 — груз К2 полон по §5.2.** Добавлены `status` (обязательное поле) и
+  фактическая рамка `actual_start_date`/`actual_end_date`; плановая рамка была.
+  Покрыто тестом `test_k2_payload_has_all_required_fields` (состав груза
+  сверяется с перечнем обязательных полей §5.2).
+- ✅ **MINOR:** один текст отказа без повторного перечисления кодов (m1);
+  отказ выведен в отдельное предупреждение, не в канал успеха (m2); удалён
+  висячий комментарий (m3); докстрока нормализации говорит правду про пустые
+  коды (m4, и `API.md`); текст про очистку области не обещает несуществующей
+  формы (m5); тип роута `-> SpineSyncResult | JSONResponse` (m6); докстрока
+  `SpinePayloadConflictError` описывает все три смысла (m7); счётчик тестов в
+  `TASKS.md` исправлен (m8); `API.md` приведён к факту, включая
+  `status="rejected"` (m9); тест без `await` больше не объявлен `async` (m10);
+  имя роут-кейса соответствует проверке (m11).
 
 ### 15.12.2026 — правки по вердикту аудита пакета Г11 (1 BLOCKER / 3 MAJOR / 10 MINOR / 6 INFO)
 
@@ -2857,7 +2911,7 @@ API не проверялся нигде, кроме трёх точечных �
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 1596 passed + 0 xfailed (15.12.2026, прогон после пакета Г9: +14 — `test_release_stage_section_scope.py` (11, сервис) и `test_release_stage_scope_route.py` (3, роут); 0 failed, 0 errors, 2:11) | — |
+| Тесты pytest (backend) | 1604 passed + 0 xfailed (15.12.2026, прогон после правок по вердикту аудита Г9: 1596 + 8 — 5 сервисных в `test_release_stage_section_scope.py` (состав груза §5.2, три причины `409`) и 3 роут-кейса второго пути К2 в `test_release_stage_scope_route.py`; 0 failed, 0 errors, 1:49) | — |
 | `ruff check backend/` | 23 (baseline 23; в изменённых файлах чистого старта — 0) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
 | Таблиц в БД | 55 = 53 прикладных + `alembic_version` + `alembic_seed_sections` (15.12.2026, сверено с живой базой; правки по аудиту Г11: +1 — `spine_assignment`) | — |

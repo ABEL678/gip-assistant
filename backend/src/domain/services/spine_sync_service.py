@@ -103,9 +103,8 @@ from backend.src.domain.value_objects.enums import (
 )
 from backend.src.domain.value_objects.release_stage_scope import (
     SectionScopeOutcome,
+    classify_section_scope_refusal,
     section_scope_payload,
-    unknown_section_codes,
-    unknown_sections_message,
 )
 from backend.src.domain.value_objects.spine import (
     ExternalStructure,
@@ -583,11 +582,23 @@ class SpineSyncService:
             "external_id": stage_external_id,
             "stage": stage.stage.value,
             "name": stage.name,
+            # Состояние этапа — поле §5.2 «обяз. да»: без него приёмная
+            # сторона отвечает `422 payload_rejected` на **любой** К2, то есть
+            # ни рамка, ни область до записи не доходят (аудит Г9, M3).
+            "status": stage.status.value,
             "planned_start_date": stage.planned_start_date.isoformat()
             if stage.planned_start_date
             else None,
             "planned_end_date": stage.planned_end_date.isoformat()
             if stage.planned_end_date
+            else None,
+            # Фактическая рамка — границы этапа по §5.2 (необязательные поля:
+            # `null` значит «факта ещё нет», а не «не передали»).
+            "actual_start_date": stage.actual_start_date.isoformat()
+            if stage.actual_start_date
+            else None,
+            "actual_end_date": stage.actual_end_date.isoformat()
+            if stage.actual_end_date
             else None,
             "milestones": milestone_payload,
             "goal_candidate": candidate_payload,
@@ -634,38 +645,48 @@ class SpineSyncService:
         try:
             response = await self._call_service.execute(request)
         except SpinePayloadConflictError as err:
-            # 409 от СОД на К2 (пакет Г9, §5.2.1/§5.5): два разных смысла одного
-            # кода, и человеку их нельзя показывать одинаково.
+            # 409 от СОД на К2 (пакет Г9, §5.2.1/§7.1/§5.5): один HTTP-код
+            # несёт несколько разных смыслов, и человеку их нельзя показывать
+            # одинаково.
             #
             # - `state_conflict` + `details.unknown_section_codes` — «кода нет в
             #   актуальном составе К0-a»: запись не создана, лечится
-            #   обновлением состава и повтором того же груза. Разбирается здесь
-            #   в человеческий исход (§8 Г9: «обновите К0-a и повторите», а не
-            #   сбой сети);
+            #   обновлением состава и повтором того же груза (§8 Г9: «обновите
+            #   К0-a и повторите», а не сбой сети);
+            # - `state_conflict` + `details.reason="external_id_object_mismatch"`
+            #   — идентификатор этапа занят другой записью (§7.1): обновление
+            #   состава тут не лечит, поэтому и текст другой (аудит Г9, M1);
+            # - `state_conflict` без распознанного `reason` — общее честное
+            #   «причина не детализирована», а не выдуманный диагноз;
             # - `idempotency_conflict` и 409 без конверта — прежнее поведение:
             #   исключение уходит в общий маппинг ошибок спайна. Подставлять
             #   здесь диагноз про К0-a значило бы врать о причине (§5.5).
-            codes = unknown_section_codes(
+            refusal = classify_section_scope_refusal(
                 code=err.code, reason=err.reason, details=err.details
             )
-            if codes is None:
+            if refusal is None:
                 raise
             logger.warning(
-                "К2: СОД не нашёл разделы области этапа %s: %s",
+                "К2: СОД отклонил этап %s (%s): %s",
                 stage_external_id,
-                ", ".join(codes) or "список не прислан",
+                refusal.outcome,
+                ", ".join(refusal.unknown_section_codes) or "список не прислан",
             )
+            if refusal.outcome == SectionScopeOutcome.UNKNOWN_SECTIONS.value:
+                diagnostic = (
+                    "СОД не нашёл в составе разделы области этапа: "
+                    + (", ".join(refusal.unknown_section_codes) or "список не прислан")
+                )
+            else:
+                diagnostic = f"СОД отклонил запись этапа: {refusal.outcome}"
             return K2PushResult(
                 status=SpineCallStatus.FAILED,
                 external_ids=external_ids,
                 call_key=call_key,
-                outcome=SectionScopeOutcome.UNKNOWN_SECTIONS.value,
-                message=unknown_sections_message(codes),
-                unknown_section_codes=codes,
-                diagnostics=[
-                    "СОД не нашёл в составе разделы области этапа: "
-                    + (", ".join(codes) or "список не прислан")
-                ],
+                outcome=refusal.outcome,
+                message=refusal.message,
+                unknown_section_codes=list(refusal.unknown_section_codes),
+                diagnostics=[diagnostic],
             )
         except (SpineUnavailableError, SpineNotFoundError) as err:
             # См. комментарий в push_backlog_items: 404 сохраняет прежний путь

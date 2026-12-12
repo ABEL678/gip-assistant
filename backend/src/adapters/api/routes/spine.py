@@ -67,10 +67,7 @@ from backend.src.domain.value_objects.enums import (
     UnknownStageError,
 )
 from backend.src.domain.value_objects.permissions import Operation
-from backend.src.domain.value_objects.release_stage_scope import (
-    SectionScopeOutcome,
-)
-from backend.src.domain.value_objects.spine import GoalCandidate
+from backend.src.domain.value_objects.spine import GoalCandidate, K2PushResult
 from backend.src.domain.value_objects.spine_assignment import (
     OUTCOME_HTTP_STATUS,
 )
@@ -194,6 +191,62 @@ def _bad_request(err: Exception) -> HTTPException:
     )
 
 
+def _carry_k2_outcome(result: SpineSyncResult, k2: K2PushResult) -> None:
+    """Перенести разобранный отказ СОД по области/этапу в тело ответа.
+
+    Один помощник на **оба** пути отправки К2 (`/release-stages/{id}/sync` и
+    `/management-decisions/{id}/send`): разбор исхода живёт в домене
+    (`classify_section_scope_refusal`), и оба роута обязаны показать человеку
+    одно и то же. Иначе второй путь терял `outcome`/`message` и рапортовал
+    «в очереди» при пустой очереди (аудит Г9, M2).
+    """
+    result.outcome = k2.outcome
+    result.message = k2.message
+    result.unknown_section_codes = list(k2.unknown_section_codes)
+
+
+def _mark_sync_status(result: SpineSyncResult) -> None:
+    """Итоговый `status` тела по фактическим статусам контрактов.
+
+    `queued` ставится **только** когда событие действительно положено в
+    `spine_outbox` (есть `outbox_ids`). Отказ СОД по факту состава или иной
+    неуспех без очереди — `failed`: повторять из очереди нечего, и «в
+    очереди» было бы ложным утверждением (§8 Г9, «нет тихого успеха»).
+    """
+    statuses = {result.k1_status, result.k2_status} - {None}
+    if "failed" in statuses:
+        result.status = "queued" if result.outbox_ids else "failed"
+    elif statuses == {"skipped"}:
+        result.status = "skipped"
+
+
+def _rejection_response(result: SpineSyncResult) -> JSONResponse | None:
+    """Отказ СОД, разобранный в домене: `409` тем же телом, что у успеха.
+
+    `409`, а не `202 queued`: запрос до СОД дошёл и был отвергнут по факту,
+    повторять его вслепую из очереди нельзя — сначала человек разбирает
+    причину (§8 Г9). `raise HTTPException` откатил бы транзакцию вместе со
+    строкой `spine_call_log`, поэтому `JSONResponse` (то же решение, что у Г11
+    и pull К0/К3/К4/К5).
+    """
+    if not result.outcome:
+        return None
+    result.status = "rejected"
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content=result.model_dump(mode="json"),
+    )
+
+
+def _finish_sync(result: SpineSyncResult) -> SpineSyncResult | JSONResponse:
+    """Единая концовка отправки К1/К2: отказ → `409`, иначе `status`."""
+    rejection = _rejection_response(result)
+    if rejection is not None:
+        return rejection
+    _mark_sync_status(result)
+    return result
+
+
 @router.post(
     "/release-stages/{stage_id}/sync",
     response_model=SpineSyncResult,
@@ -205,7 +258,7 @@ async def sync_release_stage(
     user: CurrentUserDep,
     stage_repo: ReleaseStageRepoDep,
     sync_service: SpineSyncServiceDep,
-) -> Any:
+) -> SpineSyncResult | JSONResponse:
     require_gip_or_admin(user)
     stage = await stage_repo.get(stage_id)
     if stage is None:
@@ -248,9 +301,7 @@ async def sync_release_stage(
             # расхождение состава. Разбор — в домене, здесь только перенос
             # исхода в HTTP: тело то же, что у успеха, чтобы UI не разбирал
             # axios-ошибку и не показывал «ошибку запроса» вместо причины.
-            result.outcome = k2.outcome
-            result.message = k2.message
-            result.unknown_section_codes = list(k2.unknown_section_codes)
+            _carry_k2_outcome(result, k2)
     except UnknownStageError:
         # Дефект строки (`UnknownStageError`) не должен уходить в `400`
         # «плохой запрос»: клиент не виноват в дефекте своих данных. Правка
@@ -260,25 +311,9 @@ async def sync_release_stage(
     except ValueError as err:
         raise _bad_request(err) from err
 
-    statuses = {result.k1_status, result.k2_status} - {None}
-    if "failed" in statuses:
-        result.status = "queued"
-    elif statuses == {"skipped"}:
-        result.status = "skipped"
-    if result.outcome == SectionScopeOutcome.UNKNOWN_SECTIONS.value:
-        # `409`, а не `202 queued`: запрос до СОД дошёл и был отвергнут по
-        # факту состава, повторять его вслепую из очереди нельзя — сначала
-        # человек обновляет К0-a (§8 Г9). `raise HTTPException` откатил бы
-        # транзакцию вместе со строкой `spine_call_log`, поэтому `JSONResponse`
-        # (то же решение, что у Г11 и pull К0/К3/К4/К5).
-        # `status` не «queued»: в очередь ничего не положено (см. `outbox_ids`),
-        # иначе тело противоречило бы само себе.
-        result.status = "rejected"
-        return JSONResponse(
-            status_code=status.HTTP_409_CONFLICT,
-            content=result.model_dump(mode="json"),
-        )
-    return result
+    # Отказ → `409` (`status="rejected"`), иначе `status` по факту: `queued`
+    # только при непустой очереди (§8 Г9: «нет тихого успеха»).
+    return _finish_sync(result)
 
 
 @router.post(
@@ -310,12 +345,12 @@ async def send_management_decision(
     decision_id: UUID,
     user: CurrentUserDep,
     service: ManagementDecisionServiceDep,
-) -> SpineSyncResult:
+) -> SpineSyncResult | JSONResponse:
     require_gip_or_admin(user)
     if await service.get(decision_id) is None:
         raise _not_found(f"ManagementDecision {decision_id} not found")
     try:
-        k1, k2, decision = await service.send(decision_id, user)
+        k1, k2, _decision = await service.send(decision_id, user)
     except ValueError as err:
         raise _bad_request(err) from err
 
@@ -329,12 +364,13 @@ async def send_management_decision(
         result.outbox_ids.append(k1.outbox_id)
     if k2.outbox_id:
         result.outbox_ids.append(k2.outbox_id)
-    statuses = {k1.status.value, k2.status.value}
-    if "failed" in statuses:
-        result.status = "queued"
-    if decision.status.value == "sent":
-        result.status = "ok" if "failed" not in statuses else "queued"
-    return result
+    # Второй путь отправки К2 разбирает отказ **тем же** помощником, что и
+    # `/release-stages/{id}/sync`: `ManagementDecisionService.send()` вызывает
+    # тот же `push_release_stage_calendar`, поэтому исход уже разобран в
+    # домене. Раньше он здесь терялся, и человек видел `status="queued"` при
+    # пустой очереди вместо причины отказа (аудит Г9, M2).
+    _carry_k2_outcome(result, k2)
+    return _finish_sync(result)
 
 
 @router.patch(

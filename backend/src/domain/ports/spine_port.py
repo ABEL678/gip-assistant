@@ -67,7 +67,23 @@ class SpinePayloadRejectedError(SpineError):
 
 
 class SpinePayloadConflictError(SpineError):
-    """409: конфликт идемпотентности (тот же ключ, другое тело)."""
+    """409: доменный конфликт, а не отказ формы — смыслов несколько.
+
+    Три различимых смысла одного кода (разбираются по `code`/`details.reason`,
+    а не по тексту ошибки):
+
+    - конфликт идемпотентности (тот же ключ, другое тело, §5.5);
+    - «кода нет в актуальном составе К0-a» — `state_conflict` с
+      `details.unknown_section_codes` (§5.2.1): лечится обновлением состава и
+      повтором того же груза;
+    - «внешний идентификатор уже связан с другой записью» — `state_conflict` с
+      `details.reason="external_id_object_mismatch"` (§7.1): состав тут ни при
+      чём, нужен разбор реестра.
+
+    Человеческие тексты на каждый смысл — в
+    `value_objects/release_stage_scope.py` (`classify_section_scope_refusal`),
+    тот же приём, что у Г11.
+    """
 
 
 class SpineNotFoundError(SpineError):

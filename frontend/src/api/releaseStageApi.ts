@@ -323,13 +323,33 @@ export interface SpineSyncResult {
 }
 
 /**
- * Отказ СОД по области этапа (§5.2.1, §8 Г9).
+ * Отказ СОД по К2 (§5.2.1, §7.1, §8 Г9).
  *
- * Один исход: `unknown_sections` — `409 state_conflict`, кода нет в актуальном
- * составе К0-a. Это **не** сбой сети и не отказ схемы: этап просто не записан,
- * лечится обновлением состава и повтором того же действия.
+ * `state_conflict` — семейство доменных конфликтов, поэтому исходов три и
+ * тексты у них разные (аудит Г9, M1):
+ * - `unknown_sections` — кода нет в актуальном составе К0-a: лечится
+ *   обновлением состава и повтором того же действия;
+ * - `external_id_mismatch` — внешний идентификатор занят другой записью в СОД
+ *   (§7.1): обновление состава не поможет, нужен разбор на стороне СОД;
+ * - `unrecognized_state_conflict` — причина не детализирована: честный общий
+ *   текст, а не выдуманный диагноз.
+ *
+ * Это **не** сбой сети и не отказ схемы: этап просто не записан.
  */
-export type SectionScopeOutcome = "unknown_sections"
+export type SectionScopeOutcome =
+  | "unknown_sections"
+  | "external_id_mismatch"
+  | "unrecognized_state_conflict"
+
+const SECTION_SCOPE_OUTCOMES: readonly SectionScopeOutcome[] = [
+  "unknown_sections",
+  "external_id_mismatch",
+  "unrecognized_state_conflict",
+]
+
+function isSectionScopeOutcome(value: unknown): value is SectionScopeOutcome {
+  return SECTION_SCOPE_OUTCOMES.includes(value as SectionScopeOutcome)
+}
 
 /** Разобранный отказ по области — то, что человеку нужно показать. */
 export interface SectionScopeRefusal {
@@ -339,11 +359,13 @@ export interface SectionScopeRefusal {
 }
 
 /**
- * Узнать в ошибке запроса отказ СОД по области этапа.
+ * Узнать в ошибке запроса отказ СОД по К2.
  *
  * Возвращает `null` для всех остальных ответов (другие `409`, `422`, `403`,
  * `404`, сеть): их разбор остаётся прежним, и подменять их диагнозом про К0-a
- * нельзя — причина другая (§5.2.1, «Почему 409, а не 422»).
+ * нельзя — причина другая (§5.2.1, «Почему 409, а не 422»). Текст берётся из
+ * ответа **как есть**: список кодов в нём уже полный, дописывать его повторно
+ * не нужно.
  */
 export function sectionScopeRefusal(
   error: unknown,
@@ -360,7 +382,7 @@ export function sectionScopeRefusal(
     message?: unknown
     unknown_section_codes?: unknown
   }
-  if (candidate.outcome !== "unknown_sections") return null
+  if (!isSectionScopeOutcome(candidate.outcome)) return null
   if (typeof candidate.message !== "string" || !candidate.message.trim()) {
     return null
   }
@@ -368,7 +390,7 @@ export function sectionScopeRefusal(
     ? candidate.unknown_section_codes.map((code) => String(code))
     : []
   return {
-    outcome: "unknown_sections",
+    outcome: candidate.outcome,
     message: hideUuids(candidate.message),
     unknownSectionCodes: codes,
   }

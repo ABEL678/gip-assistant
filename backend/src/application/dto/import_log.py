@@ -46,7 +46,11 @@ class ImportConfirm(BaseModel):
 
 
 class ImportLogRead(BaseModel):
-    """Лог импорта (GET /api/projects/{id}/import-logs)."""
+    """Лог импорта (GET /api/projects/{id}/import-logs).
+
+    `status=None` + `status_raw` — статус строки не распознан (терпимое
+    чтение, решение владельца M-3); `status_raw` у здоровой строки — `null`.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -55,7 +59,9 @@ class ImportLogRead(BaseModel):
     filename: str | None
     rows_imported: int
     rows_failed: int
-    status: ImportStatus
+    status: ImportStatus | None = None
+    #: Фактический код нераспознанного статуса (`null` у здоровой строки).
+    status_raw: str | None = None
     column_mapping: dict | None
     error_details: dict | None
     imported_at: datetime

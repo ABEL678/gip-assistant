@@ -12,7 +12,9 @@ export interface CrossTask {
   project_id: string
   from_section_code: string
   to_section_code: string
-  status: CrossTaskStatus
+  // null — статус строки не распознан (терпимое чтение, решение M-3)
+  status: CrossTaskStatus | null
+  status_raw: string | null
   description: string | null
   created_at: string
   updated_at: string
@@ -23,7 +25,8 @@ export interface CrossTaskTask {
   project_id: string
   title: string
   description: string | null
-  status: string
+  status: string | null
+  status_raw: string | null
   assignee_id: string | null
   deadline: string | null
   section_code: string | null

@@ -255,6 +255,85 @@ def enum_from_db[EnumT: StrEnum](
         ) from err
 
 
+def status_from_db[EnumT: StrEnum](
+    enum_class: type[EnumT],
+    value: object,
+    *,
+    field: str,
+    object_label: str,
+) -> tuple[EnumT | None, str | None]:
+    """Терпимое чтение статуса: `(член перечисления, None)` либо `(None, код)`.
+
+    Решение владельца M-3 (пакет «долг №2»): политика единая для трёх
+    сущностей — `tasks.status`, `import_logs.status`, `cross_tasks.status` —
+    и совпадает с уже принятой для `projects.stage` (аудит Г12, S-1):
+
+    - значение из перечня → член перечисления, сырой код `None`;
+    - значение вне перечня → `None` + сырой код в отдельном поле (`status_raw`,
+      как `stage_raw` у проекта). Список не пустеет, ответ не падает: дефект
+      виден клиенту именно как «статус неизвестен».
+
+    Терпимость только на **чтении**: запись строки с нераспознанным статусом
+    отвергается внятным отказом (`status_for_write`), молчаливая подстановка
+    первого члена перечисления запрещена (правило Д2).
+
+    Args:
+        enum_class: доменное перечисление колонки (`TaskStatus`, …).
+        value: значение из строки БД (может быть уже членом перечисления).
+        field: имя колонки для лога и отказа (`tasks.status`, …).
+        object_label: человекочитаемое имя объекта («задача <id>»).
+
+    Returns:
+        Пару `(член перечисления | None, сырой код | None)`; ровно один
+        элемент пары не `None`.
+    """
+    try:
+        member = enum_from_db(
+            enum_class, value, field=field, object_label=object_label
+        )
+    except UnknownEnumValueError as err:
+        return None, safe_stage_code(err.value) or None
+    return member, None
+
+
+def status_for_write[EnumT: StrEnum](
+    enum_class: type[EnumT],
+    status: EnumT | None,
+    status_raw: str | None,
+    *,
+    field: str,
+    object_label: str,
+) -> EnumT:
+    """Статус для записи строки; строка с нераспознанным статусом — отказ.
+
+    Изменять строку, у которой статус не распознан при чтении (`status=None`,
+    сырой код в `status_raw`), нельзя: иначе запись либо потеряла бы дефект
+    (NULL вместо фактического значения), либо выдала бы `500` из ограничения
+    БД. Отказ несёт строку и значение — по ним дефект данных находится.
+
+    Args:
+        enum_class: доменное перечисление колонки.
+        status: статус сущности из чтения (`None` — нераспознан).
+        status_raw: фактический код нераспознанного статуса.
+        field: имя колонки для ответа (`tasks.status`, …).
+        object_label: человекочитаемое имя объекта со строкой («задача <id>»).
+
+    Returns:
+        Член перечисления — значение для записи.
+
+    Raises:
+        UnknownEnumValueError: статус строки не распознан (дефект данных).
+    """
+    if status is None:
+        raise UnknownEnumValueError(
+            status_raw if status_raw is not None else "",
+            field=field,
+            enum_class=enum_class,
+            object_label=object_label,
+        )
+    return status
+
+
 class TaskStatus(StrEnum):
     """Статус задачи."""
 

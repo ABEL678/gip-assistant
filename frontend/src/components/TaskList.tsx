@@ -217,15 +217,21 @@ export function TaskList({ projectId }: TaskListProps) {
                   </TableCell>
                   <TableCell>
                     <Select
-                      value={task.status}
+                      value={task.status ?? undefined}
                       onValueChange={(v) => handleStatusChange(task.id, v as TaskStatus)}
                     >
                       <SelectTrigger className="h-8">
                         <SelectValue>
                           <span
-                            className={`inline-block px-2 py-0.5 rounded text-xs ${TASK_STATUS_COLORS[task.status]}`}
+                            className={`inline-block px-2 py-0.5 rounded text-xs ${
+                              task.status
+                                ? TASK_STATUS_COLORS[task.status]
+                                : "bg-red-100 text-red-800"
+                            }`}
                           >
-                            {TASK_STATUS_LABELS[task.status]}
+                            {task.status
+                              ? TASK_STATUS_LABELS[task.status]
+                              : `Неизвестный статус (${task.status_raw ?? "—"})`}
                           </span>
                         </SelectValue>
                       </SelectTrigger>

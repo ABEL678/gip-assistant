@@ -9,12 +9,20 @@ from backend.src.domain.value_objects.enums import RfiState, TaskStatus
 
 @dataclass
 class Task:
-    """Задача."""
+    """Задача.
+
+    `status=None` — статус строки не распознан (терпимое чтение, решение
+    владельца M-3): фактический код лежит в `status_raw`, запись такой строки
+    отвергается (`enums.status_for_write`). У здоровой строки `status` —
+    член `TaskStatus`, `status_raw` — `None`.
+    """
 
     project_id: UUID
     title: str
     description: str | None = None
-    status: TaskStatus = TaskStatus.NOT_STARTED
+    status: TaskStatus | None = TaskStatus.NOT_STARTED
+    #: Фактический код нераспознанного статуса (`None` у здоровой строки).
+    status_raw: str | None = None
     assignee_id: UUID | None = None
     deadline: date | None = None
     section_code: str | None = None  # от кого (источник задания)

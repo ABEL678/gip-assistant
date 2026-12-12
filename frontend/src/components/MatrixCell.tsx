@@ -19,7 +19,12 @@ export function MatrixCell({
   let count = ""
 
   if (crossTask) {
-    cellClass = `${CROSS_TASK_STATUS_COLORS[crossTask.status]} hover:opacity-80 cursor-pointer`
+    // null — статус строки не распознан (терпимое чтение, решение M-3):
+    // ячейка красится нейтрально-предупреждающим цветом, страница не падает.
+    const statusColors = crossTask.status
+      ? CROSS_TASK_STATUS_COLORS[crossTask.status]
+      : "bg-red-100 text-red-800 border-red-300"
+    cellClass = `${statusColors} hover:opacity-80 cursor-pointer`
     label = "●"
     // Счётчик задач из description (формат: "Задач: N, просрочено: M, готово: K")
     if (crossTask.description) {

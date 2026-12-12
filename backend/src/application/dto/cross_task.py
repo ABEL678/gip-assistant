@@ -24,12 +24,18 @@ class CrossTaskUpdate(BaseModel):
 
 
 class CrossTaskRead(CrossTaskBase):
-    """Чтение (GET /api/cross-tasks/{id})."""
+    """Чтение (GET /api/cross-tasks/{id}).
+
+    `status=None` + `status_raw` — статус строки не распознан (терпимое
+    чтение, решение владельца M-3); у здоровой строки `status_raw` = `null`.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
     project_id: uuid.UUID
-    status: CrossTaskStatus
+    status: CrossTaskStatus | None = None
+    #: Фактический код нераспознанного статуса (`null` у здоровой строки).
+    status_raw: str | None = None
     created_at: datetime
     updated_at: datetime

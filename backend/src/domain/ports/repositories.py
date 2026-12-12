@@ -57,6 +57,7 @@ from backend.src.domain.value_objects.enums import (
     ManagementDecisionStatus,
     ProjectStandardType,
     SpineContract,
+    TaskStatus,
 )
 
 
@@ -127,8 +128,21 @@ class TaskRepository(ABC):
 
     @abstractmethod
     async def get_by_project(
-        self, project_id: UUID, limit: int = 500, offset: int = 0
-    ) -> list[Task]: ...
+        self,
+        project_id: UUID,
+        limit: int = 500,
+        offset: int = 0,
+        status: TaskStatus | None = None,
+    ) -> list[Task]:
+        """Задачи проекта; список — терпимое чтение статуса (M-3).
+
+        Строка с нераспознанным `tasks.status` не роняет список: приходит с
+        `status=None` и фактическим кодом в `status_raw`. Фильтр по
+        конкретному статусу (`status=<член TaskStatus>`) такие строки **не**
+        показывает — они не относятся ни к одному статусу перечня; общий
+        список (без фильтра) показывает их всегда.
+        """
+        ...
 
     @abstractmethod
     async def get_overdue(self, as_of: date | None = None) -> list[Task]: ...

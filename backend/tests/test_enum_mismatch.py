@@ -47,9 +47,15 @@ from backend.src.adapters.db.repositories.project_repo import (
     SqlAlchemyProjectRepository,
 )
 from backend.src.adapters.db.repositories.task_mapping import to_domain as task_to_domain
+from backend.src.adapters.db.repositories.task_repo import (
+    SqlAlchemyTaskRepository,
+)
 from backend.src.application.dto.cross_task import CrossTaskUpdate
 from backend.src.application.dto.project import ProjectUpdate
 from backend.src.application.dto.task import TaskUpdate
+from backend.src.domain.entities.cross_task import CrossTask
+from backend.src.domain.entities.import_log import ImportLog
+from backend.src.domain.entities.task import Task
 from backend.src.domain.value_objects.enums import (
     UNKNOWN_ENUM_VALUE_REASON,
     UNKNOWN_STAGE_REASON,
@@ -113,8 +119,12 @@ def test_column_default_is_enum_member(model, attr, enum_class, type_name) -> No
 # ------------------------------------------------------- чтение (неизвестное значение)
 
 
-def test_unknown_task_status_is_domain_refusal() -> None:
-    """`tasks.status` вне перечня: доменный отказ, а не `str` в домене."""
+def test_unknown_task_status_is_read_tolerantly() -> None:
+    """`tasks.status` вне перечня: `status=None` + сырой код, без исключения.
+
+    Решение владельца M-3: политика единая — терпимое чтение (как у
+    `projects.stage`), поэтому строка не роняет ни карточку, ни список.
+    """
     model = TaskModel(
         id=uuid4(),
         project_id=uuid4(),
@@ -122,16 +132,14 @@ def test_unknown_task_status_is_domain_refusal() -> None:
         status="BLOCKED",
     )
 
-    with pytest.raises(UnknownEnumValueError) as err:
-        task_to_domain(model)
+    task = task_to_domain(model)
 
-    assert err.value.field == "tasks.status"
-    assert err.value.reason == UNKNOWN_ENUM_VALUE_REASON
-    assert err.value.value == "BLOCKED"
+    assert task.status is None
+    assert task.status_raw == "BLOCKED"
 
 
-def test_unknown_cross_task_status_is_domain_refusal() -> None:
-    """`cross_tasks.status` вне перечня — доменный отказ."""
+def test_unknown_cross_task_status_is_read_tolerantly() -> None:
+    """`cross_tasks.status` вне перечня — `status=None` + сырой код."""
     model = CrossTaskModel(
         id=uuid4(),
         project_id=uuid4(),
@@ -140,15 +148,14 @@ def test_unknown_cross_task_status_is_domain_refusal() -> None:
         status="SENT",
     )
 
-    with pytest.raises(UnknownEnumValueError) as err:
-        SqlAlchemyCrossTaskRepository._to_domain(model)
+    cross_task = SqlAlchemyCrossTaskRepository._to_domain(model)
 
-    assert err.value.field == "cross_tasks.status"
-    assert err.value.value == "SENT"
+    assert cross_task.status is None
+    assert cross_task.status_raw == "SENT"
 
 
-def test_unknown_import_status_is_domain_refusal() -> None:
-    """`import_logs.status` вне перечня — доменный отказ."""
+def test_unknown_import_status_is_read_tolerantly() -> None:
+    """`import_logs.status` вне перечня — `status=None` + сырой код."""
     model = ImportLogModel(
         id=uuid4(),
         project_id=uuid4(),
@@ -157,11 +164,56 @@ def test_unknown_import_status_is_domain_refusal() -> None:
         status="OK",
     )
 
-    with pytest.raises(UnknownEnumValueError) as err:
-        SqlAlchemyImportLogRepository._to_domain(model)
+    log = SqlAlchemyImportLogRepository._to_domain(model)
 
-    assert err.value.field == "import_logs.status"
-    assert err.value.value == "OK"
+    assert log.status is None
+    assert log.status_raw == "OK"
+
+
+@pytest.mark.parametrize(
+    ("entity_factory", "to_model", "field", "raw"),
+    [
+        (
+            lambda: Task(id=uuid4(), project_id=uuid4(), title="T",
+                         status=None, status_raw="BLOCKED"),
+            SqlAlchemyTaskRepository._to_model,
+            "tasks.status",
+            "BLOCKED",
+        ),
+        (
+            lambda: CrossTask(project_id=uuid4(), from_section_code="AR",
+                              to_section_code="KR", status=None,
+                              status_raw="SENT"),
+            SqlAlchemyCrossTaskRepository._to_model,
+            "cross_tasks.status",
+            "SENT",
+        ),
+        (
+            lambda: ImportLog(project_id=uuid4(), status=None, status_raw="OK"),
+            SqlAlchemyImportLogRepository._to_model,
+            "import_logs.status",
+            "OK",
+        ),
+    ],
+    ids=(FIELD_IDS[0], FIELD_IDS[2], FIELD_IDS[3]),
+)
+def test_write_of_unknown_status_is_domain_refusal(
+    entity_factory, to_model, field, raw
+) -> None:
+    """Изменение строки с нераспознанным статусом — внятный отказ (M-3).
+
+    Отказ несёт строку (объект с id) и фактическое значение — по ним дефект
+    данных находится; запись `NULL` вместо значения не происходит.
+    """
+    entity = entity_factory()
+
+    with pytest.raises(UnknownEnumValueError) as err:
+        to_model(entity)
+
+    assert err.value.field == field
+    assert err.value.value == raw
+    assert str(entity.id) in err.value.object_label
+    assert err.value.reason == UNKNOWN_ENUM_VALUE_REASON
 
 
 def test_unknown_project_stage_is_domain_refusal() -> None:

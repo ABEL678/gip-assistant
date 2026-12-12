@@ -41,13 +41,22 @@ class TaskUpdate(BaseModel):
 
 
 class TaskRead(TaskBase):
-    """Чтение задачи (GET /api/tasks/{id})."""
+    """Чтение задачи (GET /api/tasks/{id}).
+
+    `status=None` — статус строки не распознан (терпимое чтение, решение
+    владельца M-3): фактический код приходит в `status_raw`, ответ не падает.
+    У здоровой строки `status` заполнен, `status_raw` — `null`. Поля DTO
+    **аддитивны**: `status_raw` появилось правкой по вердикту аудита пакета
+    «долг №2», форма ответа не ломается.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
     project_id: uuid.UUID
-    status: TaskStatus
+    status: TaskStatus | None = None
+    #: Фактический код нераспознанного статуса (`null` у здоровой строки).
+    status_raw: str | None = None
     sort_order: int
     source: str
     is_complex: bool

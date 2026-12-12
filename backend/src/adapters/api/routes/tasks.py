@@ -9,7 +9,8 @@ GET   /api/cross-tasks/{id}/tasks     — задачи конкретной па
 from datetime import date
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException
+from fastapi import status as http_status
 
 from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
 from backend.src.adapters.api.dependencies import CrossTaskRepoDep, TaskRepoDep
@@ -18,6 +19,7 @@ from backend.src.application.dto.task import (
     TaskRead,
     TaskUpdate,
 )
+from backend.src.domain.value_objects.enums import TaskStatus
 
 router = APIRouter(
     prefix="/api",
@@ -36,8 +38,18 @@ async def list_tasks(
     repo: TaskRepoDep,
     limit: int = 500,
     offset: int = 0,
+    status: TaskStatus | None = None,
 ) -> list[TaskRead]:
-    tasks = await repo.get_by_project(project_id, limit=limit, offset=offset)
+    """Список задач; статус читается терпимо (решение владельца M-3).
+
+    Строка с нераспознанным `tasks.status` приходит в общем списке с
+    `status=null` и фактическим кодом в `status_raw` (ответ не падает).
+    Фильтр `?status=<член TaskStatus>` такие строки не показывает: они не
+    относятся ни к одному статусу перечня.
+    """
+    tasks = await repo.get_by_project(
+        project_id, limit=limit, offset=offset, status=status
+    )
     return [TaskRead.model_validate(t, from_attributes=True) for t in tasks]
 
 
@@ -53,7 +65,7 @@ async def get_task(
     task = await repo.get_by_id(task_id)
     if task is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
+            status_code=http_status.HTTP_404_NOT_FOUND,
             detail=f"Task {task_id} not found",
         )
     return TaskRead.model_validate(task, from_attributes=True)
@@ -72,7 +84,7 @@ async def update_task(
     task = await repo.get_by_id(task_id)
     if task is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
+            status_code=http_status.HTTP_404_NOT_FOUND,
             detail=f"Task {task_id} not found",
         )
 
@@ -99,7 +111,7 @@ async def list_cross_task_tasks(
     cross_task = await cross_task_repo.get_by_id(cross_task_id)
     if cross_task is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
+            status_code=http_status.HTTP_404_NOT_FOUND,
             detail=f"CrossTask {cross_task_id} not found",
         )
 
@@ -118,7 +130,7 @@ async def list_cross_task_tasks(
         days_until = None
         if t.deadline:
             delta = (today - t.deadline).days
-            if t.status not in ("DONE", "CANCELLED"):
+            if t.status not in (TaskStatus.DONE, TaskStatus.CANCELLED):
                 overdue_days = max(0, delta)
             days_until = -delta  # отрицательно если просрочено
         result.append(
@@ -128,12 +140,14 @@ async def list_cross_task_tasks(
                 title=t.title,
                 description=t.description,
                 status=t.status,
+                status_raw=t.status_raw,
                 assignee_id=t.assignee_id,
                 deadline=t.deadline,
                 section_code=t.section_code,
                 to_section_code=t.to_section_code,
                 sort_order=t.sort_order,
                 source=t.source,
+                is_complex=t.is_complex,
                 created_at=t.created_at,
                 updated_at=t.updated_at,
                 overdue_days=overdue_days,

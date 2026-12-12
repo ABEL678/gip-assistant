@@ -14,7 +14,7 @@ from backend.src.adapters.db.repositories.task_mapping import (
 )
 from backend.src.domain.entities.task import Task
 from backend.src.domain.ports.repositories import TaskRepository
-from backend.src.domain.value_objects.enums import TaskStatus
+from backend.src.domain.value_objects.enums import TaskStatus, status_for_write
 
 
 class SqlAlchemyTaskRepository(TaskRepository):
@@ -37,15 +37,25 @@ class SqlAlchemyTaskRepository(TaskRepository):
         return to_domain(model, premise_ids=premise_ids)
 
     async def get_by_project(
-        self, project_id: UUID, limit: int = 500, offset: int = 0
+        self,
+        project_id: UUID,
+        limit: int = 500,
+        offset: int = 0,
+        status: TaskStatus | None = None,
     ) -> list[Task]:
-        stmt = (
-            select(TaskModel)
-            .where(TaskModel.project_id == project_id)
-            .order_by(TaskModel.sort_order, TaskModel.created_at)
-            .limit(limit)
-            .offset(offset)
-        )
+        """Задачи проекта; статус читается терпимо (решение M-3).
+
+        Фильтр по конкретному статусу отбрасывает строки с нераспознанным
+        статусом (в БД он `NULL`): они не относятся ни к одному статусу
+        перечня. Общий список такие строки показывает — иначе дефект данных
+        нечем найти.
+        """
+        stmt = select(TaskModel).where(TaskModel.project_id == project_id)
+        if status is not None:
+            stmt = stmt.where(TaskModel.status == status)
+        stmt = stmt.order_by(TaskModel.sort_order, TaskModel.created_at).limit(
+            limit
+        ).offset(offset)
         result = await self._session.execute(stmt)
         return await self._to_domains(result.scalars().all())
 
@@ -139,7 +149,15 @@ class SqlAlchemyTaskRepository(TaskRepository):
             project_id=domain.project_id,
             title=domain.title,
             description=domain.description,
-            status=domain.status,
+            # Строка с нераспознанным статусом не записывается: внятный отказ
+            # с указанием строки и значения (M-3).
+            status=status_for_write(
+                TaskStatus,
+                domain.status,
+                domain.status_raw,
+                field="tasks.status",
+                object_label=f"задача {domain.id}",
+            ),
             assignee_id=domain.assignee_id,
             deadline=domain.deadline,
             section_code=domain.section_code,

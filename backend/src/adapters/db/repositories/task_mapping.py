@@ -5,6 +5,7 @@ private-члены `SqlAlchemyTaskRepository` и чтобы premise_ids груз
 батчем (без N+1) в обоих репозиториях.
 """
 
+import logging
 from collections import defaultdict
 from uuid import UUID
 
@@ -18,8 +19,10 @@ from backend.src.domain.entities.task import Task
 from backend.src.domain.value_objects.enums import (
     RfiState,
     TaskStatus,
-    enum_from_db,
+    status_from_db,
 )
+
+logger = logging.getLogger(__name__)
 
 
 async def fetch_premise_ids(
@@ -69,18 +72,33 @@ async def fetch_premise_ids_batch(
 
 
 def to_domain(model: TaskModel, premise_ids: list[UUID] | None = None) -> Task:
-    """Смаппить модель Task в доменную сущность."""
+    """Смаппить модель Task в доменную сущность; статус читается терпимо.
+
+    Решение владельца M-3: неизвестный `tasks.status` не роняет ни карточку,
+    ни список — строка приходит с `status=None` и фактическим кодом в
+    `status_raw`; `logger.warning` фиксирует строку. Отказ на запись даёт
+    репозиторий (`enums.status_for_write`).
+    """
+    status, status_raw = status_from_db(
+        TaskStatus,
+        model.status,
+        field="tasks.status",
+        object_label=f"задача {model.id}",
+    )
+    if status_raw is not None:
+        logger.warning(
+            "дефект данных: задача %s — статус %r не входит в перечень; "
+            "строка помечена как «статус неизвестен»",
+            model.id,
+            status_raw,
+        )
     return Task(
         id=model.id,
         project_id=model.project_id,
         title=model.title,
         description=model.description,
-        status=enum_from_db(
-            TaskStatus,
-            model.status,
-            field="tasks.status",
-            object_label=f"задача {model.id}",
-        ),
+        status=status,
+        status_raw=status_raw,
         assignee_id=model.assignee_id,
         deadline=model.deadline,
         section_code=model.section_code,

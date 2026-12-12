@@ -245,17 +245,21 @@ function TaskRow({
       </div>
       <div className="w-[180px] flex-shrink-0">
         <Select
-          value={task.status}
+          value={task.status ?? undefined}
           onValueChange={(v) => onChangeStatus(v as TaskStatus)}
         >
           <SelectTrigger className="h-8">
             <SelectValue>
               <span
                 className={`inline-block px-2 py-0.5 rounded text-xs ${
-                  TASK_STATUS_COLORS[task.status as TaskStatus] || ""
+                  task.status
+                    ? TASK_STATUS_COLORS[task.status as TaskStatus] || ""
+                    : "bg-red-100 text-red-800"
                 }`}
               >
-                {TASK_STATUS_LABELS[task.status as TaskStatus] || task.status}
+                {task.status
+                  ? TASK_STATUS_LABELS[task.status as TaskStatus] || task.status
+                  : `Неизвестный статус (${task.status_raw ?? "—"})`}
               </span>
             </SelectValue>
           </SelectTrigger>

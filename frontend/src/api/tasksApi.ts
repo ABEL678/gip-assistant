@@ -13,7 +13,9 @@ export interface Task {
   project_id: string
   title: string
   description: string | null
-  status: TaskStatus
+  // null — статус строки не распознан (терпимое чтение, решение M-3)
+  status: TaskStatus | null
+  status_raw: string | null
   assignee_id: string | null
   deadline: string | null
   section_code: string | null

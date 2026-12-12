@@ -36,13 +36,7 @@ from backend.src.domain.entities.project_section import (
     ProjectSectionConflictError,
     ProjectSectionNotFoundError,
 )
-from backend.src.domain.services.backlog_item_service import validate_granularity
 from backend.src.domain.services.project_section_service import ProjectSectionService
-from backend.src.domain.value_objects.section_presets import (
-    DEFAULT_SECTION_PRESET,
-    PD_PRESET_13,
-    preset_codes,
-)
 
 
 def _user() -> UserModel:
@@ -117,40 +111,6 @@ async def sections_ctx() -> dict[str, UUID]:
         )
         await session.execute(delete(UserModel).where(UserModel.id == ids["user_id"]))
         await session.commit()
-
-
-# ---------- Пресеты ----------
-
-
-def test_preset_has_thirteen_sod_codes() -> None:
-    """ПД-пресет нелинейного объекта — 13 кодов справочника СОД (§3.3.1).
-
-    До шага Г1 здесь стояло 19 кодов с legacy-обозначениями (`СХ`, `ИО`, `ЭОМ`,
-    `ПОД`, …). Пресет — зеркало СОД (контракт ред. 2.5, §8 Г1/Г2), поэтому
-    проверяется не «сколько было», а точное множество кодов справочника и
-    отсутствие кодов вне него.
-    """
-    codes = preset_codes(PD_PRESET_13)
-    assert len(PD_PRESET_13) == 13
-    assert len(codes) == 13
-    assert DEFAULT_SECTION_PRESET == PD_PRESET_13
-    assert codes == {
-        "ПЗ",
-        "ПЗУ",
-        "АР",
-        "КР",
-        "ИОС",
-        "ТХ",
-        "ПОС",
-        "ООС",
-        "ПБ",
-        "ТБЭ",
-        "ОДИ",
-        "СМ",
-        "ИД",
-    }
-    assert not codes & {"СХ", "ИО", "ЭС", "ЭОМ", "ОВ", "ВК", "СС", "ГС", "ТК", "ПОД"}
-    assert [item.order for item in PD_PRESET_13] == list(range(1, 14))
 
 
 # ---------- Ограничения БД ----------
@@ -822,45 +782,3 @@ async def test_rename_code_if_unreferenced_renames_free_section(
         )
     assert section is not None
     assert section.code == "ИО"
-
-
-# ---------- Валидатор по кодам проекта ----------
-
-
-def test_validator_uses_project_codes() -> None:
-    """Код принимается, если он есть в справочнике **проекта**."""
-    issues = validate_granularity(
-        formulation="Разработать раздел АР: планы, разрезы",
-        estimate_norm_hours=100,
-        priority=2,
-        section_code="АР",
-        allowed_section_codes=["АР", "КР"],
-    )
-    assert issues == []
-
-
-def test_validator_rejects_code_outside_project() -> None:
-    """Код вне справочника проекта — ошибка «неизвестный код раздела»."""
-    issues = validate_granularity(
-        formulation="Разработать раздел КР: схемы",
-        estimate_norm_hours=100,
-        priority=2,
-        section_code="КР",
-        allowed_section_codes=["АР"],
-    )
-    fields = {i.field for i in issues if i.severity == "error"}
-    assert "section_code" in fields
-    assert "неизвестный код раздела" in issues[0].message
-
-
-def test_validator_empty_project_registry_is_error() -> None:
-    """Проект без разделов: ошибка «раздел ПП № 87 не задан» (не молчание)."""
-    issues = validate_granularity(
-        formulation="Разработать раздел АР: планы",
-        estimate_norm_hours=100,
-        priority=2,
-        section_code="АР",
-        allowed_section_codes=[],
-    )
-    assert [i.field for i in issues] == ["section_code"]
-    assert "раздел ПП № 87 не задан" in issues[0].message

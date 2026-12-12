@@ -6,7 +6,11 @@
 - **новый проект** получает пресет по паре «стадия + тип объекта» сразу при
   создании (`routes/projects.py` → `ensure_project_sections`, пресет —
   `preset_for`); пресет — зеркало СОД (контракт §8 Г1/Г2), состав по умолчанию
-  выбирается стадией, пока тип объекта не пришёл из СОД pull'ом К0-a;
+  выбирается стадией, пока тип объекта не пришёл из СОД pull'ом К0-a.
+  В `project_sections` пишутся только строки **верхнего уровня**: строки
+  подразделов ИОС (`parent_code='ИОС'`) появятся здесь вместе с колонкой
+  `parent_code` (шаг Г5), до этого они живут в зеркале пресета и приходят в
+  проект снимком К0-a;
 - **существующий проект** добирает пресет и все коды, которые уже
   использованы фактами (`list_fact_codes`), — иначе код «вне пресета»
   остался бы без раздела и стал бы «сиротой» после составных FK ревизии M4;
@@ -36,6 +40,7 @@ from backend.src.domain.ports.repositories import ProjectSectionRepository
 from backend.src.domain.value_objects.section_presets import (
     DEFAULT_SECTION_PRESET,
     SectionPreset,
+    preset_top_level,
 )
 
 
@@ -84,8 +89,12 @@ async def ensure_project_sections(
     Args:
         section_repo: Порт репозитория разделов.
         project_id: Проект-владелец.
-        preset: Стартовый набор (по умолчанию — ПД-пресет из 13 кодов,
-            зеркало СОД для нелинейного объекта).
+        preset: Стартовый набор (по умолчанию — ПД-пресет нелинейного
+            объекта: 19 строк зеркала СОД, из них 13 разделов верхнего
+            уровня). В `project_sections` пишутся только строки верхнего
+            уровня (`preset_top_level`): колонки `parent_code` в таблице нет
+            до шага Г5, поэтому строки подразделов ИОС приходят в проект
+            снимком К0-a из СОД, а не сидом.
         include_fact_codes: Добавлять коды, уже использованные фактами
             (`False` — только пресет; используется при проверках и в тестах).
         apply: `False` — только посчитать план, ничего не писать.
@@ -95,7 +104,9 @@ async def ensure_project_sections(
         изменяются: повторный запуск после переименования или смены порядка
         не откатывает правки и не создаёт дублей.
     """
-    preset_rows = tuple(preset)
+    # Плоская `project_sections` до Г5: только строки верхнего уровня, `order`
+    # перенумерован в 1…n (в снимке К0-b за разделом `ИОС` идут подразделы).
+    preset_rows = preset_top_level(preset)
     existing_sections = await section_repo.list_by_project(project_id)
     existing_codes = {section.code for section in existing_sections}
 

@@ -23,25 +23,11 @@ from backend.src.domain.services.project_section_seed_service import (
     ensure_project_sections,
 )
 from backend.src.domain.services.project_section_service import ProjectSectionService
-from backend.src.domain.value_objects.enums import StageType
 from backend.src.domain.value_objects.section_presets import (
-    DEFAULT_SECTION_PRESET,
-    PD_PRESET_13,
-    PD_PRESET_LINEAR_10,
-    PD_SECTION_CODES,
-    PD_STAGES,
-    PP_PRESET_5,
-    PP_SECTION_CODES,
-    PRESETS,
+    PD_PRESET_NONLINEAR_19,
     RD_PRESET_11,
-    RD_PRESET_LINEAR_2,
-    RD_PRESET_RESIDENTIAL_10,
-    RD_SECTION_CODES,
-    SECTION_CODES_BY_STAGE,
-    SectionPreset,
-    preset_codes,
     preset_for,
-    preset_for_stage,
+    preset_top_level,
 )
 
 
@@ -88,241 +74,18 @@ async def _codes(project_id: UUID) -> list[str]:
         return [section.code for section in await service.list_sections(project_id)]
 
 
-# ---------- Пресеты по стадии ----------
-
-
-#: Ожидаемые множества кодов пресетов — **дословно** справочник и матрица
-#: пресетов СОД (контракт спайна ред. 2.5, §3.3/§3.3.1: `PRESETS`,
-#: `PD_SECTION_CODES`, `RD_SECTION_CODES`, `PP_SECTION_CODES`).
-_SOD_PP = {"ПЗ", "ПЗУ", "АР", "КР", "ИОС"}
-_SOD_PD_NONLINEAR = {
-    "ПЗ",
-    "ПЗУ",
-    "АР",
-    "КР",
-    "ИОС",
-    "ТХ",
-    "ПОС",
-    "ООС",
-    "ПБ",
-    "ТБЭ",
-    "ОДИ",
-    "СМ",
-    "ИД",
-}
-_SOD_PD_LINEAR = {
-    "ПЗ",
-    "ПО",
-    "ТКР",
-    "ЗС",
-    "ПОС",
-    "ООС",
-    "ПБ",
-    "ТБЭ",
-    "СМ",
-    "ИД",
-}
-_SOD_RD_RESIDENTIAL = {
-    "АР",
-    "КР",
-    "КЖ",
-    "КМ",
-    "ОВ",
-    "ВК",
-    "ЭОМ",
-    "СПА",
-    "СС",
-    "АК",
-}
-_SOD_RD_FULL = _SOD_RD_RESIDENTIAL | {"ТХ"}
-_SOD_RD_LINEAR = {"СС", "АК"}
-
-#: 12 комбинаций «стадия × тип объекта» и ожидаемый размер пресета.
-_SOD_PRESET_SIZES: dict[tuple[str, str], int] = {
-    ("PP", "residential"): 5,
-    ("PP", "public"): 5,
-    ("PP", "industrial"): 5,
-    ("PP", "linear"): 5,
-    ("PD", "residential"): 13,
-    ("PD", "public"): 13,
-    ("PD", "industrial"): 13,
-    ("PD", "linear"): 10,
-    ("RD", "residential"): 10,
-    ("RD", "public"): 11,
-    ("RD", "industrial"): 11,
-    ("RD", "linear"): 2,
-}
-
-#: 16 кодов справочника ПД у СОД (13 разделов п. 3(1) + ПО/ТКР/ЗС п. 3(2)).
-_SOD_PD_DICTIONARY = _SOD_PD_NONLINEAR | {"ПО", "ТКР", "ЗС"}
-
-#: Линейные марки РД — только в справочнике, не в пресетах (решение В13).
-_SOD_RD_LINEAR_MARKS = {"АД", "ПЖ", "ЭВ", "ЭК", "НВ", "НК", "ГСН", "ГСВ", "ТС", "ЭН"}
-
-
-def test_presets_by_stage_and_object_type() -> None:
-    """Пресет ГИП равен пресету СОД для каждой из 12 пар (§3.3.1).
-
-    Контракт ред. 2.5: ПД — 13/13/13/10, РД — 10/11/11/2, ПП — 5/5/5/5.
-    Неизвестная стадия даёт ПД-набор как исторический дефолт сида, тип объекта
-    `None` (до первого pull К0-a, §3.1.1) — нелинейный набор своей стадии.
-    """
-    expected: dict[tuple[str, str], set[str]] = {
-        ("PP", "residential"): _SOD_PP,
-        ("PP", "public"): _SOD_PP,
-        ("PP", "industrial"): _SOD_PP,
-        ("PP", "linear"): _SOD_PP,
-        ("PD", "residential"): _SOD_PD_NONLINEAR,
-        ("PD", "public"): _SOD_PD_NONLINEAR,
-        ("PD", "industrial"): _SOD_PD_NONLINEAR,
-        ("PD", "linear"): _SOD_PD_LINEAR,
-        ("RD", "residential"): _SOD_RD_RESIDENTIAL,
-        ("RD", "public"): _SOD_RD_FULL,
-        ("RD", "industrial"): _SOD_RD_FULL,
-        ("RD", "linear"): _SOD_RD_LINEAR,
-    }
-    assert set(PRESETS) == set(_SOD_PRESET_SIZES)
-    for key, size in _SOD_PRESET_SIZES.items():
-        stage, object_type = key
-        assert preset_codes(preset_for(stage, object_type)) == expected[key], key
-        assert preset_codes(PRESETS[key]) == expected[key], key
-        assert len(PRESETS[key]) == size, key
-        assert [item.order for item in PRESETS[key]] == list(range(1, size + 1))
-
-    # Enum-значения принимаются наравне со строками.
-    from backend.src.domain.value_objects.enums import ObjectType
-
-    assert preset_for(StageType.RD, ObjectType.LINEAR) == RD_PRESET_LINEAR_2
-
-    # Стадия без типа объекта: нелинейный набор своей стадии (не линейный).
-    assert preset_for_stage("PD") == PD_PRESET_13
-    assert preset_for_stage(StageType.PD) == PD_PRESET_13
-    assert preset_for_stage("PP") == PP_PRESET_5
-    assert preset_for_stage(StageType.PP) == PP_PRESET_5
-    assert preset_for_stage(StageType.RD) == RD_PRESET_11
-    assert preset_for_stage(None) == DEFAULT_SECTION_PRESET
-    assert preset_for_stage("XX") == DEFAULT_SECTION_PRESET
-    assert preset_for_stage("EP") == DEFAULT_SECTION_PRESET
-    assert preset_for("PD", "unknown") == PD_PRESET_13
-    assert preset_for("RD", None) == RD_PRESET_11
-    assert preset_for("PP", None) == PP_PRESET_5
-
-    assert [item.order for item in RD_PRESET_11] == list(range(1, 12))
-    assert [item.order for item in RD_PRESET_RESIDENTIAL_10] == list(range(1, 11))
-    assert [item.order for item in PD_PRESET_LINEAR_10] == list(range(1, 11))
-
-
-def test_every_preset_is_sod_subset() -> None:
-    """Инвариант §3.3.1: пресет ⊆ справочник своей стадии; ПП ⊆ ПД-справочника.
-
-    Заодно проверяются асимметрии решения В13/ред. 2.5: `ПО`/`ТКР`/`ЗС` есть
-    только в `PD:linear`, линейные марки РД — только в справочнике.
-    """
-    for (stage, object_type), rows in PRESETS.items():
-        allowed = set(SECTION_CODES_BY_STAGE[stage])
-        assert preset_codes(rows) <= allowed, (stage, object_type)
-
-    assert SECTION_CODES_BY_STAGE["PP"] == PD_SECTION_CODES
-    assert SECTION_CODES_BY_STAGE["PD"] == PD_SECTION_CODES
-    assert SECTION_CODES_BY_STAGE["RD"] == RD_SECTION_CODES
-    assert set(PD_SECTION_CODES) == _SOD_PD_DICTIONARY
-    assert len(PD_SECTION_CODES) == 16
-    assert set(RD_SECTION_CODES) == _SOD_RD_FULL | _SOD_RD_LINEAR_MARKS
-    assert len(RD_SECTION_CODES) == 21
-    assert set(PP_SECTION_CODES) == _SOD_PP
-
-    for object_type in ("residential", "public", "industrial"):
-        codes = preset_codes(PRESETS[(StageType.PD.value, object_type)])
-        assert not codes & {"ПО", "ТКР", "ЗС"}, object_type
-    assert {"ПО", "ТКР", "ЗС"} <= preset_codes(
-        PRESETS[(StageType.PD.value, "linear")]
-    )
-    for rows in PRESETS.values():
-        assert not preset_codes(rows) & _SOD_RD_LINEAR_MARKS
-
-
-def test_local_preset_edit_is_rejected() -> None:
-    """Локальная правка пресета запрещена (Г2): гвард инварианта падает.
-
-    Проверяется сам механизм, а не константы: набор с кодом вне справочника
-    стадии, с неплотным порядком или с дублем кодов обязан дать `RuntimeError`.
-    """
-    from backend.src.domain.value_objects.section_presets import (
-        _assert_presets_are_sod_subsets,
-    )
-
-    bad_code = {
-        (StageType.PD.value, "residential"): (
-            SectionPreset("ПЗ", "Пояснительная записка", 1),
-            SectionPreset("СХ", "Схема планировочной организации", 2),
-        )
-    }
-    with pytest.raises(RuntimeError, match="вне справочника СОД"):
-        _assert_presets_are_sod_subsets(bad_code)
-
-    bad_order = {
-        (StageType.PD.value, "residential"): (
-            SectionPreset("ПЗ", "Пояснительная записка", 1),
-            SectionPreset("АР", "Архитектурные решения", 3),
-        )
-    }
-    with pytest.raises(RuntimeError, match="порядок не сплошной"):
-        _assert_presets_are_sod_subsets(bad_order)
-
-    duplicated = {
-        (StageType.PD.value, "residential"): (
-            SectionPreset("ПЗ", "Пояснительная записка", 1),
-            SectionPreset("ПЗ", "Пояснительная записка", 2),
-        )
-    }
-    with pytest.raises(RuntimeError, match="дубли кодов"):
-        _assert_presets_are_sod_subsets(duplicated)
-
-    # Модульные пресеты гвард проходят (это же проверяет импорт модуля).
-    _assert_presets_are_sod_subsets()
-
-
-def test_pp_preset_is_exactly_five_sod_codes() -> None:
-    """ПП-пресет — ровно пять кодов справочника СОД (§1.3.1) и ⊆ ПД-пресета.
-
-    До шага Г1 набор подмножеством ПД-пресета не был (тот держал legacy `СХ` и
-    `ИО`); после Г1 ПД-пресет и ПП-пресет говорят на одном словаре.
-    """
-    assert preset_codes(PP_PRESET_5) == _SOD_PP
-    assert len(PP_PRESET_5) == 5
-    assert [item.order for item in PP_PRESET_5] == list(range(1, 6))
-    assert [item.code for item in PP_PRESET_5] == ["ПЗ", "ПЗУ", "АР", "КР", "ИОС"]
-    assert all(item.name.strip() for item in PP_PRESET_5)
-    assert preset_codes(PP_PRESET_5) < preset_codes(PD_PRESET_13)
-
-
-def test_pd_preset_is_mirror_of_sod() -> None:
-    """ПД-пресет — 13 кодов справочника СОД, кодов вне словаря нет (Г1/Г2)."""
-    assert len(PD_PRESET_13) == 13
-    assert DEFAULT_SECTION_PRESET is PD_PRESET_13
-    assert PD_STAGES == {"PD"}
-    assert preset_codes(PD_PRESET_13) == _SOD_PD_NONLINEAR
-    assert not preset_codes(PD_PRESET_13) & {
-        "СХ",
-        "ИО",
-        "ЭС",
-        "ЭОМ",
-        "ОВ",
-        "ВК",
-        "СС",
-        "ГС",
-        "ТК",
-        "ПОД",
-    }
-
-
 # ---------- Сид нового проекта ----------
 
 
 async def test_seed_pd_project_creates_preset(
     seed_ctx: dict[str, UUID],
 ) -> None:
-    """Новый проект ПД получает все 19 разделов пресета в порядке `order`."""
+    """Новый проект ПД получает 13 разделов верхнего уровня в порядке `order`.
+
+    Пресет — 19 строк зеркала СОД (13 разделов + 6 подразделов ИОС), но
+    `project_sections` плоская: строки подразделов придут снимком К0-a
+    (колонка `parent_code` — шаг Г5), поэтому сид пишет 13 строк, `order` 1…13.
+    """
     project_id = seed_ctx["pd_project_id"]
     async with AsyncSessionLocal() as session:
         result = await ensure_project_sections(
@@ -336,7 +99,9 @@ async def test_seed_pd_project_creates_preset(
     assert result.planned == 13
     assert result.existing == 0
     assert result.created_outside_preset == 0
-    assert await _codes(project_id) == [item.code for item in PD_PRESET_13]
+    assert await _codes(project_id) == [
+        item.code for item in preset_top_level(PD_PRESET_NONLINEAR_19)
+    ]
 
 
 async def test_seed_rd_project_creates_rd_preset(
@@ -393,7 +158,7 @@ async def test_rerun_keeps_manual_rename_and_order(
     project_id = seed_ctx["pd_project_id"]
     async with AsyncSessionLocal() as session:
         repo = SqlAlchemyProjectSectionRepository(session)
-        await ensure_project_sections(repo, project_id, PD_PRESET_13)
+        await ensure_project_sections(repo, project_id, PD_PRESET_NONLINEAR_19)
         await session.commit()
 
         section_service = ProjectSectionService(repo)
@@ -404,7 +169,7 @@ async def test_rerun_keeps_manual_rename_and_order(
         )
         await session.commit()
 
-        rerun = await ensure_project_sections(repo, project_id, PD_PRESET_13)
+        rerun = await ensure_project_sections(repo, project_id, PD_PRESET_NONLINEAR_19)
         await session.commit()
 
     assert rerun.created == 0
@@ -474,7 +239,7 @@ async def test_fact_codes_outside_preset_are_created(
         extra = await repo.get_by_project_and_code(project_id, "СП")
     assert extra is not None
     assert extra.name == "СП"
-    assert extra.order > max(item.order for item in PD_PRESET_13)
+    assert extra.order > len(preset_top_level(PD_PRESET_NONLINEAR_19))
 
 
 async def test_fact_codes_inside_preset_do_not_duplicate(

@@ -28,31 +28,36 @@ from typing import Any
 import pytest
 
 from backend.src.domain.value_objects.section_presets import (
+    IOS_SECTION_CODE,
     IOS_SUBSECTION_CODES,
     IOS_SUBSECTION_NAMES,
-    PD_PRESET_13,
+    IOS_SUBSECTION_PRESET,
+    PD_PRESET_NONLINEAR_19,
     PD_SECTION_CODES,
-    PP_PRESET_5,
+    PP_PRESET_11,
     PRESETS,
     RD_SECTION_CODES,
     SECTION_CODES_BY_STAGE,
     SectionPreset,
     _assert_ios_subsections_are_full,
     preset_codes,
+    preset_top_level_codes,
 )
 
 _BACKEND = Path(__file__).resolve().parents[1]
 _VERSIONS_DIR = _BACKEND / "alembic" / "versions"
 _SRC_DIR = _BACKEND / "src"
+_SCRIPTS_DIR = _BACKEND / "scripts"
 
 #: Ревизия переноса старых кодов в данных (шаг Г3, отчёт В10) — удалена по
 #: решению владельца: переносить нечего, база пересоздаётся.
 _REMOVED_MIGRATION_REVISION = "c4e6a8b0d2f4"
 
 #: Коды локального справочника ГИП, которых в словаре разделов СОД нет.
-#: `ОВ`/`ВК`/`ЭОМ`/`СС` — законные **марки РД**, поэтому запрещены только
-#: там, где действует ПД-справочник (проверяется отдельно, ниже).
-_LEGACY_PD_CODES = frozenset({"СХ", "ИО", "ТК", "ЭС", "ГС", "ПОД"})
+#: `ОВ`/`ВК`/`СС` — законные **марки РД**, поэтому запрещены только там, где
+#: действует ПД-справочник (проверяется отдельно, ниже); `ЭОМ` — тоже
+#: законная РД-марка, но в ПД-скоупе это legacy-обозначение (аудит m5).
+_LEGACY_PD_CODES = frozenset({"СХ", "ИО", "ТК", "ЭС", "ГС", "ПОД", "ЭОМ"})
 
 #: Полные наименования подразделов раздела 5 по ПП № 87 из справочника СОД
 #: (`PD_SECTIONS[4]['subsections']`, контракт спайна §3.2) — дословно.
@@ -86,14 +91,21 @@ seed_migration = _load_seed_migration()
 
 
 def test_presets_contain_only_sod_dictionary_codes() -> None:
-    """Каждый пресет — подмножество справочника своей стадии (§3.3.1)."""
+    """Коды верхнего уровня каждого пресета — подмножество справочника стадии.
+
+    Строки подразделов проверяются по родителю (§3.3.1, оговорка ред. 2.5):
+    их коды (`ИОС1`…`ИОС6`) не коды словаря и в справочник не входят.
+    """
     for (stage, object_type), rows in PRESETS.items():
-        assert preset_codes(rows) <= set(SECTION_CODES_BY_STAGE[stage]), (
+        top_codes = preset_top_level_codes(rows)
+        assert top_codes <= set(SECTION_CODES_BY_STAGE[stage]), (
             stage,
             object_type,
         )
-    assert preset_codes(PD_PRESET_13) <= set(PD_SECTION_CODES)
-    assert preset_codes(PP_PRESET_5) <= set(PD_SECTION_CODES)
+        # Строки подразделов — единственные строки вне словаря стадии.
+        assert preset_codes(rows) - top_codes <= set(IOS_SUBSECTION_CODES)
+    assert preset_top_level_codes(PD_PRESET_NONLINEAR_19) <= set(PD_SECTION_CODES)
+    assert preset_top_level_codes(PP_PRESET_11) <= set(PD_SECTION_CODES)
 
 
 def test_seed_migration_preset_contains_only_sod_dictionary_codes() -> None:
@@ -110,12 +122,17 @@ def test_seed_migration_preset_contains_only_sod_dictionary_codes() -> None:
     assert rd_codes <= set(RD_SECTION_CODES), rd_codes - set(RD_SECTION_CODES)
 
     # Тринадцать кодов ПП № 87 п. 3(1) и 11 базовых марок РД, порядок сплошной.
-    assert pd_codes == set(preset_codes(PD_PRESET_13))
+    # Строк подразделов в вмороженном пресете нет: `project_sections` плоская,
+    # подразделы приходят снимком К0-a (шаг Г5).
+    assert pd_codes == set(preset_top_level_codes(PD_PRESET_NONLINEAR_19))
     assert [row[2] for row in seed_migration.PD_PRESET] == list(range(1, 14))
     assert [row[2] for row in seed_migration.RD_PRESET] == list(range(1, 12))
-    # Наименования — как в пресете приложения (одна копия справочника СОД).
+    # Наименования — как у строк верхнего уровня пресета приложения (одна
+    # копия справочника СОД).
     assert {row[0]: row[1] for row in seed_migration.PD_PRESET} == {
-        row.code: row.name for row in PD_PRESET_13
+        row.code: row.name
+        for row in PD_PRESET_NONLINEAR_19
+        if row.parent_code is None
     }
 
 
@@ -132,8 +149,8 @@ def test_pod_section_is_absent_and_pos_is_present() -> None:
     everywhere = {
         "PD_SECTION_CODES": set(PD_SECTION_CODES),
         "RD_SECTION_CODES": set(RD_SECTION_CODES),
-        "PD_PRESET": {row.code for row in PD_PRESET_13},
-        "PP_PRESET": {row.code for row in PP_PRESET_5},
+        "PD_PRESET": {row.code for row in PD_PRESET_NONLINEAR_19},
+        "PP_PRESET": {row.code for row in PP_PRESET_11},
         "seed_PD_PRESET": {row[0] for row in seed_migration.PD_PRESET},
         "seed_RD_PRESET": {row[0] for row in seed_migration.RD_PRESET},
     }
@@ -155,7 +172,12 @@ def test_pod_section_is_absent_and_pos_is_present() -> None:
 
 
 def test_ios_subsections_have_full_pp87_names() -> None:
-    """Подразделы ИОС названы полно по ПП № 87 (не «Электроснабжение» и т. п.)."""
+    """Подразделы ИОС названы полно по ПП № 87 (не «Электроснабжение» и т. п.).
+
+    С ред. 2.5 строки подразделов — **часть** пресета (19 строк у нелинейного
+    ПД, 11 у ПП), а не отдельная константа: каждая из них берёт наименование из
+    `IOS_SUBSECTION_NAMES`, поэтому проверяется и справочник, и строки.
+    """
     assert dict(IOS_SUBSECTION_NAMES) == _SOD_IOS_SUBSECTIONS
     assert IOS_SUBSECTION_CODES == ("ИОС1", "ИОС2", "ИОС3", "ИОС4", "ИОС5", "ИОС6")
     for position, (code, name) in enumerate(IOS_SUBSECTION_NAMES.items(), start=1):
@@ -165,9 +187,23 @@ def test_ios_subsections_have_full_pp87_names() -> None:
     # Коды подразделов — производные: в словаре разделов их нет (§3.3.1).
     assert not set(IOS_SUBSECTION_CODES) & set(PD_SECTION_CODES)
     assert not set(IOS_SUBSECTION_CODES) & set(RD_SECTION_CODES)
-    # Подразделы не входят и в пресеты: там только строки верхнего уровня.
-    for rows in PRESETS.values():
-        assert not preset_codes(rows) & set(IOS_SUBSECTION_CODES)
+
+    # Строки подразделов входят ровно в те пресеты, где есть раздел `ИОС`,
+    # и называют их дословно тем же справочником.
+    for (stage, object_type), rows in PRESETS.items():
+        subsections = [row for row in rows if row.parent_code is not None]
+        has_ios = IOS_SECTION_CODE in preset_top_level_codes(rows)
+        assert bool(subsections) is has_ios, (stage, object_type)
+        for row in subsections:
+            assert row.parent_code == IOS_SECTION_CODE, (stage, object_type)
+            assert row.name == IOS_SUBSECTION_NAMES[row.code], (
+                stage,
+                object_type,
+                row,
+            )
+    assert [
+        (row.code, row.name) for row in IOS_SUBSECTION_PRESET
+    ] == list(IOS_SUBSECTION_NAMES.items())
 
 
 def test_short_ios_subsection_name_is_rejected() -> None:
@@ -198,17 +234,43 @@ def test_short_ios_subsection_name_is_rejected() -> None:
 
 # ---------- (г) нет карт переименования legacy-кодов ----------
 
+#: Пара «legacy-код → код СОД» в литерале словаря (`"СХ": "ПЗУ"`, `'ИО': 'ИОС'`).
+_LEGACY_CODE_PAIR_RE = re.compile(
+    r"""["'](?:СХ|ИО|ТК|ВК)["']\s*:\s*["'](?:ПЗУ|ИОС|ИОС2|ИОС3|ТХ)["']"""
+)
+
 
 def test_no_legacy_code_maps_in_sources() -> None:
     """Карт `СХ→ПЗУ` / `ИО→ИОС` / `ТК→ТХ` / `ВК→ИОС2`+`ИОС3` в коде нет.
 
     Переносить старые значения не нужно (база пересоздаётся), поэтому словари
     переименования и любые «алиасы» кодов не должны вернуться ни в домен, ни в
-    ревизии Alembic.
+    ревизии Alembic, ни в скрипты: скан идёт по `backend/src`,
+    `backend/alembic/versions` **и** `backend/scripts` (аудит m5 — раньше
+    `scripts` не проверялся).
+
+    Ищется не только конкретное имя (`RENAME_MAP`, `SPLIT_MAP`,
+    `migrate_section_codes`), но и **характерный признак** карты: имя
+    константы/функции про переименование или разбиение кодов разделов, а также
+    пара «legacy-код → код СОД» в литерале словаря. Так карта под другим именем
+    (`LEGACY_ALIASES`, `SECTION_CODE_MAP`, …) тоже падает.
     """
-    forbidden_markers = ("RENAME_MAP", "SPLIT_MAP", "migrate_section_codes")
+    forbidden_markers = (
+        "RENAME_MAP",
+        "SPLIT_MAP",
+        "migrate_section_codes",
+        "rename_section_codes",
+        "split_section_codes",
+        "SECTION_CODE_MAP",
+        "SECTION_CODE_ALIASES",
+        "SECTION_CODE_RENAME",
+        "CODE_RENAME",
+    )
     scanned = [path for path in _SRC_DIR.rglob("*.py")]
     scanned += [path for path in _VERSIONS_DIR.glob("*.py")]
+    scanned += [path for path in _SCRIPTS_DIR.rglob("*.py")]
+    assert _SCRIPTS_DIR.is_dir(), "каталог backend/scripts не найден — скан неполон"
+
     hits = [
         f"{path.name}:{marker}"
         for path in scanned
@@ -216,6 +278,16 @@ def test_no_legacy_code_maps_in_sources() -> None:
         if marker in path.read_text(encoding="utf-8")
     ]
     assert not hits, f"найдены карты переименования кодов: {hits}"
+
+    # Пара «legacy → код СОД» в литерале словаря: `"СХ": "ПЗУ"` и т. п.
+    pair_hits = [
+        f"{path.name}:{match.group(0)}"
+        for path in scanned
+        for match in _LEGACY_CODE_PAIR_RE.finditer(
+            path.read_text(encoding="utf-8")
+        )
+    ]
+    assert not pair_hits, f"найдена карта переименования кодов: {pair_hits}"
 
 
 def test_no_legacy_pd_codes_in_pd_scope() -> None:

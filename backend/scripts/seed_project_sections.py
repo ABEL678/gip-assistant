@@ -41,8 +41,8 @@ from backend.src.domain.services.project_section_seed_service import (
 )
 from backend.src.domain.value_objects.enums import UnknownStageError
 from backend.src.domain.value_objects.section_presets import (
-    PD_PRESET_13,
-    PP_PRESET_5,
+    PD_PRESET_NONLINEAR_19,
+    PP_PRESET_11,
     RD_PRESET_11,
     SectionPreset,
     preset_for,
@@ -56,18 +56,27 @@ PRESET_CHOICES: dict[str, str] = {
         "как К0-b — по паре «стадия + тип объекта» проекта "
         "(PP — ПП, PD — ПД, RD — РД)"
     ),
-    "pp": "ПП-пресет (5 кодов), независимо от стадии",
-    "pd": "ПД-пресет нелинейного объекта (13 кодов), независимо от стадии",
+    "pp": "ПП-пресет (5 разделов верхнего уровня), независимо от стадии",
+    "pd": (
+        "ПД-пресет нелинейного объекта (13 разделов верхнего уровня), "
+        "независимо от стадии"
+    ),
     "rd": "РД-пресет (11 марок), независимо от стадии",
 }
 
 
 def _resolve_preset(name: str, project: Project) -> tuple[SectionPreset, ...]:
-    """Пресет по ключу `--preset`: `auto` — пара «стадия + тип объекта»."""
+    """Пресет по ключу `--preset`: `auto` — пара «стадия + тип объекта».
+
+    Возвращается полное зеркало пресета (у ПД-нелинейного и ПП — со строками
+    подразделов К0-b); в `project_sections` из него попадут только строки
+    верхнего уровня — фильтрацию делает `ensure_project_sections`
+    (`preset_top_level`), потому что колонки `parent_code` в таблице нет до Г5.
+    """
     if name == "pp":
-        return PP_PRESET_5
+        return PP_PRESET_11
     if name == "pd":
-        return PD_PRESET_13
+        return PD_PRESET_NONLINEAR_19
     if name == "rd":
         return RD_PRESET_11
     return preset_for(project.stage, project.object_type)

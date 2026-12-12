@@ -337,3 +337,45 @@ async def test_granularity_errors_and_warnings(session):
         section_code="ПЗ",
     )
     assert [i.severity for i in item.granularity_warnings] == ["warning"]
+
+
+# ---------- Валидатор по кодам проекта (перенесено из test_project_sections.py) ----------
+
+
+def test_validator_uses_project_codes() -> None:
+    """Код принимается, если он есть в справочнике **проекта**."""
+    issues = validate_granularity(
+        formulation="Разработать раздел АР: планы, разрезы",
+        estimate_norm_hours=100,
+        priority=2,
+        section_code="АР",
+        allowed_section_codes=["АР", "КР"],
+    )
+    assert issues == []
+
+
+def test_validator_rejects_code_outside_project() -> None:
+    """Код вне справочника проекта — ошибка «неизвестный код раздела»."""
+    issues = validate_granularity(
+        formulation="Разработать раздел КР: схемы",
+        estimate_norm_hours=100,
+        priority=2,
+        section_code="КР",
+        allowed_section_codes=["АР"],
+    )
+    fields = {i.field for i in issues if i.severity == "error"}
+    assert "section_code" in fields
+    assert "неизвестный код раздела" in issues[0].message
+
+
+def test_validator_empty_project_registry_is_error() -> None:
+    """Проект без разделов: ошибка «раздел ПП № 87 не задан» (не молчание)."""
+    issues = validate_granularity(
+        formulation="Разработать раздел АР: планы",
+        estimate_norm_hours=100,
+        priority=2,
+        section_code="АР",
+        allowed_section_codes=[],
+    )
+    assert [i.field for i in issues] == ["section_code"]
+    assert "раздел ПП № 87 не задан" in issues[0].message

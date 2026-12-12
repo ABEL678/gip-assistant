@@ -415,13 +415,26 @@
     статусом — `enums.status_for_write` → `409 unknown_enum_value` со строкой и
     значением. Фильтр `?status=` такие строки не показывает, общий список —
     показывает.
-  - **M-3, миграция:** шаг 0 в `848492512dbf` — нормализация до создания типов
+  - **M-3, миграция:** шаг 0 в `848492512dbf` — `DROP NOT NULL` → нормализация
     (`cross_tasks.status` `REWORK` → `IN_PROGRESS`, остальное нераспознанное →
-    `NULL`) + `DROP NOT NULL` на четырёх колонках. Числа до/после на dev-базе
+    `NULL`) → `CREATE TYPE` → `USING`. Числа до/после на dev-базе
     `gip_assistant` (15.12.2026): `tasks` 0/0, `projects` 0/0, `cross_tasks` 0/0,
     `import_logs` 0/0; логика проверена на живой БД в откатанной транзакции
     (`REWORK`→`IN_PROGRESS`, `GARBAGE`→`NULL`). `upgrade` → `downgrade` →
     `upgrade head`, голова одна — `848492512dbf`.
+  - **SC (scope creep), перечислено явно** (аудит повторной проверки, §5.3):
+    кроме правок по вердикту пакет содержал и содержит —
+    1. **Починку латентного `500`** роута `GET /api/cross-tasks/{id}/tasks`:
+       `CrossTaskTaskRead` собирался без обязательного `is_complex`, ответ
+       падал валидацией схемы (`fix(tasks): is_complex в CrossTaskTaskRead`);
+    2. **Новый фильтр `?status=`** в `GET /api/tasks` (и в списке задач
+       проекта) — третья часть политики M-3: строка с нераспознанным статусом
+       в фильтр не попадает, но в общем списке видна;
+    3. **Правки пяти файлов фронта** из-за nullable-статуса: `matrixApi.ts`,
+       `tasksApi.ts`, `matrix/MatrixCell.tsx`, `TaskList.tsx`,
+       `CrossTaskTasksPage.tsx` — `status` в типах `T | null`, показ
+       «Неизвестный статус (<код>)» вместо пустой клетки; фронт-тестов в
+       проекте нет, покрытие — `tsc --noEmit` + `npm run build`.
   - **M-1:** `DATABASE.md:39` «Текущая миграция» → `848492512dbf`.
     **M-2:** тест-привязка `_COLUMNS` миграции ↔ доменные перечисления ↔ имя
     типа колонки (рассинхрон ломает прогон, а не рантайм).
@@ -429,9 +442,42 @@
     (`unknown_enum_value` в `API.md`), m-3 (`reason` в fallback-ветке
     обработчика `409`), m-4 (стиль ruff в новой миграции), i-3 (операционный
     рецепт в `DATABASE.md`), i-5 (члены перечислений в тестах вместо строк).
-  - **Прогоны:** `pytest backend/tests/ -q` — **1665 passed**, 0 failed;
+  - **Прогоны (после правок второго вердикта):** `pytest backend/tests/ -q` —
+    **1673 passed**, 0 failed (1670 до этого шага + 3 теста шага 0 миграции);
     `ruff check backend/` — 23 ошибки (baseline 23, дельта 0); `alembic heads` —
     одна голова; frontend `tsc --noEmit` + `npm run build` — зелёные.
+  - **Правки по ВТОРОМУ вердикту аудита** (CHANGES REQUIRED: N-1; MAJOR N-2;
+    MINOR/INFO N-3…N-8), ветка `fix/gip-enum-mismatch`:
+    - **N-1 (BLOCKER):** в `848492512dbf` блоки переставлены —
+      `_drop_not_null()` → `_normalize_values()` → `CREATE TYPE` → `USING`.
+      Прежний порядок делал `UPDATE ... SET col = NULL` на ещё `NOT NULL`
+      колонке: PostgreSQL проверяет `NOT NULL` на каждой обновляемой строке,
+      миграция падала бы `NotNullViolationError` на первой строке вне перечня
+      (на пустых таблицах невидимо).
+    - **N-2 (MAJOR):** новый `backend/tests/test_migration_step0.py` (маркер
+      `requires_db`): в откатываемой транзакции на scratch-схеме проигрывается
+      весь новый порядок на `NOT NULL`-таблице с тремя строками-мусором
+      (`REWORK`→`IN_PROGRESS`, `GARBAGE`→`NULL`, валидное — без изменений);
+      отдельный тест требует падения `NOT NULL` на прежнем порядке; третий —
+      детерминированная привязка порядка в исходнике `upgrade()`.
+    - **N-3:** испорченный комментарий `(\x1bnums.status_for_write)` (лишний
+      ESC-символ и потерянная `e`) → `` (`enums.status_for_write`) `` в
+      `models/import_log.py:35` и `models/task.py:70`.
+    - **N-4:** шапка `DATABASE.md:25` «Обновлено: 12.12.2026» → 15.12.2026.
+    - **N-5:** `enums.status_from_db` больше не гасит маркер: значение целиком
+      из управляющих/bidi-символов даёт `status_raw=UNSAFE_VALUE_MARKER` (`?`),
+      а не `null`; `NULL` в колонке по-прежнему даёт `(None, None)`.
+    - **N-6:** в читающих DTO (`TaskRead`, `CrossTaskTaskRead`, `CrossTaskRead`,
+      `ImportLogRead`, `RfiRead`) у `status`/`status_raw` убрано `= None`:
+      поле обязано присутствовать, значение может быть `null`.
+    - **N-7:** мёртвые `# noqa: S608` в миграции убраны, безопасность
+      подстановки объяснена комментарием (метки — константы модуля; правило в
+      конфигурации ruff не включено, каталог `alembic/versions` исключён).
+    - **N-8:** в `DATABASE.md` зафиксировано: `NOT NULL` снят осознанно,
+      инвариант «статус не `NULL`» держит код, не БД.
+    - **Синхронизация доков:** `DATABASE.md:1080-1099` — описание порядка и
+      операционный рецепт (добавлен шаг 0а `DROP NOT NULL` перед обнулением).
+
 
 
 ---

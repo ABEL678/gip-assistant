@@ -59,9 +59,11 @@ class ImportLogRead(BaseModel):
     filename: str | None
     rows_imported: int
     rows_failed: int
-    status: ImportStatus | None = None
+    #: Без умолчания: поле обязано присутствовать, значение может быть `null`
+    #: (N-6 повторной проверки аудита).
+    status: ImportStatus | None
     #: Фактический код нераспознанного статуса (`null` у здоровой строки).
-    status_raw: str | None = None
+    status_raw: str | None
     column_mapping: dict | None
     error_details: dict | None
     imported_at: datetime

@@ -67,7 +67,7 @@ class Task(Base, TimestampMixin):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     # nullable=True: миграция 848492512dbf сводит нераспознанное значение к
     # NULL (решение владельца M-3, шаг 0 миграции); запись без статуса
-    # закрыта в репозитории (nums.status_for_write).
+    # закрыта в репозитории (`enums.status_for_write`).
     status: Mapped[TaskStatus | None] = mapped_column(
         Enum(
             TaskStatus,

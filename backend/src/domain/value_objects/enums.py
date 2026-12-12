@@ -35,6 +35,15 @@ LEGACY_STAGE_PD_CODE = "P"
 #: Сколько символов фактического кода стадии допускается в ответ и в лог.
 STAGE_CODE_DISPLAY_LIMIT = 20
 
+#: Маркер «значение вне перечня, но показывать нечего» (N-5 повторной проверки
+#: аудита пакета «долг №2»). Если фактическое значение из БД целиком состоит из
+#: управляющих/bidi-символов, `safe_stage_code` вернёт пустую строку; пустой
+#: `status_raw` сделал бы дефектную строку неотличимой от «статус не задан»
+#: (`status=null` + `status_raw=null`) и спрятал бы дефект из ответа, который
+#: создан, чтобы его показывать. Непустой маркер держит и запись под отказом:
+#: `status_for_write` отвергает строку с нераспознанным `status_raw`.
+UNSAFE_VALUE_MARKER = "?"
+
 
 class DomainDataError(Exception):
     """Дефект собственных данных ГИП (не отказ запроса и не сбой контура).
@@ -292,7 +301,12 @@ def status_from_db[EnumT: StrEnum](
             enum_class, value, field=field, object_label=object_label
         )
     except UnknownEnumValueError as err:
-        return None, safe_stage_code(err.value) or None
+        # `None` — статуса нет вообще (дефекта нет). Непустое значение, от
+        # которого после чистки не осталось символов, — дефект данных; пустая
+        # строка спрятала бы его, поэтому отдаём маркер (N-5).
+        if err.value is None:
+            return None, None
+        return None, safe_stage_code(err.value) or UNSAFE_VALUE_MARKER
     return member, None
 
 

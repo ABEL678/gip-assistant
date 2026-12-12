@@ -34,8 +34,10 @@ class CrossTaskRead(CrossTaskBase):
 
     id: uuid.UUID
     project_id: uuid.UUID
-    status: CrossTaskStatus | None = None
+    #: Без умолчания: поле обязано присутствовать, значение может быть `null`
+    #: (N-6 повторной проверки аудита).
+    status: CrossTaskStatus | None
     #: Фактический код нераспознанного статуса (`null` у здоровой строки).
-    status_raw: str | None = None
+    status_raw: str | None
     created_at: datetime
     updated_at: datetime

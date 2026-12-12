@@ -32,7 +32,7 @@ class ImportLog(Base):
     rows_imported: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     rows_failed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # nullable=True: нераспознанное значение сводится к NULL (M-3), запись
-    # без статуса закрыта в репозитории (nums.status_for_write).
+    # без статуса закрыта в репозитории (`enums.status_for_write`).
     status: Mapped[ImportStatus | None] = mapped_column(
         Enum(
             ImportStatus,

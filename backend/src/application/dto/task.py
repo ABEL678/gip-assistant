@@ -54,9 +54,12 @@ class TaskRead(TaskBase):
 
     id: uuid.UUID
     project_id: uuid.UUID
-    status: TaskStatus | None = None
+    #: `None` здесь — значение, а не отсутствие поля: умолчания нет, поэтому
+    #: забытое при маппинге поле падает валидацией, а не отдаётся молча как
+    #: `null` (N-6 повторной проверки аудита).
+    status: TaskStatus | None
     #: Фактический код нераспознанного статуса (`null` у здоровой строки).
-    status_raw: str | None = None
+    status_raw: str | None
     sort_order: int
     source: str
     is_complex: bool

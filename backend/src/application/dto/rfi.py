@@ -44,9 +44,11 @@ class RfiRead(RfiBase):
     id: UUID
     project_id: UUID
     description: str | None = None  # обоснование RFI (rationale предложения); у старых RFI — null
-    status: TaskStatus | None = None  # терпимое чтение M-3: None + status_raw
+    #: терпимое чтение M-3: None + status_raw; без умолчания (N-6): поле
+    #: обязано присутствовать, значение может быть `null`.
+    status: TaskStatus | None
     #: Фактический код нераспознанного статуса (`null` у здоровой строки).
-    status_raw: str | None = None
+    status_raw: str | None
     sort_order: int
     source: str
     is_complex: bool

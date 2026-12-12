@@ -45,7 +45,6 @@ _AUTH_HELPER = "apply_auth_overrides"
 # `enforce_ownership`. Менять только осознанно: рост — новая слепая зона,
 # снижение — долг закрыт, и об этом надо сказать в отчёте.
 GUARD_STUB_MODULES = {
-    "test_decisions_routes.py": 9,
     "test_rfis_routes.py": 19,
     "test_spine_pull_routes.py": 6,
     "test_spine_k0_routes.py": 15,
@@ -71,7 +70,7 @@ GUARD_STUB_MODULES = {
 #: относится; вынесена в `test_storage_port_contract.py` (вне реестра).
 #: `test_document_versions_routes.py` 8 → 7 тест-функций, 17 модулей,
 #: 133 → 132.
-BASELINE_MODULES = 5
+BASELINE_MODULES = 4
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
 #: проверяет именно отсутствие 403 по роли — то есть заглушка гварда не влияет
@@ -207,7 +206,20 @@ BASELINE_MODULES = 5
 #: `_analysis/gip_debt1_batch5.md`.
 #: Строки spine-модулей ниже остаются в реестре осознанно (изоляция по телу
 #: запроса — отдельное решение владельца).
-BASELINE_TEST_FUNCTIONS = 55
+#: 12.12.2026 (долг №1, батч 6, ветка fix/gip-isolation-batch6), шаг 1: из
+#: реестра выбыл `test_decisions_routes.py` (9) — модуль переведён на живой
+#: гвард: подменяются только актор, сессия и репозитории, которые он читает,
+#: пары стоят на ветках `project_id` (список/создание/предложения) и
+#: `decision_id` (чтение/правка/удаление) — участник → 200/201/204, чужой →
+#: 404 с `NOT_FOUND_DETAIL`, плюс мета-тест «гвард не заглушён».
+#: 5 / 55 → 4 / 46. Доказательство — мутации M1 (`ensure_access` → `return`)
+#: и M2 (404 гварда → 200) в записке `_analysis/gip_debt1_batch6.md`.
+#: Сторожевой кейс детектора (`test_detector_finds_known_stub_modules`) в этом
+#: же шаге перенесён с `test_decisions_routes.py` на модули, которые остаются в
+#: реестре (spine-тройка). Живых модулей с `apply_auth_overrides` в реестре
+#: больше нет, поэтому import-ветка скана держится сторожем на синтетическом
+#: источнике — иначе она сломалась бы молча.
+BASELINE_TEST_FUNCTIONS = 46
 
 
 def _test_functions(tree: ast.AST) -> int:
@@ -243,19 +255,48 @@ def _guard_stub_modules() -> dict[str, int]:
     return found
 
 
+def _detects(source: str) -> bool:
+    """Распознаёт ли скан заглушку в этом исходнике (обе ветки детектора)."""
+    return _stubs_guard(source, ast.parse(source))
+
+
+#: Синтетические источники для сторожа детектора: после батча 6 в реестре не
+#: осталось модулей, глушащих гвард через общий хелпер (`apply_auth_overrides`),
+#: поэтому import-ветка скана проверяется на минимальном исходнике, а не на
+#: живом модуле. Обе строки — ровно те формы, которые скан обязан узнавать.
+_STUB_BY_HELPER_IMPORT = (
+    "from backend.tests.auth_test_utils import apply_auth_overrides\n"
+    "\n"
+    "def test_x():\n"
+    "    apply_auth_overrides(app)\n"
+)
+_STUB_BY_OVERRIDE = "app.dependency_overrides[enforce_ownership] = lambda: None\n"
+
+
 def test_detector_finds_known_stub_modules():
-    """Скан видит долг (иначе метрика «0 модулей» означала бы сломанный скан)."""
+    """Скан видит долг (иначе метрика «0 модулей» означала бы сломанный скан).
+
+    Долг №1, батч 6: сторож опирается на модули, которые **остаются** в
+    реестре (spine-тройка), а не на выбывший `test_decisions_routes.py`.
+    Обе ветки скана под сторожем: реальные модули реестра — для прямой
+    подмены гварда, синтетический источник — для импорта общего хелпера.
+    """
     found = _guard_stub_modules()
-    assert "test_decisions_routes.py" in found, (
-        "модуль на apply_auth_overrides не найден — сломан детектор, "
-        f"а не долг: {sorted(found)}"
-    )
-    assert "test_spine_routes.py" in found, (
-        "модуль с прямой подменой enforce_ownership не найден — "
-        f"сломан детектор: {sorted(found)}"
-    )
+    for name in GUARD_STUB_MODULES:
+        assert name in found, (
+            "модуль реестра не найден сканом — сломан детектор, а не долг: "
+            f"{name} отсутствует в {sorted(found)}"
+        )
     assert Path(__file__).name not in found, (
         "тест-метрика не должна считать себя заглушкой гварда"
+    )
+    assert _detects(_STUB_BY_HELPER_IMPORT), (
+        "сломана import-ветка скана: модуль, импортирующий "
+        "`apply_auth_overrides`, больше не считается заглушкой гварда"
+    )
+    assert _detects(_STUB_BY_OVERRIDE), (
+        "сломана ветка прямой подмены: строка "
+        "`dependency_overrides[enforce_ownership]` больше не распознаётся"
     )
 
 

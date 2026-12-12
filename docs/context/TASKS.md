@@ -357,6 +357,47 @@
   `test_spine_k0_routes.py` (в ответе `object_type_source`/`stage`, UUID нет),
   `spine_test_utils.k0_sections_body` (+`object_type_source`).
 
+### Долг №2: рассинхрон «тип поля ↔ перечисление» — ЗАКРЫТ (12.12.2026)
+
+Ветка `fix/gip-enum-mismatch` (от `main` `d3fe7c8`). Четыре колонки были
+`VARCHAR`, хотя домен и DTO уже типизированы перечислениями; неизвестное
+значение из БД доезжало до Pydantic-валидации схемы ответа и давало `500`
+вместо внятного отказа.
+
+- ✅ **Тип колонки = перечисление.** `tasks.status` → `Enum(TaskStatus,
+  name="task_status", create_type=False)`, `projects.stage` →
+  `Enum(StageType, name="stage_type", …)`, `cross_tasks.status` →
+  `Enum(CrossTaskStatus, name="cross_task_status", …)`,
+  `import_logs.status` → `Enum(ImportStatus, name="import_status", …)` —
+  по правилу `AGENTS.md` (`values_callable`, `create_type=False`).
+  Длины, `NOT NULL`, индексы (`idx_tasks_status`) и контракт API не менялись
+  (`StrEnum` и раньше сериализовался в `.value`).
+- ✅ **Миграция** `848492512dbf` (голова `8d4b2f7c1a90` → `848492512dbf`):
+  `CREATE TYPE` ×4 + `ALTER COLUMN … USING <col>::text::<type>`.
+  `USING` без подстановок: строка вне перечня валит миграцию громко, а не
+  правится молча (решение Д2). Проверено `upgrade` → `downgrade -1` →
+  `upgrade head` → `alembic check` («No new upgrade operations»); данные
+  round-trip проверены на живой БД (`IN_PROGRESS`/`WAITING_INFO`/`PARTIAL`/`RD`
+  сохраняются при откате в `VARCHAR` и возврате), после проверки строки
+  удалены — база снова пуста, как и была.
+- ✅ **Неизвестное значение — отказ, а не `500`.** На чтении: новый
+  `enum_from_db` + `UnknownEnumValueError(DomainDataError)` (по образцу
+  `stage_from_db`) в `task_mapping`, `cross_task_repo`, `import_log_repo`;
+  обработчик в `adapters/api/errors.py` отдаёт `409` с `reason=
+  unknown_enum_value` и безопасным текстом (значение чистится
+  `safe_stage_code`, полный текст — только в лог). `projects.stage`
+  по-прежнему `UnknownStageError` → `409 unknown_stage`. На записи:
+  неизвестное значение в теле запроса отвергает валидация DTO — `422`.
+- ✅ **Тесты:** `backend/tests/test_enum_mismatch.py` — **26** (метаданные
+  четырёх колонок; отказ по каждому из четырёх полей; `409` + `reason` по
+  каждому; `422` на трёх писабельных полях). Правка фикстур:
+  `test_task_rfi_mapping.py` — двум `TaskModel` добавлен обязательный
+  `status="NOT_STARTED"` (конструировались без `NOT NULL`-колонки).
+  `pytest backend/tests/ -q` — **1647 passed**, 0 failed; `ruff check backend/` —
+  23 ошибки (baseline до правки 23, дельта 0 — pre-existing долг вне пакета).
+- ℹ️ `users.role`, `executors.type`, `documents.lifecycle_status`,
+  `release_stages.stage` остались `VARCHAR` — вне долга №2.
+
 ---
 
 ## 2. В работе (In Progress)

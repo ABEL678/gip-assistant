@@ -44,6 +44,7 @@ def test_task_rfi_to_domain(mock_session):
         id=uuid4(),
         project_id=uuid4(),
         title="test",
+        status="NOT_STARTED",
         is_rfi=True,
         rfi_cause_decision_id=uuid4(),
         rfi_cause_goal_id=uuid4(),
@@ -75,6 +76,7 @@ def test_task_non_rfi_to_domain(mock_session):
         id=uuid4(),
         project_id=uuid4(),
         title="test",
+        status="NOT_STARTED",
         is_rfi=False,
         rfi_state=None,
     )

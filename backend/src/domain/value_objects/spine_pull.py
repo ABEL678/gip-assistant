@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Any
 
 from backend.src.domain.value_objects.enums import (
     IncrementStatus,
@@ -36,6 +37,66 @@ class K3IncrementFact:
     status: IncrementStatus
     status_changed_at: datetime | None = None
     backlog_item_external_ids: list[str] = field(default_factory=list)
+
+
+@dataclass
+class K3SectionCoverage:
+    """Строка `section_coverage[]` контракта К3 (§5.8.1).
+
+    `section_state` — строка, а не enum: контракт задаёт два значения
+    (`active`/`archived`), но неизвестное значение не должно терять факт
+    покрытия — оно сохраняется как есть и уходит в диагностику (тот же приём,
+    что у `severity` в К5).
+    """
+
+    code: str
+    section_state: str
+    waves_count: int
+    increments_count: int
+    accepted_count: int
+    has_gap: bool
+
+    def as_dict(self) -> dict[str, Any]:
+        """Строка для JSONB-снимка: ровно поля §5.8.1, без производных."""
+        return {
+            "code": self.code,
+            "section_state": self.section_state,
+            "waves_count": self.waves_count,
+            "increments_count": self.increments_count,
+            "accepted_count": self.accepted_count,
+            "has_gap": self.has_gap,
+        }
+
+
+@dataclass
+class K3Coverage:
+    """Отчёт о покрытии разделов ответа К3 (§5.8, ред. 2.1).
+
+    Чистый снимок факта: ничего не считает и не достраивает. Смысл полей:
+
+    - `coverage_applied` — у этапа задан `section_scope`, покрытие считается;
+    - `section_scope` — **эхо применённой** области (`null` — этап по всем
+      разделам); ГИП видит, что СОД применил, а не что он отправил;
+    - `section_coverage` — строки §5.8.1 (`null` при `coverage_applied=false`);
+    - `uncovered_sections` — коды разделов области, у которых `has_gap=true`;
+    - `out_of_scope_waves` — циклы этапа вне объявленной области (диагностика).
+    """
+
+    coverage_applied: bool
+    section_scope: list[str] | None = None
+    section_coverage: list[K3SectionCoverage] | None = None
+    uncovered_sections: list[str] = field(default_factory=list)
+    out_of_scope_waves: int = 0
+    diagnostics: list[str] = field(default_factory=list)
+
+    @property
+    def gapped_codes(self) -> list[str]:
+        """Коды строк с `has_gap=true` — источник непокрытых разделов."""
+        return [
+            row.code
+            for row in (self.section_coverage or [])
+            if row.has_gap
+        ]
 
 
 @dataclass
@@ -84,7 +145,7 @@ class K5Presentation:
 
 @dataclass
 class K3PullResult:
-    """Результат pull К3 (статусы комплектов)."""
+    """Результат pull К3 (статусы комплектов + отчёт о покрытии, §5.8)."""
 
     status: str
     contract: SpineContract = SpineContract.K3
@@ -94,6 +155,12 @@ class K3PullResult:
     diagnostics: list[str] = field(default_factory=list)
     payload_version: str | None = None
     fetched_at: datetime | None = None
+    #: Отчёт о покрытии разделов; `None` — СОД его не передал (§5.8).
+    coverage: K3Coverage | None = None
+    #: Версия снимка покрытия `<schema>.<hash12>`; `None` — снимка нет.
+    coverage_version: str | None = None
+    #: `True` — снимок покрытия записан этим вызовом (новый факт).
+    coverage_stored: bool = False
 
 
 @dataclass

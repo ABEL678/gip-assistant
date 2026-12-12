@@ -5,6 +5,8 @@
 `payload_version`; последний снимок — по `received_at`.
 
 - К3: одна строка на комплект (`external_id` = id комплекта в СОД);
+  плюс одна строка на **этап** — снимок отчёта о покрытии разделов
+  (`external_id` = `spine_external_id` этапа, §5.8);
 - К4: одна строка на срез этапа (`external_id` = `spine_external_id` этапа).
 """
 
@@ -45,6 +47,13 @@ class StageProgress:
         forecast_generated_at: Когда прогноз рассчитан в СОД (К4).
         plan_deviation_norm_hours: Отклонение от плана, нормо-часы (К4).
         plan_deviation_days: Отклонение от плана, дни (К4).
+        coverage_applied: `true` — область этапа ограничена, покрытие считалось
+            (`false` — не ограничена, `None` — снимок покрытия не передан).
+        section_scope: Эхо применённой области этапа (`null` — все разделы).
+        section_coverage: Строки §5.8.1 как есть (`None` при
+            `coverage_applied=false`).
+        uncovered_sections: Коды разделов области с `has_gap=true`.
+        out_of_scope_waves: Циклы этапа вне объявленной области (§5.3.1).
         source: Источник истины (по умолчанию СОД).
         payload_hash: sha256 канонического тела ответа.
         raw: Принятый факт как есть.
@@ -70,6 +79,15 @@ class StageProgress:
     forecast_generated_at: datetime | None = None
     plan_deviation_norm_hours: Decimal | None = None
     plan_deviation_days: int | None = None
+    # Отчёт о покрытии разделов К3 (§5.8, ред. 2.1): одна строка на **этап**
+    # (`external_id` = `spine_external_id` этапа, как у снимка К4), не на
+    # комплект. `coverage_applied=None` — снимок покрытия этим ответом не
+    # передан; у строк комплектов К3 поля покрытия всегда `None`.
+    coverage_applied: bool | None = None
+    section_scope: list[str] | None = None
+    section_coverage: list[dict[str, Any]] | None = None
+    uncovered_sections: list[str] = field(default_factory=list)
+    out_of_scope_waves: int | None = None
     source: ExternalIdSource = ExternalIdSource.SOD
     payload_hash: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)

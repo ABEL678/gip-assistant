@@ -125,6 +125,19 @@ class SqlAlchemyStageProgressRepository(StageProgressRepository):
             "forecast_generated_at": domain.forecast_generated_at,
             "plan_deviation_norm_hours": domain.plan_deviation_norm_hours,
             "plan_deviation_days": domain.plan_deviation_days,
+            "coverage_applied": domain.coverage_applied,
+            "section_scope": (
+                None
+                if domain.section_scope is None
+                else list(domain.section_scope)
+            ),
+            "section_coverage": (
+                None
+                if domain.section_coverage is None
+                else [dict(row) for row in domain.section_coverage]
+            ),
+            "uncovered_sections": list(domain.uncovered_sections or []),
+            "out_of_scope_waves": domain.out_of_scope_waves,
             "source": domain.source,
             "payload_version": domain.payload_version,
             "payload_hash": domain.payload_hash,
@@ -152,6 +165,19 @@ class SqlAlchemyStageProgressRepository(StageProgressRepository):
             forecast_generated_at=model.forecast_generated_at,
             plan_deviation_norm_hours=model.plan_deviation_norm_hours,
             plan_deviation_days=model.plan_deviation_days,
+            coverage_applied=model.coverage_applied,
+            section_scope=(
+                None
+                if model.section_scope is None
+                else list(model.section_scope)
+            ),
+            section_coverage=(
+                None
+                if model.section_coverage is None
+                else [dict(row) for row in model.section_coverage]
+            ),
+            uncovered_sections=list(model.uncovered_sections or []),
+            out_of_scope_waves=model.out_of_scope_waves,
             source=model.source,
             payload_version=model.payload_version,
             payload_hash=model.payload_hash,

@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
+    Boolean,
     Date,
     DateTime,
     Enum,
@@ -110,6 +111,24 @@ class StageProgressModel(Base, TimestampMixin):
         Numeric(10, 2), nullable=True
     )
     plan_deviation_days: Mapped[int | None] = mapped_column(
+        SmallInteger, nullable=True
+    )
+    # Отчёт о покрытии разделов К3 (§5.8, ред. 2.1): заполняется только у
+    # строки-снимка этапа. `section_coverage` — nullable JSONB: `null` при
+    # `coverage_applied=false` (пустой список означал бы «считали, строк нет»).
+    coverage_applied: Mapped[bool | None] = mapped_column(
+        Boolean, nullable=True
+    )
+    section_scope: Mapped[list[str] | None] = mapped_column(
+        JSONB, nullable=True
+    )
+    section_coverage: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONB, nullable=True
+    )
+    uncovered_sections: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    out_of_scope_waves: Mapped[int | None] = mapped_column(
         SmallInteger, nullable=True
     )
     source: Mapped[ExternalIdSource] = mapped_column(

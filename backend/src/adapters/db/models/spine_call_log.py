@@ -74,6 +74,9 @@ class SpineCallLogModel(Base, TimestampMixin):
     )
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    response_body: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB, nullable=True
+    )
     payload_version: Mapped[str | None] = mapped_column(String(50), nullable=True)
     http_status: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)

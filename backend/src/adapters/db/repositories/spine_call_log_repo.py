@@ -72,6 +72,11 @@ class SqlAlchemySpineCallLogRepository(SpineCallLogRepository):
             external_ids=list(model.external_ids or []),
             duration_ms=model.duration_ms,
             error=model.error,
+            response_body=(
+                None
+                if model.response_body is None
+                else dict(model.response_body)
+            ),
             payload_version=model.payload_version,
             http_status=model.http_status,
             request_id=model.request_id,
@@ -89,6 +94,11 @@ class SqlAlchemySpineCallLogRepository(SpineCallLogRepository):
             external_ids=list(domain.external_ids or []),
             duration_ms=domain.duration_ms,
             error=domain.error,
+            response_body=(
+                None
+                if domain.response_body is None
+                else dict(domain.response_body)
+            ),
             payload_version=domain.payload_version,
             http_status=domain.http_status,
             request_id=domain.request_id,

@@ -50,6 +50,11 @@ class SpineCallLog:
     external_ids: list[str] = field(default_factory=list)
     duration_ms: int | None = None
     error: str | None = None
+    #: Ответ СОД как есть — только для отказов применения, которые человек
+    #: обязан разобрать глазами (например, расхождение `uncovered_sections`
+    #: с `has_gap`, §5.8.1 п. 4). В остальных исходах `None`: тело не хранится
+    #: ради экономии журнала.
+    response_body: dict | None = None
     payload_version: str | None = None
     http_status: int | None = None
     request_id: str | None = None

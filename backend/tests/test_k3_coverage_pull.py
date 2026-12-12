@@ -1,0 +1,344 @@
+"""Г10 (ред. 2.5 §5.8/§5.8.1): отчёт о покрытии разделов в снимке К3.
+
+Проверяется: разбор всех пяти полей конверта и шести полей строки
+`section_coverage[]`, сохранение снимка, обязательное правило §5.8.1 п. 4
+(`uncovered_sections` = коды с `has_gap=true`) как **отказ**, а не тихий
+пропуск, поведение при `coverage_applied=false` и отсутствии блока покрытия.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from sqlalchemy import text
+
+from backend.src.domain.value_objects.enums import SpineCallStatus, SpineContract
+from backend.src.domain.value_objects.spine_pull import PULL_STATUS_REJECTED
+from backend.tests.spine_test_utils import (
+    SodMock,
+    k3_body,
+    make_pull_bundle,
+    seed_project,
+    seed_stage,
+)
+
+STAGE_EXTERNAL_ID = "stage-ext-1"
+
+
+def coverage_block(
+    *,
+    applied: bool = True,
+    scope: list[str] | None = None,
+    rows: list[dict[str, Any]] | None = None,
+    uncovered: list[str] | None = None,
+    out_of_scope_waves: int = 0,
+) -> dict[str, Any]:
+    """Конверт покрытия §5.8 (неуказанные поля — штатные значения)."""
+    if rows is None:
+        rows = [
+            {
+                "code": "АР",
+                "section_state": "active",
+                "waves_count": 1,
+                "increments_count": 2,
+                "accepted_count": 1,
+                "has_gap": False,
+            },
+            {
+                "code": "КР",
+                "section_state": "archived",
+                "waves_count": 2,
+                "increments_count": 0,
+                "accepted_count": 0,
+                "has_gap": True,
+            },
+        ]
+    if uncovered is None:
+        uncovered = [row["code"] for row in rows if row["has_gap"]]
+    if scope is None and applied:
+        scope = ["АР", "КР"]
+    return {
+        "coverage_applied": applied,
+        "section_scope": scope,
+        "section_coverage": rows if applied else None,
+        "uncovered_sections": uncovered,
+        "out_of_scope_waves": out_of_scope_waves,
+    }
+
+
+def k3_with_coverage(
+    project_code: str, coverage: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    body = k3_body(project_code, STAGE_EXTERNAL_ID)
+    body.update(coverage_block() if coverage is None else coverage)
+    return body
+
+
+async def _setup(bundle):
+    project = await seed_project(bundle.session)
+    stage = await seed_stage(
+        bundle.session, project.id, spine_external_id=STAGE_EXTERNAL_ID
+    )
+    return project, stage
+
+
+async def _coverage_rows(bundle, stage_id):
+    rows = await bundle.progress_repo.list_by_stage(
+        stage_id, contract=SpineContract.K3
+    )
+    return [row for row in rows if row.external_id == STAGE_EXTERNAL_ID]
+
+
+async def _count_progress(bundle, stage_id) -> int:
+    return (
+        await bundle.session.execute(
+            text(
+                "SELECT count(*) FROM stage_progress WHERE release_stage_id = :id"
+            ),
+            {"id": stage_id},
+        )
+    ).scalar_one()
+
+
+async def _from_sod(bundle):
+    logs = await bundle.log_repo.list_recent(50, contract=SpineContract.K3)
+    return [entry for entry in logs if entry.direction.value == "from_sod"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_coverage_all_fields_parsed_and_stored(spine_session):
+    """Все поля конверта и строки §5.8.1 разобраны и сохранены снимком."""
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    sod.bodies["/increments/"] = k3_with_coverage(project.code)
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == "ok"
+    assert result.coverage_stored is True
+    assert result.coverage_version is not None
+    assert result.coverage_version.startswith("k3-sets-v1.")
+    coverage = result.coverage
+    assert coverage is not None
+    assert coverage.coverage_applied is True
+    assert coverage.section_scope == ["АР", "КР"]
+    assert coverage.uncovered_sections == ["КР"]
+    assert coverage.out_of_scope_waves == 0
+    row = coverage.section_coverage[0]
+    assert (
+        row.code,
+        row.section_state,
+        row.waves_count,
+        row.increments_count,
+        row.accepted_count,
+        row.has_gap,
+    ) == ("АР", "active", 1, 2, 1, False)
+
+    stored = await _coverage_rows(bundle, stage.id)
+    assert len(stored) == 1
+    snapshot = stored[0]
+    assert snapshot.coverage_applied is True
+    assert snapshot.section_scope == ["АР", "КР"]
+    assert snapshot.uncovered_sections == ["КР"]
+    assert snapshot.out_of_scope_waves == 0
+    assert snapshot.section_coverage is not None
+    assert snapshot.section_coverage[0] == {
+        "code": "АР",
+        "section_state": "active",
+        "waves_count": 1,
+        "increments_count": 2,
+        "accepted_count": 1,
+        "has_gap": False,
+    }
+    assert snapshot.section_coverage[1]["has_gap"] is True
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_invariant_violation_rejected_with_body_saved(spine_session):
+    """§5.8.1 п. 4: расхождение uncovered ↔ has_gap — отказ, ответ в журнале."""
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code,
+        coverage_block(uncovered=["АР"]),  # has_gap только у КР
+    )
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == PULL_STATUS_REJECTED
+    assert "uncovered_sections" in result.diagnostics[0]
+    assert await _count_progress(bundle, stage.id) == 0
+    logs = await _from_sod(bundle)
+    assert logs[0].status is SpineCallStatus.FAILED
+    assert "uncovered_sections" in (logs[0].error or "")
+    # Ответ сохранён целиком для разбора человеком.
+    assert logs[0].response_body is not None
+    assert logs[0].response_body["uncovered_sections"] == ["АР"]
+    assert logs[0].response_body["section_coverage"][0]["code"] == "АР"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_has_gap_inconsistent_with_increments_rejected(spine_session):
+    """§5.8.1: `has_gap` ⇔ `increments_count = 0` — нарушение есть отказ."""
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    rows = [
+        {
+            "code": "АР",
+            "section_state": "active",
+            "waves_count": 1,
+            "increments_count": 0,
+            "accepted_count": 0,
+            "has_gap": False,
+        }
+    ]
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code,
+        coverage_block(scope=["АР"], rows=rows, uncovered=[]),
+    )
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == PULL_STATUS_REJECTED
+    assert "has_gap" in result.diagnostics[0]
+    assert await _count_progress(bundle, stage.id) == 0
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_coverage_not_applied_stored_explicitly(spine_session):
+    """`coverage_applied=false`: строк нет, `out_of_scope_waves` сохранён."""
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code,
+        coverage_block(applied=False, scope=None, uncovered=[], out_of_scope_waves=3),
+    )
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == "ok"
+    assert result.coverage is not None
+    assert result.coverage.coverage_applied is False
+    assert result.coverage.section_scope is None
+    assert result.coverage.section_coverage is None
+    stored = await _coverage_rows(bundle, stage.id)
+    assert len(stored) == 1
+    assert stored[0].coverage_applied is False
+    assert stored[0].section_scope is None
+    assert stored[0].section_coverage is None
+    assert stored[0].uncovered_sections == []
+    assert stored[0].out_of_scope_waves == 3
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_empty_uncovered_sections_accepted(spine_session):
+    """Пустой `uncovered_sections` — расхождения нет, отказ не выдаётся."""
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    rows = [
+        {
+            "code": "АР",
+            "section_state": "active",
+            "waves_count": 1,
+            "increments_count": 1,
+            "accepted_count": 0,
+            "has_gap": False,
+        }
+    ]
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code,
+        coverage_block(scope=["АР"], rows=rows, uncovered=[]),
+    )
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == "ok"
+    assert result.coverage is not None
+    assert result.coverage.uncovered_sections == []
+    assert result.coverage.gapped_codes == []
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_out_of_scope_waves_stored_when_positive(spine_session):
+    """Циклы вне области (§5.3.1) сохраняются числом, а не отбрасываются."""
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code, coverage_block(out_of_scope_waves=2)
+    )
+
+    await bundle.sync.pull_k3(stage.id)
+
+    stored = await _coverage_rows(bundle, stage.id)
+    assert stored[0].out_of_scope_waves == 2
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_coverage_absent_applies_facts_with_diagnostic(spine_session):
+    """Блок покрытия отсутствует: факты применяются, вопрос — в диагностике."""
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    sod.bodies["/increments/"] = k3_body(project.code, STAGE_EXTERNAL_ID)
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == "ok"
+    assert result.coverage is None
+    assert result.coverage_stored is False
+    assert any("отчёт о покрытии" in item for item in result.diagnostics)
+    assert await _coverage_rows(bundle, stage.id) == []
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_repeat_coverage_does_not_duplicate_snapshot(spine_session):
+    """Повтор того же ответа: снимок покрытия не дублируется (§7.1)."""
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    sod.bodies["/increments/"] = k3_with_coverage(project.code)
+
+    first = await bundle.sync.pull_k3(stage.id)
+    second = await bundle.sync.pull_k3(stage.id)
+
+    assert first.coverage_stored is True
+    assert second.coverage_stored is False
+    assert len(await _coverage_rows(bundle, stage.id)) == 1
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_scope_change_creates_new_coverage_version(spine_session):
+    """Смена области меняет версию снимка покрытия (§5.8 правило 3)."""
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    sod.bodies["/increments/"] = k3_with_coverage(project.code)
+    first = await bundle.sync.pull_k3(stage.id)
+
+    rows = [
+        {
+            "code": "АР",
+            "section_state": "active",
+            "waves_count": 1,
+            "increments_count": 2,
+            "accepted_count": 1,
+            "has_gap": False,
+        }
+    ]
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code, coverage_block(scope=["АР"], rows=rows, uncovered=[])
+    )
+    second = await bundle.sync.pull_k3(stage.id)
+
+    assert second.coverage_stored is True
+    assert second.coverage_version != first.coverage_version
+    stored = await _coverage_rows(bundle, stage.id)
+    assert len(stored) == 2
+    assert stored[-1].section_scope == ["АР"]

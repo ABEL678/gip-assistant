@@ -82,11 +82,16 @@ class SpineCallService:
         error: str | None = None,
         request_id: str | None = None,
         http_status: int | None = None,
+        response_body: dict | None = None,
     ) -> SpineCallLog:
         """Записать результат применения pull (ровно одна строка на вызов).
 
         `direction=from_sod`: HTTP-попытки исходящего запроса пишет `execute`,
         эта строка — факт применения/отказа (шаг 5.3 §2.2 п. 11).
+
+        `response_body` передаётся только для отказа, который человек обязан
+        разобрать по исходному ответу (§5.8.1 п. 4): по журналу видно, что
+        именно прислал СОД, а не только текст причины.
         """
         return await self._log_repo.save(
             SpineCallLog(
@@ -96,6 +101,9 @@ class SpineCallService:
                 external_ids=list(external_ids),
                 duration_ms=0,
                 error=(error[:500] if error else None),
+                response_body=(
+                    None if response_body is None else dict(response_body)
+                ),
                 payload_version=payload_version,
                 http_status=http_status,
                 request_id=request_id or uuid.uuid4().hex,

@@ -30,7 +30,9 @@ from backend.src.domain.value_objects.spine_mirror import (
     K0SectionsSnapshot,
 )
 from backend.src.domain.value_objects.spine_pull import (
+    K3Coverage,
     K3IncrementFact,
+    K3SectionCoverage,
     K4BurnupSection,
     K4IncrementNorm,
     K5Presentation,
@@ -139,6 +141,18 @@ def _parse_int(value: Any, field_name: str) -> int | None:
     return parsed
 
 
+def _parse_count(value: Any, field_name: str) -> int:
+    """Обязательный неотрицательный счётчик (§5.8.1: `waves_count` и др.)."""
+    parsed = _parse_int(value, field_name)
+    if parsed is None:
+        raise PullValidationError(
+            f"{field_name}: обязательный счётчик не передан (§5.8.1)"
+        )
+    if parsed < 0:
+        raise PullValidationError(f"{field_name}: отрицательный счётчик")
+    return parsed
+
+
 def _require_list(body: dict[str, Any], key: str) -> list[Any]:
     value = body.get(key)
     if value is None:
@@ -197,6 +211,210 @@ def parse_k3(body: dict[str, Any]) -> list[K3IncrementFact]:
             )
         )
     return facts
+
+
+#: Предел кода раздела — §5.8.1 (`code` ≤ 20 символов, из К0-a).
+K3_SECTION_CODE_MAX_LEN = 20
+
+
+def _section_code(value: Any, field_name: str) -> str:
+    """Код раздела строки покрытия: непустой, ≤ 20 символов (§5.8.1)."""
+    return _require_str(value, field_name, max_len=K3_SECTION_CODE_MAX_LEN)
+
+
+def _code_list(value: Any, field_name: str) -> list[str]:
+    """Дедуплицированный список кодов с сохранением порядка (§5.8)."""
+    codes: list[str] = []
+    seen: set[str] = set()
+    for element in _str_list(value, field_name):
+        code = _section_code(element, field_name)
+        if code in seen:
+            continue
+        seen.add(code)
+        codes.append(code)
+    return codes
+
+
+def parse_k3_coverage(
+    body: dict[str, Any],
+) -> tuple[K3Coverage | None, list[str]]:
+    """Разобрать отчёт о покрытии разделов ответа К3 (§5.8, §5.8.1).
+
+    Разбор строгий там, где контракт однозначен, и терпимый там, где он
+    молчит:
+
+    - **отсутствие блока покрытия целиком** (`coverage_applied` нет в ответе)
+      не отклоняет снимок: факты комплектов применяются, в диагностику
+      попадает замечание. Причина — аддитивность: поле объявлено обязательным,
+      но его отсутствие не искажает ни один факт К3, а отказ отключил бы
+      синхронизацию статусов у стороны, ещё не выкатившей отчёт;
+    - **внутренние противоречия** — отказ (`PullValidationError`):
+      `coverage_applied=true` без `section_scope`, `section_coverage` не
+      `null` при `coverage_applied=false`, отрицательные счётчики,
+      `has_gap` ≠ (`increments_count = 0`) и нарушение правила §5.8.1 п. 4
+      (`uncovered_sections` = множество кодов с `has_gap=true`);
+    - **неизвестные, но не противоречивые данные** — диагностика без отказа:
+      неизвестный `section_state`, повтор кода в `section_coverage`, код
+      строки вне эха `section_scope`.
+
+    Args:
+        body: Тело ответа К3.
+
+    Returns:
+        Пару «отчёт либо None» и «диагностика».
+
+    Raises:
+        PullValidationError: ответ противоречит §5.8 (снимок отклоняется).
+    """
+    if "coverage_applied" not in body:
+        return None, [
+            "отчёт о покрытии разделов (§5.8) в ответе не передан: "
+            "покрытие не применено, разделы области не проверены"
+        ]
+
+    applied = body.get("coverage_applied")
+    if not isinstance(applied, bool):
+        raise PullValidationError(
+            "coverage_applied: ожидалось true/false (§5.8)"
+        )
+
+    diagnostics: list[str] = []
+    scope_raw = body.get("section_scope")
+    scope = (
+        None
+        if scope_raw is None
+        else _code_list(scope_raw, "section_scope")
+    )
+    if applied and scope is None:
+        raise PullValidationError(
+            "coverage_applied=true, но section_scope=null: покрытие не по чему "
+            "считать (§5.8)"
+        )
+    if not applied and scope is not None:
+        raise PullValidationError(
+            "coverage_applied=false при непустом section_scope: область "
+            "объявлена, но не применена (§5.8)"
+        )
+
+    rows_raw = body.get("section_coverage")
+    rows: list[K3SectionCoverage] | None = None
+    if applied:
+        if rows_raw is None:
+            raise PullValidationError(
+                "coverage_applied=true, но section_coverage=null: строки "
+                "покрытия обязательны (§5.8)"
+            )
+        rows = []
+        seen_codes: set[str] = set()
+        for index, raw in enumerate(_require_list(body, "section_coverage")):
+            if not isinstance(raw, dict):
+                raise PullValidationError(
+                    f"section_coverage[{index}]: ожидался объект"
+                )
+            code = _section_code(
+                raw.get("code"), f"section_coverage[{index}].code"
+            )
+            if code in seen_codes:
+                diagnostics.append(
+                    f"section_coverage: код {code} повторяется — оставлены оба "
+                    "факта, при отображении берётся первый"
+                )
+            seen_codes.add(code)
+            if scope is not None and code not in scope:
+                # Контракт этот случай не описывает: код вне эха области —
+                # противоречие сторон. Факт сохраняем, случай называем.
+                diagnostics.append(
+                    f"section_coverage: код {code} не входит в section_scope "
+                    "эха — строка сохранена как есть"
+                )
+            state = _require_str(
+                raw.get("section_state"),
+                f"section_coverage[{index}].section_state",
+            )
+            if state not in {"active", "archived"}:
+                diagnostics.append(
+                    f"section_coverage: код {code}, неизвестный section_state "
+                    f"{state!r} — сохранён как есть (§5.8.1)"
+                )
+            waves_count = _parse_count(
+                raw.get("waves_count"),
+                f"section_coverage[{index}].waves_count",
+            )
+            increments_count = _parse_count(
+                raw.get("increments_count"),
+                f"section_coverage[{index}].increments_count",
+            )
+            accepted_count = _parse_count(
+                raw.get("accepted_count"),
+                f"section_coverage[{index}].accepted_count",
+            )
+            has_gap = raw.get("has_gap")
+            if not isinstance(has_gap, bool):
+                raise PullValidationError(
+                    f"section_coverage[{index}].has_gap: ожидалось true/false "
+                    "(§5.8.1)"
+                )
+            if has_gap != (increments_count == 0):
+                # §5.8.1: `has_gap` ⇔ `increments_count = 0` — не производная
+                # интерпретация, а правило счёта контракта.
+                raise PullValidationError(
+                    f"section_coverage[{index}]: has_gap={has_gap} при "
+                    f"increments_count={increments_count} — нарушено правило "
+                    "§5.8.1 (`has_gap` ⇔ `increments_count = 0`)"
+                )
+            rows.append(
+                K3SectionCoverage(
+                    code=code,
+                    section_state=state,
+                    waves_count=waves_count,
+                    increments_count=increments_count,
+                    accepted_count=accepted_count,
+                    has_gap=has_gap,
+                )
+            )
+    elif rows_raw is not None:
+        raise PullValidationError(
+            "coverage_applied=false, но section_coverage не null: покрытие "
+            "не считается — строк не должно быть (§5.8)"
+        )
+
+    uncovered_raw = body.get("uncovered_sections")
+    uncovered: list[str] = []
+    seen_uncovered: set[str] = set()
+    for element in _str_list(uncovered_raw, "uncovered_sections"):
+        code = _section_code(element, "uncovered_sections")
+        if code not in seen_uncovered:
+            seen_uncovered.add(code)
+            uncovered.append(code)
+
+    out_of_scope = _parse_count(
+        body.get("out_of_scope_waves"), "out_of_scope_waves"
+    )
+
+    coverage = K3Coverage(
+        coverage_applied=applied,
+        section_scope=scope,
+        section_coverage=rows,
+        uncovered_sections=uncovered,
+        out_of_scope_waves=out_of_scope,
+        diagnostics=diagnostics,
+    )
+
+    if not applied and coverage.uncovered_sections:
+        raise PullValidationError(
+            "coverage_applied=false, но uncovered_sections не пуст: без "
+            "применённой области расхождений быть не может (§5.8)"
+        )
+
+    gapped = coverage.gapped_codes
+    if set(gapped) != set(coverage.uncovered_sections):
+        raise PullValidationError(
+            "uncovered_sections не совпадает с разделами, где has_gap=true "
+            "(§5.8.1 п. 4): в uncovered_sections лишние "
+            f"{sorted(set(coverage.uncovered_sections) - set(gapped))}, "
+            f"пропущены {sorted(set(gapped) - set(coverage.uncovered_sections))}"
+        )
+    return coverage, diagnostics
 
 
 def parse_k4(body: dict[str, Any]) -> K4Snapshot:

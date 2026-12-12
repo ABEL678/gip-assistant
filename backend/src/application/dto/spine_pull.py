@@ -131,7 +131,14 @@ class SpinePullResult(BaseModel):
 
 
 class StageProgressRead(BaseModel):
-    """Снимок факта К3/К4 (append-only) для чтения ГИПом."""
+    """Снимок факта К3/К4 (append-only) для чтения ГИПом.
+
+    У строки-снимка **покрытия разделов** (К3, `external_id` = id этапа,
+    §5.8) заполнены последние пять полей: `coverage_applied`, `section_scope`,
+    `section_coverage`, `uncovered_sections`, `out_of_scope_waves`. У строк
+    комплектов К3 и у снимка К4 они `None`/пустые — так потребитель отличает
+    снимок покрытия от факта комплекта, не зная соглашения об `external_id`.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -150,6 +157,11 @@ class StageProgressRead(BaseModel):
     forecast_generated_at: datetime | None = None
     plan_deviation_norm_hours: Decimal | None = None
     plan_deviation_days: int | None = None
+    coverage_applied: bool | None = None
+    section_scope: list[str] | None = None
+    section_coverage: list[dict[str, Any]] | None = None
+    uncovered_sections: list[str] = Field(default_factory=list)
+    out_of_scope_waves: int | None = None
     source: ExternalIdSource = ExternalIdSource.SOD
     payload_version: str
     received_at: datetime | None = None

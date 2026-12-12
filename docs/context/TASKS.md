@@ -1081,6 +1081,32 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 15.12.2026 — пакет К3 (шаг Г10): отчёт о покрытии разделов разбирается и хранится
+
+Ветка `feat/gip-k3-coverage` (от `main` `67219e0`). Контракт спайна ред. 2.5
+§5.8/§5.8.1: К3 обязан отдавать покрытие области этапа, ГИП обязан его разобрать.
+
+- ✅ **Разобраны все поля.** `parse_k3_coverage` (домен, чистые функции):
+  `coverage_applied`, эхо `section_scope` (нормализовано и дедуплицировано),
+  `section_coverage[]` (`code`, `section_state`, `waves_count`,
+  `increments_count`, `accepted_count`, `has_gap`), `uncovered_sections`,
+  `out_of_scope_waves`.
+- ✅ **Снимок сохраняется.** Строка `stage_progress` с `external_id` =
+  `spine_external_id` этапа (образец — снимок К4): новые поля
+  `coverage_applied`/`section_scope`/`section_coverage`/`uncovered_sections`/
+  `out_of_scope_waves`, миграция `03c835e43eef` (enum'ов не добавлено).
+  Версия — тела ответа: смена области меняет версию снимка (§5.8 правило 3).
+- ✅ **Нарушение инварианта — отказ, а не тишина.** `uncovered_sections` ≠
+  {`code` : `has_gap=true`} (§5.8.1 п. 4) и `has_gap` ≠
+  (`increments_count = 0`) → `rejected` без записи фактов; ответ СОД целиком
+  сохраняется в `spine_call_log.response_body` — расхождение разбирает человек.
+- ✅ **Отсутствие блока покрытия** (СОД ещё не выкатил отчёт) не отключает
+  синхронизацию статусов: факты применяются, вопрос — в `diagnostics`.
+- ✅ **Тесты:** `test_k3_coverage_pull.py` — 9 тестов (все поля и снимок,
+  нарушение инварианта + тело в журнале, `has_gap` vs `increments_count`,
+  `coverage_applied=false`, пустой `uncovered_sections`, `out_of_scope_waves>0`,
+  отсутствие блока, отсутствие дублей, смена области → новая версия).
+
 ### 15.12.2026 — пакет К3 (шаг Г7): обязательный `release_stage_external_id` в запросе pull
 
 Ветка `feat/gip-k3-coverage` (от `main` `67219e0`). Контракт спайна ред. 2.5 §4:

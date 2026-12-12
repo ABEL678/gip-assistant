@@ -86,6 +86,7 @@ from backend.src.domain.services.spine_pull_validation import (
     parse_k0_preset,
     parse_k0_sections,
     parse_k3,
+    parse_k3_coverage,
     parse_k4,
     parse_k5,
 )
@@ -893,8 +894,14 @@ class SpineSyncService:
             )
         try:
             facts = parse_k3(start.body)
+            coverage, coverage_diagnostics = parse_k3_coverage(start.body)
         except PullValidationError as err:
-            return await self._rejected_k3(start, str(err))
+            # Отказ разбора: ответ сохраняется в журнале целиком — расхождение
+            # покрытия (§5.8.1 п. 4) разбирает человек, а не глазами в логах
+            # СОД. Записи фактов нет: отказ до применения.
+            return await self._rejected_k3(
+                start, str(err), response_body=start.body
+            )
 
         for fact in facts:
             reason = await self._version_rejection(start, fact.external_id)
@@ -945,6 +952,39 @@ class SpineSyncService:
             else:
                 duplicates += 1
 
+        # Отчёт о покрытии (§5.8) — один снимок на **этап**, по образцу К4:
+        # `external_id` = id этапа, версия — всего ответа (правило 3 §5.8:
+        # смена области меняет версию снимка, даже если комплекты не менялись).
+        coverage_version: str | None = None
+        coverage_stored = False
+        if coverage is not None:
+            coverage_version = message_payload_version(start.schema, start.body)
+            coverage_stored = await self._progress_repo.add_if_absent(
+                StageProgress(
+                    release_stage_id=release_stage_id,
+                    contract=contract,
+                    external_id=start.stage_external_id,
+                    payload_version=coverage_version,
+                    coverage_applied=coverage.coverage_applied,
+                    section_scope=(
+                        None
+                        if coverage.section_scope is None
+                        else list(coverage.section_scope)
+                    ),
+                    section_coverage=(
+                        None
+                        if coverage.section_coverage is None
+                        else [row.as_dict() for row in coverage.section_coverage]
+                    ),
+                    uncovered_sections=list(coverage.uncovered_sections),
+                    out_of_scope_waves=coverage.out_of_scope_waves,
+                    source=ExternalIdSource.SOD,
+                    payload_hash=payload_digest(start.body),
+                    raw=dict(start.body),
+                    received_at=received_at,
+                )
+            )
+
         await self._call_service.record_inbound(
             contract=contract,
             external_ids=[
@@ -958,12 +998,27 @@ class SpineSyncService:
             request_id=start.request_id,
         )
         return K3PullResult(
-            status=self._pull_status(accepted, duplicates),
+            # Снимок покрытия — тоже новый факт: pull, где комплекты не
+            # менялись, а область сменилась, не должен отвечать «duplicate».
+            status=self._pull_status(
+                accepted + (1 if coverage_stored else 0), duplicates
+            ),
             increments=facts,
             accepted=accepted,
             duplicates=duplicates,
+            diagnostics=[
+                *coverage_diagnostics,
+                *(
+                    coverage.diagnostics
+                    if coverage is not None
+                    else []
+                ),
+            ],
             payload_version=start.payload_version,
             fetched_at=received_at,
+            coverage=coverage,
+            coverage_version=coverage_version,
+            coverage_stored=coverage_stored,
         )
 
     async def pull_k4(self, release_stage_id: uuid.UUID) -> K4PullResult:
@@ -1810,7 +1865,13 @@ class SpineSyncService:
             f"{stored_schema or stored}"
         )
 
-    async def _reject_pull(self, start: _PullStart, reason: str) -> str:
+    async def _reject_pull(
+        self,
+        start: _PullStart,
+        reason: str,
+        *,
+        response_body: dict[str, Any] | None = None,
+    ) -> str:
         """Отказ без частичной записи: одна строка применения + причина."""
         await self._call_service.record_inbound(
             contract=start.contract,
@@ -1825,13 +1886,18 @@ class SpineSyncService:
             ),
             error=reason,
             request_id=start.request_id or None,
+            response_body=response_body,
         )
         return reason
 
     async def _rejected_k3(
-        self, start: _PullStart, reason: str
+        self,
+        start: _PullStart,
+        reason: str,
+        *,
+        response_body: dict[str, Any] | None = None,
     ) -> K3PullResult:
-        await self._reject_pull(start, reason)
+        await self._reject_pull(start, reason, response_body=response_body)
         return K3PullResult(
             status=PULL_STATUS_REJECTED,
             diagnostics=[reason],

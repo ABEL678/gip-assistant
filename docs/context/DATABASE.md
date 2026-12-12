@@ -29,6 +29,10 @@ enum `stage_type` выполнен позже, в 2.9.
 `project_sections` по-прежнему 13/5 верхнего уровня; ранее — 15.12.2026 (чистый
 старт по СОД: data-миграция переноса старых кодов `c4e6a8b0d2f4` удалена по решению
 владельца от 14.12.2026, голова — `f2c3d4e5f6a7`, база `gip_assistant` пересоздана;
+15.12.2026 (пакет К3/Г10: отчёт о покрытии разделов §5.8 — `stage_progress`
+`coverage_applied`/`section_scope`/`section_coverage`/`uncovered_sections`/
+`out_of_scope_waves` и `spine_call_log.response_body`, миграция `03c835e43eef`;
+enum'ов не добавлялось);
 вмороженный пресет сида `d0e1f2a3b4c5` приведён к словарю СОД: 13 кодов ПД
 вместо 19, `ПОД` нет (входит в `ПОС`); ранее — 15.12.2026 (шаг Г3: ревизия
 `c4e6a8b0d2f4` переводила *значения* `project_sections.code` на коды СОД с
@@ -865,6 +869,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | status | spine_call_status | да | PG enum: `ok`/`failed`/`timeout`/`skipped` |
 | duration_ms | INTEGER | нет | длительность вызова |
 | error | TEXT | нет | текст ошибки (без токенов) |
+| response_body | JSONB | нет | ответ СОД как есть — только у отказа, который разбирает человек (например, расхождение `uncovered_sections` с `has_gap=true`, §5.8.1 п. 4). В остальных исходах `NULL`: тело ради экономии журнала не хранится (15.12.2026, пакет К3/Г10) |
 | payload_version | str(50) | нет | версия схемы payload |
 | http_status | SMALLINT | нет | код ответа СОД |
 | request_id | str(64) | нет | корреляция с логами |
@@ -874,7 +879,8 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 (`external_ids`), `idx_spine_call_log_contract` (`contract`, `created_at`),
 `idx_spine_call_log_status` (`status`).
 
-**Миграция:** `97e9e6e85214` (09.12.2026).
+**Миграция:** `97e9e6e85214` (09.12.2026); колонка `response_body` —
+`03c835e43eef` (15.12.2026, пакет К3/Г10).
 
 ---
 
@@ -984,7 +990,7 @@ GIN `idx_spine_outbox_external_ids`, `idx_spine_outbox_decision`.
 | id | UUID | да | PK |
 | release_stage_id | UUID | да | FK `release_stages` CASCADE |
 | contract | spine_contract | да | K3/K4 |
-| external_id | str(200) | да | id комплекта (К3) / id этапа (К4) |
+| external_id | str(200) | да | id комплекта (К3) / id этапа (К4) / id этапа у снимка покрытия (К3, §5.8) |
 | increment_status | increment_status | нет | К3 |
 | status_changed_at | TIMESTAMPTZ | нет | К3 |
 | norm_hours_accepted / norm_hours_total | NUMERIC(10,2) | нет | К4 |
@@ -993,6 +999,11 @@ GIN `idx_spine_outbox_external_ids`, `idx_spine_outbox_decision`.
 | backlog_item_external_ids | JSONB | да | элементы состава, покрытые комплектом; default `[]` |
 | forecast_acceptance_date / forecast_generated_at | DATE / TIMESTAMPTZ | нет | К4, факт СОД |
 | plan_deviation_norm_hours / plan_deviation_days | NUMERIC(10,2) / SMALLINT | нет | К4, факт СОД |
+| coverage_applied | BOOLEAN | нет | К3, снимок покрытия (§5.8): `true` — область этапа ограничена, покрытие считается; `false` — не ограничена; `NULL` — строка не является снимком покрытия |
+| section_scope | JSONB (`list[str]`) | нет | эхо применённой области этапа; `NULL` — этап по всем разделам |
+| section_coverage | JSONB (`list[dict]`) | нет | строки §5.8.1 (`code`, `section_state`, `waves_count`, `increments_count`, `accepted_count`, `has_gap`); `NULL` при `coverage_applied=false` (пустой список означал бы «считали, строк нет») |
+| uncovered_sections | JSONB (`list[str]`) | да | коды разделов области с `has_gap=true`; default `'[]'::jsonb` |
+| out_of_scope_waves | SMALLINT | нет | циклы этапа вне объявленной области (§5.3.1) |
 | source | external_id_source | да | `sod`; default `sod` |
 | payload_version | str(50) | да | `<schema>.<hash12>` |
 | payload_hash | str(64) | нет | sha256 тела ответа |
@@ -1003,6 +1014,13 @@ GIN `idx_spine_outbox_external_ids`, `idx_spine_outbox_decision`.
 `external_id`, `payload_version`); `idx_stage_progress_stage`
 (`release_stage_id`, `contract`, `received_at`); `idx_stage_progress_external`;
 `idx_stage_progress_forecast`.
+
+**Отчёт о покрытии (§5.8, 15.12.2026):** отдельной таблицы нет — снимок живёт
+строкой `stage_progress` с `external_id` = `spine_external_id` этапа, по тому же
+образцу, что снимок К4 (`section_coverage` — вычисляемый факт СОД, §5.8.1 п. 5:
+в СОД он не хранится, у ГИПа хранится как принятый снимок). Миграция
+`03c835e43eef` (колонки `coverage_applied`, `section_scope`,
+`section_coverage`, `uncovered_sections`, `out_of_scope_waves`).
 
 ### 2.38. presentation_outcomes
 

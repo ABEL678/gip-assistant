@@ -1645,6 +1645,33 @@ JSONB-вхождение). Доступно любому аутентифици�
 Путь контракта при этом остаётся нормативным: параметр кодируется транспортом
 (`SpineRequest.query`), а не вклеивается в `path`.
 
+**Отчёт о покрытии разделов К3 (ред. 2.1 §5.8, реализовано 15.12.2026).**
+Ответ К3 несёт пять полей покрытия: `coverage_applied` (bool), `section_scope`
+(эхо применённой области, `null` — этап по всем разделам), `section_coverage`
+(строки §5.8.1: `code`, `section_state`, `waves_count`, `increments_count`,
+`accepted_count`, `has_gap`; `null` при `coverage_applied=false`),
+`uncovered_sections` (коды разделов области с `has_gap=true`),
+`out_of_scope_waves` (циклы этапа вне области, §5.3.1). Разбор —
+`parse_k3_coverage` (домен, чистые функции); хранение — строка-снимок
+`stage_progress` (`external_id` = `spine_external_id` этапа), читается в
+`progress` обзора этапа.
+
+Правила разбора (границу держит домен, а не UI):
+
+| Вход | Исход |
+|---|---|
+| блока покрытия нет (`coverage_applied` отсутствует) | факты комплектов применяются, покрытие не сохраняется, замечание в `diagnostics` (аддитивность: отсутствие блока не искажает статусы) |
+| `uncovered_sections` ≠ множество кодов с `has_gap=true` (§5.8.1 п. 4) | `422 rejected`, запись фактов не начинается, **ответ СОД целиком сохраняется** в `spine_call_log.response_body` для разбора человеком |
+| `has_gap` ≠ (`increments_count = 0`) (§5.8.1) | `422 rejected`, ответ в журнале |
+| `coverage_applied=true` без `section_scope` или с `section_coverage=null` | `422 rejected` |
+| `coverage_applied=false`, но `section_coverage` не `null` / `uncovered_sections` не пуст | `422 rejected` |
+| отрицательный счётчик, отсутствующий счётчик | `422 rejected` |
+| неизвестный `section_state`, повтор `code`, `code` вне эха `section_scope` | принимается, замечание в `diagnostics` (факт не теряем; случай контрактом не описан) |
+
+Счётчики `accepted`/`duplicates` ответа pull относятся к **фактам комплектов**;
+снимок покрытия учитывается отдельно (`status=ok`, если новый факт — только
+покрытие; `duplicate` при повторе того же тела).
+
 ### POST /api/spine/pull/k3 | k4 | k5
 
 Body: `{"release_stage_id": UUID}`. Ответ: `status` (`ok`/`duplicate`/
@@ -1690,6 +1717,16 @@ Body: `{"release_stage_id": UUID}`. Ответ: `status` (`ok`/`duplicate`/
 статус — последний снимок комплекта, при равенстве «худший» по шкале
 `draft < ready < presented < accepted < accepted_with_remarks < rejected`;
 исход/замечания — последний протокол по `presented_at`.
+
+Снимок покрытия разделов (§5.8) приходит в том же `progress`: у строки К3 с
+`external_id` = `spine_external_id` этапа заполнены `coverage_applied`,
+`section_scope`, `section_coverage`, `uncovered_sections`, `out_of_scope_waves`.
+Отличительный признак — непустой `coverage_applied` (`null` у строк комплектов
+и у снимка К4), поэтому потребителю не нужно знать соглашение об
+`external_id`. Интерфейс этапа показывает по этому снимку блок «разделы в
+области без покрытия» (`uncovered_sections`) и счётчик `out_of_scope_waves`,
+а при `coverage_applied=false` — явный текст «область не ограничена, покрытие
+не считается» вместо пустого блока.
 
 ### GET /api/management-decisions?release_stage_id=
 

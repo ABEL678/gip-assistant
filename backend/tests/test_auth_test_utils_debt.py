@@ -34,18 +34,26 @@ from pathlib import Path
 TESTS_DIR = Path(__file__).resolve().parent
 AUTH_UTILS_MODULE = "auth_test_utils.py"
 
-# Признак заглушки в модуле: импорт общего хелпера или прямая подмена guard'а.
+# Признак заглушки в модуле: импорт общего хелпера или подмена guard'а.
 # Префикс модуля в скобках — любой (`deps.`, `access.`, без префикса):
 # сужение до `deps.` пропускало `dependency_overrides[access.enforce_ownership]`.
-# Это **две обязательные формы**, а не полный перечень: непокрытые формы
-# (`.update({enforce_ownership: …})`, условная подмена под `os.getenv(...)`)
-# перечислены в комментарии `_stubs_guard` и в отчёте
+# Формы скана: (1) `from …auth_test_utils import apply_auth_overrides`;
+# (2) любой вызов хелпера через атрибут (алиас модуля, короткое имя модуля и
+# полное имя без `as`); (3) строка подмены
+# `dependency_overrides[<префикс>.]enforce_ownership`; (4) `.update({...})` и
+# `.update(enforce_ownership=...)` на словаре подмен. Непокрытые формы
+# (заранее собранный словарь подмен, передача хелпера параметром) перечислены
+# в докстринге `_stubs_guard` и в отчёте
 # `docs/audit/2026-12-15-gip-isolation-batch6.md` как известное ограничение.
 _GUARD_OVERRIDE = re.compile(
     r"dependency_overrides\s*\[\s*[\w.]*enforce_ownership\s*\]"
 )
 _AUTH_HELPER = "apply_auth_overrides"
 _AUTH_HELPER_MODULE = "auth_test_utils"
+#: Имя guard-зависимости, которую подменяют заглушки (гейт изоляции R3.1).
+_GUARD_NAME = "enforce_ownership"
+#: Имя словаря подмен FastAPI; по нему распознаются `.update(...)`-формы.
+_OVERRIDES_MAP = "dependency_overrides"
 
 # Зафиксированный реестр долга (baseline 10.12.2026, ветка refactor/roles-model).
 # Значение — число тест-функций модуля, которые выполняются с заглушённым
@@ -257,7 +265,13 @@ def _test_functions(tree: ast.AST) -> int:
 
 
 def _helper_module_aliases(tree: ast.AST) -> set[str]:
-    """Локальные имена модуля `auth_test_utils` (`import … as u`)."""
+    """Локальные имена модуля `auth_test_utils` (`import … as u`).
+
+    Оставлено для диагностики и как исторический якорь: с 16.12.2026 ветка
+    вызова хелпера не сверяется по `aliases` (см. `_stubs_guard`), потому что
+    `import …auth_test_utils` **без** `as` связывает полное имя, а не
+    короткое, и сверка по `aliases` такую форму пропускала.
+    """
     aliases: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -267,34 +281,92 @@ def _helper_module_aliases(tree: ast.AST) -> set[str]:
     return aliases
 
 
+def _mentions_guard_name(node: ast.AST) -> bool:
+    """В поддереве есть ссылка на `enforce_ownership` (`Name` или `Attribute`)."""
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Name) and sub.id == _GUARD_NAME:
+            return True
+        if isinstance(sub, ast.Attribute) and sub.attr == _GUARD_NAME:
+            return True
+    return False
+
+
+def _is_overrides_map(node: ast.AST) -> bool:
+    """Выражение читается как словарь подмен `dependency_overrides`."""
+    if isinstance(node, ast.Attribute):
+        return node.attr == _OVERRIDES_MAP or _is_overrides_map(node.value)
+    if isinstance(node, ast.Name):
+        # Локальная копия словаря (`overrides = app.dependency_overrides`):
+        # имя обязано само говорить, что это карта подмен, иначе получилось бы
+        # ложное срабатывание на любом `.update({...})` в модуле.
+        return "override" in node.id.lower()
+    return False
+
+
+def _stubs_guard_by_update(tree: ast.AST) -> bool:
+    """Подмена через `.update({...})`-формы (слепая зона (б) аудита батча 6).
+
+    Ищется вызов `update(...)` **на словаре подмен** (`dependency_overrides`
+    или переменная с `overrides` в имени), в аргументах которого есть
+    `enforce_ownership` (ключ словаря) или одноимённый kwargs. Условие
+    узкое намеренно: `.update({...})` с чужим ключом — обычная подмена другой
+    зависимости, ложных срабатываний на переведённых модулях быть не должно.
+    """
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not (isinstance(func, ast.Attribute) and func.attr == "update"):
+            continue
+        if not _is_overrides_map(func.value):
+            continue
+        if any(_mentions_guard_name(arg) for arg in node.args):
+            return True
+        if any(keyword.arg == _GUARD_NAME for keyword in node.keywords):
+            return True
+    return False
+
+
 def _stubs_guard(source: str, tree: ast.AST) -> bool:
     """Модуль подменяет `enforce_ownership` заглушкой?
 
-    Три распознаваемые формы: (1) `from …auth_test_utils import
-    apply_auth_overrides`; (2) `import …auth_test_utils as u` + вызов
-    `u.apply_auth_overrides(...)`; (3) строка подмены
-    `dependency_overrides[<любой префикс>.]enforce_ownership`.
+    Четыре распознаваемые формы:
 
-    Известное ограничение (осознанно, аудит батча 6, MINOR): не покрыты
-    `dependency_overrides.update({enforce_ownership: …})`, условная подмена под
-    `os.getenv(...)` и передача хелпера в модуль параметром. Скан — эвристика
-    по исходнику, а не анализ потока данных; реестр долга — вторая линия.
+    1. `from …auth_test_utils import apply_auth_overrides` (и вызов по имени);
+    2. любой вызов хелпера через атрибут — `helpers.apply_auth_overrides(...)`
+       (алиас модуля), `auth_test_utils.apply_auth_overrides(...)` и
+       `backend.tests.auth_test_utils.apply_auth_overrides(...)` (импорт **без**
+       `as` + полное имя — слепая зона (а) аудита батча 6: сверка по `aliases`
+       её пропускала, потому что без `as` связывается полное имя);
+    3. строка подмены `dependency_overrides[<любой префикс>.]enforce_ownership`;
+    4. `.update({<…>enforce_ownership…})` / `.update(enforce_ownership=…)` на
+       словаре подмен — `_stubs_guard_by_update` (слепая зона (б)).
+
+    Известные ограничения (скан — эвристика по исходнику, а не анализ потока
+    данных; реестр долга — вторая линия):
+
+    * подмена через **заранее собранный словарь**
+      (`patch = {enforce_ownership: …}; app.dependency_overrides.update(patch)`) —
+      ключа в аргументах вызова нет, а поиск «любой `.update` рядом с
+      `enforce_ownership`» дал бы ложные срабатывания на посторонних словарях;
+    * `dependency_overrides` передан в чужую функцию параметром и подменён
+      внутри неё; хелпер передан параметром (`def f(helper): helper(app)`);
+    * `dependency_overrides |= {enforce_ownership: …}` (расширенное
+      присваивание) — не покрыто, практически не встречается.
+
+    Условная подмена под `if os.getenv(...)` покрыта: форма (3) ищется по
+    строке, а не по контексту вызова, поэтому `if`-обёртка не мешает.
     """
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and any(
             alias.name == _AUTH_HELPER for alias in node.names
         ):
             return True
-    aliases = _helper_module_aliases(tree)
-    if aliases:
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Attribute)
-                and node.attr == _AUTH_HELPER
-                and isinstance(node.value, ast.Name)
-                and node.value.id in aliases
-            ):
-                return True
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == _AUTH_HELPER:
+            return True
+    if _stubs_guard_by_update(tree):
+        return True
     return bool(_GUARD_OVERRIDE.search(source))
 
 
@@ -341,6 +413,36 @@ _STUB_BY_ALIASED_HELPER = (
     "def test_x():\n"
     "    helpers.apply_auth_overrides(app)\n"
 )
+#: Слепая зона (а) аудита батча 6: `import …` **без** `as` + вызов через
+#: полное имя. Вызов — `ast.Attribute` с `value` вида
+#: `backend.tests.auth_test_utils` (не `ast.Name`), поэтому сверка по алиасам
+#: её пропускала (`5 passed` в отчёте `-gip-minor-cleanup.md`, п. 4.1).
+_STUB_BY_FULL_NAME_HELPER = (
+    "import backend.tests.auth_test_utils\n"
+    "\n"
+    "def test_x():\n"
+    "    backend.tests.auth_test_utils.apply_auth_overrides(app)\n"
+)
+#: Слепая зона (б): подмена через `.update({...})` (M5 отчёта батча 6).
+_STUB_BY_OVERRIDES_UPDATE = (
+    "app.dependency_overrides.update({enforce_ownership: lambda: None})\n"
+)
+#: Та же форма, но ключ пришёл с префиксом модуля и через kwargs.
+_STUB_BY_OVERRIDES_UPDATE_DOTTED = (
+    "app.dependency_overrides.update({deps.enforce_ownership: lambda: None})\n"
+)
+_STUB_BY_OVERRIDES_UPDATE_KWARG = (
+    "app.dependency_overrides.update(enforce_ownership=lambda: None)\n"
+)
+#: Локальная копия словаря подмен — форма `.update` закрыта и для неё.
+_STUB_BY_OVERRIDES_COPY_UPDATE = (
+    "overrides = app.dependency_overrides\n"
+    "overrides.update({enforce_ownership: lambda: None})\n"
+)
+#: Негативный контроль: `.update` чужой зависимости — не заглушка гварда.
+_FOREIGN_OVERRIDES_UPDATE = (
+    "app.dependency_overrides.update({get_current_user: lambda: None})\n"
+)
 
 
 def test_detector_finds_known_stub_modules():
@@ -350,8 +452,10 @@ def test_detector_finds_known_stub_modules():
     реестре (spine-тройка), а не на выбывший `test_decisions_routes.py`.
     Все ветки скана под сторожем: реальные модули реестра — для прямой
     подмены гварда, синтетические источники — для импорта общего хелпера, для
-    алиаса модуля и для подмены с префиксом модуля. Плюс проверка, что скан
-    не теряет подпакеты.
+    алиаса модуля, для полного имени без `as` (слепая зона (а)), для подмены с
+    префиксом модуля и для `.update({...})`-форм (слепая зона (б)) — плюс
+    негативный контроль «`.update` чужой зависимости не заглушка». Плюс
+    проверка, что скан не теряет подпакеты.
     """
     found = _guard_stub_modules()
     for name in GUARD_STUB_MODULES:
@@ -379,6 +483,31 @@ def test_detector_finds_known_stub_modules():
         "сломана ветка вызова хелпера через алиас модуля: "
         "`import … auth_test_utils as helpers` + "
         "`helpers.apply_auth_overrides(...)` больше не распознаётся"
+    )
+    assert _detects(_STUB_BY_FULL_NAME_HELPER), (
+        "сломана ветка вызова хелпера через полное имя: "
+        "`import backend.tests.auth_test_utils` (без `as`) + "
+        "`backend.tests.auth_test_utils.apply_auth_overrides(...)` больше не "
+        "распознаётся — это слепая зона (а) аудита батча 6"
+    )
+    assert _detects(_STUB_BY_OVERRIDES_UPDATE), (
+        "сломана ветка подмены через `.update({...})`: "
+        "`dependency_overrides.update({enforce_ownership: ...})` больше не "
+        "распознаётся — это слепая зона (б) аудита батча 6"
+    )
+    assert _detects(_STUB_BY_OVERRIDES_UPDATE_DOTTED), (
+        "сломана ветка `.update({...})` с ключом `deps.enforce_ownership`"
+    )
+    assert _detects(_STUB_BY_OVERRIDES_UPDATE_KWARG), (
+        "сломана ветка `.update(enforce_ownership=...)` (kwargs-форма)"
+    )
+    assert _detects(_STUB_BY_OVERRIDES_COPY_UPDATE), (
+        "сломана ветка `.update` на локальной копии словаря подмен"
+    )
+    assert not _detects(_FOREIGN_OVERRIDES_UPDATE), (
+        "ложное срабатывание: `.update` чужой зависимости (`get_current_user`) "
+        "не должен считаться заглушкой гварда — иначе переведённые модули "
+        "начнут попадать в реестр долга без причины"
     )
     # Скан не рекурсивный (`glob("*.py")`): модуль-заглушка в подпакете выпал
     # бы из метрики молча. Сейчас подпакетов нет — сторож держит это состояние.

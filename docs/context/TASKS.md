@@ -1081,6 +1081,40 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 16.12.2026 — воспроизводимый сид прогона К3 + закрытие двух слепых зон сторожа детектора
+
+Ветка `feat/seed-and-detector` от `main` `0a03a66`. Записка — `_analysis/gip_seed_detector.md`.
+
+- ✅ **Сид демо-данных как команда репозитория: `backend/scripts/seed_demo_project.py`.**
+  Раньше данные для живого прогона К3 (`reports/live_k3_e2e.md`, «Сид ГИП»:
+  пользователь ГИП, проект `DEMO-2026`, 13 разделов, членство, 2 этапа)
+  набивались руками, а этапы — временным скриптом (`_tmp/k3e2e/seed_stages.py`):
+  маршрута создания этапа в ГИП нет (решение владельца №6). Теперь
+  `.venv\Scripts\python.exe -m backend.scripts.seed_demo_project` создаёт то же
+  самое идемпотентно: пользователь по `email`, проект по `code` через доменный
+  `ProjectService.create_project` (членство владельца `gip` — правило П-1),
+  разделы через `ensure_project_sections` (тот же пресет, что у `POST /api/projects`),
+  этапы по `spine_external_id` (резерв — название, для ручных этапов прогона).
+  Параметры: `--project-code`, `--sections`, `--stages 0|1|2`,
+  `--stage-section-scope`, `--gip-email`, `--grant-role`. `--reset`-семантики
+  нет: существующие строки не перезаписываются и не удаляются.
+  Тест — `backend/tests/test_seed_demo_project.py` (два прогона дают тот же
+  набор, счётчики совпадают; параметры управляют составом).
+- ✅ **Сторож детектора заглушек: слепые зоны (а) и (б) закрыты.**
+  `backend/tests/test_auth_test_utils_debt.py`: ветка вызова хелпера больше не
+  сверяется по алиасам — ловится любой `ast.Attribute` с
+  `attr="apply_auth_overrides"`, поэтому `import …auth_test_utils` **без** `as`
+  + `backend.tests.auth_test_utils.apply_auth_overrides(app)` (M4 отчёта
+  `docs/audit/2026-12-15-gip-minor-cleanup.md`, п. 4.1) теперь краснеет.
+  Добавлена ветка `.update({...enforce_ownership...})` /
+  `.update(enforce_ownership=...)` на словаре подмен (M5 отчёта
+  `docs/audit/2026-12-15-gip-isolation-batch6.md`: `5 passed`) — узкая, чтобы не
+  ловить `.update` чужих зависимостей (есть негативный контроль).
+  Остались необнаружимыми и документированы с причиной: заранее собранный
+  словарь подмен, `dependency_overrides`/хелпер, переданные параметром,
+  `|=`. Ложных срабатываний на переведённых модулях нет (`test_no_new_stub_modules`
+  зелёный, реестр долга пуст).
+
 ### 15.12.2026 — дефекты живого прогона К3: версия факта, guard бутстрапа, `from_sod`/`accepted`
 
 Ветка `fix/live-k3-defects` от `main` `486e356`. Основание — отчёт живого

@@ -49,7 +49,6 @@ GUARD_STUB_MODULES = {
     "test_agents_routes.py": 10,
     "test_decisions_routes.py": 9,
     "test_document_versions_routes.py": 7,
-    "test_norms_routes.py": 6,
     "test_project_standards_routes.py": 7,
     "test_release_stage_read_routes.py": 5,
     "test_release_stage_scope_route.py": 6,
@@ -80,7 +79,7 @@ GUARD_STUB_MODULES = {
 #: относится; вынесена в `test_storage_port_contract.py` (вне реестра).
 #: `test_document_versions_routes.py` 8 → 7 тест-функций, 17 модулей,
 #: 133 → 132.
-BASELINE_MODULES = 14
+BASELINE_MODULES = 13
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
 #: проверяет именно отсутствие 403 по роли — то есть заглушка гварда не влияет
@@ -152,7 +151,16 @@ BASELINE_MODULES = 14
 #: `projects`) зафиксированы явным перечнем `FAIL_OPEN` — гвард для них
 #: fail-open по устройству, и это не ослабляет 18 остальных проверок.
 #: 15 / 121 → 14 / 120.
-BASELINE_TEST_FUNCTIONS = 120
+#: 05.07.2026 (долг №1, батч 3, ветка fix/gip-isolation-batch3): из реестра
+#: выбыл `test_norms_routes.py` (6) — модуль переведён на живой гвард:
+#: подменяются только актор, сессия и репозитории, которые читает гвард,
+#: добавлены парные кейсы «участник / чужой 404 с `NOT_FOUND_DETAIL`» на ветки
+#: `project_id` и `norm_id` и мета-тест «гвард не заглушён».
+#: 14 модулей / 120 тест-функций → 13 / 114 (батч 2 уже в `main`, поэтому
+#: исходная точка — его реестр, а не 17 / 132 из ветки батча 3). Доказательство
+#: — мутации M1 (`ensure_access` → `return`) и M2 (404 гварда → 200) в записке
+#: `_analysis/gip_debt1_batch3.md`.
+BASELINE_TEST_FUNCTIONS = 114
 
 
 def _test_functions(tree: ast.AST) -> int:

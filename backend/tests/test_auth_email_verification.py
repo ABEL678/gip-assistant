@@ -76,7 +76,8 @@ def tokens(users) -> FakeEmailVerificationRepository:
 
 
 @pytest.fixture
-async def client(users, sender, tokens):
+async def client(users, sender, tokens, monkeypatch):
+    from backend.src.adapters.api import dependencies as deps
     from backend.src.adapters.api.dependencies import (
         get_email_sender,
         get_email_verification_repo,
@@ -87,6 +88,15 @@ async def client(users, sender, tokens):
     from backend.src.adapters.api.routes.auth import router as auth_router
     from backend.src.adapters.security.argon2_password_hasher import (
         Argon2PasswordHasher,
+    )
+
+    # Кулдаун повторной выдачи по умолчанию выключен: он проверяется отдельным
+    # классом TestResendCooldown, а остальным тестам нужен предсказуемый поток.
+    monkeypatch.setattr(
+        deps.settings,
+        "EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS",
+        0,
+        raising=True,
     )
 
     app = FastAPI()
@@ -315,6 +325,149 @@ class TestResend:
 
         assert response.status_code == 202
 
+    async def test_failed_send_keeps_previous_link_alive(
+        self, client, sender, tokens
+    ):
+        """Аудит M2: отказ SMTP не гасит живую ссылку (порядок отправка→гашение)."""
+        await _register(client)
+        first_token = sender.last_token()
+        sender.fail = True
+
+        response = await client.post(
+            "/api/auth/resend-verification",
+            json={"email": "ivan@example.com"},
+        )
+
+        assert response.status_code == 202
+        # Неудачная выдача скомпенсирована: живой осталась ровно прежняя ссылка.
+        pending = [t for t in tokens.tokens if t.used_at is None]
+        assert len(pending) == 1
+        assert (await _verify(client, first_token)).status_code == 200
+
+    async def test_resend_does_not_leave_two_live_links(
+        self, client, sender, tokens
+    ):
+        """Успешная отправка гасит прежние ссылки — живой остаётся одна."""
+        await _register(client)
+        await client.post(
+            "/api/auth/resend-verification",
+            json={"email": "ivan@example.com"},
+        )
+
+        assert len([t for t in tokens.tokens if t.used_at is None]) == 1
+
+
+class TestResendCooldown:
+    """Аудит M1: кулдаун повторной выдачи — из настроек, не константа."""
+
+    async def test_resend_within_cooldown_is_suppressed(
+        self, client, sender, tokens, monkeypatch
+    ):
+        from backend.src.adapters.api import dependencies as deps
+
+        monkeypatch.setattr(
+            deps.settings,
+            "EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS",
+            600,
+            raising=True,
+        )
+        await _register(client)
+        first_token = sender.last_token()
+
+        response = await client.post(
+            "/api/auth/resend-verification",
+            json={"email": "ivan@example.com"},
+        )
+
+        # Наружу — тот же 202 (анти-оракул), письма нет, живая ссылка цела.
+        assert response.status_code == 202
+        assert len(sender.sent) == 1
+        assert (await _verify(client, first_token)).status_code == 200
+
+    async def test_zero_cooldown_allows_immediate_resend(
+        self, client, sender, monkeypatch
+    ):
+        from backend.src.adapters.api import dependencies as deps
+
+        monkeypatch.setattr(
+            deps.settings,
+            "EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS",
+            0,
+            raising=True,
+        )
+        await _register(client)
+
+        response = await client.post(
+            "/api/auth/resend-verification",
+            json={"email": "ivan@example.com"},
+        )
+
+        assert response.status_code == 202
+        assert len(sender.sent) == 2
+
+    async def test_cooldown_setting_is_read_from_settings(
+        self, users, sender, tokens, monkeypatch
+    ):
+        """Проводка: сервис берёт кулдаун из настроек, а не из литерала."""
+        from backend.src.adapters.api import dependencies as deps
+
+        monkeypatch.setattr(
+            deps.settings,
+            "EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS",
+            45,
+            raising=True,
+        )
+
+        service = deps.get_email_verification_service(
+            tokens, _UserRepo(users), sender
+        )
+
+        assert service._resend_cooldown == timedelta(seconds=45)
+
+    async def test_failed_send_does_not_start_cooldown(
+        self, client, sender, tokens, monkeypatch
+    ):
+        """Отказ SMTP не должен запирать пользователя в кулдауне.
+
+        Выдача, скомпенсированная из-за отказа транспорта, не считается
+        «отправленной»: иначе пользователь с упавшим SMTP ждал бы кулдаун
+        впустую. Прежняя ссылка при этом остаётся живой (M2).
+        """
+        from backend.src.adapters.api import dependencies as deps
+
+        monkeypatch.setattr(
+            deps.settings,
+            "EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS",
+            600,
+            raising=True,
+        )
+        await _register(client)
+        # Сдвигаем выдачу регистрации за окно кулдауна: иначе подавлена
+        # оказалась бы сама повторная отправка, а не проверяемое свойство.
+        first_token = sender.last_token()
+        for stored in tokens.tokens:
+            if stored.token_hash == hash_token(first_token):
+                tokens.created_at[stored.token_hash] = utc_now() - timedelta(
+                    minutes=10
+                )
+
+        sender.fail = True
+        assert (
+            await client.post(
+                "/api/auth/resend-verification",
+                json={"email": "ivan@example.com"},
+            )
+        ).status_code == 202
+        sender.fail = False
+
+        response = await client.post(
+            "/api/auth/resend-verification",
+            json={"email": "ivan@example.com"},
+        )
+
+        assert response.status_code == 202
+        assert len(sender.sent) == 2
+
 
 class TestTokenRules:
     """Правила выдачи токена (сервисный уровень)."""
@@ -328,6 +481,38 @@ class TestTokenRules:
         assert len(tokens.tokens) == 1
         ttl = tokens.tokens[0].expires_at - utc_now()
         assert timedelta(hours=23, minutes=55) < ttl < timedelta(hours=24, minutes=5)
+
+    async def test_token_expiry_follows_non_default_ttl(
+        self, client, tokens, monkeypatch
+    ):
+        """Аудит S3: не-дефолтное значение настроек реально доезжает до токена."""
+        from backend.src.adapters.api import dependencies as deps
+
+        monkeypatch.setattr(
+            deps.settings, "EMAIL_VERIFICATION_TOKEN_TTL_HOURS", 2, raising=True
+        )
+
+        await _register(client)
+
+        ttl = tokens.tokens[0].expires_at - utc_now()
+        assert timedelta(hours=1, minutes=55) < ttl < timedelta(hours=2, minutes=5)
+
+    async def test_letter_uses_configured_base_url(
+        self, client, sender, monkeypatch
+    ):
+        """Аудит M4: база ссылки берётся из APP_PUBLIC_BASE_URL, не из литерала."""
+        from backend.src.adapters.api import dependencies as deps
+
+        monkeypatch.setattr(
+            deps.settings,
+            "APP_PUBLIC_BASE_URL",
+            "https://gip.example.ru",
+            raising=True,
+        )
+
+        await _register(client)
+
+        assert "https://gip.example.ru/verify-email?token=" in sender.last_text()
 
     async def test_stored_value_is_hash_not_raw_token(self, client, sender, tokens):
         await _register(client)

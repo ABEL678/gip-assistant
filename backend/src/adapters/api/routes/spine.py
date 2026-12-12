@@ -7,6 +7,7 @@ PATCH/flush) и pull-триггеры — ГИП или администрато
 `SpinePort` (решение владельца 09.12.2026, план 5.3 ред. 5), не приём извне.
 """
 
+import logging
 from typing import Any
 from uuid import UUID
 
@@ -55,6 +56,7 @@ from backend.src.application.dto.spine_pull import (
     SpinePullRequest,
     SpinePullResult,
 )
+from backend.src.domain.entities.project import DuplicateProjectCodeError
 from backend.src.domain.entities.user import User
 from backend.src.domain.ports.spine_port import SpineUnavailableError
 from backend.src.domain.services.project_access import (
@@ -76,6 +78,8 @@ from backend.src.domain.value_objects.spine_pull import (
     PULL_STATUS_REJECTED,
     PULL_STATUS_UNAVAILABLE,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api",
@@ -168,8 +172,15 @@ async def _project_by_code_for_access(
     """
     try:
         project = await project_repo.get_by_code(project_code)
+    except DuplicateProjectCodeError as err:
+        # Дубль кода — адрес не называет один периметр: явный отказ, а не
+        # «первая строка» (аудит 15.12.2026, MAJOR-4).
+        raise _ambiguous_code(project_code) from err
     except UnknownStageError as err:
-        project_id = await project_repo.get_id_by_code(project_code)
+        try:
+            project_id = await project_repo.get_id_by_code(project_code)
+        except DuplicateProjectCodeError as dup:
+            raise _ambiguous_code(project_code) from dup
         if project_id is None:
             raise _not_found(NOT_FOUND_DETAIL) from err
         await raise_unreadable_stage(project_id, user, member_repo, err)
@@ -182,6 +193,23 @@ async def _project_by_code_for_access(
 def _not_found(detail: str) -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_404_NOT_FOUND, detail=detail
+    )
+
+
+def _ambiguous_code(project_code: str) -> HTTPException:
+    """Код проекта не уникален — адрес двусмысленен (MAJOR-4, аудит 15.12.2026).
+
+    Вторая линия отвечает так же, как гвард (`access._ambiguous_code`):
+    `409`, а не `404` — доступа нет ни у кого, пока дубли кодов не разведены,
+    и выбирать произвольную строку из нескольких нельзя.
+    """
+    logger.error(
+        "projects.code не уникален: code=%s — периметр по адресу не определён",
+        project_code,
+    )
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="код проекта не уникален: адрес не называет один проект",
     )
 
 

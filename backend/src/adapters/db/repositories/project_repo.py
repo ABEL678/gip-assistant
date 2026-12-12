@@ -4,13 +4,18 @@ import logging
 from uuid import UUID
 
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.src.adapters.db.models.project import Project as ProjectModel
 from backend.src.adapters.db.models.project_member import (
     ProjectMember as ProjectMemberModel,
 )
-from backend.src.domain.entities.project import Project
+from backend.src.domain.entities.project import (
+    DuplicateProjectCodeError,
+    Project,
+    ProjectCodeAlreadyExistsError,
+)
 from backend.src.domain.ports.repositories import ProjectRepository
 from backend.src.domain.value_objects.enums import (
     DataSecurityLevel,
@@ -38,16 +43,45 @@ class SqlAlchemyProjectRepository(ProjectRepository):
         return self._to_domain(model) if model else None
 
     async def get_by_code(self, code: str) -> Project | None:
-        stmt = select(ProjectModel).where(ProjectModel.code == code)
+        """Проект по коду — адресу спайновских pull-маршрутов.
+
+        Дублей кода быть не должно (`uq_projects_code`, миграция
+        `a4d5e6f7b8c9`), но если они есть на старых данных, читается вторая
+        строка и поднимается `DuplicateProjectCodeError` — тихий `.first()`
+        проверил бы членство не в том проекте, который назван адресом
+        (аудит 15.12.2026, MAJOR-4).
+        """
+        stmt = select(ProjectModel).where(ProjectModel.code == code).limit(2)
         result = await self._session.execute(stmt)
-        model = result.scalars().first()
-        return self._to_domain(model) if model else None
+        models = result.scalars().all()
+        if len(models) > 1:
+            logger.error(
+                "projects.code не уникален: code=%s, строк=%d — адрес "
+                "двусмыслен, отказ вместо выбора первой",
+                code,
+                len(models),
+            )
+            raise DuplicateProjectCodeError(code)
+        return self._to_domain(models[0]) if models else None
 
     async def get_id_by_code(self, code: str) -> UUID | None:
-        """id проекта по коду без чтения стадии (гейт доступа, S-3)."""
-        stmt = select(ProjectModel.id).where(ProjectModel.code == code)
+        """id проекта по коду без чтения стадии (гейт доступа, S-3).
+
+        Та же строгость, что у `get_by_code`: несколько строк на код —
+        явный отказ (`DuplicateProjectCodeError`), а не произвольная строка.
+        """
+        stmt = select(ProjectModel.id).where(ProjectModel.code == code).limit(2)
         result = await self._session.execute(stmt)
-        return result.scalars().first()
+        ids = result.scalars().all()
+        if len(ids) > 1:
+            logger.error(
+                "projects.code не уникален: code=%s, строк=%d — id проекта "
+                "не определён",
+                code,
+                len(ids),
+            )
+            raise DuplicateProjectCodeError(code)
+        return ids[0] if ids else None
 
     async def get_all(self, limit: int = 100, offset: int = 0) -> list[Project]:
         """Все проекты; стадия читается терпимо (S-1, аудит Г12).
@@ -95,9 +129,26 @@ class SqlAlchemyProjectRepository(ProjectRepository):
         ]
 
     async def save(self, project: Project) -> Project:
+        """Сохранить проект; занятый код — доменный отказ, а не `500`.
+
+        `uq_projects_code` (миграция `a4d5e6f7b8c9`) — последний рубеж
+        уникальности кода: `ProjectService.create_project` проверяет код до
+        записи, но между проверкой и `flush` строку мог создать другой запрос.
+        Тогда `IntegrityError` превращается в `ProjectCodeAlreadyExistsError`
+        (роут отдаёт `409`), а не в необъяснимую ошибку сервера.
+        """
         model = self._to_model(project)
-        merged = await self._session.merge(model)
-        await self._session.flush()
+        try:
+            merged = await self._session.merge(model)
+            await self._session.flush()
+        except IntegrityError as err:
+            if "uq_projects_code" in str(err.orig):
+                logger.warning(
+                    "код проекта занят: code=%s (uq_projects_code)",
+                    project.code,
+                )
+                raise ProjectCodeAlreadyExistsError(project.code) from err
+            raise
         await self._session.refresh(merged)
         return self._to_domain(merged)
 

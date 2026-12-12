@@ -20,6 +20,7 @@ from backend.src.application.dto.project import (
     ProjectCreate,
     ProjectRead,
 )
+from backend.src.domain.entities.project import ProjectCodeAlreadyExistsError
 from backend.src.domain.services.project_section_seed_service import (
     ensure_project_sections,
 )
@@ -60,16 +61,26 @@ async def create_project(
     выбирается как К0-b, а тип объекта у нового проекта ещё `None` (приходит
     из СОД pull'ом К0-a, §3.1.1), поэтому до первого pull действует пресет
     стадии по умолчанию. Сид идемпотентен и повторный вызов не затирает правки.
+
+    Код проекта уникален (аудит 15.12.2026, MAJOR-4): он же адрес
+    спайновских pull-маршрутов и ключ разрешения периметра в гварде, поэтому
+    занятый код — доменный отказ `409`, а не вторая строка с тем же адресом.
     """
-    saved = await service.create_project(
-        name=payload.name,
-        code=payload.code,
-        stage=payload.stage,
-        client=payload.client,
-        contract_number=payload.contract_number,
-        data_security_level=payload.data_security_level,
-        owner_user_id=current_user.id,
-    )
+    try:
+        saved = await service.create_project(
+            name=payload.name,
+            code=payload.code,
+            stage=payload.stage,
+            client=payload.client,
+            contract_number=payload.contract_number,
+            data_security_level=payload.data_security_level,
+            owner_user_id=current_user.id,
+        )
+    except ProjectCodeAlreadyExistsError as err:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(err) or "проект с таким кодом уже есть",
+        ) from err
     await ensure_project_sections(
         section_repo,
         saved.id,

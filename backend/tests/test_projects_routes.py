@@ -132,7 +132,7 @@ def _app(
     return app
 
 
-def _repo_mock() -> AsyncMock:
+def _repo_mock(*, taken_code: str | None = None) -> AsyncMock:
     repo = AsyncMock()
 
     async def _save(project: Project) -> Project:
@@ -141,7 +141,15 @@ def _repo_mock() -> AsyncMock:
         project.updated_at = datetime.now(UTC)
         return project
 
+    async def _get_by_code(code: str):
+        # Код занят проверкой уникальности (аудит 15.12.2026, MAJOR-4):
+        # по умолчанию кода нет ни у одного проекта.
+        if taken_code is not None and code == taken_code:
+            return _project(uuid4())
+        return None
+
     repo.save.side_effect = _save
+    repo.get_by_code.side_effect = _get_by_code
     return repo
 
 
@@ -199,6 +207,31 @@ async def test_create_project_with_red_security_level():
 
     saved = repo.save.call_args.args[0]
     assert saved.data_security_level is DataSecurityLevel.RED
+
+
+@pytest.mark.asyncio
+async def test_create_project_with_taken_code_409():
+    """Занятый код проекта — явный отказ `409`, а не вторая строка (MAJOR-4).
+
+    Код проекта — адрес спайновских pull-маршрутов, и по нему гвард разрешает
+    периметр: два проекта с одним кодом сделали бы адрес двусмысленным
+    (аудит 15.12.2026, MAJOR-4). Кейс падает, если убрать проверку
+    `_ensure_code_free` в `ProjectService.create_project` — тогда проект
+    создаётся второй раз с тем же адресом (`201`).
+    """
+    repo = _repo_mock(taken_code="TEST-DUP")
+    app = _app(repo, _section_repo_mock(), _member_repo_mock())
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(
+            "/api/projects",
+            json={"name": "Дубль", "code": "TEST-DUP"},
+        )
+
+    assert response.status_code == 409, response.text
+    assert "TEST-DUP" in response.json()["detail"]
+    assert repo.save.await_count == 0, "проект с занятым кодом не сохраняется"
 
 
 @pytest.mark.asyncio

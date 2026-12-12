@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import Enum, ForeignKey, Index, String, text
+from sqlalchemy import Enum, ForeignKey, Index, String, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -22,6 +22,12 @@ class Project(Base, TimestampMixin):
     __table_args__ = (
         Index("ix_projects_owner_user_id", "owner_user_id"),
         Index("ix_projects_organization_id", "organization_id"),
+        # Код проекта — **адрес** спайновских pull-маршрутов
+        # (`/api/spine/projects/{project_code}/…`) и ключ, по которому
+        # разрешается периметр доступа (аудит 15.12.2026, MAJOR-4). Без
+        # уникальности `get_by_code` возвращал произвольную строку из
+        # нескольких, то есть адрес переставал называть один периметр.
+        UniqueConstraint("code", name="uq_projects_code"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

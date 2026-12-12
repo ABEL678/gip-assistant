@@ -56,7 +56,10 @@ from backend.src.adapters.api.dependencies import (
     TaskRepoDep,
     get_current_user,
 )
-from backend.src.domain.entities.project import Project
+from backend.src.domain.entities.project import (
+    DuplicateProjectCodeError,
+    Project,
+)
 from backend.src.domain.entities.project_member import ProjectMember
 from backend.src.domain.entities.user import User
 from backend.src.domain.services.permission_service import (
@@ -120,6 +123,25 @@ OWNERSHIP_PATH_PARAMS = frozenset(
 
 def _not_found(detail: str = NOT_FOUND_DETAIL) -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
+
+
+def _ambiguous_code(code: str) -> HTTPException:
+    """Код проекта не уникален — адрес двусмысленен, отказ без выбора строки.
+
+    `409`, а не `404`: дефект данных общий (код принадлежит нескольким
+    строкам), и «нет доступа» здесь было бы неправдой — доступа нет ни у
+    кого, пока дубли не разведены. Ровно поэтому гвард не берёт `.first()`
+    (аудит 15.12.2026, MAJOR-4).
+    """
+    logger.error(
+        "projects.code не уникален: code=%s — адрес /api/spine/projects/"
+        "{project_code}/… не может назвать один периметр",
+        code,
+    )
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="код проекта не уникален: адрес не называет один проект",
+    )
 
 
 async def project_membership(
@@ -201,8 +223,15 @@ async def _project_by_code(
         raise _not_found()
     try:
         project = await repo.get_by_code(code)
+    except DuplicateProjectCodeError as err:
+        # Дубль кода — не «первая подходящая строка»: адрес обязан называть
+        # один периметр, поэтому отказ явный (аудит 15.12.2026, MAJOR-4).
+        raise _ambiguous_code(code) from err
     except UnknownStageError as err:
-        project_id = await repo.get_id_by_code(code)
+        try:
+            project_id = await repo.get_id_by_code(code)
+        except DuplicateProjectCodeError as dup:
+            raise _ambiguous_code(code) from dup
         if project_id is None:
             raise _not_found() from err
         await raise_unreadable_stage(project_id, user, member_repo, err)

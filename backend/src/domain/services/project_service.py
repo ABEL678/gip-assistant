@@ -48,7 +48,9 @@ from __future__ import annotations
 from uuid import UUID
 
 from backend.src.domain.entities.project import (
+    DuplicateProjectCodeError,
     Project,
+    ProjectCodeAlreadyExistsError,
     ProjectNotFoundError,
     ProjectOwnerChangeDeniedError,
     ProjectOwnerInactiveError,
@@ -131,6 +133,7 @@ class ProjectService:
 
         Raises:
             ValueError: пустые `name` или `code`.
+            ProjectCodeAlreadyExistsError: код уже занят другим проектом.
 
         Returns:
             Сохранённый проект. Членство владельца уже создано (или владельца
@@ -142,6 +145,7 @@ class ProjectService:
             raise ValueError("название проекта не может быть пустым")
         if not cleaned_code:
             raise ValueError("код проекта не может быть пустым")
+        await self._ensure_code_free(cleaned_code)
 
         project = Project(
             name=cleaned_name,
@@ -224,6 +228,37 @@ class ProjectService:
         return saved
 
     # ---------- Внутренние операции ----------
+
+    async def _ensure_code_free(self, code: str) -> None:
+        """Код проекта свободен — адрес остаётся однозначным (MAJOR-4).
+
+        Код проекта — адрес спайновских pull-маршрутов
+        (`/api/spine/projects/{project_code}/…`), и по нему же гвард
+        изоляции разрешает периметр. Два проекта с одним кодом сделали бы
+        адрес двусмысленным, поэтому создание проекта с занятым кодом
+        отвергается явно (`409`), а не создаёт вторую строку с тем же
+        адресом. `DuplicateProjectCodeError` из репозитория (старые данные с
+        дублями) — тот же отказ: код уже не годится как адрес.
+
+        Последний рубеж — `uq_projects_code` в БД (миграция `a4d5e6f7b8c9`):
+        между этой проверкой и `flush` строку может создать параллельный
+        запрос, тогда репозиторий поднимает то же исключение из `IntegrityError`.
+
+        Raises:
+            ProjectCodeAlreadyExistsError: код занят.
+        """
+        try:
+            existing = await self._project_repo.get_by_code(code)
+        except DuplicateProjectCodeError as err:
+            raise ProjectCodeAlreadyExistsError(
+                f"код проекта {code!r} не уникален в базе: адрес "
+                "/api/spine/projects/{project_code}/… двусмыслен, "
+                "разведите дубли перед созданием проекта"
+            ) from err
+        if existing is not None:
+            raise ProjectCodeAlreadyExistsError(
+                f"код проекта {code!r} уже занят проектом {existing.id}"
+            )
 
     async def _ensure_can_change_owner(self, project: Project, actor: User) -> None:
         """Проверить право актора менять владельца/состав проекта (F-1).

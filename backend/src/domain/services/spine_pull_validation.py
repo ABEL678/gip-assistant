@@ -251,8 +251,12 @@ def parse_k3_coverage(
     - **внутренние противоречия** — отказ (`PullValidationError`):
       `coverage_applied=true` без `section_scope`, `section_coverage` не
       `null` при `coverage_applied=false`, отрицательные счётчики,
-      `has_gap` ≠ (`increments_count = 0`) и нарушение правила §5.8.1 п. 4
-      (`uncovered_sections` = множество кодов с `has_gap=true`);
+      `has_gap` ≠ (`increments_count = 0`), нарушение правила §5.8.1 п. 4
+      (`uncovered_sections` = множество кодов с `has_gap=true`) и **неполный
+      `section_coverage`** — на код из эха `section_scope` нет строки покрытия:
+      пропавший раздел не попал бы ни в один факт, и отчёт «все разделы
+      покрыты» стал бы ложным успехом, ради устранения которого вводилась
+      проверка П5;
     - **неизвестные, но не противоречивые данные** — диагностика без отказа:
       неизвестный `section_state`, повтор кода в `section_coverage`, код
       строки вне эха `section_scope`.
@@ -414,6 +418,22 @@ def parse_k3_coverage(
             f"{sorted(set(coverage.uncovered_sections) - set(gapped))}, "
             f"пропущены {sorted(set(gapped) - set(coverage.uncovered_sections))}"
         )
+
+    # Полнота строк покрытия (П5). Проверка односторонняя выше — «каждый код
+    # строки входит в эхо» — пропуск строки по коду из эха не ловила: раздел
+    # не попадал ни в один факт, а отчёт выглядел полным. Здесь обратное
+    # направление: на каждый код эха обязана быть строка. Отказ, а не
+    # диагностика: дыра в покрытии — искажение отчёта, а не шумный факт.
+    if applied and scope is not None:
+        covered_codes = {row.code for row in rows or ()}
+        missing = [code for code in scope if code not in covered_codes]
+        if missing:
+            raise PullValidationError(
+                "section_coverage неполон: в section_scope эха "
+                f"{len(scope)} раздел(ов), строк покрытия нет для {missing} — "
+                "пропущенный раздел не попал бы ни в один факт, отчёт о "
+                "покрытии недостоверен (§5.8, §5.8.1 п. 4)"
+            )
     return coverage, diagnostics
 
 

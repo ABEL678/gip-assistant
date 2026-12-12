@@ -342,3 +342,69 @@ async def test_scope_change_creates_new_coverage_version(spine_session):
     stored = await _coverage_rows(bundle, stage.id)
     assert len(stored) == 2
     assert stored[-1].section_scope == ["АР"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_missing_coverage_row_rejected_with_codes_and_body(spine_session):
+    """П5: на каждый код эха обязана быть строка покрытия — пропуск есть отказ.
+
+    Без этой проверки пропавший раздел не всплывает нигде: он не попадает
+    ни в одну строку, `has_gap`/`uncovered_sections` о нём молчат, и система
+    отчитывается «все разделы покрыты» — ложный успех.
+    """
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    only_ar = [
+        {
+            "code": "АР",
+            "section_state": "active",
+            "waves_count": 1,
+            "increments_count": 2,
+            "accepted_count": 1,
+            "has_gap": False,
+        }
+    ]
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code,
+        # В эхе два раздела, строка — только по АР; КР пропущен.
+        coverage_block(scope=["АР", "КР"], rows=only_ar, uncovered=[]),
+    )
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == PULL_STATUS_REJECTED
+    # Отказ называет именно недостающий код.
+    assert "['КР']" in result.diagnostics[0]
+    assert "неполон" in result.diagnostics[0]
+    assert await _count_progress(bundle, stage.id) == 0
+    logs = await _from_sod(bundle)
+    assert logs[0].status is SpineCallStatus.FAILED
+    assert "КР" in (logs[0].error or "")
+    # Тело ответа сохранено целиком — по нему видно, чего не хватало.
+    assert logs[0].response_body is not None
+    assert logs[0].response_body["section_scope"] == ["АР", "КР"]
+    assert [row["code"] for row in logs[0].response_body["section_coverage"]] == [
+        "АР"
+    ]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_full_coverage_rows_accepted(spine_session):
+    """Happy path П5: строка на каждый код эха — разбор проходит."""
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code,
+        coverage_block(scope=["АР", "КР"]),  # строки по умолчанию — обе
+    )
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == "ok"
+    assert result.coverage_stored is True
+    stored = await _coverage_rows(bundle, stage.id)
+    assert stored[-1].section_scope == ["АР", "КР"]
+    assert stored[-1].section_coverage is not None
+    assert [row["code"] for row in stored[-1].section_coverage] == ["АР", "КР"]

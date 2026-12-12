@@ -43,7 +43,7 @@ enum'ов не добавлялось);
 
 **СУБД:** PostgreSQL 15+
 **ORM:** SQLAlchemy 2.0 async
-**Текущая миграция:** `848492512dbf` (head)
+**Текущая миграция:** `03c835e43eef` (head)
 
 > **Если alembic падает с `Can't locate revision identified by 'c4e6a8b0d2f4'`** —
 > это копия, поднятая из промежуточного коммита `bfe8737` (ревизия удалена).

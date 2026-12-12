@@ -31,14 +31,16 @@ class Project(Base, TimestampMixin):
     )
     name: Mapped[str] = mapped_column(String(500), nullable=False)
     code: Mapped[str] = mapped_column(String(50), nullable=False)
-    stage: Mapped[StageType] = mapped_column(
+    # nullable=True: нераспознанное значение сводится к NULL (M-3, шаг 0
+    # миграции 848492512dbf); запись без стадии закрыта на входе DTO.
+    stage: Mapped[StageType | None] = mapped_column(
         Enum(
             StageType,
             name="stage_type",
             create_type=False,
             values_callable=lambda e: [x.value for x in e],
         ),
-        nullable=False,
+        nullable=True,
         default=StageType.PD,
     )
     client: Mapped[str | None] = mapped_column(String(300), nullable=True)

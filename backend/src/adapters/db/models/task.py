@@ -65,14 +65,17 @@ class Task(Base, TimestampMixin):
     )
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    status: Mapped[TaskStatus] = mapped_column(
+    # nullable=True: миграция 848492512dbf сводит нераспознанное значение к
+    # NULL (решение владельца M-3, шаг 0 миграции); запись без статуса
+    # закрыта в репозитории (nums.status_for_write).
+    status: Mapped[TaskStatus | None] = mapped_column(
         Enum(
             TaskStatus,
             name="task_status",
             create_type=False,
             values_callable=lambda e: [x.value for x in e],
         ),
-        nullable=False,
+        nullable=True,
         default=TaskStatus.NOT_STARTED,
     )
     assignee_id: Mapped[uuid.UUID | None] = mapped_column(

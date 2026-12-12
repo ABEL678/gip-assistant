@@ -94,7 +94,10 @@ def test_column_labels_match_domain_enum(model, attr, enum_class, type_name) -> 
     column = model.__table__.columns[attr]
 
     assert column.type.enums == [member.value for member in enum_class]
-    assert column.table.c[attr].nullable is False
+    # nullable=True — решение владельца M-3: миграция 848492512bdf сводит
+    # нераспознанное значение к NULL (шаг 0 миграции), а запись пустого
+    # статуса закрывает код (`enums.status_for_write` → 409).
+    assert column.table.c[attr].nullable is True
 
 
 @pytest.mark.parametrize(("model", "attr", "enum_class", "type_name"), FIELDS, ids=FIELD_IDS)

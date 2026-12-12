@@ -35,14 +35,16 @@ class CrossTask(Base, TimestampMixin):
     )
     from_section_code: Mapped[str] = mapped_column(String(50), nullable=False)
     to_section_code: Mapped[str] = mapped_column(String(50), nullable=False)
-    status: Mapped[CrossTaskStatus] = mapped_column(
+    # nullable=True: нераспознанное значение сводится к NULL (M-3), запись
+    # без статуса закрыта в репозитории (`enums.status_for_write`).
+    status: Mapped[CrossTaskStatus | None] = mapped_column(
         Enum(
             CrossTaskStatus,
             name="cross_task_status",
             create_type=False,
             values_callable=lambda e: [x.value for x in e],
         ),
-        nullable=False,
+        nullable=True,
         default=CrossTaskStatus.NOT_STARTED,
     )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -5,7 +5,27 @@
 `CrossTaskStatus`, `ImportStatus`). Неизвестное значение из БД доезжало до
 Pydantic-валидации схемы ответа и давало `500` вместо внятного отказа.
 
-Что делает миграция:
+Что делает миграция (порядок шагов обязателен):
+
+0. **Нормализация значений — до создания типов** (правка по вердикту аудита
+   пакета «долг №2», M-3). `ALTER ... USING <col>::text::<type>` падает на
+   любой метке вне перечня, поэтому сначала значения сводятся к перечню:
+
+   - `cross_tasks.status`: метка `REWORK` (сохранённая прошлым кодом
+     `matrix_service._aggregate_status`) переводится в `IN_PROGRESS` —
+     задача на доработке агрегируется как обычная незавершённая (решение
+     владельца B-1); такой метки в типе `cross_task_status` нет;
+   - остальные значения вне перечня в четырёх колонках сводятся к `NULL`
+     (молчаливая подстановка первого члена перечисления запрещена — правило
+     Д2; дефектная строка остаётся видимой, терпимое чтение помечает её
+     `status=None` + `status_raw`);
+   - вместе с этим `NOT NULL` снимается с четырёх колонок: свести значение
+     к `NULL` можно только в nullable-колонку.
+
+   Числа до/после (dev-база `gip_assistant`, 15.12.2026): `tasks` 0/0,
+   `projects` 0/0, `cross_tasks` 0/0 (`REWORK` — 0), `import_logs` 0/0.
+   Таблицы пусты, поэтому фактических правок на dev-базе нет; шаг нужен для
+   копий, поднятых из бэкапа или промежуточного коммита.
 
 1. Создаёт четыре PostgreSQL enum-типа с именами, совпадающими с `name=` в
    моделях (`task_status`, `stage_type`, `cross_task_status`, `import_status`).
@@ -13,45 +33,51 @@ Pydantic-валидации схемы ответа и давало `500` вме
    ровно один раз, `checkfirst=True` (повторный прогон не падает).
 2. Переводит колонки на эти типы через `USING <col>::text::<type>`.
    Промежуточный `::text` обязателен: PostgreSQL не умеет неявный каст
-   `varchar → enum`. Строки с метками вне перечня `USING` не пропустит —
-   миграция падает громко, а не подменяет значение (правило Д2: молчаливая
-   подстановка запрещена). На момент написания таблицы пусты
-   (`tasks`/`projects`/`cross_tasks`/`import_logs` = 0 строк, база
-   пересоздана по решению владельца).
+   `varchar → enum`. Значения вне перечня к этому шагу уже сведены к `NULL`
+   шагом 0 — если появилось новое (пришло между шагами), миграция всё равно
+   падает громко, а не подменяет значение.
 
-Длины (`VARCHAR(20)`/`VARCHAR(10)`), `NOT NULL`, индексы и FK не меняются:
+Длины (`VARCHAR(20)`/`VARCHAR(10)`), индексы и FK не меняются:
 `idx_tasks_status` остаётся, `server_default` у колонок не было и нет
-(default питоновский, в моделях).
+(default питоновский, в моделях). `NOT NULL` снят шагом 0 — это цена
+нормализации «нераспознанное → NULL»; запись пустого статуса закрыта в коде
+(`enums.status_for_write`: изменение строки с нераспознанным статусом —
+внятный отказ 409 `unknown_enum_value`).
 
-Downgrade полностью обратен и данные не теряет: метки возвращаются в `VARCHAR`
-через `::text` (значения сохраняются один-в-один), затем типы удаляются.
-UPDATE-запросов, правил, триггеров и представлений миграция не создаёт и не
-удаляет, поэтому «потерять правила» downgrade не может.
+Downgrade возвращает `VARCHAR` через `::text` (значения сохраняются
+один-в-один), затем удаляет типы; `NOT NULL` не восстанавливает — иначе
+откат упал бы на нормализованных `NULL` (правок данных откат не делает).
+UPDATE-запросов, правил, триггеров и представлений, кроме нормализации шага
+0, миграция не создаёт и не удаляет.
 
 ВНИМАНИЕ: downgrade возвращает `VARCHAR`, т.е. откатывает и защиту от
 неизвестных значений на уровне БД. Код, читающий эти колонки, готов к обоим
-состояниям (`enums.py:enum_from_db` → 409 `unknown_enum_value`), поэтому
-откат схемы не превращает отказ обратно в `500`.
+состояниям (`enums.status_from_db` → `status=None` + `status_raw`, 409 на
+записи), поэтому откат схемы не превращает отказ обратно в `500`.
 
 Revision ID: 848492512dbf
 Revises: 8d4b2f7c1a90
 Create Date: 2026-12-12 14:44:57.029937
 
 """
-from typing import Sequence, Union
+
+from collections.abc import Sequence
 
 import sqlalchemy as sa
+
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = '848492512dbf'
-down_revision: Union[str, None] = '8d4b2f7c1a90'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+revision: str = "848492512dbf"
+down_revision: str | None = "8d4b2f7c1a90"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
-#: Перечень «колонка → (enum-тип, метки, длина для отката)».
+#: Перечень «(таблица, колонка, enum-тип, метки, длина для отката)».
 #: Метки — `values_callable`-значения доменных перечислений
 #: (`domain/value_objects/enums.py`), порядок = порядок объявления членов.
+#: Тест `test_enum_mismatch.test_migration_columns_match_domain_enums`
+#: сверяет этот кортеж с перечислениями и с именем типа колонки модели.
 _COLUMNS = (
     (
         "tasks",
@@ -83,9 +109,58 @@ _COLUMNS = (
     ),
 )
 
+#: Значения, которые прежний код писал в колонку, но которых нет в перечне
+#: типа. `REWORK` в `cross_tasks.status` — след матрицы «есть доработка →
+#: REWORK» (B-1): задача на доработке агрегируется как `IN_PROGRESS`.
+_LEGACY_VALUE_MAP = (
+    ("cross_tasks", "status", "REWORK", "IN_PROGRESS"),
+)
+
+
+def _sql_literal_list(labels: Sequence[str]) -> str:
+    """Список меток как SQL-литералы (метки — константы модуля, не ввод)."""
+    return ", ".join(f"'{label}'" for label in labels)
+
+
+def _normalize_values() -> None:
+    """Шаг 0: свести значения четырёх колонок к перечню будущего типа.
+
+    Выполняется **до** `CREATE TYPE`/`ALTER COLUMN ... USING`: иначе `USING`
+    упадёт на первой метке вне перечня.
+    """
+    # Осознанные legacy-значения: переводятся в доменный эквивалент.
+    for table, column, legacy, target in _LEGACY_VALUE_MAP:
+        op.execute(
+            sa.text(
+                f"UPDATE {table} SET {column} = '{target}' "  # noqa: S608
+                f"WHERE {column} = '{legacy}'"
+            )
+        )
+    # Всё остальное вне перечня — в NULL: подстановка «первого члена»
+    # запрещена (Д2), строка помечается терпимым чтением (`status_raw`).
+    for table, column, _type_name, labels, _length in _COLUMNS:
+        op.execute(
+            sa.text(
+                f"UPDATE {table} SET {column} = NULL "  # noqa: S608
+                f"WHERE {column} IS NOT NULL "
+                f"AND {column} NOT IN ({_sql_literal_list(labels)})"
+            )
+        )
+
 
 def upgrade() -> None:
     bind = op.get_bind()
+
+    # Шаг 0: нормализация значений + снятие NOT NULL (нужен для NULL).
+    _normalize_values()
+    for table, column, _type_name, _labels, length in _COLUMNS:
+        op.alter_column(
+            table,
+            column,
+            existing_type=sa.VARCHAR(length=length),
+            nullable=True,
+        )
+
     # Ось A: типы (create_type=False в моделях — создаём здесь, один раз).
     for _table, _column, type_name, labels, _length in _COLUMNS:
         sa.Enum(*labels, name=type_name).create(bind, checkfirst=True)
@@ -97,22 +172,23 @@ def upgrade() -> None:
             column,
             existing_type=sa.VARCHAR(length=length),
             type_=sa.Enum(*labels, name=type_name, create_type=False),
-            existing_nullable=False,
+            existing_nullable=True,
             postgresql_using=f"{column}::text::{type_name}",
         )
 
 
 def downgrade() -> None:
     bind = op.get_bind()
-    # Обратный порядок: сначала колонки → VARCHAR (данные сохраняются), затем типы.
+    # Обратный порядок: сначала колонки → VARCHAR (данные сохраняются), затем
+    # типы. NULL остаётся NULL, NOT NULL не восстанавливается: иначе откат
+    # упал бы на строках, нормализованных шагом 0.
     for table, column, type_name, labels, length in reversed(_COLUMNS):
         op.alter_column(
             table,
             column,
             existing_type=sa.Enum(*labels, name=type_name, create_type=False),
             type_=sa.VARCHAR(length=length),
-            existing_nullable=False,
-            postgresql_using=f"{column}::text",
+            nullable=True,
         )
     for _table, _column, type_name, labels, _length in reversed(_COLUMNS):
         sa.Enum(*labels, name=type_name).drop(bind, checkfirst=True)

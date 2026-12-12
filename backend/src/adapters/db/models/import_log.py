@@ -31,14 +31,16 @@ class ImportLog(Base):
     filename: Mapped[str | None] = mapped_column(String(500), nullable=True)
     rows_imported: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     rows_failed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    status: Mapped[ImportStatus] = mapped_column(
+    # nullable=True: нераспознанное значение сводится к NULL (M-3), запись
+    # без статуса закрыта в репозитории (nums.status_for_write).
+    status: Mapped[ImportStatus | None] = mapped_column(
         Enum(
             ImportStatus,
             name="import_status",
             create_type=False,
             values_callable=lambda e: [x.value for x in e],
         ),
-        nullable=False,
+        nullable=True,
         default=ImportStatus.SUCCESS,
     )
     column_mapping: Mapped[dict | None] = mapped_column(JSONB, nullable=True)

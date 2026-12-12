@@ -115,7 +115,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | id | UUID | PK, default=uuid4 | ID |
 | name | VARCHAR(500) | NOT NULL | Название |
 | code | VARCHAR(50) | NOT NULL | Шифр проекта |
-| stage | stage_type | NOT NULL, default='PD' | PG enum `stage_type` (`PP`/`PD`/`RD`) — перечень контракта спайна ред. 2.3, §1.3; `EP` исключён. Долг №2 (12.12.2026): колонка была `VARCHAR(10)`, переведена на enum миграцией `848492512dbf` — значение вне перечня теперь отвергает БД. Неизвестное значение при чтении → `UnknownStageError` → 409, а не 500. В агрегирующем списке (`GET /api/projects`) строка не роняет ответ: приходит с `stage=null` + фактическим кодом в `stage_raw` (правка по аудиту Г12, S-1) |
+| stage | stage_type | NULL, default='PD' | PG enum `stage_type` (`PP`/`PD`/`RD`) — перечень контракта спайна ред. 2.3, §1.3; `EP` исключён. Долг №2 (12.12.2026): колонка была `VARCHAR(10)`, переведена на enum миграцией `848492512dbf` — значение вне перечня теперь отвергает БД. Неизвестное значение при чтении → `UnknownStageError` → 409, а не 500. В агрегирующем списке (`GET /api/projects`) строка не роняет ответ: приходит с `stage=null` + фактическим кодом в `stage_raw` (правка по аудиту Г12, S-1). `NOT NULL` снят шагом 0 миграции (решение владельца M-3): нераспознанное значение сводится к `NULL`, а не подменяется (Д2) |
 | client | VARCHAR(300) | nullable | Заказчик |
 | contract_number | VARCHAR(100) | nullable | № договора |
 | owner_user_id | UUID | nullable, **deprecated**, FK → users.id ON DELETE RESTRICT | Владелец проекта; вытесняется членством `project_members(role_in_project='gip')` (решение D2), но пока продолжает писаться (П-1) |
@@ -142,7 +142,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | project_id | UUID | FK → projects.id (CASCADE), NOT NULL | Проект |
 | title | VARCHAR(500) | NOT NULL | Название |
 | description | TEXT | nullable | Описание |
-| status | task_status | NOT NULL, default='NOT_STARTED' | PG enum `task_status`: `NOT_STARTED`/`IN_PROGRESS`/`REVIEW`/`REWORK`/`DONE`/`CANCELLED` (`TaskStatus`). Значение вне перечня отвергают БД и валидация DTO (`422`); при чтении дефектной строки — `UnknownEnumValueError` → `409` `unknown_enum_value` (долг №2, миграция `848492512dbf`) |
+| status | task_status | NULL, default='NOT_STARTED' | PG enum `task_status`: `NOT_STARTED`/`IN_PROGRESS`/`REVIEW`/`REWORK`/`DONE`/`CANCELLED` (`TaskStatus`). Значение вне перечня отвергают БД и валидация DTO (`422`); дефектная строка читается терпимо (`status=null` + `status_raw`, `409` только на записи — решение M-3, миграция `848492512dbf` шаг 0: нераспознанное → `NULL`, `NOT NULL` снят) |
 | assignee_id | UUID | FK → executors.id, nullable | Исполнитель |
 | deadline | DATE | nullable | Дедлайн |
 | section_code | VARCHAR(50) | nullable | Раздел-источник |
@@ -196,7 +196,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | project_id | UUID | FK → projects.id (CASCADE), NOT NULL | Проект |
 | from_section_code | VARCHAR(50) | NOT NULL | Откуда |
 | to_section_code | VARCHAR(50) | NOT NULL | Куда |
-| status | cross_task_status | NOT NULL, default='NOT_STARTED' | PG enum `cross_task_status`: `NOT_STARTED`/`IN_PROGRESS`/`WAITING_INFO`/`DONE`/`OVERDUE` (`CrossTaskStatus`). Значение вне перечня отвергают БД и валидация DTO (`422`); при чтении — `409` `unknown_enum_value` (долг №2, миграция `848492512dbf`) |
+| status | cross_task_status | NULL, default='NOT_STARTED' | PG enum `cross_task_status`: `NOT_STARTED`/`IN_PROGRESS`/`WAITING_INFO`/`DONE`/`OVERDUE` (`CrossTaskStatus`). Значение вне перечня отвергают БД и валидация DTO (`422`); дефектная строка читается терпимо (`status=null` + `status_raw`, `409` только на записи — решение M-3). Шаг 0 миграции `848492512dbf` переводит сохранённую метку `REWORK` в `IN_PROGRESS` (B-1: задача на доработке агрегируется как незавершённая), остальные нераспознанные значения — в `NULL` |
 | description | TEXT | nullable | Описание |
 | created_at | TIMESTAMPTZ | NOT NULL | Создано |
 | updated_at | TIMESTAMPTZ | NOT NULL | Обновлено |
@@ -281,7 +281,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | filename | VARCHAR(500) | nullable | Имя файла |
 | rows_imported | INT | NOT NULL, default=0 | Строк импортировано |
 | rows_failed | INT | NOT NULL, default=0 | Строк с ошибками |
-| status | import_status | NOT NULL, default='SUCCESS' | PG enum `import_status`: `SUCCESS` / `PARTIAL` / `FAILED` (`ImportStatus`). Значение считает сервис импорта (клиент его не присылает), поэтому граница — маппинг: дефектная строка даёт `409` `unknown_enum_value` (долг №2, миграция `848492512dbf`) |
+| status | import_status | NULL, default='SUCCESS' | PG enum `import_status`: `SUCCESS` / `PARTIAL` / `FAILED` (`ImportStatus`). Значение считает сервис импорта (клиент его не присылает), поэтому граница — маппинг: дефектная строка читается терпимо (`status=null` + `status_raw`), `409` `unknown_enum_value` — только на записи (решение M-3; шаг 0 миграции `848492512dbf` сводит нераспознанное к `NULL`) |
 | column_mapping | JSONB | nullable | Маппинг колонок |
 | error_details | JSONB | nullable | Детали ошибок |
 | imported_at | TIMESTAMPTZ | NOT NULL, default=now() | Когда |
@@ -1067,10 +1067,35 @@ UUID только в БД).
   Для тех, что остались строковыми, по-прежнему действует UPPER_CASE (`GIP`, `DRAFT`);
   конвенция `.value` на них не распространяется.
 - Значение enum-колонки вне перечня — дефект данных, а не повод для `500`: чтение идёт
-  через `enum_from_db` (`UnknownEnumValueError`) / `stage_from_db` (`UnknownStageError`) и
-  отдаёт `409` с машинной причиной (`unknown_enum_value` / `unknown_stage`). Отказ на входе
-  (тело запроса) даёт `422` от валидации DTO (`TaskUpdate.status`, `CrossTaskUpdate.status`,
-  `ProjectCreate/Update.stage`).
+  через терпимый разбор `status_from_db` (`status=None` + `status_raw`) для `tasks.status`,
+  `cross_tasks.status`, `import_logs.status` и через `stage_from_db` (`stage=None` +
+  `stage_raw`) для `projects.stage`; изменение строки с нераспознанным статусом даёт `409`
+  с машинной причиной (`unknown_enum_value` / `unknown_stage`) и указанием строки и значения
+  (`enums.status_for_write`). Отказ на входе (тело запроса) даёт `422` от валидации DTO
+  (`TaskUpdate.status`, `CrossTaskUpdate.status`, `ProjectCreate/Update.stage`).
+
+**Порядок применения миграции `848492512dbf` (решение владельца M-3):**
+
+1. **Нормализация значений — шаг 0, до создания типов.** `ALTER COLUMN ... USING` падает на
+   любой метке вне перечня, поэтому сначала: `cross_tasks.status` `REWORK` → `IN_PROGRESS`
+   (B-1), остальные нераспознанные значения четырёх колонок → `NULL`, затем `DROP NOT NULL`.
+   Тип создаётся **после** нормализации, не наоборот.
+2. `CREATE TYPE` четырёх типов, затем `ALTER COLUMN ... USING <col>::text::<type>`.
+3. Числа до/после (dev-база `gip_assistant`, 15.12.2026): `tasks` 0/0, `projects` 0/0,
+   `cross_tasks` 0/0 (`REWORK` — 0), `import_logs` 0/0; таблицы пусты, правок нет.
+   На копии из бэкапа шаг 0 — единственное, что защищает от падения `USING`.
+
+**Если `upgrade` всё же упал на значении вне перечня (i-3) — операционный рецепт:**
+
+```sql
+-- 1. Найти строки вне перечня (пример для tasks; так же для остальных трёх колонок)
+SELECT id, status FROM tasks
+WHERE status IS NOT NULL
+  AND status NOT IN ('NOT_STARTED','IN_PROGRESS','REVIEW','REWORK','DONE','CANCELLED');
+-- 2. Решить вручную: привести к доменному значению либо обнулить (status = NULL)
+UPDATE tasks SET status = NULL WHERE id = '<id из шага 1>';
+-- 3. Повторить alembic upgrade head (после шага 0 падения не будет)
+```
 
 | Enum | Значения | Где используется |
 |------|----------|------------------|

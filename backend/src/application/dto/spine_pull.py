@@ -33,9 +33,17 @@ class SpinePullRequest(BaseModel):
 
 
 class SpineK0SectionsPullRequest(BaseModel):
-    """Тело запроса pull состава разделов проекта (К0-a, действие ГИПа)."""
+    """Тело запроса pull состава разделов проекта (К0-a, действие ГИПа).
 
-    project_code: str = Field(min_length=1, max_length=100)
+    Периметр задаёт **адрес**: `/api/spine/projects/{project_code}/pull/k0-sections`
+    (вариант A смены адресации), гвард изоляции разрешает владельца по коду из
+    пути. Поле `project_code` в теле избыточно и оставлено необязательным
+    только ради уже развёрнутых клиентов; если оно передано, оно обязано
+    совпасть с путём, иначе роут отвечает `400` (два периметра в одном
+    запросе недопустимы).
+    """
+
+    project_code: str | None = Field(default=None, max_length=100)
 
 
 class SpineK0PresetPullRequest(BaseModel):

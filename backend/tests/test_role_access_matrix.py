@@ -191,7 +191,7 @@ BODY_SAMPLES = {
     # Контракт К0 (ред. 2.1 §3, живой прогон 12.12.2026): тело у триггеров
     # своё, и `release_stage_id`-заготовка давала 422 от Pydantic ещё до
     # `require_gip_or_admin` — кейс измерял бы валидацию, а не права.
-    ("POST", "/api/spine/pull/k0-sections"): {
+    ("POST", "/api/spine/projects/{project_code}/pull/k0-sections"): {
         "project_code": "MATRIX-SPINE"
     },
     ("POST", "/api/spine/pull/k0-presets"): {
@@ -312,6 +312,11 @@ _PATH_SAMPLES = {
     "project_id": str(MATRIX.project_id),
     "release_stage_id": str(MATRIX.stage_id),
     "stage_id": str(MATRIX.stage_id),
+    # Код проекта в адресе спайновских pull-маршрутов (вариант A смены
+    # адресации): гвард разрешает владельца по `project_code`, поэтому фейк
+    # репозитория проекта обязан отвечать и на `get_by_code`. Значение то же,
+    # что в body-заготовке К0-a — иначе роут отверг бы расхождение как 400.
+    "project_code": "MATRIX-SPINE",
 }
 
 
@@ -432,8 +437,9 @@ def _body(method: str, path: str) -> dict | None:
     """Тело запроса: валидная заготовка там, где она нужна для гейта роли."""
     if (method, path) in BODY_SAMPLES:
         return dict(BODY_SAMPLES[(method, path)])
-    if path == "/api/management-decisions/{decision_id}" or path.startswith(
-        "/api/spine/pull/"
+    if (
+        path == "/api/management-decisions/{decision_id}"
+        or "/pull/" in path
     ):
         return {"release_stage_id": str(MATRIX.stage_id)}
     return {}

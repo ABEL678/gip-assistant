@@ -44,11 +44,7 @@ _AUTH_HELPER = "apply_auth_overrides"
 # Значение — число тест-функций модуля, которые выполняются с заглушённым
 # `enforce_ownership`. Менять только осознанно: рост — новая слепая зона,
 # снижение — долг закрыт, и об этом надо сказать в отчёте.
-GUARD_STUB_MODULES = {
-    "test_spine_pull_routes.py": 6,
-    "test_spine_k0_routes.py": 15,
-    "test_spine_routes.py": 6,
-}
+GUARD_STUB_MODULES = {}
 
 #: 2026-07-05, пилот долга №1 (ветка fix/gip-isolation-pilot), шаги 1–3:
 #: `test_projects_routes.py` (4), `test_premises_routes.py` (15) и
@@ -69,7 +65,22 @@ GUARD_STUB_MODULES = {
 #: относится; вынесена в `test_storage_port_contract.py` (вне реестра).
 #: `test_document_versions_routes.py` 8 → 7 тест-функций, 17 модулей,
 #: 133 → 132.
-BASELINE_MODULES = 3
+#: 2026-07-06 (долг №1, ветка `feat/spine-address-ownership`, вариант A смены
+#: адресации): реестр **закрыт** — 3 модуля / 27 тест-функций → 0 / 0.
+#: `test_spine_pull_routes.py` (6), `test_spine_k0_routes.py` (15) и
+#: `test_spine_routes.py` (6) переведены на живой `enforce_ownership`:
+#: подменяются только актор, сессия и репозитории, которые гвард читает;
+#: добавлены парные кейсы («свой код/этап → 200», «чужой → 404 с телом
+#: `NOT_FOUND_DETAIL`») и мета-тест «гвард не заглушён».
+#: Причина выбывания — не косметика: pull-маршруты К3/К4/К5 и К0-a получили
+#: код проекта **в путь** (`/api/spine/projects/{project_code}/pull/…`), поэтому
+#: гвард научился разрешать владельца по `project_code` (ветка
+#: `access._project_by_code`), а не оставался инертным. К1/К2 адресацию не
+#: меняли (`stage_id` в пути был и раньше) — там снята только заглушка.
+#: Доказательство — мутации M1 (резолв владельца по коду снят) и M3 (чужой
+#: `project_code`/`stage_id` подменён на свой) в записке
+#: `_analysis/gip_spine_addressing_impl.md`: негативы падают, позитивы зелены.
+BASELINE_MODULES = 0
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
 #: проверяет именно отсутствие 403 по роли — то есть заглушка гварда не влияет
@@ -225,7 +236,7 @@ BASELINE_MODULES = 3
 #: — участник → 200/201/204, чужой → 404 с `NOT_FOUND_DETAIL`, плюс мета-тест
 #: «гвард не заглушён». 4 / 46 → 3 / 27. Доказательство — мутации M1/M2/M3 в
 #: записке `_analysis/gip_debt1_batch6.md`.
-BASELINE_TEST_FUNCTIONS = 27
+BASELINE_TEST_FUNCTIONS = 0
 
 
 def _test_functions(tree: ast.AST) -> int:

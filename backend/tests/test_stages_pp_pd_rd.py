@@ -672,7 +672,7 @@ async def test_pull_unknown_stage_returns_409(contract: str) -> None:
     )
     async with _client(app) as client:
         response = await client.post(
-            f"/api/spine/pull/{contract}",
+            f"/api/spine/projects/{project.code}/pull/{contract}",
             json={"release_stage_id": str(uuid4())},
         )
 
@@ -698,7 +698,8 @@ async def test_pull_foreign_stage_404_not_409() -> None:
     )
     async with _client(app) as client:
         response = await client.post(
-            "/api/spine/pull/k3", json={"release_stage_id": str(uuid4())}
+            f"/api/spine/projects/{project.code}/pull/k3",
+            json={"release_stage_id": str(uuid4())},
         )
 
     assert response.status_code == 404, response.text

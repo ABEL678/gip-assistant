@@ -92,7 +92,9 @@ def _app(router, user, *, membership=None, project=None):
     app.dependency_overrides[get_current_user] = lambda: user
     app.dependency_overrides[deps.get_db_session] = _empty_session
     app.dependency_overrides[deps.get_project_repo] = lambda: AsyncMock(
-        get_by_id=AsyncMock(return_value=project)
+        get_by_id=AsyncMock(return_value=project),
+        get_by_code=AsyncMock(return_value=project),
+        get_id_by_code=AsyncMock(return_value=project.id if project else None),
     )
     app.dependency_overrides[deps.get_project_member_repo] = lambda: AsyncMock(
         get_by_project_and_user=AsyncMock(return_value=membership)
@@ -264,7 +266,10 @@ async def test_pull_k3_denies_non_member_by_body_stage() -> None:
     app, stage = _pull_app(stranger, project=project)
 
     response = await _request(
-        app, "POST", "/api/spine/pull/k3", {"release_stage_id": str(stage.id)}
+        app,
+        "POST",
+        f"/api/spine/projects/{project.code}/pull/k3",
+        {"release_stage_id": str(stage.id)},
     )
 
     assert response.status_code == 404, response.text
@@ -282,7 +287,10 @@ async def test_pull_k3_allows_member_of_stage_project() -> None:
     )
 
     response = await _request(
-        app, "POST", "/api/spine/pull/k3", {"release_stage_id": str(stage.id)}
+        app,
+        "POST",
+        f"/api/spine/projects/{project.code}/pull/k3",
+        {"release_stage_id": str(stage.id)},
     )
 
     assert response.status_code == 200, response.text
@@ -295,7 +303,10 @@ async def test_pull_k3_allows_admin() -> None:
     app, stage = _pull_app(admin, project=project)
 
     response = await _request(
-        app, "POST", "/api/spine/pull/k3", {"release_stage_id": str(stage.id)}
+        app,
+        "POST",
+        f"/api/spine/projects/{project.code}/pull/k3",
+        {"release_stage_id": str(stage.id)},
     )
 
     assert response.status_code == 200, response.text

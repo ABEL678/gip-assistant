@@ -107,6 +107,13 @@ OWNERSHIP_PATH_PARAMS = frozenset(
         "link_id",
         "stage_id",
         "item_id",
+        # Код проекта — адрес «кода» (не UUID): маршруты вида
+        # `/api/spine/projects/{project_code}/…` называют периметр кодом,
+        # потому что именно код уходит в СОД (`PULL_PATHS`). Ветка ниже
+        # срабатывает **только** на это точное имя: похожие имена
+        # (`code`, `project`) остаются вне гварда (см.
+        # `tests/test_route_access_guards.py::UNGUARDED_PATH_PARAMS`).
+        "project_code",
     }
 )
 
@@ -153,6 +160,51 @@ async def _project(
     except UnknownStageError as err:
         # Доступа ещё не проверили — но он проверяется здесь же, по членству,
         # без декодирования стадии (`raise_unreadable_stage`).
+        await raise_unreadable_stage(project_id, user, member_repo, err)
+        raise err  # pragma: no cover - хелпер всегда бросает исключение
+    if project is None:
+        raise _not_found()
+    membership = await project_membership(project, user, member_repo)
+    try:
+        ensure_access(project, user, membership)
+    except AccessDeniedError as err:
+        raise _not_found() from err
+    return project
+
+
+async def _project_by_code(
+    project_code: str,
+    user: User,
+    repo,
+    member_repo,
+) -> Project:
+    """Проект по **коду** из path доступен актору: членство или администратор.
+
+    Код проекта — адрес спайновских pull-маршрутов
+    (`/api/spine/projects/{project_code}/…`): адрес обязан называть периметр,
+    который уходит в СОД, поэтому контракт кода такой же, как у `_project`
+    для `project_id`:
+
+    * код не резолвится в проект (нет строки, пустой код) — `404` с телом
+      `NOT_FOUND_DETAIL`, тот же ответ, что у чужого проекта;
+    * проект есть, членства нет — тот же `404` (fail-closed, правило П-3);
+    * код **нечитаем** как домен (`UnknownStageError`) — явный отказ, а не
+      тихий fail-open: сначала доступ решается по `get_id_by_code` +
+      членству (`raise_unreadable_stage`), и только участнику дефект
+      выходит доменным `409` (аудит Г12, S-3). Иначе разрешение кода стало
+      бы оракулом существования чужой строки.
+    """
+    code = (project_code or "").strip()
+    if not code:
+        # Пустой код — не «нет владельца», а неразрешимый адрес: пропуск
+        # запроса здесь был бы ровно тем тихим fail-open, который чинится.
+        raise _not_found()
+    try:
+        project = await repo.get_by_code(code)
+    except UnknownStageError as err:
+        project_id = await repo.get_id_by_code(code)
+        if project_id is None:
+            raise _not_found() from err
         await raise_unreadable_stage(project_id, user, member_repo, err)
         raise err  # pragma: no cover - хелпер всегда бросает исключение
     if project is None:
@@ -276,6 +328,15 @@ async def enforce_ownership(
 
     if "project_id" in params:
         await _project(UUID(str(params["project_id"])), user, project_repo, member_repo)
+        return
+
+    # Код проекта в path — адрес периметра спайновских pull-маршрутов.
+    # Ветка срабатывает только на точное имя `project_code` (см.
+    # OWNERSHIP_PATH_PARAMS): похожие имена остаются вне гварда.
+    if "project_code" in params:
+        await _project_by_code(
+            str(params["project_code"]), user, project_repo, member_repo
+        )
         return
 
     if "document_id" in params:

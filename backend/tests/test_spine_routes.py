@@ -1,4 +1,13 @@
-"""Роут-тесты спайна (5.2, тесты 26–27): auth/роли и коды ответов."""
+"""Роут-тесты спайна (5.2, тесты 26–27): auth/роли и коды ответов.
+
+Гвард изоляции здесь **живой** (долг №1, ветка `feat/spine-address-ownership`):
+подменяются только актор, сессия и репозитории, которые гвард читает. К1/К2
+(`POST /api/release-stages/{stage_id}/sync`) адресацию не меняли — `stage_id`
+у них в пути с самого начала, и гвард на них работал и до этой ветки; изменилось
+только то, что заглушка больше не маскирует его работу. Доказательство —
+пара «свой `stage_id` → 200 / чужой → 404 с телом `NOT_FOUND_DETAIL`»
+(`test_sync_stage_isolation_by_stage_id`).
+"""
 
 from __future__ import annotations
 
@@ -10,9 +19,13 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from backend.src.adapters.api import dependencies as deps
+from backend.src.adapters.api.access import NOT_FOUND_DETAIL, enforce_ownership
 from backend.src.adapters.api.dependencies import (
     get_current_user,
     get_management_decision_service,
+    get_project_member_repo,
+    get_project_repo,
     get_release_stage_repo,
     get_spine_call_log_repo,
     get_spine_outbox_service,
@@ -113,8 +126,91 @@ class _RaisingSyncStub:
 
 
 class _StageRepoStub:
+    """Этап существует и называет свой проект (гвард читает `project_id`)."""
+
+    def __init__(self, stage=None) -> None:
+        self.stage = stage or SimpleNamespace(id=uuid4(), project_id=uuid4())
+
     async def get(self, stage_id):
-        return SimpleNamespace(id=stage_id)
+        return self.stage
+
+    async def project_id_of(self, stage_id):
+        return self.stage.project_id
+
+
+async def _empty_session():
+    """Сессия-заглушка: репозитории и сервисы подменены, БД не нужна."""
+    yield None
+
+
+#: Код проекта в адресе pull-маршрутов (`/api/spine/projects/{code}/pull/…`).
+_CODE = "PRJ-1"
+
+#: «Членство в любом проекте» — метка `_MemberRepoStub` для кейсов не про
+#: изоляцию (роли, коды ответов). Изоляционные кейсы передают id проекта.
+PERMISSIVE_MEMBERSHIP = object()
+
+
+class _ProjectRepoStub:
+    """Проект по коду (адрес) и по id; `get_by_id` всеядный по id.
+
+    Всеядность осознанная: кейсы этого модуля проверяют роли и коды, а не
+    отсутствие проекта. Негатив изоляции строится на **членстве**
+    (`_MemberRepoStub` с конкретным id), а не на «нет строки проекта».
+    """
+
+    def __init__(self, *, project_id=None, code: str = _CODE) -> None:
+        self.id = project_id or uuid4()
+        self.code = code
+
+    async def get_by_id(self, project_id):
+        return SimpleNamespace(id=project_id, code=self.code)
+
+    async def get_by_code(self, code):
+        if code != self.code:
+            return None
+        return SimpleNamespace(id=self.id, code=self.code)
+
+    async def get_id_by_code(self, code):
+        return self.id if code == self.code else None
+
+
+class _MemberRepoStub:
+    """Членство актора: `PERMISSIVE_MEMBERSHIP` — везде, id — только там.
+
+    Ключ по id проекта — предмет проверки: фейк, начавший отдавать членство на
+    любой проект (мутация M3), обязан ронять негативные кейсы модуля.
+    """
+
+    def __init__(self, scope=PERMISSIVE_MEMBERSHIP) -> None:
+        self.scope = scope
+
+    async def get_by_project_and_user(self, project_id, user_id):
+        if self.scope is PERMISSIVE_MEMBERSHIP or project_id == self.scope:
+            return SimpleNamespace(project_id=project_id, user_id=user_id)
+        return None
+
+
+class _DecisionRepoStub:
+    """Репозиторий решений: гвард (ветка `decision_id`) читает `project_id`."""
+
+    def __init__(self, decision=None) -> None:
+        self.decision = decision or SimpleNamespace(
+            id=uuid4(), project_id=uuid4()
+        )
+
+    async def get(self, decision_id):
+        return self.decision
+
+    async def get_by_id(self, decision_id):
+        return self.decision
+
+
+class _MissingStageRepo:
+    """Этапа нет: `get` → `None` (404 из обработчика, как и до смены)."""
+
+    async def get(self, stage_id):
+        return None
 
 
 @pytest.mark.asyncio(loop_scope="function")
@@ -165,25 +261,37 @@ class _OutboxStub:
         return SimpleNamespace(processed=0, sent=0, failed=0, dead=0, errors=[])
 
 
-def _app(user: User | None, overrides: dict | None = None) -> FastAPI:
+def _app(
+    user: User | None,
+    overrides: dict | None = None,
+    *,
+    member_scope=PERMISSIVE_MEMBERSHIP,
+) -> FastAPI:
+    """Приложение спайна с **живым** гвардом изоляции.
+
+    Заглушка гварда снята (долг №1): подменяются актор, сессия и
+    репозитории, которые гвард читает. `member_scope` — проект, где у актора
+    есть членство (по умолчанию — везде: кейсы модуля не про изоляцию).
+    """
     app = FastAPI()
     app.include_router(router)
+    app.dependency_overrides[deps.get_db_session] = _empty_session
+    app.dependency_overrides[get_project_repo] = lambda: _ProjectRepoStub()
+    app.dependency_overrides[get_project_member_repo] = lambda: _MemberRepoStub(
+        member_scope
+    )
     if user is not None:
-        from backend.src.adapters.api.access import enforce_ownership
-
         app.dependency_overrides[get_current_user] = lambda: user
-        app.dependency_overrides[enforce_ownership] = lambda: None
     for key, value in (overrides or {}).items():
         app.dependency_overrides[key] = value
     app.dependency_overrides.setdefault(
-        get_release_stage_repo, lambda: SimpleNamespace(get=lambda *_: _async(None))
+        get_release_stage_repo, lambda: _MissingStageRepo()
+    )
+    app.dependency_overrides.setdefault(
+        deps.get_management_decision_repo, lambda: _DecisionRepoStub()
     )
     register_spine_exception_handlers(app)
     return app
-
-
-async def _async(value):
-    return value
 
 
 def _client(app: FastAPI) -> httpx.AsyncClient:
@@ -214,6 +322,10 @@ async def test_endpoints_require_auth_and_gip():
     app = _app(
         designer,
         {
+            # Этап и решение существуют, членство есть: гвард пропускает
+            # запрос, и 403 приходит от **ролевого** гейта, а не от изоляции.
+            get_release_stage_repo: lambda: _StageRepoStub(),
+            deps.get_management_decision_repo: lambda: _DecisionRepoStub(),
             get_spine_sync_service: lambda: _SyncStub(),
             get_management_decision_service: lambda: _DecisionStub(),
             get_spine_call_log_repo: lambda: _LogStub(),
@@ -247,9 +359,9 @@ async def test_admin_passes_all_spine_mutations():
         ("post", f"/api/management-decisions/{decision_id}/send", None),
         ("patch", f"/api/management-decisions/{decision_id}", {"status": "implemented"}),
         ("post", "/api/spine/outbox/flush", {}),
-        ("post", "/api/spine/pull/k3", {"release_stage_id": str(stage_id)}),
-        ("post", "/api/spine/pull/k4", {"release_stage_id": str(stage_id)}),
-        ("post", "/api/spine/pull/k5", {"release_stage_id": str(stage_id)}),
+        ("post", f"/api/spine/projects/{_CODE}/pull/k3", {"release_stage_id": str(stage_id)}),
+        ("post", f"/api/spine/projects/{_CODE}/pull/k4", {"release_stage_id": str(stage_id)}),
+        ("post", f"/api/spine/projects/{_CODE}/pull/k5", {"release_stage_id": str(stage_id)}),
     ]
     admin = _user(UserRole.ADMIN)
     assert admin.is_admin is False  # легаси-флаг: привилегия только ролью
@@ -318,7 +430,8 @@ async def test_sync_send_calllog_errors():
 @pytest.mark.asyncio(loop_scope="function")
 async def test_sync_stage_found_and_bad_request():
     gip = _user(UserRole.GIP)
-    stage = SimpleNamespace(id=uuid4())
+    # `project_id` читает гвард (ветка `stage_id`): без него этап не resolver'ится.
+    stage = SimpleNamespace(id=uuid4(), project_id=uuid4())
 
     class _StageRepo:
         async def get(self, stage_id):
@@ -395,3 +508,43 @@ async def test_error_responses_never_contain_token(exc, expected):
         assert payload["status"] == "queued"
 
 
+
+def test_guard_is_not_stubbed():
+    """Мета-тест: гвард изоляции не заглушён (иначе негативы фиктивны)."""
+    app = _app(_user(UserRole.GIP))
+    assert enforce_ownership not in app.dependency_overrides
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize(
+    "member,expected",
+    [(True, 200), (False, 404)],
+    ids=["own-stage", "foreign-stage"],
+)
+async def test_sync_stage_isolation_by_stage_id(member, expected):
+    """К1/К2: чужой `stage_id` — 404 с телом `NOT_FOUND_DETAIL` от гварда.
+
+    Пара «свой этап → 200 / чужой → 404»: положительный кейс падает, если
+    отказа начнут отдавать всем; негативный — если снять резолв владельца
+    (мутация M1 из записки реализации). Тело `NOT_FOUND_DETAIL` отличает
+    отказ изоляции от прежнего `f"ReleaseStage {id} not found"`: раньше
+    отказ гварда был неотличим от «нет объекта», и кейс зеленел по неверной
+    причине.
+    """
+    gip = _user(UserRole.GIP)
+    stage = SimpleNamespace(id=uuid4(), project_id=uuid4())
+    app = _app(
+        gip,
+        {
+            get_release_stage_repo: lambda: _StageRepoStub(stage),
+            get_spine_sync_service: lambda: _SyncStub(),
+        },
+        member_scope=stage.project_id if member else uuid4(),
+    )
+    async with _client(app) as client:
+        response = await client.post(
+            f"/api/release-stages/{stage.id}/sync", json={"contracts": ["K1"]}
+        )
+    assert response.status_code == expected, response.text
+    if expected == 404:
+        assert response.json()["detail"] == NOT_FOUND_DETAIL

@@ -462,6 +462,7 @@ def _pull_result(result: Any) -> SpinePullResult:
 async def _run_pull(
     contract: SpineContract,
     payload: SpinePullRequest,
+    project_code: str,
     user: User,
     sync_service: Any,
     stage_repo: Any,
@@ -475,20 +476,38 @@ async def _run_pull(
     `to_sod` + одна строка применения `from_sod`) сохраняются. Через
     `HTTPException` это невозможно (rollback унесёт журнал).
 
-    Доступ к этапу проверяется по **членству** (`_ensure_stage_access`):
-    `release_stage_id` приходит телом, поэтому гвард изоляции его не видит.
-    Отсутствующий этап и чужой этап отвечают одинаково (404, тело
-    `NOT_FOUND_DETAIL`): по ответу нельзя определить, существует ли чужой
-    этап (fail-closed, R2.3). Дефект стадии строки (`UnknownStageError`) до
-    проверки доступа не выходит: сначала доступ по `project_id`/членству,
-    потом доменный `409` (аудит Г12, S-3) — поэтому здесь `stage_for_access`,
-    а не прямой `stage_repo.get`.
+    Адрес — единственный источник периметра (вариант A): проект приходит
+    **путём** (`/api/spine/projects/{project_code}/pull/k{3,4,5}`), владельца
+    по коду уже проверил router-level гвард (`enforce_ownership` → ветка
+    `project_code`). Здесь обработчик остаётся второй линией и проверяет то,
+    чего гвард проверить не может:
+
+    * проект по коду доступен актору (`_project_by_code_for_access` +
+      `_ensure_project_access`) — та же доменная политика и тот же `404` с
+      телом `NOT_FOUND_DETAIL`;
+    * **этап принадлежит проекту из пути** (R2): иначе адрес перестаёт быть
+      адресом («мой код + чужой этап»), и отказ — тот же `404`;
+    * дефект стадии строки (`UnknownStageError`) до проверки доступа не
+      выходит: сначала доступ, потом доменный `409` (аудит Г12, S-3) —
+      поэтому здесь `stage_for_access`, а не прямой `stage_repo.get`.
+
+    `release_stage_id` остаётся ключом этапа в теле: адрес проекта в
+    `call_key` не входит (`call:pull-k3-<stage_external_id>-<schema>`), поэтому
+    смена адресации идемпотентность журнала не сдвигает.
     """
     require_gip_or_admin(user)
+    project = await _project_by_code_for_access(
+        project_code, user, project_repo, member_repo
+    )
+    await _ensure_project_access(project, user, member_repo)
     stage = await stage_for_access(
         stage_repo, payload.release_stage_id, user, member_repo
     )
     if stage is None:
+        raise _not_found(NOT_FOUND_DETAIL)
+    if stage.project_id != project.id:
+        # Этап чужого проекта по своему коду: отказ неотличим от «нет такого
+        # этапа», иначе адрес сообщал бы о существовании чужой строки (П-3).
         raise _not_found(NOT_FOUND_DETAIL)
     await _ensure_stage_access(stage, user, project_repo, member_repo)
     try:
@@ -515,11 +534,12 @@ async def _run_pull(
 
 
 @router.post(
-    "/spine/pull/k3",
+    "/spine/projects/{project_code}/pull/k3",
     response_model=SpinePullResult,
     summary="Прочитать статусы комплектов из СОД (К3, действие ГИПа)",
 )
 async def pull_k3(
+    project_code: str,
     payload: SpinePullRequest,
     user: CurrentUserDep,
     sync_service: SpineSyncServiceDep,
@@ -530,6 +550,7 @@ async def pull_k3(
     return await _run_pull(
         SpineContract.K3,
         payload,
+        project_code,
         user,
         sync_service,
         stage_repo,
@@ -539,11 +560,12 @@ async def pull_k3(
 
 
 @router.post(
-    "/spine/pull/k4",
+    "/spine/projects/{project_code}/pull/k4",
     response_model=SpinePullResult,
     summary="Прочитать скорость и прогноз из СОД (К4, действие ГИПа)",
 )
 async def pull_k4(
+    project_code: str,
     payload: SpinePullRequest,
     user: CurrentUserDep,
     sync_service: SpineSyncServiceDep,
@@ -554,6 +576,7 @@ async def pull_k4(
     return await _run_pull(
         SpineContract.K4,
         payload,
+        project_code,
         user,
         sync_service,
         stage_repo,
@@ -563,11 +586,12 @@ async def pull_k4(
 
 
 @router.post(
-    "/spine/pull/k5",
+    "/spine/projects/{project_code}/pull/k5",
     response_model=SpinePullResult,
     summary="Прочитать исходы предъявлений из СОД (К5, действие ГИПа)",
 )
 async def pull_k5(
+    project_code: str,
     payload: SpinePullRequest,
     user: CurrentUserDep,
     sync_service: SpineSyncServiceDep,
@@ -578,6 +602,7 @@ async def pull_k5(
     return await _run_pull(
         SpineContract.K5,
         payload,
+        project_code,
         user,
         sync_service,
         stage_repo,
@@ -678,11 +703,12 @@ def _k0_response(dto: Any) -> Any:
 
 
 @router.post(
-    "/spine/pull/k0-sections",
+    "/spine/projects/{project_code}/pull/k0-sections",
     response_model=SpineK0SectionsPullResult,
     summary="Прочитать состав разделов проекта из СОД (К0-a, действие ГИПа)",
 )
 async def pull_k0_sections(
+    project_code: str,
     payload: SpineK0SectionsPullRequest,
     user: CurrentUserDep,
     sync_service: SpineSyncServiceDep,
@@ -693,17 +719,29 @@ async def pull_k0_sections(
 
     Права — как у остальных pull-триггеров: действие «вниз/из СОД» доступно
     ГИПу или администратору (`require_gip_or_admin`), плюс **членство** в
-    проекте, чей состав запрашивается: код проекта приходит телом, поэтому
-    изоляцию проекта проверяем явно (`_ensure_project_access`), иначе любой ГИП
-    читал бы зеркало чужого проекта по коду.
+    проекте, чей состав запрашивается. Код проекта теперь приходит **путём**
+    (`/api/spine/projects/{project_code}/pull/k0-sections`), поэтому владельца
+    первым разрешает router-level гвард, а обработчик остаётся второй линией
+    (`_project_by_code_for_access` + `_ensure_project_access`) — на случай,
+    если гвард когда-нибудь перестанет видеть это имя.
+
+    Код проекта в теле больше не нужен (адрес авторитетен, R1): поле осталось
+    необязательным ради уже развёрнутых клиентов, но при расхождении с путём
+    запрос отвергается `400` — два разных периметра в одном запросе
+    недопустимы.
     """
     require_gip_or_admin(user)
+    if payload.project_code is not None and payload.project_code != project_code:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="project_code в теле не совпадает с кодом проекта в адресе",
+        )
     project = await _project_by_code_for_access(
-        payload.project_code, user, project_repo, member_repo
+        project_code, user, project_repo, member_repo
     )
     await _ensure_project_access(project, user, member_repo)
 
-    result = await sync_service.pull_sections(payload.project_code)
+    result = await sync_service.pull_sections(project_code)
     return _k0_response(_k0_sections_dto(result))
 
 

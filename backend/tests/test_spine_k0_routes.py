@@ -17,7 +17,8 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from backend.src.adapters.api.access import NOT_FOUND_DETAIL
+from backend.src.adapters.api import dependencies as deps
+from backend.src.adapters.api.access import NOT_FOUND_DETAIL, enforce_ownership
 from backend.src.adapters.api.dependencies import (
     get_current_user,
     get_project_member_repo,
@@ -55,6 +56,11 @@ _UUID_RE = re.compile(
 
 def _user(role: UserRole) -> User:
     return User(id=uuid4(), name="Test", role=role)
+
+
+async def _empty_session():
+    """Сессия-заглушка: репозитории и сервис подменены, БД не нужна."""
+    yield None
 
 
 def _sections_result(status: str = PULL_STATUS_OK) -> K0SectionsPullResult:
@@ -135,6 +141,10 @@ class _ProjectRepoStub:
     async def get_by_id(self, project_id):
         return SimpleNamespace(id=project_id, code=self.code)
 
+    async def get_id_by_code(self, code: str):
+        """Нужен разбору дефекта стадии (`access._project_by_code`, S-3)."""
+        return self.id if self.known and code == self.code else None
+
 
 class _MemberRepoStub:
     """Членство актора в проекте: `None` — отказ по изоляции (fail-closed)."""
@@ -155,19 +165,23 @@ def _app(
     project_repo: _ProjectRepoStub | None = None,
     member: bool = True,
 ) -> FastAPI:
+    """Приложение спайна с **живым** гвардом изоляции.
+
+    Подменяются только актор, сессия и репозитории, которые читает гвард:
+    код проекта приходит **путём** (`/api/spine/projects/{project_code}/…`),
+    поэтому владельца разрешает `enforce_ownership` (ветка `project_code`).
+    """
     app = FastAPI()
     app.include_router(router)
+    app.dependency_overrides[deps.get_db_session] = _empty_session
+    app.dependency_overrides[get_project_repo] = lambda: (
+        project_repo or _ProjectRepoStub()
+    )
+    app.dependency_overrides[get_project_member_repo] = lambda: (
+        _MemberRepoStub(member)
+    )
     if user is not None:
-        from backend.src.adapters.api.access import enforce_ownership
-
         app.dependency_overrides[get_current_user] = lambda: user
-        app.dependency_overrides[enforce_ownership] = lambda: None
-        app.dependency_overrides[get_project_repo] = lambda: (
-            project_repo or _ProjectRepoStub()
-        )
-        app.dependency_overrides[get_project_member_repo] = lambda: (
-            _MemberRepoStub(member)
-        )
     app.dependency_overrides[get_spine_sync_service] = lambda: service
     register_spine_exception_handlers(app)
     return app
@@ -179,13 +193,19 @@ def _client(app: FastAPI) -> httpx.AsyncClient:
     )
 
 
+def test_guard_is_not_stubbed():
+    """Мета-тест: гвард изоляции не заглушён (иначе негативы фиктивны)."""
+    app = _app(_user(UserRole.GIP), _SyncStub(_sections_result()))
+    assert enforce_ownership not in app.dependency_overrides
+
+
 @pytest.mark.asyncio(loop_scope="function")
 async def test_k0_sections_without_jwt_401():
     service = _SyncStub(_sections_result())
     app = _app(None, service)
     async with _client(app) as client:
         response = await client.post(
-            "/api/spine/pull/k0-sections", json={"project_code": "PRJ-1"}
+            "/api/spine/projects/PRJ-1/pull/k0-sections", json={"project_code": "PRJ-1"}
         )
     assert response.status_code == 401
     assert service.section_calls == []
@@ -197,7 +217,7 @@ async def test_k0_sections_non_gip_403():
     app = _app(_user(UserRole.OBSERVER), service)
     async with _client(app) as client:
         response = await client.post(
-            "/api/spine/pull/k0-sections", json={"project_code": "PRJ-1"}
+            "/api/spine/projects/PRJ-1/pull/k0-sections", json={"project_code": "PRJ-1"}
         )
     assert response.status_code == 403
     assert service.section_calls == []
@@ -209,10 +229,36 @@ async def test_k0_sections_unknown_project_404_without_call():
     app = _app(_user(UserRole.GIP), service, project_repo=_ProjectRepoStub(known=False))
     async with _client(app) as client:
         response = await client.post(
-            "/api/spine/pull/k0-sections", json={"project_code": "PRJ-1"}
+            "/api/spine/projects/PRJ-1/pull/k0-sections", json={"project_code": "PRJ-1"}
         )
     assert response.status_code == 404
     assert service.section_calls == []
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize("code,expected", [("PRJ-1", 200), ("FOREIGN", 404)])
+async def test_k0_sections_isolation_by_project_code(code, expected):
+    """Изоляция К0-a по коду проекта **в адресе** (вариант A).
+
+    Пара «свой код → 200 / чужой код → 404»: положительный кейс падает, если
+    отказа начнут отдавать всем; негативный — если снять резолв владельца по
+    коду (мутация M1 в записке реализации). Неизвестный код гвард отдаёт тем
+    же телом `NOT_FOUND_DETAIL`, что и чужой, — по ответу нельзя отличить
+    «нет проекта» от «проект чужой» (правило П-3).
+    """
+    service = _SyncStub(_sections_result())
+    app = _app(_user(UserRole.GIP), service)
+    async with _client(app) as client:
+        response = await client.post(
+            f"/api/spine/projects/{code}/pull/k0-sections",
+            json={"project_code": code},
+        )
+    assert response.status_code == expected, response.text
+    if expected == 404:
+        assert response.json()["detail"] == NOT_FOUND_DETAIL
+        assert service.section_calls == []
+    else:
+        assert service.section_calls == ["PRJ-1"]
 
 
 @pytest.mark.asyncio(loop_scope="function")
@@ -233,17 +279,17 @@ async def test_k0_sections_isolation_by_body_membership(member, expected):
     изоляции от прочих 404, а `section_calls` доказывает, что защита
     срабатывает раньше вызова СОД.
 
-    Граница, которую надо знать: `enforce_ownership` читает только
-    path/query (`adapters/api/access.py`), код проекта приходит телом, поэтому
-    гвард до К0-a не доходит по конструкции (fail-open). Здесь изоляция — по
-    телу, в коде роута (`_ensure_project_access` → доменная `ensure_access`);
-    сверка «гвард тела не видит» — `test_route_access_guards.py`.
+    Граница после смены адресации (вариант A): код проекта приходит **путём**,
+    поэтому отказ на чужой проект даёт уже router-level гвард
+    (`enforce_ownership` → `_project_by_code`), а `_ensure_project_access` в
+    обработчике остаётся второй линией. Кейс не различает, какая из двух
+    линий отказала намеренно: обе обязаны отвечать `404` с тем же телом.
     """
     service = _SyncStub(_sections_result())
     app = _app(_user(UserRole.GIP), service, member=member)
     async with _client(app) as client:
         response = await client.post(
-            "/api/spine/pull/k0-sections", json={"project_code": "PRJ-1"}
+            "/api/spine/projects/PRJ-1/pull/k0-sections", json={"project_code": "PRJ-1"}
         )
     assert response.status_code == expected, response.text
     if expected == 404:
@@ -259,7 +305,7 @@ async def test_k0_sections_ok_200_without_uuid():
     app = _app(_user(UserRole.GIP), service)
     async with _client(app) as client:
         response = await client.post(
-            "/api/spine/pull/k0-sections", json={"project_code": "PRJ-1"}
+            "/api/spine/projects/PRJ-1/pull/k0-sections", json={"project_code": "PRJ-1"}
         )
     assert response.status_code == 200
     body = response.json()
@@ -284,7 +330,7 @@ async def test_k0_sections_duplicate_200_and_unknown_type_null():
     app = _app(_user(UserRole.GIP), _SyncStub(result))
     async with _client(app) as client:
         response = await client.post(
-            "/api/spine/pull/k0-sections", json={"project_code": "PRJ-1"}
+            "/api/spine/projects/PRJ-1/pull/k0-sections", json={"project_code": "PRJ-1"}
         )
     assert response.status_code == 200
     body = response.json()
@@ -298,7 +344,7 @@ async def test_k0_sections_not_found_maps_404():
     app = _app(_user(UserRole.GIP), _SyncStub(_sections_result(PULL_STATUS_NOT_FOUND)))
     async with _client(app) as client:
         response = await client.post(
-            "/api/spine/pull/k0-sections", json={"project_code": "PRJ-1"}
+            "/api/spine/projects/PRJ-1/pull/k0-sections", json={"project_code": "PRJ-1"}
         )
     assert response.status_code == 404
     assert response.json()["status"] == PULL_STATUS_NOT_FOUND
@@ -309,7 +355,7 @@ async def test_k0_sections_rejected_maps_422():
     app = _app(_user(UserRole.GIP), _SyncStub(_sections_result(PULL_STATUS_REJECTED)))
     async with _client(app) as client:
         response = await client.post(
-            "/api/spine/pull/k0-sections", json={"project_code": "PRJ-1"}
+            "/api/spine/projects/PRJ-1/pull/k0-sections", json={"project_code": "PRJ-1"}
         )
     assert response.status_code == 422
     body = response.json()
@@ -323,7 +369,7 @@ async def test_k0_sections_unavailable_maps_503_without_diagnostics():
     app = _app(_user(UserRole.GIP), _SyncStub(_sections_result(PULL_STATUS_UNAVAILABLE)))
     async with _client(app) as client:
         response = await client.post(
-            "/api/spine/pull/k0-sections", json={"project_code": "PRJ-1"}
+            "/api/spine/projects/PRJ-1/pull/k0-sections", json={"project_code": "PRJ-1"}
         )
     assert response.status_code == 503
     body = response.json()
@@ -332,14 +378,22 @@ async def test_k0_sections_unavailable_maps_503_without_diagnostics():
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_k0_sections_empty_project_code_422():
+async def test_k0_sections_body_code_mismatch_path_400():
+    """Два разных периметра в одном запросе — `400`, а не тихий выбор одного.
+
+    Адрес авторитетен (вариант A, R1): поле `project_code` в теле осталось
+    ради уже развёрнутых клиентов и допускается только как копия кода из
+    пути. Расхождение — ошибка вызова, а не повод выбрать «какой-нибудь»
+    проект; СОД при этом не вызывается.
+    """
     service = _SyncStub(_sections_result())
     app = _app(_user(UserRole.GIP), service)
     async with _client(app) as client:
         response = await client.post(
-            "/api/spine/pull/k0-sections", json={"project_code": ""}
+            "/api/spine/projects/PRJ-1/pull/k0-sections",
+            json={"project_code": "OTHER"},
         )
-    assert response.status_code == 422
+    assert response.status_code == 400, response.text
     assert service.section_calls == []
 
 

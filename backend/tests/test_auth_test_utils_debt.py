@@ -46,7 +46,6 @@ _AUTH_HELPER = "apply_auth_overrides"
 # снижение — долг закрыт, и об этом надо сказать в отчёте.
 GUARD_STUB_MODULES = {
     "test_decisions_routes.py": 9,
-    "test_release_stage_scope_route.py": 6,
     "test_rfis_routes.py": 19,
     "test_spine_pull_routes.py": 6,
     "test_spine_k0_routes.py": 15,
@@ -72,7 +71,7 @@ GUARD_STUB_MODULES = {
 #: относится; вынесена в `test_storage_port_contract.py` (вне реестра).
 #: `test_document_versions_routes.py` 8 → 7 тест-функций, 17 модулей,
 #: 133 → 132.
-BASELINE_MODULES = 6
+BASELINE_MODULES = 5
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
 #: проверяет именно отсутствие 403 по роли — то есть заглушка гварда не влияет
@@ -197,9 +196,18 @@ BASELINE_MODULES = 6
 #: `release_stage_id` (решения этапа), `decision_id` (карточка решения) и
 #: `item_id` (привязка RFI к элементу бэклога) — участник → 200, чужой → 404 с
 #: `NOT_FOUND_DETAIL`, плюс мета-тест «гвард не заглушён». 7 / 66 → 6 / 61.
+#: 12.12.2026 (долг №1, батч 5, шаг 3): из реестра выбыл
+#: `test_release_stage_scope_route.py` (6) — модуль переведён на живой гвард:
+#: подменяются только актор, сессия и репозитории, которые он читает, а
+#: фейк репозитория этапа отдаёт доменную сущность (`project_id` читает гвард).
+#: Пары стоят на обеих ветках: `stage_id` (`POST /release-stages/{id}/sync`) и
+#: `decision_id` (`POST /management-decisions/{id}/send`) — участник → 200,
+#: чужой → 404 с `NOT_FOUND_DETAIL`, плюс мета-тест «гвард не заглушён».
+#: 6 / 61 → 5 / 55. Доказательство — мутации M1/M2 в записке
+#: `_analysis/gip_debt1_batch5.md`.
 #: Строки spine-модулей ниже остаются в реестре осознанно (изоляция по телу
 #: запроса — отдельное решение владельца).
-BASELINE_TEST_FUNCTIONS = 61
+BASELINE_TEST_FUNCTIONS = 55
 
 
 def _test_functions(tree: ast.AST) -> int:

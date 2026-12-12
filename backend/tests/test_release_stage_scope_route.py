@@ -1,16 +1,20 @@
 """Роут-тесты пакета Г9: отказ СОД по области этапа приходит `409`, не «сбой».
 
 Вынесены в отдельный модуль от `test_release_stage_section_scope.py`, потому что
-поднимают роутер и заводят `enforce_ownership` заглушкой — то есть попадают под
-метрику долга `test_auth_test_utils_debt.py`. Изоляция владельца в этих кейсах
-не измеряется (проверяется форма ответа `409` и текст для человека), поэтому
-модуль явно внесён в реестр долга, как соседние `test_spine_routes.py` /
-`test_spine_k0_routes.py`. Сервисные правила области (что уходит в груз, что нет)
-проверяются без роутера в `test_release_stage_section_scope.py`.
+поднимают роутер. Историческая причина выноса — общий хелпер
+`apply_auth_overrides` (заглушка `enforce_ownership`): так модуль попадал под
+метрику долга `test_auth_test_utils_debt.py`. Долг №1, батч 5 (ветка
+`fix/gip-isolation-batch5`) эту причину снял: гвард здесь **живой**,
+подменяются только актор, сессия и репозитории, которые он читает. Изоляция
+проверяется парными кейсами («участник → 200» и «чужой → 404 с телом
+`NOT_FOUND_DETAIL`») на обеих ветках гварда модуля: `stage_id` и
+`decision_id`. Сервисные правила области (что уходит в груз, что нет)
+по-прежнему проверяются без роутера в `test_release_stage_section_scope.py`.
 """
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -18,28 +22,76 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from backend.src.adapters.api import dependencies as deps
+from backend.src.adapters.api.access import NOT_FOUND_DETAIL, enforce_ownership
 from backend.src.adapters.api.dependencies import (
     get_current_user,
     get_management_decision_service,
-    get_release_stage_repo,
     get_spine_sync_service,
 )
 from backend.src.adapters.api.errors import register_spine_exception_handlers
 from backend.src.adapters.api.routes.spine import router
+from backend.src.domain.entities.release_stage import ReleaseStage
 from backend.src.domain.entities.user import User
 from backend.src.domain.ports.spine_port import SpinePayloadRejectedError
-from backend.src.domain.value_objects.enums import SpineCallStatus, UserRole
+from backend.src.domain.value_objects.enums import (
+    ReleaseStageStatus,
+    SpineCallStatus,
+    StageType,
+    UserRole,
+)
 from backend.src.domain.value_objects.release_stage_scope import (
     EXTERNAL_ID_MISMATCH_MESSAGE,
     SectionScopeOutcome,
     unknown_sections_message,
 )
 from backend.src.domain.value_objects.spine import K1PushResult, K2PushResult
+from backend.tests.auth_test_utils import (
+    PERMISSIVE_MEMBERSHIP,
+    empty_session,
+    member_repo_stub,
+    project_repo_stub,
+)
+
+
+def _stage(project_id=None) -> ReleaseStage:
+    """Этап, который читает гвард (`access.stage_for_access` → `stage_repo.get`)."""
+    now = datetime.now(UTC)
+    return ReleaseStage(
+        project_id=project_id or uuid4(),
+        name="Этап ПД по договору",
+        stage=StageType.PD,
+        status=ReleaseStageStatus.IN_PROGRESS,
+        planned_start_date=date(2026, 1, 15),
+        planned_end_date=date(2026, 6, 30),
+        section_codes=["АР"],
+        created_at=now,
+        updated_at=now,
+    )
 
 
 class _StageRepoStub:
+    """Репозиторий этапа: типизированная сущность, а не `object()`.
+
+    Гвард читает у результата `project_id`, поэтому заглушка обязана отдавать
+    доменную сущность — иначе решение о доступе не вычислить.
+    """
+
+    def __init__(self, stage: ReleaseStage | None = None) -> None:
+        self.stage = stage or _stage()
+
     async def get(self, stage_id):
-        return object()
+        return self.stage
+
+
+class _DecisionRepoStub:
+    """Репозиторий решений этапа: гвард читает проект по `decision.project_id`."""
+
+    def __init__(self, decision: SimpleNamespace | None = None) -> None:
+        self.decision = decision or SimpleNamespace(id=uuid4(), project_id=uuid4())
+
+    async def get(self, decision_id):
+        return self.decision
 
 
 class _K2SyncStub:
@@ -86,16 +138,29 @@ class _RejectedStub:
 
 
 def _app(
-    sync_service: object, decision_service: object | None = None
+    sync_service: object,
+    decision_service: object | None = None,
+    *,
+    member_scope=PERMISSIVE_MEMBERSHIP,
+    stage: ReleaseStage | None = None,
+    decision: SimpleNamespace | None = None,
 ) -> FastAPI:
-    from backend.src.adapters.api.access import enforce_ownership
-
+    """Приложение спайна с **живым** гвардом изоляции."""
     app = FastAPI()
     app.include_router(router)
     user = User(id=uuid4(), name="Test", role=UserRole.GIP)
     app.dependency_overrides[get_current_user] = lambda: user
-    app.dependency_overrides[enforce_ownership] = lambda: None
-    app.dependency_overrides[get_release_stage_repo] = lambda: _StageRepoStub()
+    app.dependency_overrides[deps.get_db_session] = empty_session
+    app.dependency_overrides[deps.get_project_repo] = project_repo_stub
+    app.dependency_overrides[deps.get_project_member_repo] = lambda: (
+        member_repo_stub(member_scope)
+    )
+    app.dependency_overrides[deps.get_release_stage_repo] = lambda: (
+        _StageRepoStub(stage)
+    )
+    app.dependency_overrides[deps.get_management_decision_repo] = lambda: (
+        _DecisionRepoStub(decision)
+    )
     app.dependency_overrides[get_spine_sync_service] = lambda: sync_service
     if decision_service is not None:
         app.dependency_overrides[get_management_decision_service] = (
@@ -230,3 +295,82 @@ async def test_route_other_codes_keep_previous_mapping():
 
     assert response.status_code == 400, response.text
     assert response.json()["detail"] == "ошибка контура спайна"
+
+
+# ============================================================
+# Изоляция этапа и решения в спайне (долг №1, батч 5)
+# ============================================================
+
+
+def test_guard_is_not_stubbed():
+    """Защита от повторной тихой заглушки гварда (долг №1).
+
+    Кейс падает, если кто-то снова наденет общий хелпер-заглушку или снимет
+    гвард с роутера спайна: тогда изоляционные кейсы снова ничего не докажут.
+    """
+    app = _app(_K2SyncStub(K2PushResult(status=SpineCallStatus.OK)))
+
+    assert enforce_ownership not in app.dependency_overrides
+    router_guards = {item.dependency for item in router.dependencies}
+    assert enforce_ownership in router_guards, (
+        "роутер спайна потерял гвард изоляции: изоляционные кейсы модуля "
+        "перестанут что-либо доказывать"
+    )
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_foreign_stage_and_decision_404():
+    """Чужой этап не синхронизируется, чужое решение не отправляется: 404.
+
+    Строки существуют (фейки гварда отдают этап и решение), сервисы готовы
+    ответить `200`, поэтому при снятой защите кейс получает 200 и падает — он
+    измеряет именно отказ гварда, а не отсутствие объекта.
+    """
+    project_id = uuid4()
+    stage = _stage(project_id=project_id)
+    decision = SimpleNamespace(id=uuid4(), project_id=project_id)
+    k1 = K1PushResult(status=SpineCallStatus.OK, external_ids=["gip-backlog-1"])
+    k2 = K2PushResult(status=SpineCallStatus.OK, external_ids=["gip-stage-1"])
+    app = _app(
+        _K2SyncStub(k2),
+        _DecisionServiceStub(k1, k2),
+        member_scope=uuid4(),
+        stage=stage,
+        decision=decision,
+    )
+
+    async with _client(app) as client:
+        synced = await client.post(
+            f"/api/release-stages/{stage.id}/sync", json={"contracts": ["K2"]}
+        )
+        sent = await client.post(f"/api/management-decisions/{decision.id}/send")
+
+    for response in (synced, sent):
+        assert response.status_code == 404, response.text
+        assert response.json()["detail"] == NOT_FOUND_DETAIL
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_member_stage_and_decision_200():
+    """Участник проекта синхронизирует этап и отправляет решение — позитив."""
+    project_id = uuid4()
+    stage = _stage(project_id=project_id)
+    decision = SimpleNamespace(id=uuid4(), project_id=project_id)
+    k1 = K1PushResult(status=SpineCallStatus.OK, external_ids=["gip-backlog-1"])
+    k2 = K2PushResult(status=SpineCallStatus.OK, external_ids=["gip-stage-1"])
+    app = _app(
+        _K2SyncStub(k2),
+        _DecisionServiceStub(k1, k2),
+        member_scope=project_id,
+        stage=stage,
+        decision=decision,
+    )
+
+    async with _client(app) as client:
+        synced = await client.post(
+            f"/api/release-stages/{stage.id}/sync", json={"contracts": ["K2"]}
+        )
+        sent = await client.post(f"/api/management-decisions/{decision.id}/send")
+
+    for response in (synced, sent):
+        assert response.status_code == 200, response.text

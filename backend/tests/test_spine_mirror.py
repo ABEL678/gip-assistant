@@ -36,6 +36,7 @@ from backend.src.domain.value_objects.enums import (
     SectionMirrorState,
     SpineCallStatus,
     SpineContract,
+    StageType,
 )
 from backend.src.domain.value_objects.spine_mirror import MIRROR_STATUS_SKIPPED
 from backend.src.domain.value_objects.spine_pull import (
@@ -372,8 +373,11 @@ async def test_pull_sections_restores_archived_code(spine_session):
     sod.bodies["sections"] = k0_sections_body(
         project.code,
         sections=[
+            # `origin` задан как в реальном снимке (§3.2): без него второй
+            # pull законно перезаписал бы ещё и признак происхождения, и
+            # счётчик `updated` перестал бы проверять именно возврат из архива.
             {"code": "ПЗ", "name": "Пояснительная записка", "order": 1,
-             "state": "active"},
+             "state": "active", "origin": "preset"},
         ],
     )
     bundle = make_pull_bundle(spine_session, sod)
@@ -392,8 +396,15 @@ async def test_pull_sections_restores_archived_code(spine_session):
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_project_object_type_not_reset_by_other_stage(spine_session):
-    """Тип объекта — зеркало СОД, но стадию ГИП не перезаписывает (§3.1)."""
+async def test_project_object_type_and_stage_both_applied(spine_session):
+    """Тип объекта и стадия — зеркало СОД (Г4/Г5): оба значения применяются.
+
+    До закрытия дефекта §5 п. 4 передачи `project_stage` только разбирался, а
+    стадия проекта не менялась. Теперь стадия из снимка применяется (§3.1,
+    §3.4): она такая же правда СОД, как состав разделов, и ГИП источником не
+    становится. Подробные случаи (неизвестная стадия, перекрытие локальной
+    правки) — `test_spine_k0_stage_and_traits.py`.
+    """
     project = await seed_project(spine_session)
     sod = SodMock()
     sod.bodies["sections"] = k0_sections_body(
@@ -401,11 +412,13 @@ async def test_project_object_type_not_reset_by_other_stage(spine_session):
     )
     bundle = make_pull_bundle(spine_session, sod)
 
-    await bundle.sync.pull_sections(project.code)
+    result = await bundle.sync.pull_sections(project.code)
 
     fresh = await bundle.project_repo.get_by_id(project.id)
     assert fresh.object_type is ObjectType.INDUSTRIAL
-    assert fresh.stage == "PD", "стадия приходит потоком 4A/К1, не К0"
+    assert fresh.stage == StageType.RD, "стадия приходит из снимка СОД"
+    assert result.stage == "RD"
+    assert result.stage_changed is True
 
 
 # ----------------------------------------------------------------------

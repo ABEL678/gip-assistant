@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from backend.src.domain.value_objects.enums import SectionMirrorState
+from backend.src.domain.value_objects.enums import SectionMirrorState, SectionOrigin
 
 #: Максимальная длина кода раздела. Согласована с кодом фактов
 #: (`tasks.section_code`/`to_section_code`, `cross_tasks.*_section_code`,
@@ -76,6 +76,18 @@ class ProjectSection:
     #: правды по разделам не ведёт (П1): значение меняет только применение
     #: снимка К0-a, ручного редактирования состояния нет.
     mirror_state: SectionMirrorState = SectionMirrorState.ACTIVE
+    #: Происхождение раздела по данным СОД (К0-a, §3.2): `preset` / `manual` /
+    #: `assigned`. Диагностика, не права: ГИП по нему ничего не решает, а
+    #: локальная правка признака не выживает — следующий pull перезаписывает
+    #: его значением СОД (§3.4). `None` — СОД происхождение не сообщил
+    #: (поле отсутствовало в снимке); известное значение в этом случае НЕ
+    #: стирается — «не сообщили» не равно «происхождения нет».
+    origin: SectionOrigin | None = None
+    #: Инициатор задания ГИП (отображаемое имя, не UUID) — только для
+    #: `origin="assigned"` (§3.2, §3.7); у прочих значений `None`.
+    assigned_by_label: str | None = None
+    #: Момент задания ГИП — только для `origin="assigned"` (§3.2, §3.7).
+    assigned_at: datetime | None = None
     id: UUID = field(default_factory=uuid4)
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -133,3 +145,45 @@ class ProjectSection:
             return False
         self.mirror_state = mirror_state
         return True
+
+    def apply_provenance(
+        self,
+        *,
+        origin: SectionOrigin | None,
+        assigned_by_label: str | None,
+        assigned_at: datetime | None,
+    ) -> bool:
+        """Перезаписать признаки происхождения значением снимка СОД (§3.2).
+
+        Единственный путь записи `origin`/`assigned_*` из спайна: ручная правка
+        признака в ГИП не выживает — следующий pull перекрывает её значением
+        СОД (§3.4). Признак «задано ГИП» (`origin="assigned"`) не даёт ГИП
+        никаких прав (П7): он только объясняет человеку, откуда взялся раздел.
+
+        Правила:
+        - `origin is None` — в снимке происхождение **не сообщено** (поле
+          отсутствовало): строка не меняется, известное значение не стирается;
+        - `origin is ASSIGNED` — сохраняются спутники `assigned_by_label` и
+          `assigned_at` (что пришло, то и пишем: их отсутствие — дефект
+          источника, а не повод выдумать значение);
+        - прочие `origin` — спутники обнуляются: у `preset`/`manual` их быть не
+          может, и после ручной правки в СОД признак задания **снимается**
+          (§3.7).
+
+        Returns:
+            `True`, если хотя бы одно поле отличается от текущего.
+        """
+        if origin is None:
+            return False
+        keep_assignment = origin is SectionOrigin.ASSIGNED
+        label = assigned_by_label if keep_assignment else None
+        moment = assigned_at if keep_assignment else None
+        changed = (
+            self.origin is not origin
+            or self.assigned_by_label != label
+            or self.assigned_at != moment
+        )
+        self.origin = origin
+        self.assigned_by_label = label
+        self.assigned_at = moment
+        return changed

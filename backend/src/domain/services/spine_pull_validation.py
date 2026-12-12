@@ -16,6 +16,7 @@ from typing import Any
 from backend.src.domain.value_objects.enums import (
     IncrementStatus,
     ObjectType,
+    ObjectTypeSource,
     PresentationOutcomeStatus,
     SectionOrigin,
     SectionState,
@@ -360,6 +361,8 @@ K0_NAME_MAX_LEN = 255
 K0_FULL_CODE_MAX_LEN = 100
 K0_MARK_MAX_LEN = 10
 K0_NOTE_MAX_LEN = 500
+#: Предел `assigned_by_label` — отображаемое имя инициатора задания (§3.2).
+K0_ASSIGNED_LABEL_MAX_LEN = 255
 
 
 def _require_enum(enum_cls, value: Any, field_name: str):
@@ -501,6 +504,13 @@ def parse_k0_sections(
     плюс замечание `K0_PRESET_KEY_UNKNOWN`, снимок не отклоняется. Поле
     информационное: на применение состава оно не влияет (§3.1).
 
+    Признаки задания (ред. 2.5, §3.1/§3.2/§8 Г5) разбираются здесь же:
+    `object_type_source` (`sod`/`gip`) и у строк `origin="assigned"` —
+    `assigned_by_label`/`assigned_at`. Все три необязательны по значению:
+    отсутствие/`null`/`''` даёт `None` (признак не сообщён), а неизвестное
+    непустое значение `object_type_source` отклоняет снимок целиком — как у
+    `object_type`, это уже чужая правда, а не «не задано».
+
     Args:
         body: Тело ответа СОД.
 
@@ -513,11 +523,18 @@ def parse_k0_sections(
     object_type, object_warning = _optional_enum(
         ObjectType, body.get("object_type"), "object_type"
     )
+    object_type_source, source_warning = _optional_enum(
+        ObjectTypeSource,
+        body.get("object_type_source"),
+        "object_type_source",
+    )
     preset_key, preset_warning = _optional_text(
         body.get("preset_key"), "preset_key"
     )
     diagnostics = [
-        line for line in (object_warning, preset_warning) if line is not None
+        line
+        for line in (object_warning, source_warning, preset_warning)
+        if line is not None
     ]
     if object_type is None:
         diagnostics.append(K0_OBJECT_TYPE_UNKNOWN)
@@ -529,6 +546,7 @@ def parse_k0_sections(
             body.get("project_stage"), "project_stage"
         ),
         object_type=object_type,
+        object_type_source=object_type_source,
         preset_key=preset_key,
         payload_version=_optional_str(
             body.get("payload_version"), max_len=MAX_ID_LEN
@@ -557,6 +575,13 @@ def parse_k0_sections(
                     )
                     if raw.get("origin") is not None
                     else None
+                ),
+                assigned_by_label=_optional_str(
+                    raw.get("assigned_by_label"),
+                    max_len=K0_ASSIGNED_LABEL_MAX_LEN,
+                ),
+                assigned_at=_parse_datetime(
+                    raw.get("assigned_at"), f"{prefix}.assigned_at"
                 ),
                 full_code=_optional_str(
                     raw.get("full_code"), max_len=K0_FULL_CODE_MAX_LEN

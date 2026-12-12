@@ -15,6 +15,7 @@ from backend.src.domain.ports.repositories import ProjectRepository
 from backend.src.domain.value_objects.enums import (
     DataSecurityLevel,
     ObjectType,
+    ObjectTypeSource,
     StageType,
     UnknownStageError,
     safe_stage_code,
@@ -152,6 +153,11 @@ class SqlAlchemyProjectRepository(ProjectRepository):
             object_type=(
                 ObjectType(model.object_type) if model.object_type else None
             ),
+            object_type_source=(
+                ObjectTypeSource(model.object_type_source)
+                if model.object_type_source
+                else None
+            ),
             client=model.client,
             contract_number=model.contract_number,
             owner_user_id=model.owner_user_id,
@@ -179,6 +185,11 @@ class SqlAlchemyProjectRepository(ProjectRepository):
             stage=domain.stage,
             object_type=(
                 domain.object_type.value if domain.object_type else None
+            ),
+            object_type_source=(
+                domain.object_type_source.value
+                if domain.object_type_source
+                else None
             ),
             client=domain.client,
             contract_number=domain.contract_number,

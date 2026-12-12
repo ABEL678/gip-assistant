@@ -58,6 +58,11 @@ class SpineK0SectionsPullResult(BaseModel):
     проекта, 404) и `unavailable` (вызов не состоялся).
     `object_type` — тип объекта проекта после применения; `null` значит
     «СОД его не сообщил»: состав применён, пресет по проекту недоступен.
+    `object_type_source` — кем задан тип объекта (`sod`/`gip`, §3.1) или
+    `null`, если СОД признак не сообщал.
+    `stage` — стадия проекта после применения (`PP`/`PD`/`RD`): значение
+    снимка СОД (§3.1, §8 Г4/Г5). `stage_changed` — менялась ли стадия этим
+    применением. Поля аддитивны: старые потребители их просто не читают.
     """
 
     status: Literal[
@@ -66,6 +71,9 @@ class SpineK0SectionsPullResult(BaseModel):
     contract: SpineContract
     project_code: str
     object_type: str | None = None
+    object_type_source: str | None = None
+    stage: str | None = None
+    stage_changed: bool = False
     created: int = 0
     updated: int = 0
     archived: int = 0

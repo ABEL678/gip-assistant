@@ -19,6 +19,7 @@ from datetime import datetime
 
 from backend.src.domain.value_objects.enums import (
     ObjectType,
+    ObjectTypeSource,
     SectionOrigin,
     SectionState,
     SpineContract,
@@ -57,7 +58,10 @@ class K0Section:
         name: Наименование по ПП № 87 / ГОСТ Р 21.101-2026.
         order: Порядок в составе проекта.
         state: `active` / `archived` в СОД.
-        origin: `preset` / `manual` — диагностика, не права.
+        origin: `preset` / `manual` / `assigned` — диагностика, не права.
+        assigned_by_label: Инициатор задания ГИП (отображаемое имя) — только
+            для `origin="assigned"` (§3.2, §3.7).
+        assigned_at: Момент задания ГИП — только для `origin="assigned"`.
         full_code: Полный шифр (необязательно).
         parent_code: Раздел-владелец подраздела (необязательно).
         canonical_mark: Марка по `CANONICAL_MARKS` (необязательно).
@@ -70,6 +74,8 @@ class K0Section:
     order: int
     state: SectionState = SectionState.ACTIVE
     origin: SectionOrigin | None = None
+    assigned_by_label: str | None = None
+    assigned_at: datetime | None = None
     full_code: str | None = None
     parent_code: str | None = None
     canonical_mark: str | None = None
@@ -91,6 +97,11 @@ class K0SectionsSnapshot:
             `None` — тип в снимке **не задан** (поле отсутствует, `null` или
             пришла пустая строка): состав применяется, тип проекта не
             обновляется, пресет по такому проекту недоступен (§3.1).
+        object_type_source: Кем задано значение типа объекта (ред. 2.5 §3.1,
+            П7): `sod` — человеком в СОД (норма), `gip` — разовым заданием
+            ГИП (§3.7). `None` — признак не сообщён (поля нет, `null` или
+            пустая строка): значение типа объекта применяется как обычно,
+            известный признак не стирается.
         preset_key: Какой пресет применён при создании (`P:residential`).
             `None` — ключ в снимке **не задан** (поля нет, `null` или пустая
             строка): состав применяется, ключ пресета остаётся неизвестным.
@@ -103,6 +114,7 @@ class K0SectionsSnapshot:
     project_stage: str
     object_type: ObjectType | None
     preset_key: str | None
+    object_type_source: ObjectTypeSource | None = None
     payload_version: str | None = None
     generated_at: datetime | None = None
     sections: list[K0Section] = field(default_factory=list)
@@ -169,6 +181,13 @@ class K0SectionsPullResult:
         contract: Всегда К0.
         object_type: Тип объекта проекта после применения (`None` — СОД его
             не сообщил: пресет по проекту недоступен).
+        object_type_source: Кем задан тип объекта после применения (`None` —
+            СОД признак не сообщал).
+        stage: Стадия проекта после применения (`PP`/`PD`/`RD`) — значение
+            снимка (§3.1, §3.4): стадия приходит из СОД, ГИП источником не
+            становится (§8 Г4/Г5).
+        stage_changed: Менялась ли стадия проекта этим применением (для
+            диагностики: «стадия применена из снимка»).
         created: Сколько новых строк зеркала создано.
         updated: Сколько строк перезаписано данными СОД (в т.ч. возвращённых
             из архива).
@@ -184,6 +203,9 @@ class K0SectionsPullResult:
     project_code: str = ""
     contract: SpineContract = SpineContract.K0
     object_type: ObjectType | None = None
+    object_type_source: ObjectTypeSource | None = None
+    stage: str | None = None
+    stage_changed: bool = False
     created: int = 0
     updated: int = 0
     archived: int = 0

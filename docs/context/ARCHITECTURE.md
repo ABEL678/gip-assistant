@@ -696,6 +696,21 @@ sync/` и scope `release-stage:sync` не менялись. Правила гр�
 возвращается `JSONResponse`, а не `raise`: иначе `get_db_session` откатил бы
 строку журнала.
 
+**Стадия и признаки задания (ред. 2.5, §3.1/§3.2/§3.4, §8 Г4/Г5):**
+`pull_sections` применяет к проекту `project_stage` снимка (`PP`/`PD`/`RD`,
+legacy `P` → `PD` на границе чтения) — стадия такая же правда СОД, как состав,
+и ГИП источником не становится; неизвестная стадия (в т.ч. `ЭП`) отклоняет
+снимок **целиком до записи** (`rejected`, `422`), поэтому `500` и подмены на
+`PD` нет. Факт применения виден в `K0SectionsPullResult.stage`/
+`stage_changed`, строкой диагностики и `logger.info`. Признаки задания тоже
+хранятся и перезаписываются значением СОД: `projects.object_type_source`
+(`sod`/`gip`) и у разделов `project_sections.origin` (`preset`/`manual`/
+`assigned`) + `assigned_by_label`/`assigned_at` (спутники только у
+`assigned`; у прочих значений обнуляются). Семантика «не сообщили»
+(`null`/нет поля) известное значение не стирает — та же, что у `object_type`.
+Запись признаков идёт через доменные методы `ProjectSection.apply_mirror`/
+`apply_provenance`, поэтому §3.4 («СОД побеждает») действует и на них.
+
 **Решения со следом:** `ManagementDecisionService` + `implementation_plans`/
 `implementation_plan_items`; «решение без следа вниз не передаётся»; статусы
 proposed → approved → sent → implemented → verified.

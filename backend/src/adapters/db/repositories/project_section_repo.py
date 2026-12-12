@@ -11,7 +11,10 @@ from backend.src.adapters.db.models.project_section import (
 )
 from backend.src.domain.entities.project_section import ProjectSection
 from backend.src.domain.ports.repositories import ProjectSectionRepository
-from backend.src.domain.value_objects.enums import SectionMirrorState
+from backend.src.domain.value_objects.enums import (
+    SectionMirrorState,
+    SectionOrigin,
+)
 
 #: Пять источников ссылок на код раздела в виде `(таблица, колонка)`. Список
 #: продублирован в четырёх местах этого модуля (`_REFERENCES_SQL`,
@@ -219,6 +222,9 @@ class SqlAlchemyProjectSectionRepository(ProjectSectionRepository):
             name=model.name,
             order=model.order,
             mirror_state=SectionMirrorState(model.mirror_state),
+            origin=SectionOrigin(model.origin) if model.origin else None,
+            assigned_by_label=model.assigned_by_label,
+            assigned_at=model.assigned_at,
             created_at=model.created_at,
             updated_at=model.updated_at,
         )
@@ -232,4 +238,7 @@ class SqlAlchemyProjectSectionRepository(ProjectSectionRepository):
             name=domain.name,
             order=domain.order,
             mirror_state=domain.mirror_state.value,
+            origin=domain.origin.value if domain.origin else None,
+            assigned_by_label=domain.assigned_by_label,
+            assigned_at=domain.assigned_at,
         )

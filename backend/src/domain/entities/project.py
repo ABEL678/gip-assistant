@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from backend.src.domain.value_objects.enums import (
     DataSecurityLevel,
     ObjectType,
+    ObjectTypeSource,
     StageType,
 )
 
@@ -76,6 +77,13 @@ class Project:
     # проекта (Г4): без него нельзя выбрать пресет из 8 комбинаций. None —
     # СОД тип ещё не сообщал (pull К0-a не выполнялся).
     object_type: ObjectType | None = None
+    # Кем задано значение `object_type` (К0-a, ред. 2.5 §3.1, Г5): `sod` —
+    # человеком в СОД (норма), `gip` — разовым заданием ГИП (§3.7). None —
+    # СОД признак не сообщал (снимков с полем ещё не приходило либо тип
+    # объекта не задан). Поле только **описывает** происхождение: права менять
+    # тип объекта повторно оно не даёт, а ручная правка в СОД снимает признак
+    # на следующем pull (СОД побеждает, §3.4).
+    object_type_source: ObjectTypeSource | None = None
     client: str | None = None
     contract_number: str | None = None
     data_security_level: DataSecurityLevel = DataSecurityLevel.GREEN

@@ -7,7 +7,11 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.src.adapters.db.base import Base, TimestampMixin
-from backend.src.domain.value_objects.enums import DataSecurityLevel, ObjectType
+from backend.src.domain.value_objects.enums import (
+    DataSecurityLevel,
+    ObjectType,
+    ObjectTypeSource,
+)
 
 
 class Project(Base, TimestampMixin):
@@ -59,6 +63,20 @@ class Project(Base, TimestampMixin):
         Enum(
             ObjectType,
             name="object_type",
+            create_type=False,
+            values_callable=lambda e: [x.value for x in e],
+        ),
+        nullable=True,
+    )
+    # Кем задано значение `object_type` (К0-a, ред. 2.5 §3.1, шаг Г5):
+    # `sod` — человеком в СОД (норма), `gip` — разовым заданием ГИП (§3.7).
+    # NULL — признак ещё не приходил (снимков с полем не было). Колонка только
+    # описывает происхождение значения и не даёт ГИП права менять тип повторно;
+    # ручная правка в СОД снимает признак на следующем pull (§3.4).
+    object_type_source: Mapped[ObjectTypeSource | None] = mapped_column(
+        Enum(
+            ObjectTypeSource,
+            name="object_type_source",
             create_type=False,
             values_callable=lambda e: [x.value for x in e],
         ),

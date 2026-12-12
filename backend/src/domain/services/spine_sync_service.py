@@ -98,6 +98,7 @@ from backend.src.domain.value_objects.enums import (
     SectionMirrorState,
     SpineCallStatus,
     SpineContract,
+    StageType,
     TaskStatus,
     UserRole,
 )
@@ -1180,10 +1181,20 @@ class SpineSyncService:
         собственной правды не ведёт. Применение снимка (§3.4):
 
         - раздел есть в снимке → `name`/`order` перезаписываются, строка
-          активна (локальная правка не выживает — СОД побеждает);
+          активна (локальная правка не выживает — СОД побеждает); признаки
+          `origin`/`assigned_by_label`/`assigned_at` перезаписываются так же
+          (§3.2: `origin="assigned"` — «заведено заданием ГИП», диагностика,
+          а не права);
         - кода нет в снимке → строка **не удаляется**, помечается `archived`;
         - кода нет, но факты ГИП на него ссылаются → `orphan_referenced` плюс
-          диагностика: молча архивировать используемый код нельзя (§3.4).
+          диагностика: молча архивировать используемый код нельзя (§3.4);
+        - `project_stage` снимка **применяется** к проекту (`PP`/`PD`/`RD`,
+          §3.1, §8 Г4/Г5): стадия приходит из СОД; неизвестная стадия (в т.ч.
+          исключённая `ЭП`) отклоняет снимок целиком до записи — не `500` и не
+          подмена на `PD`;
+        - `object_type` и `object_type_source` (`sod`/`gip`) — зеркало значений
+          СОД; «не задано» (`null`/отсутствие/`""`) известное значение не
+          стирает (§3.1.1).
 
         Снимок применяется целиком или не применяется вовсе: разбор идёт до
         первой записи, поэтому отклонённый конверт не оставляет полуправды.
@@ -1324,11 +1335,27 @@ class SpineSyncService:
                         code=row.code,
                         name=row.name,
                         order=row.order,
+                        origin=row.origin,
+                        assigned_by_label=row.assigned_by_label,
+                        assigned_at=row.assigned_at,
                     )
                 )
                 created += 1
                 continue
-            if current.apply_mirror(name=row.name, order=row.order):
+            changed_row = current.apply_mirror(name=row.name, order=row.order)
+            # Признаки происхождения (origin/assigned_*, §3.2) — такая же
+            # правда СОД, как name/order: локальная правка признака в ГИП
+            # перекрывается следующим pull (§3.4), а `origin="assigned"` не
+            # даёт ГИП никаких прав (§3.7).
+            changed_row = (
+                current.apply_provenance(
+                    origin=row.origin,
+                    assigned_by_label=row.assigned_by_label,
+                    assigned_at=row.assigned_at,
+                )
+                or changed_row
+            )
+            if changed_row:
                 await self._section_repo.save(current)
                 updated += 1
         for code in sorted(by_code):
@@ -1357,23 +1384,60 @@ class SpineSyncService:
                 archived += 1
 
         # Г4: тип объекта — зеркало значения СОД, второй половины ключа
-        # пресета (§3.3). Стадия не перезаписывается: приём стадии из К0-a
-        # (`project_stage`) — это следующий шаг пакета (дефект §5 п. 4
-        # передачи), а не К0; сейчас стадия только разбирается и
-        # нормализуется на границе (`P` → `PD`, контракт §1.3 п. 4).
-        # «Тип не задан» (поле отсутствует/`null`/`""`) — не повод стирать
-        # известное значение и не повод отклонять состав: разделы применяются,
-        # а неизвестность типа остаётся замечанием и пустым полем проекта.
+        # пресета (§3.3). «Тип не задан» (поле отсутствует/`null`/`""`) — не
+        # повод стирать известное значение и не повод отклонять состав:
+        # разделы применяются, а неизвестность типа остаётся замечанием и
+        # пустым полем проекта.
         object_type_changed = (
             snapshot.object_type is not None
             and project.object_type != snapshot.object_type
         )
         if object_type_changed:
             project.object_type = snapshot.object_type
+        # Признак происхождения типа объекта (ред. 2.5 §3.1, Г5):
+        # `sod`/`gip` — кем задано значение. Перезаписывается значением
+        # снимка, чтобы ручная правка признака в ГИП не выживала (§3.4), а
+        # снятие признака задания на стороне СОД доходило до ГИП следующим
+        # pull'ом. «Не сообщили» (`None`) известный признак не стирает.
+        source_changed = (
+            snapshot.object_type_source is not None
+            and project.object_type_source != snapshot.object_type_source
+        )
+        if source_changed:
+            project.object_type_source = snapshot.object_type_source
+
+        # Стадия проекта приходит из снимка и **применяется** (§3.1, §3.4,
+        # §8 Г4/Г5): стадия — такая же правда СОД, как состав разделов, а ГИП
+        # источником не становится. Разбор уже нормализовал значение
+        # (`P` → `PD`), неизвестная стадия отклоняет снимок целиком в
+        # `parse_k0_sections` — до этой точки дело не доходит, поэтому
+        # подмены «неизвестное → PD» здесь нет и быть не может.
+        stage_value = StageType(snapshot.project_stage)
+        stage_changed = project.stage != stage_value
+        if stage_changed:
+            diagnostics.append(
+                f"стадия проекта применена из снимка СОД: "
+                f"{project.stage.value if project.stage else '—'} → "
+                f"{stage_value.value}"
+            )
+            logger.info(
+                "К0-a %s: стадия проекта применена из снимка (%s → %s)",
+                project_code,
+                project.stage.value if project.stage else "—",
+                stage_value.value,
+            )
+            project.stage = stage_value
+        if stage_changed or object_type_changed or source_changed:
             await self._project_repo.save(project)
 
         changed = bool(
-            created or updated or archived or orphaned or object_type_changed
+            created
+            or updated
+            or archived
+            or orphaned
+            or object_type_changed
+            or source_changed
+            or stage_changed
         )
         status = PULL_STATUS_OK if changed else PULL_STATUS_DUPLICATE
         if not changed:
@@ -1396,6 +1460,9 @@ class SpineSyncService:
             status=status,
             project_code=project_code,
             object_type=project.object_type,
+            object_type_source=project.object_type_source,
+            stage=stage_value.value,
+            stage_changed=stage_changed,
             created=created,
             updated=updated,
             archived=archived,

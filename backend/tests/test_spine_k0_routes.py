@@ -26,7 +26,12 @@ from backend.src.adapters.api.dependencies import (
 from backend.src.adapters.api.errors import register_spine_exception_handlers
 from backend.src.adapters.api.routes.spine import router
 from backend.src.domain.entities.user import User
-from backend.src.domain.value_objects.enums import ObjectType, SpineContract, UserRole
+from backend.src.domain.value_objects.enums import (
+    ObjectType,
+    ObjectTypeSource,
+    SpineContract,
+    UserRole,
+)
 from backend.src.domain.value_objects.spine_mirror import (
     K0PresetPullResult,
     K0PresetSection,
@@ -56,6 +61,11 @@ def _sections_result(status: str = PULL_STATUS_OK) -> K0SectionsPullResult:
         status=status,
         project_code="PRJ-1",
         object_type=ObjectType.RESIDENTIAL if status != PULL_STATUS_NOT_FOUND else None,
+        object_type_source=(
+            ObjectTypeSource.SOD if status == PULL_STATUS_OK else None
+        ),
+        stage="PD" if status == PULL_STATUS_OK else None,
+        stage_changed=False,
         created=2 if status == PULL_STATUS_OK else 0,
         diagnostics=[] if status == PULL_STATUS_OK else ["причина отказа"],
         payload_version="k0-sections-v1.abc123abc123",
@@ -231,6 +241,11 @@ async def test_k0_sections_ok_200_without_uuid():
     assert body["contract"] == SpineContract.K0.value
     assert body["created"] == 2
     assert body["object_type"] == ObjectType.RESIDENTIAL.value
+    # Признаки СОД аддитивны (§3.1): стадия проекта и происхождение типа
+    # объекта — плоские значения, UUID в ответе по-прежнему нет.
+    assert body["object_type_source"] == ObjectTypeSource.SOD.value
+    assert body["stage"] == "PD"
+    assert body["stage_changed"] is False
     assert _UUID_RE.findall(response.text) == []
     assert service.section_calls == ["PRJ-1"]
 

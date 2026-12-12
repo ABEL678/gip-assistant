@@ -598,6 +598,13 @@ def _k0_sections_dto(result: Any) -> SpineK0SectionsPullResult:
         object_type=(
             result.object_type.value if result.object_type is not None else None
         ),
+        object_type_source=(
+            result.object_type_source.value
+            if result.object_type_source is not None
+            else None
+        ),
+        stage=result.stage,
+        stage_changed=result.stage_changed,
         created=result.created,
         updated=result.updated,
         archived=result.archived,

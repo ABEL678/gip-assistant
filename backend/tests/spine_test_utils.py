@@ -348,6 +348,7 @@ def k0_sections_body(
     *,
     schema: str = "k0-sections-v1",
     object_type: str | None = "residential",
+    object_type_source: str | None = None,
     project_stage: str = "P",
     preset_key: str = "P:residential",
     sections: list[dict[str, Any]] | None = None,
@@ -357,12 +358,15 @@ def k0_sections_body(
     `object_type=None` даёт `"object_type": null`; чтобы проверить **отсутствие**
     поля, ключ удаляется в самом тесте (`del body["object_type"]`) — это
     отдельный случай контракта (§3.1), который не сводится к `null`.
+    `object_type_source` (§3.1, ред. 2.5): `"sod"`/`"gip"`/`None`; по умолчанию
+    `null` — «признак не сообщён», чтобы прежние тесты не меняли поведение.
     """
     return {
         "schema_version": schema,
         "project_code": project_code,
         "project_stage": project_stage,
         "object_type": object_type,
+        "object_type_source": object_type_source,
         "preset_key": preset_key,
         "payload_version": "k0-sections-v1.abc123abc123",
         "generated_at": "2026-05-01T10:00:00+00:00",

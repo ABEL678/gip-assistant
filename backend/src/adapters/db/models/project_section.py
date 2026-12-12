@@ -1,9 +1,11 @@
 """Модель ProjectSection (таблица project_sections)."""
 
 import uuid
+from datetime import datetime
 
 from sqlalchemy import (
     CheckConstraint,
+    DateTime,
     Enum,
     ForeignKey,
     Index,
@@ -16,7 +18,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.src.adapters.db.base import Base, TimestampMixin
-from backend.src.domain.value_objects.enums import SectionMirrorState
+from backend.src.domain.value_objects.enums import SectionMirrorState, SectionOrigin
 
 
 class ProjectSection(Base, TimestampMixin):
@@ -93,4 +95,25 @@ class ProjectSection(Base, TimestampMixin):
         nullable=False,
         default=SectionMirrorState.ACTIVE,
         server_default=text("'active'"),
+    )
+    # Происхождение раздела по данным СОД (К0-a, ред. 2.5 §3.2): `preset` /
+    # `manual` / `assigned`. NULL — СОД происхождение ещё не сообщал (снимков с
+    # полем не было): «не сообщили» не равно «происхождения нет», поэтому
+    # отсутствие поля в снимке известное значение не стирает.
+    origin: Mapped[SectionOrigin | None] = mapped_column(
+        Enum(
+            SectionOrigin,
+            name="section_origin",
+            create_type=False,
+            values_callable=lambda e: [x.value for x in e],
+        ),
+        nullable=True,
+    )
+    # Спутники `origin="assigned"` (§3.2, §3.7): инициатор задания ГИП
+    # (отображаемое имя, не UUID) и момент задания. У прочих `origin` — NULL.
+    assigned_by_label: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
+    assigned_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )

@@ -4,7 +4,14 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически через
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
-**Версия:** 2.7
+**Версия:** 2.8
+**Изменения 2.8 (15.12.2026):** зеркало К0 — стадия из снимка применяется,
+признаки задания разбираются и хранятся: `projects.object_type_source` (enum
+`object_type_source`: `sod`/`gip`), `project_sections.origin` (enum
+`section_origin`: `preset`/`manual`/`assigned`), `project_sections.
+assigned_by_label`/`assigned_at` — ревизия `8d4b2f7c1a90`, **head
+`8d4b2f7c1a90`**. `projects.stage` схемой не менялась: значение `project_stage`
+снимка К0-a пишется в существующую `VARCHAR(10)` (`PP`/`PD`/`RD`).
 **Обновлено:** 15.12.2026 (пакет Г11 «задание сверху», правки по аудиту 14.12.2026: значение `K6` в enum `spine_contract` — ревизия `f3c4d5e6a7b8` и **новая таблица** `spine_assignment` (+ PG-типы `assignment_kind`/`assignment_outcome`) — ревизия `7c1d9e3a5b02`; head `7c1d9e3a5b02`; ранее — 15.12.2026 (правки по вердикту аудита пакета `feat/preset-codes-alignment`:
 **схема не менялась**; добавлен рецепт лечения базы, у которой в `alembic_version`
 осталась удалённая ревизия `c4e6a8b0d2f4` (M1), счётчики таблиц/индексов сверены с
@@ -108,6 +115,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | organization_id | UUID | nullable, FK → organizations.id ON DELETE RESTRICT | Организация-заказчик работ (R1.2, D1); проверками прав пока не читается |
 | data_security_level | data_security_level | NOT NULL, default='green' | enum green/yellow/red (светофор для LLM) |
 | object_type | object_type | nullable | enum residential/public/industrial/linear — **тип объекта**, зеркало значения СОД (контракт спайна ред. 2.1, §3.1/§3.3, шаг Г4): вторая половина ключа пресета разделов `(стадия, тип объекта)`. Пишет только pull К0-a; `NULL` — СОД тип ещё не сообщал |
+| object_type_source | object_type_source | nullable | enum `sod`/`gip` — **кем задано** значение `object_type` (контракт ред. 2.5, §3.1, шаг Г5, миграция `8d4b2f7c1a90`): `sod` — человеком в СОД (норма), `gip` — разовым заданием ГИП (§3.7). Пишет только pull К0-a; `NULL` — признак ещё не приходил. Права менять тип повторно не даёт; ручная правка в СОД снимает признак (`sod`) следующим pull'ом |
 | created_at | TIMESTAMPTZ | NOT NULL, default=now() | Создано |
 | updated_at | TIMESTAMPTZ | NOT NULL, default=now() | Обновлено |
 
@@ -1092,6 +1100,10 @@ UUID только в БД).
 | PresentationOutcomeStatus | accepted, accepted_with_remarks, rejected | presentation_outcomes.outcome |
 | AssignmentKind | object_type, section | spine_assignment.kind |
 | AssignmentOutcome | applied, duplicate, value_already_set, idempotency_conflict, reason_required, rejected, forbidden, unauthorized, not_found, unavailable, unexpected_response, skipped, invalid_assignment | spine_assignment.outcome |
+| ObjectType | residential, public, industrial, linear | projects.object_type |
+| ObjectTypeSource | sod, gip | projects.object_type_source |
+| SectionOrigin | preset, manual, assigned | project_sections.origin |
+| SectionMirrorState | active, archived, orphan_referenced | project_sections.mirror_state |
 
 **Примечание по `decision_links.link_type`:** колонка получила `values_callable`,
 PG-тип `decision_link_type` приведён к меткам `sequential`/`parallel`/`nested`
@@ -1174,8 +1186,11 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `f0a1b2c3d4e5` | проекты — зеркало СОД (контракт спайна ред. 2.1, шаг Г4): enum `object_type` (`residential`/`public`/`industrial`/`linear`) + nullable `projects.object_type`; значение пишет только pull К0-a | 2026-12-11 |
 | `f1b2c3d4e5f6` | enum `spine_contract` += `K0` (шаг Г5): журнал вызовов и очередь учатся контракту К0-a/К0-b. Откат пересоздаёт тип без `K0` и **отказывает**, если строки с `K0` уже есть | 2026-12-11 |
 | `f2c3d4e5f6a7` | `project_sections.mirror_state` (шаг Г5): enum `section_mirror_state` (`active`/`archived`/`orphan_referenced`), NOT NULL, server_default `'active'` — 476 живых строк помечены `active` без миграции данных | 2026-12-11 |
+| `f3c4d5e6a7b8` | enum `spine_contract` += `K6` (пакет Г11, §3.7): журнал вызовов и очередь учатся «заданию сверху». Откат пересоздаёт тип без `K6` и **отказывает**, если строки с `K6` уже есть | 2026-12-14 |
+| `7c1d9e3a5b02` | `spine_assignment` (пакет Г11, правки по аудиту): новая таблица замороженного факта задания + PG-типы `assignment_kind`/`assignment_outcome` | 2026-12-14 |
+| `8d4b2f7c1a90` | признаки задания (зеркало К0, §3.1/§3.2): PG-типы `object_type_source` (`sod`/`gip`), `section_origin` (`preset`/`manual`/`assigned`) + nullable `projects.object_type_source`, `project_sections.origin`/`assigned_by_label`/`assigned_at`. Данные не заполняются (СОД пришлёт pull'ом). Откат снимает колонки и типы | 2026-12-15 |
 
-**Голова:** `f2c3d4e5f6a7`. Ревизия переноса старых кодов `c4e6a8b0d2f4`
+**Голова:** `8d4b2f7c1a90`. Ревизия переноса старых кодов `c4e6a8b0d2f4`
 **удалена** (15.12.2026): по решению владельца от 14.12.2026 старые данные ГИП не
 переносятся, база пересоздаётся, архивов нет, СОД — единственный источник
 истины. Удаление **безопасно для чистых баз и для баз, стоящих на
@@ -1546,6 +1561,9 @@ data-миграция `c4e6a8b0d2f4` (`СХ→ПЗУ`, `ИО→ИОС`, `ТК→
 | name | VARCHAR(255) | NOT NULL, `CHECK btrim(name) <> ''` | Название |
 | order | INTEGER | NOT NULL, default=0 | Порядок в составе |
 | mirror_state | section_mirror_state | NOT NULL, default='active' | Состояние строки как **зеркала** состава СОД (контракт спайна ред. 2.1, §3.4, шаг Г5, миграция `f2c3d4e5f6a7`): `active` — код есть в снимке К0-a; `archived` — кода нет в снимке (строку не удаляем); `orphan_referenced` — кода нет, но факты ГИП на него ссылаются (блокирующая диагностика). Меняет только pull К0-a |
+| origin | section_origin | nullable | enum `preset`/`manual`/`assigned` — **происхождение раздела** по данным СОД (контракт ред. 2.5, §3.2, миграция `8d4b2f7c1a90`): из предустановки / добавлен в СОД вручную / заведён заданием ГИП (§3.7). Диагностика, не права; пишет только pull К0-a. `NULL` — СОД происхождение ещё не сообщал (и известное значение тогда не стирается) |
+| assigned_by_label | VARCHAR(255) | nullable | Инициатор задания ГИП — отображаемое имя, **не UUID** (§3.2, §3.7); заполнен только при `origin='assigned'`, у прочих значений `NULL` |
+| assigned_at | TIMESTAMPTZ | nullable | Момент задания ГИП (§3.2, §3.7); заполнен только при `origin='assigned'` |
 | created_at | TIMESTAMPTZ | NOT NULL, default=now() | Создано |
 | updated_at | TIMESTAMPTZ | NOT NULL, default=now() | Обновлено |
 

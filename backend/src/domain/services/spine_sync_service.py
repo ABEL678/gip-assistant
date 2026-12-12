@@ -172,6 +172,21 @@ PULL_PATHS: dict[SpineContract, str] = {
     SpineContract.K5: "/projects/{project_code}/presentations/",
 }
 
+#: Обязательный query-параметр К3/К4/К5 (§4 ред. 2.5). После П2 это фильтр по
+#: **группировке циклов** (этапу выпуска), а не по проектной сущности (§5.3):
+#: без него СОД не знает, какой этап считать, и отдаёт пустой ответ или `400`.
+PULL_QUERY_PARAM = "release_stage_external_id"
+
+
+def pull_query_params(stage_external_id: str) -> dict[str, str]:
+    """Query-параметры pull-контрактов К3/К4/К5 (§4 ред. 2.5).
+
+    Параметр обязателен для всех трёх контрактов, хотя К4/К5 пока отвечают
+    `501` (§4): контракт задаёт форму запроса, а не текущую готовность СОД —
+    иначе при включении источника пришлось бы править клиент.
+    """
+    return {PULL_QUERY_PARAM: stage_external_id}
+
 
 def schema_number(schema: str | None) -> int | None:
     """Номер версии схемы из `-vN` (`k3-sets-v2` → 2); None — не разбирается."""
@@ -1712,6 +1727,10 @@ class SpineSyncService:
             path=PULL_PATHS[contract].format(project_code=project.code),
             payload={},
             payload_version=schema,
+            # Параметр не входит в `call_key` и не должен: ключ уже содержит
+            # `stage_external_id`, который этим параметром и передаётся, —
+            # повтор того же этапа даёт тот же ключ, размножения нет.
+            query=pull_query_params(start.stage_external_id),
             call_key=(
                 f"call:pull-{contract.value.lower()}-"
                 f"{start.stage_external_id}-{schema}"

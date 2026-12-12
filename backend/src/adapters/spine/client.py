@@ -191,6 +191,7 @@ class SpineClient(SpinePort):
                         request.method,
                         url,
                         json=request.payload,
+                        params=request.query or None,
                         headers=headers,
                     )
             except httpx.TimeoutException as err:

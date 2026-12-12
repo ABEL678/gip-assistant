@@ -108,6 +108,10 @@ class SpineRequest:
     external_ids: list[str]
     request_id: str
     method: str = "POST"
+    #: Query-параметры запроса (`?ключ=значение`). Отдельное поле, а не
+    #: склейка в `path`: путь остаётся нормативным из контракта (§4), а
+    #: транспорт кодирует параметры сам (пробелы, кириллица, `+`).
+    query: dict[str, str] | None = None
 
 
 @dataclass

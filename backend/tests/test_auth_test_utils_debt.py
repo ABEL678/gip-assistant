@@ -46,7 +46,6 @@ _AUTH_HELPER = "apply_auth_overrides"
 # снижение — долг закрыт, и об этом надо сказать в отчёте.
 GUARD_STUB_MODULES = {
     "test_decisions_routes.py": 9,
-    "test_release_stage_read_routes.py": 5,
     "test_release_stage_scope_route.py": 6,
     "test_rfis_routes.py": 19,
     "test_spine_pull_routes.py": 6,
@@ -73,7 +72,7 @@ GUARD_STUB_MODULES = {
 #: относится; вынесена в `test_storage_port_contract.py` (вне реестра).
 #: `test_document_versions_routes.py` 8 → 7 тест-функций, 17 модулей,
 #: 133 → 132.
-BASELINE_MODULES = 7
+BASELINE_MODULES = 6
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
 #: проверяет именно отсутствие 403 по роли — то есть заглушка гварда не влияет
@@ -192,9 +191,15 @@ BASELINE_MODULES = 7
 #: мета-тестом «гвард не заглушён». 8 / 73 → 7 / 66. Доказательство — мутации
 #: M1 (`ensure_access` → `return`) и M2 (404 гварда → 200) в записке
 #: `_analysis/gip_debt1_batch5.md`.
+#: 12.12.2026 (долг №1, батч 5, шаг 2): из реестра выбыл
+#: `test_release_stage_read_routes.py` (5) — модуль переведён на живой гвард на
+#: четырёх ветках: `stage_id` (обзор этапа), query-параметр
+#: `release_stage_id` (решения этапа), `decision_id` (карточка решения) и
+#: `item_id` (привязка RFI к элементу бэклога) — участник → 200, чужой → 404 с
+#: `NOT_FOUND_DETAIL`, плюс мета-тест «гвард не заглушён». 7 / 66 → 6 / 61.
 #: Строки spine-модулей ниже остаются в реестре осознанно (изоляция по телу
 #: запроса — отдельное решение владельца).
-BASELINE_TEST_FUNCTIONS = 66
+BASELINE_TEST_FUNCTIONS = 61
 
 
 def _test_functions(tree: ast.AST) -> int:

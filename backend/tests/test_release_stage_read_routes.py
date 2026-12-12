@@ -1,4 +1,20 @@
-"""Роут-тесты чтения этапа и RFI-привязки (шаг 5.3, тесты 36–39)."""
+"""Роут-тесты чтения этапа и RFI-привязки (шаг 5.3, тесты 36–39).
+
+Долг №1, батч 5 (ветка `fix/gip-isolation-batch5`): приложение поднимается с
+**живым** гвардом `enforce_ownership`. Подменяются только актор, сессия и
+репозитории, которые читает гвард. Переведены все ветки гварда, встречающиеся
+в маршрутах модуля: `stage_id` (`GET /api/release-stages/{id}/overview`),
+query-параметр `release_stage_id` (`GET /api/management-decisions`),
+`decision_id` (`GET /api/management-decisions/{id}`) и `item_id`
+(`POST /api/backlog-items/{id}/rfi-links`).
+
+Отказ изоляции проверяется парными кейсами («участник → 200» и «чужой → 404 с
+телом `NOT_FOUND_DETAIL`») плюс мета-тестом «гвард не заглушён». Доказательство,
+что кейсы измеряют защиту: фейки гварда отдают **существующие** строки (этап,
+элемент и решение на месте), поэтому единственный источник 404 в негативном
+кейсе — решение политики доступа (мутации M1/M2 в записке
+`_analysis/gip_debt1_batch5.md`).
+"""
 
 from __future__ import annotations
 
@@ -11,6 +27,8 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from backend.src.adapters.api import dependencies as deps
+from backend.src.adapters.api.access import NOT_FOUND_DETAIL, enforce_ownership
 from backend.src.adapters.api.dependencies import (
     get_backlog_item_rfi_link_service,
     get_current_user,
@@ -36,16 +54,23 @@ from backend.src.domain.value_objects.release_stage_overview import (
     BacklogItemOverview,
     ReleaseStageOverview,
 )
+from backend.tests.auth_test_utils import (
+    PERMISSIVE_MEMBERSHIP,
+    empty_session,
+    make_actor,
+    member_repo_stub,
+    project_repo_stub,
+)
 
 
 def _user(role: UserRole) -> User:
     return User(id=uuid4(), name="Test", role=role)
 
 
-def _stage() -> ReleaseStage:
+def _stage(project_id=None) -> ReleaseStage:
     now = datetime.now(UTC)
     return ReleaseStage(
-        project_id=uuid4(),
+        project_id=project_id or uuid4(),
         name="Этап ПД по договору",
         stage=StageType.PD,
         status=ReleaseStageStatus.IN_PROGRESS,
@@ -57,16 +82,21 @@ def _stage() -> ReleaseStage:
     )
 
 
-def _overview() -> ReleaseStageOverview:
-    stage = _stage()
-    item = BacklogItem(
-        project_id=stage.project_id,
-        release_stage_id=stage.id,
+def _backlog_item(project_id=None, stage_id=None) -> BacklogItem:
+    """Элемент бэклога: гвард берёт проект элемента из `item.project_id`."""
+    return BacklogItem(
+        project_id=project_id or uuid4(),
+        release_stage_id=stage_id or uuid4(),
         formulation="Разработка раздела АР",
         estimate_norm_hours=Decimal("120.50"),
         priority=2,
         section_code="АР",
     )
+
+
+def _overview() -> ReleaseStageOverview:
+    stage = _stage()
+    item = _backlog_item(project_id=stage.project_id, stage_id=stage.id)
     return ReleaseStageOverview(
         stage=stage,
         items=[
@@ -97,11 +127,11 @@ class _ViewServiceStub:
 
 
 class _DecisionRepoStub:
-    def __init__(self) -> None:
+    def __init__(self, project_id=None) -> None:
         self.calls: list = []
         self.decision = SimpleNamespace(
             id=uuid4(),
-            project_id=uuid4(),
+            project_id=project_id or uuid4(),
             release_stage_id=uuid4(),
             formulation="Решение этапа",
             rationale=None,
@@ -163,15 +193,59 @@ class _TaskRepoStub:
         return None
 
 
-def _app(user: User | None, overrides: dict) -> FastAPI:
+def _stage_repo_stub(stage: ReleaseStage | None = None) -> object:
+    """Репозиторий этапа для гварда: этап с запрошенным id существует.
+
+    `get` — ровно тот метод, который читает гвард (`access.stage_for_access`),
+    поэтому фейк не расходится с вызываемым кодом. Проект этапа — предмет
+    изоляционной проверки, а не заглушка: у негативного кейса он чужой.
+    """
+    resolved = stage or _stage()
+
+    async def _get(stage_id):
+        return resolved
+
+    return SimpleNamespace(get=_get)
+
+
+def _backlog_repo_stub(item: BacklogItem | None = None) -> object:
+    """Репозиторий бэклога для гварда: ветка `item_id` (`get(item_id)`)."""
+    resolved = item or _backlog_item()
+
+    async def _get(item_id):
+        return resolved
+
+    return SimpleNamespace(get=_get)
+
+
+def _app(
+    user: User | None,
+    overrides: dict,
+    *,
+    member_scope=PERMISSIVE_MEMBERSHIP,
+    stage: ReleaseStage | None = None,
+    item: BacklogItem | None = None,
+) -> FastAPI:
+    """Приложение с **живым** гвардом изоляции."""
     app = FastAPI()
     app.include_router(stages_router)
     app.include_router(spine_router)
-    if user is not None:
-        from backend.src.adapters.api.access import enforce_ownership
 
+    if user is not None:
         app.dependency_overrides[get_current_user] = lambda: user
-        app.dependency_overrides[enforce_ownership] = lambda: None
+
+    app.dependency_overrides[deps.get_db_session] = empty_session
+    app.dependency_overrides[deps.get_project_repo] = project_repo_stub
+    app.dependency_overrides[deps.get_project_member_repo] = lambda: (
+        member_repo_stub(member_scope)
+    )
+    app.dependency_overrides[deps.get_release_stage_repo] = lambda: (
+        _stage_repo_stub(stage)
+    )
+    app.dependency_overrides[deps.get_backlog_item_repo] = lambda: (
+        _backlog_repo_stub(item)
+    )
+
     for key, value in overrides.items():
         app.dependency_overrides[key] = value
     return app
@@ -290,3 +364,105 @@ async def test_decisions_list_filtered_by_stage():
     assert response.status_code == 200
     assert repo.calls == [stage_id]
     assert missing.status_code == 422  # обязателен release_stage_id
+
+
+# ============================================================
+# Изоляция этапа, решения и элемента бэклога (долг №1, батч 5)
+# ============================================================
+
+
+def test_guard_is_not_stubbed():
+    """Защита от повторной тихой заглушки гварда (долг №1).
+
+    Кейс падает, если кто-то снова наденет общий хелпер-заглушку или снимет
+    гвард с роутеров модуля: тогда изоляционные кейсы снова ничего не докажут.
+    """
+    app = _app(_user(UserRole.GIP), _base_overrides())
+
+    assert enforce_ownership not in app.dependency_overrides
+    for router in (stages_router, spine_router):
+        router_guards = {item.dependency for item in router.dependencies}
+        assert enforce_ownership in router_guards, (
+            f"роутер {router.prefix!r} потерял гвард изоляции: изоляционные "
+            "кейсы модуля перестанут что-либо доказывать"
+        )
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_foreign_stage_resources_404():
+    """Чужой этап, чужое решение и чужой элемент бэклога не видны.
+
+    Гвард идёт четырьмя разными ветками (`stage_id`, query `release_stage_id`,
+    `decision_id`, `item_id`); строки существуют, сервисы готовы ответить
+    успехом, поэтому при снятой защите кейс получает 200 и падает — он
+    измеряет именно отказ гварда.
+    """
+    project_id = uuid4()
+    stage = _stage(project_id=project_id)
+    item = _backlog_item(project_id=project_id, stage_id=stage.id)
+    decision_repo = _DecisionRepoStub(project_id=project_id)
+    view = _ViewServiceStub(_overview())
+    app = _app(
+        make_actor(),
+        _base_overrides(view=view, decision_repo=decision_repo),
+        member_scope=uuid4(),
+        stage=stage,
+        item=item,
+    )
+
+    async with _client(app) as client:
+        overview = await client.get(f"/api/release-stages/{stage.id}/overview")
+        decisions = await client.get(
+            "/api/management-decisions",
+            params={"release_stage_id": str(stage.id)},
+        )
+        decision = await client.get(
+            f"/api/management-decisions/{decision_repo.decision.id}"
+        )
+        link = await client.post(
+            f"/api/backlog-items/{item.id}/rfi-links",
+            json={"rfi_task_id": str(uuid4())},
+        )
+
+    for response in (overview, decisions, decision, link):
+        assert response.status_code == 404, response.text
+        assert response.json()["detail"] == NOT_FOUND_DETAIL
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_member_stage_resources_200():
+    """Участник проекта видит те же четыре ресурса — парный позитив.
+
+    Те же строки и те же запросы, что в `test_foreign_stage_resources_404`,
+    меняется только членство актора: иначе негатив доказывал бы лишь «что-то
+    не работает».
+    """
+    project_id = uuid4()
+    stage = _stage(project_id=project_id)
+    item = _backlog_item(project_id=project_id, stage_id=stage.id)
+    decision_repo = _DecisionRepoStub(project_id=project_id)
+    view = _ViewServiceStub(_overview())
+    app = _app(
+        make_actor(),
+        _base_overrides(view=view, decision_repo=decision_repo),
+        member_scope=project_id,
+        stage=stage,
+        item=item,
+    )
+
+    async with _client(app) as client:
+        overview = await client.get(f"/api/release-stages/{stage.id}/overview")
+        decisions = await client.get(
+            "/api/management-decisions",
+            params={"release_stage_id": str(stage.id)},
+        )
+        decision = await client.get(
+            f"/api/management-decisions/{decision_repo.decision.id}"
+        )
+        link = await client.post(
+            f"/api/backlog-items/{item.id}/rfi-links",
+            json={"rfi_task_id": str(uuid4())},
+        )
+
+    for response in (overview, decisions, decision, link):
+        assert response.status_code == 200, response.text

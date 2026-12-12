@@ -40,7 +40,7 @@ from backend.src.adapters.api.routes import (
     tasks_router,
 )
 from backend.src.bootstrap import get_container
-from backend.src.config import validate_jwt_secret
+from backend.src.config import validate_email_config, validate_jwt_secret
 
 logging.basicConfig(
     level=logging.INFO,
@@ -53,6 +53,10 @@ settings = container.settings
 # Fail-fast: в prod нельзя стартовать с плейсхолдером/коротким секретом JWT.
 # В dev (APP_ENV != "prod") старт не блокируется.
 validate_jwt_secret(settings.APP_ENV, settings.JWT_SECRET)
+# Ссылка подтверждения email не должна молча вести на localhost (аудит M4).
+validate_email_config(
+    settings.APP_ENV, settings.APP_PUBLIC_BASE_URL, settings.SMTP_HOST
+)
 
 app = FastAPIOffline(
     title=settings.APP_NAME,

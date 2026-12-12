@@ -49,6 +49,10 @@ class FakeEmailVerificationRepository(EmailVerificationRepository):
     def __init__(self, users: dict[UUID, User]) -> None:
         self._users = users
         self.tokens: list[EmailVerificationToken] = []
+        #: created_at по хешу — основание кулдауна (аудит M1).
+        self.created_at: dict[str, datetime] = {}
+        #: Уборка протухших строк (аудит S6) — считаем вызовы.
+        self.purged: list[datetime] = []
 
     async def create(
         self, user_id: UUID, token_hash: str, expires_at: datetime
@@ -60,6 +64,7 @@ class FakeEmailVerificationRepository(EmailVerificationRepository):
                 expires_at=expires_at,
             )
         )
+        self.created_at[token_hash] = utc_now()
 
     async def get_by_token_hash(
         self, token_hash: str
@@ -79,13 +84,38 @@ class FakeEmailVerificationRepository(EmailVerificationRepository):
             return token.user_id
         return None
 
-    async def invalidate_pending(self, user_id: UUID, now: datetime) -> int:
+    async def invalidate_pending(
+        self, user_id: UUID, now: datetime, keep_token_hash: str | None = None
+    ) -> int:
         count = 0
         for index, token in enumerate(self.tokens):
-            if token.user_id == user_id and token.used_at is None:
-                self.tokens[index] = replace(token, used_at=now)
-                count += 1
+            if token.user_id != user_id or token.used_at is not None:
+                continue
+            if keep_token_hash is not None and token.token_hash == keep_token_hash:
+                continue
+            self.tokens[index] = replace(token, used_at=now)
+            count += 1
         return count
+
+    async def invalidate(self, token_hash: str, now: datetime) -> None:
+        for index, token in enumerate(self.tokens):
+            if token.token_hash == token_hash and token.used_at is None:
+                self.tokens[index] = replace(token, used_at=now)
+
+    async def last_pending_issued_at(self, user_id: UUID) -> datetime | None:
+        pending = [
+            self.created_at.get(token.token_hash)
+            for token in self.tokens
+            if token.user_id == user_id and token.used_at is None
+        ]
+        issued = [moment for moment in pending if moment is not None]
+        return max(issued) if issued else None
+
+    async def purge_expired(self, cutoff: datetime) -> int:
+        self.purged.append(cutoff)
+        expired = [t for t in self.tokens if t.expires_at < cutoff]
+        self.tokens = [t for t in self.tokens if t.expires_at >= cutoff]
+        return len(expired)
 
     async def mark_user_verified(
         self, user_id: UUID, now: datetime

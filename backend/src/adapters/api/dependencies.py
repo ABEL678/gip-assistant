@@ -556,28 +556,40 @@ def get_email_sender() -> EmailPort:
     )
 
 
+EmailVerificationRepoDep = Annotated[
+    EmailVerificationRepository, Depends(get_email_verification_repo)
+]
+EmailSenderDep = Annotated[EmailPort, Depends(get_email_sender)]
+
+
 def get_email_verification_service(
-    token_repo: "EmailVerificationRepoDep",
+    token_repo: EmailVerificationRepoDep,
     user_repo: UserRepoDep,
-    email_port: "EmailSenderDep",
+    email_port: EmailSenderDep,
 ) -> EmailVerificationService:
-    """Выдача/погашение токенов подтверждения (TTL — из settings)."""
+    """Выдача/погашение токенов подтверждения.
+
+    Все правила — из settings: TTL ссылки, кулдаун повторной выдачи (M1),
+    база ссылки в письме (M4), срок хранения протухших токенов (S6).
+    """
     return EmailVerificationService(
         token_repo=token_repo,
         user_repo=user_repo,
         email_port=email_port,
         ttl_hours=settings.EMAIL_VERIFICATION_TOKEN_TTL_HOURS,
         link_base_url=settings.APP_PUBLIC_BASE_URL,
+        resend_cooldown_seconds=(
+            settings.EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS
+        ),
+        retention_days=settings.EMAIL_VERIFICATION_TOKEN_RETENTION_DAYS,
     )
 
 
-EmailVerificationRepoDep = Annotated[
-    EmailVerificationRepository, Depends(get_email_verification_repo)
-]
-EmailSenderDep = Annotated[EmailPort, Depends(get_email_sender)]
 EmailVerificationServiceDep = Annotated[
     EmailVerificationService, Depends(get_email_verification_service)
 ]
+
+
 # ---------- Security (сервисный токен gateway→backend, шаг 4.3) ----------
 
 

@@ -1,10 +1,13 @@
 """Настройки приложения. Загружаются из .env в корне репо."""
 
+import logging
 from functools import lru_cache
 from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger(__name__)
 
 # Корень проекта: settings.py → config/ → src/ → backend/ → gip-assistant/
 BASE_DIR = Path(__file__).resolve().parents[3]
@@ -56,8 +59,16 @@ class Settings(BaseSettings):
     # --- Email (задача 6.1a «Email-подтверждение») ---
     # Срок жизни ссылки подтверждения. Одноразовость обеспечивает БД.
     EMAIL_VERIFICATION_TOKEN_TTL_HOURS: int = Field(default=24, gt=0)
-    # База ссылки в письме (прод — gip-assistant.ru).
-    APP_PUBLIC_BASE_URL: str = "http://localhost:5173"
+    # Кулдаун повторной выдачи письма на пользователя (аудит M1): без него
+    # любой, зная адрес, гасит живую ссылку владельца и рассылает письма на
+    # чужой ящик. 0 — лимит выключен (стенд/тесты).
+    EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS: int = Field(default=60, ge=0)
+    # Сколько суток хранить протухшие токены (уборка мусора, аудит S6).
+    EMAIL_VERIFICATION_TOKEN_RETENTION_DAYS: int = Field(default=30, ge=1)
+    # База ссылки в письме (прод — gip-assistant.ru). Дефолта нет осознанно
+    # (аудит M4): молча уехавший в прод-письмо `localhost` — сломанная ссылка.
+    # Значение проверяется на старте, см. `validate_email_config`.
+    APP_PUBLIC_BASE_URL: str = ""
     # SMTP-транспорт писем. Пустой SMTP_HOST = транспорт выключен: письмо не
     # уходит, регистрация от этого не падает (в лог — warning без токена).
     SMTP_HOST: str = ""
@@ -65,7 +76,7 @@ class Settings(BaseSettings):
     SMTP_USER: str = ""
     SMTP_PASSWORD: str = ""  # только из .env, не логируется
     SMTP_FROM: str = "noreply@gip-assistant.ru"
-    SMTP_USE_TLS: bool = True
+    SMTP_USE_TLS: bool = True  # STARTTLS (587); неявный TLS (465) не поддержан
     SMTP_TIMEOUT_SECONDS: float = 10.0
 
     # --- LLM ---
@@ -131,6 +142,9 @@ class Settings(BaseSettings):
 
 WEAK_JWT_SECRETS = {"", "change_me", "CHANGE_ME_RANDOM_64_CHARS"}
 
+#: Признаки локального адреса: такая ссылка не откроется из письма на стенде.
+_LOCAL_BASE_URL_MARKERS = ("localhost", "127.0.0.1", "0.0.0.0")
+
 
 def validate_jwt_secret(app_env: str, secret: str) -> None:
     """Fail-fast: в prod секрет не должен быть плейсхолдером/коротким."""
@@ -141,6 +155,35 @@ def validate_jwt_secret(app_env: str, secret: str) -> None:
             "JWT_SECRET не настроен: задайте секрет длиной >= 32 символов "
             "для APP_ENV=prod"
         )
+
+
+def validate_email_config(
+    app_env: str, base_url: str, smtp_host: str
+) -> None:
+    """Проверить, что ссылка в письме вообще может открыться (аудит M4).
+
+    Дефолта `http://localhost:5173` больше нет: молча уехавший в письмо
+    localhost — это сломанная ссылка, которую никто не заметит.
+
+    - prod + настроенный SMTP + пустой/локальный `APP_PUBLIC_BASE_URL` →
+      RuntimeError: почта работает, а ссылки заведомо нерабочие.
+    - иначе (dev или SMTP выключен) → warning в лог, старт не блокируется:
+      письма и так не уходят, а падать на стенде незачем.
+    """
+    base = base_url.strip()
+    if base and not any(marker in base for marker in _LOCAL_BASE_URL_MARKERS):
+        return
+    if app_env == "prod" and smtp_host.strip():
+        raise RuntimeError(
+            "APP_PUBLIC_BASE_URL не настроен: для APP_ENV=prod укажите "
+            "публичный адрес фронтенда (https://...), иначе ссылка "
+            "подтверждения из письма не откроется"
+        )
+    logger.warning(
+        "APP_PUBLIC_BASE_URL=%r: ссылка подтверждения в письме будет "
+        "нерабочей вне машины разработчика",
+        base or "<пусто>",
+    )
 
 
 @lru_cache

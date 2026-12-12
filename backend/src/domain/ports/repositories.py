@@ -262,8 +262,31 @@ class EmailVerificationRepository(ABC):
         """
 
     @abstractmethod
-    async def invalidate_pending(self, user_id: UUID, now: datetime) -> int:
-        """Погасить все непогашенные токены пользователя (перед перевыпуском)."""
+    async def invalidate_pending(
+        self, user_id: UUID, now: datetime, keep_token_hash: str | None = None
+    ) -> int:
+        """Погасить все непогашенные токены пользователя (перед перевыпуском).
+
+        `keep_token_hash` — токен, который гасить нельзя (только что
+        отправленная ссылка, аудит M2: прежние гасятся **после** успешной
+        отправки, а не до неё).
+        """
+
+    @abstractmethod
+    async def invalidate(self, token_hash: str, now: datetime) -> None:
+        """Погасить один конкретный токен (компенсация неудачной отправки)."""
+
+    @abstractmethod
+    async def last_pending_issued_at(self, user_id: UUID) -> datetime | None:
+        """Момент последней **живой** выдачи — основание кулдауна (аудит M1).
+
+        Считаются только непогашенные токены: выдача, отменённая компенсацией
+        из-за отказа SMTP, кулдаун не запускает.
+        """
+
+    @abstractmethod
+    async def purge_expired(self, cutoff: datetime) -> int:
+        """Удалить строки с `expires_at < cutoff` (уборка мусора, аудит S6)."""
 
     @abstractmethod
     async def mark_user_verified(

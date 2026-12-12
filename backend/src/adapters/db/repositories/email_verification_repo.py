@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.src.adapters.db.models.email_verification_token import (
@@ -71,14 +71,54 @@ class SqlAlchemyEmailVerificationRepository(EmailVerificationRepository):
         row = result.first()
         return row[0] if row is not None else None
 
-    async def invalidate_pending(self, user_id: UUID, now: datetime) -> int:
+    async def invalidate_pending(
+        self, user_id: UUID, now: datetime, keep_token_hash: str | None = None
+    ) -> int:
+        conditions = [
+            EmailVerificationTokenModel.user_id == user_id,
+            EmailVerificationTokenModel.used_at.is_(None),
+        ]
+        if keep_token_hash is not None:
+            # Только что отправленная ссылка должна остаться живой (аудит M2).
+            conditions.append(
+                EmailVerificationTokenModel.token_hash != keep_token_hash
+            )
+        stmt = (
+            update(EmailVerificationTokenModel)
+            .where(*conditions)
+            .values(used_at=now)
+        )
+        result = await self._session.execute(stmt)
+        return int(result.rowcount or 0)
+
+    async def invalidate(self, token_hash: str, now: datetime) -> None:
+        """Компенсация неудачной отправки: гасим ровно один токен."""
         stmt = (
             update(EmailVerificationTokenModel)
             .where(
-                EmailVerificationTokenModel.user_id == user_id,
+                EmailVerificationTokenModel.token_hash == token_hash,
                 EmailVerificationTokenModel.used_at.is_(None),
             )
             .values(used_at=now)
+        )
+        await self._session.execute(stmt)
+
+    async def last_pending_issued_at(self, user_id: UUID) -> datetime | None:
+        """`max(created_at)` по непогашенным токенам (основание кулдауна)."""
+        stmt = select(func.max(EmailVerificationTokenModel.created_at)).where(
+            EmailVerificationTokenModel.user_id == user_id,
+            EmailVerificationTokenModel.used_at.is_(None),
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def purge_expired(self, cutoff: datetime) -> int:
+        """Удалить строки, протухшие раньше `cutoff` (уборка мусора, S6).
+
+        Живые токены не задеваются: предикат только по `expires_at`.
+        """
+        stmt = delete(EmailVerificationTokenModel).where(
+            EmailVerificationTokenModel.expires_at < cutoff
         )
         result = await self._session.execute(stmt)
         return int(result.rowcount or 0)

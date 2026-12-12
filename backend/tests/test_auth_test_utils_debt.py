@@ -45,7 +45,6 @@ _AUTH_HELPER = "apply_auth_overrides"
 # `enforce_ownership`. Менять только осознанно: рост — новая слепая зона,
 # снижение — долг закрыт, и об этом надо сказать в отчёте.
 GUARD_STUB_MODULES = {
-    "test_agents_routes.py": 10,
     "test_decisions_routes.py": 9,
     "test_document_versions_routes.py": 7,
     "test_project_standards_routes.py": 7,
@@ -76,7 +75,7 @@ GUARD_STUB_MODULES = {
 #: относится; вынесена в `test_storage_port_contract.py` (вне реестра).
 #: `test_document_versions_routes.py` 8 → 7 тест-функций, 17 модулей,
 #: 133 → 132.
-BASELINE_MODULES = 10
+BASELINE_MODULES = 9
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
 #: проверяет именно отсутствие 403 по роли — то есть заглушка гварда не влияет
@@ -175,7 +174,13 @@ BASELINE_MODULES = 10
 #: «гвард не заглушён». 11 / 97 → 10 / 90. Доказательство — мутации M1
 #: (`ensure_access` → `return`) и M2 (404 гварда → 200) в записке
 #: `_analysis/gip_debt1_batch4.md`.
-BASELINE_TEST_FUNCTIONS = 90
+#: 05.07.2026 (долг №1, батч 4, шаг 2): из реестра выбыл
+#: `test_agents_routes.py` (10) — модуль переведён на живой гвард: периметр
+#: агента задаётся query-параметром `project_id`, пары «участник → 200 /
+#: чужой → 404 с `NOT_FOUND_DETAIL`» стоят на `POST /rfi/run`,
+#: `GET /rfi/overdue` и `GET /rfi/log?project_id=…`; журнал без `project_id`
+#: (глобальное чтение) закрыт ролью отдельным кейсом. 10 / 90 → 9 / 80.
+BASELINE_TEST_FUNCTIONS = 80
 
 
 def _test_functions(tree: ast.AST) -> int:

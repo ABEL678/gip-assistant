@@ -19,7 +19,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.src.adapters.db.base import Base, TimestampMixin
-from backend.src.domain.value_objects.enums import RfiState
+from backend.src.domain.value_objects.enums import RfiState, TaskStatus
 
 
 class Task(Base, TimestampMixin):
@@ -65,7 +65,16 @@ class Task(Base, TimestampMixin):
     )
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="NOT_STARTED")
+    status: Mapped[TaskStatus] = mapped_column(
+        Enum(
+            TaskStatus,
+            name="task_status",
+            create_type=False,
+            values_callable=lambda e: [x.value for x in e],
+        ),
+        nullable=False,
+        default=TaskStatus.NOT_STARTED,
+    )
     assignee_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("executors.id"),

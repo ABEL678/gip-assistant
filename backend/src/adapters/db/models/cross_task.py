@@ -2,11 +2,12 @@
 
 import uuid
 
-from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import Enum, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.src.adapters.db.base import Base, TimestampMixin
+from backend.src.domain.value_objects.enums import CrossTaskStatus
 
 
 class CrossTask(Base, TimestampMixin):
@@ -34,5 +35,14 @@ class CrossTask(Base, TimestampMixin):
     )
     from_section_code: Mapped[str] = mapped_column(String(50), nullable=False)
     to_section_code: Mapped[str] = mapped_column(String(50), nullable=False)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="NOT_STARTED")
+    status: Mapped[CrossTaskStatus] = mapped_column(
+        Enum(
+            CrossTaskStatus,
+            name="cross_task_status",
+            create_type=False,
+            values_callable=lambda e: [x.value for x in e],
+        ),
+        nullable=False,
+        default=CrossTaskStatus.NOT_STARTED,
+    )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -12,7 +12,14 @@
 assigned_by_label`/`assigned_at` — ревизия `8d4b2f7c1a90`, **head
 `8d4b2f7c1a90`**. `projects.stage` схемой не менялась: значение `project_stage`
 снимка К0-a пишется в существующую `VARCHAR(10)` (`PP`/`PD`/`RD`).
-**Обновлено:** 15.12.2026 (пакет Г11 «задание сверху», правки по аудиту 14.12.2026: значение `K6` в enum `spine_contract` — ревизия `f3c4d5e6a7b8` и **новая таблица** `spine_assignment` (+ PG-типы `assignment_kind`/`assignment_outcome`) — ревизия `7c1d9e3a5b02`; head `7c1d9e3a5b02`; ранее — 15.12.2026 (правки по вердикту аудита пакета `feat/preset-codes-alignment`:
+**Версия:** 2.9
+**Изменения 2.9 (12.12.2026):** долг №2 «рассинхрон тип поля ↔ перечисление» —
+четыре колонки переведены с `VARCHAR` на PG enum-типы: `tasks.status` →
+`task_status`, `projects.stage` → `stage_type`, `cross_tasks.status` →
+`cross_task_status`, `import_logs.status` → `import_status`; ревизия
+`848492512dbf`, **head `848492512dbf`**. Значения, длины/`NOT NULL`/индексы и
+контракт API не менялись; downgrade возвращает `VARCHAR` без потери данных.
+**Обновлено:** 12.12.2026 (долг №2: enum-типы четырёх колонок, ревизия `848492512dbf`; ранее — 15.12.2026 (пакет Г11 «задание сверху», правки по аудиту 14.12.2026: значение `K6` в enum `spine_contract` — ревизия `f3c4d5e6a7b8` и **новая таблица** `spine_assignment` (+ PG-типы `assignment_kind`/`assignment_outcome`) — ревизия `7c1d9e3a5b02`; head `7c1d9e3a5b02`; ранее — 15.12.2026 (правки по вердикту аудита пакета `feat/preset-codes-alignment`:
 **схема не менялась**; добавлен рецепт лечения базы, у которой в `alembic_version`
 осталась удалённая ревизия `c4e6a8b0d2f4` (M1), счётчики таблиц/индексов сверены с
 живой БД (i3), описание пресета — построчное зеркало К0-b: 19/11 строк, в
@@ -108,7 +115,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | id | UUID | PK, default=uuid4 | ID |
 | name | VARCHAR(500) | NOT NULL | Название |
 | code | VARCHAR(50) | NOT NULL | Шифр проекта |
-| stage | VARCHAR(10) | NOT NULL, default='PD' | Стадия (`PP`/`PD`/`RD`) — перечень контракта спайна ред. 2.3, §1.3; `EP` исключён. Неизвестное значение при чтении → `UnknownStageError` → 409, а не 500. В агрегирующем списке (`GET /api/projects`) строка не роняет ответ: приходит с `stage=null` + фактическим кодом в `stage_raw` (правка по аудиту Г12, S-1) |
+| stage | stage_type | NOT NULL, default='PD' | PG enum `stage_type` (`PP`/`PD`/`RD`) — перечень контракта спайна ред. 2.3, §1.3; `EP` исключён. Долг №2 (12.12.2026): колонка была `VARCHAR(10)`, переведена на enum миграцией `848492512dbf` — значение вне перечня теперь отвергает БД. Неизвестное значение при чтении → `UnknownStageError` → 409, а не 500. В агрегирующем списке (`GET /api/projects`) строка не роняет ответ: приходит с `stage=null` + фактическим кодом в `stage_raw` (правка по аудиту Г12, S-1) |
 | client | VARCHAR(300) | nullable | Заказчик |
 | contract_number | VARCHAR(100) | nullable | № договора |
 | owner_user_id | UUID | nullable, **deprecated**, FK → users.id ON DELETE RESTRICT | Владелец проекта; вытесняется членством `project_members(role_in_project='gip')` (решение D2), но пока продолжает писаться (П-1) |
@@ -135,7 +142,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | project_id | UUID | FK → projects.id (CASCADE), NOT NULL | Проект |
 | title | VARCHAR(500) | NOT NULL | Название |
 | description | TEXT | nullable | Описание |
-| status | VARCHAR(20) | NOT NULL, default='NOT_STARTED' | Статус |
+| status | task_status | NOT NULL, default='NOT_STARTED' | PG enum `task_status`: `NOT_STARTED`/`IN_PROGRESS`/`REVIEW`/`REWORK`/`DONE`/`CANCELLED` (`TaskStatus`). Значение вне перечня отвергают БД и валидация DTO (`422`); при чтении дефектной строки — `UnknownEnumValueError` → `409` `unknown_enum_value` (долг №2, миграция `848492512dbf`) |
 | assignee_id | UUID | FK → executors.id, nullable | Исполнитель |
 | deadline | DATE | nullable | Дедлайн |
 | section_code | VARCHAR(50) | nullable | Раздел-источник |
@@ -189,7 +196,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | project_id | UUID | FK → projects.id (CASCADE), NOT NULL | Проект |
 | from_section_code | VARCHAR(50) | NOT NULL | Откуда |
 | to_section_code | VARCHAR(50) | NOT NULL | Куда |
-| status | VARCHAR(20) | NOT NULL, default='NOT_STARTED' | Статус |
+| status | cross_task_status | NOT NULL, default='NOT_STARTED' | PG enum `cross_task_status`: `NOT_STARTED`/`IN_PROGRESS`/`WAITING_INFO`/`DONE`/`OVERDUE` (`CrossTaskStatus`). Значение вне перечня отвергают БД и валидация DTO (`422`); при чтении — `409` `unknown_enum_value` (долг №2, миграция `848492512dbf`) |
 | description | TEXT | nullable | Описание |
 | created_at | TIMESTAMPTZ | NOT NULL | Создано |
 | updated_at | TIMESTAMPTZ | NOT NULL | Обновлено |
@@ -274,7 +281,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | filename | VARCHAR(500) | nullable | Имя файла |
 | rows_imported | INT | NOT NULL, default=0 | Строк импортировано |
 | rows_failed | INT | NOT NULL, default=0 | Строк с ошибками |
-| status | VARCHAR(20) | NOT NULL, default='SUCCESS' | SUCCESS / PARTIAL / FAILED |
+| status | import_status | NOT NULL, default='SUCCESS' | PG enum `import_status`: `SUCCESS` / `PARTIAL` / `FAILED` (`ImportStatus`). Значение считает сервис импорта (клиент его не присылает), поэтому граница — маппинг: дефектная строка даёт `409` `unknown_enum_value` (долг №2, миграция `848492512dbf`) |
 | column_mapping | JSONB | nullable | Маппинг колонок |
 | error_details | JSONB | nullable | Детали ошибок |
 | imported_at | TIMESTAMPTZ | NOT NULL, default=now() | Когда |
@@ -707,7 +714,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | id | UUID | да | PK, `uuid4` в приложении |
 | project_id | UUID | да | FK → `projects.id` (CASCADE), периметр |
 | name | str(300) | да | название этапа договора |
-| stage | VARCHAR(10) | да | стадия `PP`/`PD`/`RD` — строкой с именем члена `StageType`, как `tasks.status`; отдельный PG-тип не вводится. Стадия `EP` исключена (контракт ред. 2.3, §1.3); неизвестная строка читается отказом `UnknownStageError` → 409, не 500 и не подменой на `PD` (решение владельца Д2) |
+| stage | VARCHAR(10) | да | стадия `PP`/`PD`/`RD` — строкой с именем члена `StageType`; отдельный PG-тип здесь не вводится (в отличие от `projects.stage`, переведённой на enum `stage_type` долгом №2). Стадия `EP` исключена (контракт ред. 2.3, §1.3); неизвестная строка читается отказом `UnknownStageError` → 409, не 500 и не подменой на `PD` (решение владельца Д2) |
 | status | release_stage_status | да | PG enum: `plan`/`in_progress`/`accepted`/`closed`/`cancelled`; server_default `plan` |
 | planned_start_date, planned_end_date | DATE | нет | плановая рамка (К2) |
 | actual_start_date, actual_end_date | DATE | нет | факт |
@@ -1052,10 +1059,18 @@ UUID только в БД).
   в PostgreSQL попадает **значение** члена enum (`plan`), а не его имя (`PLAN`).
 - Репозитории пишут `domain.field.value`, читают `EnumClass(model.field)` — обе стороны
   работают с `.value`, поэтому литерал-строка против enum-колонки считается дефектом.
-- Строковые колонки-«псевдоenum» (`tasks.status`, `cross_tasks.status`, `import_logs.status`,
-  `users.role`, `executors.type`, `documents.lifecycle_status`, `projects.stage`) — это
-  `String`, они по-прежнему хранят значения в UPPER_CASE (`NOT_STARTED`, `GIP`, `DRAFT`);
+- Строковые колонки-«псевдоenum» — это `String`; из них остались `users.role`,
+  `executors.type`, `documents.lifecycle_status`. Долг №2 (12.12.2026) перевёл четыре
+  прежние «псевдоenum»-колонки (`tasks.status`, `cross_tasks.status`, `import_logs.status`,
+  `projects.stage`) на PG enum-типы `task_status`, `cross_task_status`, `import_status`,
+  `stage_type` (миграция `848492512dbf`, имена типов = `name=` в моделях, `create_type=False`).
+  Для тех, что остались строковыми, по-прежнему действует UPPER_CASE (`GIP`, `DRAFT`);
   конвенция `.value` на них не распространяется.
+- Значение enum-колонки вне перечня — дефект данных, а не повод для `500`: чтение идёт
+  через `enum_from_db` (`UnknownEnumValueError`) / `stage_from_db` (`UnknownStageError`) и
+  отдаёт `409` с машинной причиной (`unknown_enum_value` / `unknown_stage`). Отказ на входе
+  (тело запроса) даёт `422` от валидации DTO (`TaskUpdate.status`, `CrossTaskUpdate.status`,
+  `ProjectCreate/Update.stage`).
 
 | Enum | Значения | Где используется |
 |------|----------|------------------|

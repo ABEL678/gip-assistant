@@ -3,11 +3,12 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, func
+from sqlalchemy import DateTime, Enum, ForeignKey, Index, Integer, String, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.src.adapters.db.base import Base
+from backend.src.domain.value_objects.enums import ImportStatus
 
 
 class ImportLog(Base):
@@ -30,7 +31,16 @@ class ImportLog(Base):
     filename: Mapped[str | None] = mapped_column(String(500), nullable=True)
     rows_imported: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     rows_failed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="SUCCESS")
+    status: Mapped[ImportStatus] = mapped_column(
+        Enum(
+            ImportStatus,
+            name="import_status",
+            create_type=False,
+            values_callable=lambda e: [x.value for x in e],
+        ),
+        nullable=False,
+        default=ImportStatus.SUCCESS,
+    )
     column_mapping: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     error_details: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     imported_at: Mapped[datetime] = mapped_column(

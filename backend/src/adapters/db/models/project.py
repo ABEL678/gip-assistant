@@ -11,6 +11,7 @@ from backend.src.domain.value_objects.enums import (
     DataSecurityLevel,
     ObjectType,
     ObjectTypeSource,
+    StageType,
 )
 
 
@@ -30,7 +31,16 @@ class Project(Base, TimestampMixin):
     )
     name: Mapped[str] = mapped_column(String(500), nullable=False)
     code: Mapped[str] = mapped_column(String(50), nullable=False)
-    stage: Mapped[str] = mapped_column(String(10), nullable=False, default="PD")
+    stage: Mapped[StageType] = mapped_column(
+        Enum(
+            StageType,
+            name="stage_type",
+            create_type=False,
+            values_callable=lambda e: [x.value for x in e],
+        ),
+        nullable=False,
+        default=StageType.PD,
+    )
     client: Mapped[str | None] = mapped_column(String(300), nullable=True)
     contract_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
     owner_user_id: Mapped[uuid.UUID | None] = mapped_column(

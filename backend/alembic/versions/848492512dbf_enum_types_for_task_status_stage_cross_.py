@@ -7,9 +7,19 @@ Pydantic-валидации схемы ответа и давало `500` вме
 
 Что делает миграция (порядок шагов обязателен):
 
-0. **Нормализация значений — до создания типов** (правка по вердикту аудита
-   пакета «долг №2», M-3). `ALTER ... USING <col>::text::<type>` падает на
-   любой метке вне перечня, поэтому сначала значения сводятся к перечню:
+0. **Снятие `NOT NULL` → нормализация значений → `CREATE TYPE` → `USING`**
+   (правка по вердикту аудита пакета «долг №2», M-3; порядок «снятие
+   `NOT NULL` → нормализация» — по второму вердикту, N-1):
+
+   0а. `DROP NOT NULL` на четырёх колонках. Обязательно **первым**:
+       PostgreSQL проверяет `NOT NULL` на каждой обновляемой строке, поэтому
+       `UPDATE ... SET <col> = NULL` в `NOT NULL`-колонку падает
+       `NotNullViolationError` на первой же строке вне перечня (на пустых
+       таблицах дефект невидим — `UPDATE` не трогает ни одной строки).
+
+   0б. Нормализация значений. `ALTER ... USING <col>::text::<type>` падает на
+       любой метке вне перечня, поэтому до `CREATE TYPE` значения сводятся к
+       перечню:
 
    - `cross_tasks.status`: метка `REWORK` (сохранённая прошлым кодом
      `matrix_service._aggregate_status`) переводится в `IN_PROGRESS` —
@@ -19,8 +29,8 @@ Pydantic-валидации схемы ответа и давало `500` вме
      (молчаливая подстановка первого члена перечисления запрещена — правило
      Д2; дефектная строка остаётся видимой, терпимое чтение помечает её
      `status=None` + `status_raw`);
-   - вместе с этим `NOT NULL` снимается с четырёх колонок: свести значение
-     к `NULL` можно только в nullable-колонку.
+   - `NOT NULL` к этому шагу уже снят (0а): свести значение к `NULL` можно
+     только в nullable-колонку.
 
    Числа до/после (dev-база `gip_assistant`, 15.12.2026): `tasks` 0/0,
    `projects` 0/0, `cross_tasks` 0/0 (`REWORK` — 0), `import_logs` 0/0.
@@ -73,12 +83,16 @@ down_revision: str | None = "8d4b2f7c1a90"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+#: Один элемент перечня `_COLUMNS`: таблица, колонка, имя PG-типа, метки,
+#: длина VARCHAR для отката.
+_ColumnSpec = tuple[str, str, str, tuple[str, ...], int]
+
 #: Перечень «(таблица, колонка, enum-тип, метки, длина для отката)».
 #: Метки — `values_callable`-значения доменных перечислений
 #: (`domain/value_objects/enums.py`), порядок = порядок объявления членов.
 #: Тест `test_enum_mismatch.test_migration_columns_match_domain_enums`
 #: сверяет этот кортеж с перечислениями и с именем типа колонки модели.
-_COLUMNS = (
+_COLUMNS: tuple[_ColumnSpec, ...] = (
     (
         "tasks",
         "status",
@@ -122,26 +136,54 @@ def _sql_literal_list(labels: Sequence[str]) -> str:
     return ", ".join(f"'{label}'" for label in labels)
 
 
-def _normalize_values() -> None:
-    """Шаг 0: свести значения четырёх колонок к перечню будущего типа.
+def _drop_not_null(columns: Sequence[_ColumnSpec] = _COLUMNS) -> None:
+    """Шаг 0а: снять `NOT NULL` с четырёх колонок.
 
-    Выполняется **до** `CREATE TYPE`/`ALTER COLUMN ... USING`: иначе `USING`
-    упадёт на первой метке вне перечня.
+    Обязательно **до** `_normalize_values()`: PostgreSQL проверяет `NOT NULL`
+    на каждой обновляемой строке, поэтому `UPDATE ... SET <col> = NULL` в
+    `NOT NULL`-колонку падает `NotNullViolationError` на первой же строке вне
+    перечня. На пустых таблицах порядок невидим (`UPDATE` не обновляет строк),
+    на копии из бэкапа — обрывает миграцию (дефект N-1 повторной проверки
+    аудита; тест `backend/tests/test_migration_step0.py`).
+    """
+    for table, column, _type_name, _labels, length in columns:
+        op.alter_column(
+            table,
+            column,
+            existing_type=sa.VARCHAR(length=length),
+            nullable=True,
+        )
+
+
+def _normalize_values(
+    columns: Sequence[_ColumnSpec] = _COLUMNS,
+    legacy_map: Sequence[tuple[str, str, str, str]] = _LEGACY_VALUE_MAP,
+) -> None:
+    """Шаг 0б: свести значения четырёх колонок к перечню будущего типа.
+
+    Выполняется **после** `_drop_not_null()` (иначе `UPDATE ... = NULL`
+    падает на `NOT NULL`, N-1) и **до** `CREATE TYPE`/`ALTER COLUMN ... USING`
+    (иначе `USING` упадёт на первой метке вне перечня).
     """
     # Осознанные legacy-значения: переводятся в доменный эквивалент.
-    for table, column, legacy, target in _LEGACY_VALUE_MAP:
+    for table, column, legacy, target in legacy_map:
         op.execute(
             sa.text(
-                f"UPDATE {table} SET {column} = '{target}' "  # noqa: S608
+                # f-строка собрана из констант модуля (_LEGACY_VALUE_MAP), не из
+                # ввода, поэтому подстановка безопасна; `noqa: S608` не нужен —
+                # правило не включено в конфигурации ruff, а каталог
+                # `alembic/versions` из `ruff check backend/` исключён (N-7).
+                f"UPDATE {table} SET {column} = '{target}' "
                 f"WHERE {column} = '{legacy}'"
             )
         )
     # Всё остальное вне перечня — в NULL: подстановка «первого члена»
     # запрещена (Д2), строка помечается терпимым чтением (`status_raw`).
-    for table, column, _type_name, labels, _length in _COLUMNS:
+    for table, column, _type_name, labels, _length in columns:
         op.execute(
             sa.text(
-                f"UPDATE {table} SET {column} = NULL "  # noqa: S608
+                # Метки — константы `_COLUMNS`, SQL собирается из них же (N-7).
+                f"UPDATE {table} SET {column} = NULL "
                 f"WHERE {column} IS NOT NULL "
                 f"AND {column} NOT IN ({_sql_literal_list(labels)})"
             )
@@ -151,15 +193,10 @@ def _normalize_values() -> None:
 def upgrade() -> None:
     bind = op.get_bind()
 
-    # Шаг 0: нормализация значений + снятие NOT NULL (нужен для NULL).
+    # Шаг 0а: снять NOT NULL (без этого нормализация в NULL невозможна).
+    _drop_not_null()
+    # Шаг 0б: нормализация значений — после снятия NOT NULL, до CREATE TYPE.
     _normalize_values()
-    for table, column, _type_name, _labels, length in _COLUMNS:
-        op.alter_column(
-            table,
-            column,
-            existing_type=sa.VARCHAR(length=length),
-            nullable=True,
-        )
 
     # Ось A: типы (create_type=False в моделях — создаём здесь, один раз).
     for _table, _column, type_name, labels, _length in _COLUMNS:

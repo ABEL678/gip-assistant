@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.src.adapters.db.models.cross_task import CrossTask as CrossTaskModel
 from backend.src.domain.entities.cross_task import CrossTask
 from backend.src.domain.ports.repositories import CrossTaskRepository
+from backend.src.domain.value_objects.enums import CrossTaskStatus, enum_from_db
 
 
 class SqlAlchemyCrossTaskRepository(CrossTaskRepository):
@@ -62,7 +63,12 @@ class SqlAlchemyCrossTaskRepository(CrossTaskRepository):
             project_id=model.project_id,
             from_section_code=model.from_section_code,
             to_section_code=model.to_section_code,
-            status=model.status,
+            status=enum_from_db(
+                CrossTaskStatus,
+                model.status,
+                field="cross_tasks.status",
+                object_label=f"задание смежнику {model.id}",
+            ),
             description=model.description,
             created_at=model.created_at,
             updated_at=model.updated_at,

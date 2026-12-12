@@ -15,7 +15,11 @@ from backend.src.adapters.db.models.document import DocumentModel
 from backend.src.adapters.db.models.premise import PremiseModel
 from backend.src.adapters.db.models.task import Task as TaskModel
 from backend.src.domain.entities.task import Task
-from backend.src.domain.value_objects.enums import RfiState
+from backend.src.domain.value_objects.enums import (
+    RfiState,
+    TaskStatus,
+    enum_from_db,
+)
 
 
 async def fetch_premise_ids(
@@ -71,7 +75,12 @@ def to_domain(model: TaskModel, premise_ids: list[UUID] | None = None) -> Task:
         project_id=model.project_id,
         title=model.title,
         description=model.description,
-        status=model.status,
+        status=enum_from_db(
+            TaskStatus,
+            model.status,
+            field="tasks.status",
+            object_label=f"задача {model.id}",
+        ),
         assignee_id=model.assignee_id,
         deadline=model.deadline,
         section_code=model.section_code,

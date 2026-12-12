@@ -27,6 +27,12 @@ pull К0 разбирает его в домене и отдаёт исходо�
 экранирует непечатаемые символы). `object_label` содержит идентификатор
 объекта домена (`релиз-этап <uuid>`, `проект <uuid>`) — это не секрет и не
 чужие данные: объект вызывающим и так адресуется, а без него дефект не найти.
+
+Долг №2 добавляет вторую ветку того же рода — `UnknownEnumValueError`
+(`enums.py:enum_from_db`): значение enum-колонки (`tasks.status`,
+`cross_tasks.status`, `import_logs.status`) не из перечня. Раньше такое
+значение доезжало до Pydantic-валидации схемы ответа и давало `500`;
+теперь — `409` с `reason=unknown_enum_value` и безопасным текстом.
 """
 
 from __future__ import annotations
@@ -48,8 +54,10 @@ from backend.src.domain.ports.spine_port import (
     SpineUnavailableError,
 )
 from backend.src.domain.value_objects.enums import (
+    UNKNOWN_ENUM_VALUE_REASON,
     UNKNOWN_STAGE_REASON,
     StageType,
+    UnknownEnumValueError,
     UnknownStageError,
     safe_stage_code,
 )
@@ -62,6 +70,7 @@ _SPINE_AUTH_DETAIL = "ошибка аутентификации в спайне"
 _SPINE_CONFLICT_DETAIL = "конфликт контура спайна"
 _REGISTRY_CONFLICT_DETAIL = "конфликт реестра внешних идентификаторов"
 _STAGE_CONFLICT_DETAIL = "стадия объекта не читается"
+_ENUM_CONFLICT_DETAIL = "значение поля не читается"
 
 
 async def _conflict(_: Request, exc: Exception) -> JSONResponse:
@@ -157,6 +166,44 @@ def register_spine_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(SpineError, _spine_generic)
 
 
+async def _unknown_enum_value(_: Request, exc: Exception) -> JSONResponse:
+    """Значение enum-колонки не из перечня: 409, безопасный текст (долг №2).
+
+    Тот же порядок, что у `_unknown_stage`: дефект данных — не отказ схемы
+    запроса и не сбой контура. Тело собирается из полей исключения (значение
+    чистится общим санитайзером `safe_stage_code`: без управляющих и
+    форматирующих символов, с обрезкой), `str(exc)` в тело не попадает;
+    полный текст с `%r` уходит в лог.
+
+    `field` в теле — имя колонки (`tasks.status`, …): без него дефект данных
+    не находится, а секрета в имени колонки нет.
+    """
+    if not isinstance(exc, UnknownEnumValueError):  # pragma: no cover - защита
+        return JSONResponse(
+            status_code=409, content={"detail": _ENUM_CONFLICT_DETAIL}
+        )
+    value = safe_stage_code(exc.value) or "?"
+    field = safe_stage_code(exc.field, limit=80) or "?"
+    label = safe_stage_code(exc.object_label, limit=80) or "объект не указан"
+    logger.warning(
+        "дефект данных: значение %r в %s (%s) не входит в перечень %s",
+        exc.value,
+        exc.field,
+        exc.object_label,
+        exc.allowed,
+    )
+    return JSONResponse(
+        status_code=409,
+        content={
+            "detail": (
+                f"значение {value!r} колонки {field} ({label}) не входит "
+                f"в перечень {exc.allowed}; причина: {UNKNOWN_ENUM_VALUE_REASON}"
+            ),
+            "reason": UNKNOWN_ENUM_VALUE_REASON,
+        },
+    )
+
+
 def register_domain_exception_handlers(app: FastAPI) -> None:
     """Подключить маппинг доменных ошибок данных (не спайна).
 
@@ -164,3 +211,4 @@ def register_domain_exception_handlers(app: FastAPI) -> None:
     там ошибки контура обмена, здесь — дефект собственных данных ГИП.
     """
     app.add_exception_handler(UnknownStageError, _unknown_stage)
+    app.add_exception_handler(UnknownEnumValueError, _unknown_enum_value)

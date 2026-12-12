@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.src.adapters.db.models.import_log import ImportLog as ImportLogModel
 from backend.src.domain.entities.import_log import ImportLog
 from backend.src.domain.ports.repositories import ImportLogRepository
-from backend.src.domain.value_objects.enums import ImportStatus
+from backend.src.domain.value_objects.enums import ImportStatus, enum_from_db
 
 
 class SqlAlchemyImportLogRepository(ImportLogRepository):
@@ -60,7 +60,12 @@ class SqlAlchemyImportLogRepository(ImportLogRepository):
             filename=model.filename,
             rows_imported=model.rows_imported,
             rows_failed=model.rows_failed,
-            status=model.status,
+            status=enum_from_db(
+                ImportStatus,
+                model.status,
+                field="import_logs.status",
+                object_label=f"лог импорта {model.id}",
+            ),
             column_mapping=model.column_mapping,
             error_details=model.error_details,
             imported_at=model.imported_at,

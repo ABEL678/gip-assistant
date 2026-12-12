@@ -174,6 +174,87 @@ def stage_from_db(value: object, *, object_label: str) -> StageType:
     raise UnknownStageError(value, object_label=object_label)
 
 
+#: Причина отказа «значение колонки не из перечня» — машинночитаемое поле
+#: `reason` в теле ответа (по образцу `UNKNOWN_STAGE_REASON`).
+UNKNOWN_ENUM_VALUE_REASON = "unknown_enum_value"
+
+
+class UnknownEnumValueError(DomainDataError):
+    """Значение enum-колонки не входит в доменное перечисление (дефект данных).
+
+    Долг №2: `tasks.status`, `projects.stage`, `cross_tasks.status`,
+    `import_logs.status` были `VARCHAR`, поэтому в БД могло лежать значение,
+    которого домен не знает. Такое значение доезжало до Pydantic-валидации
+    схемы ответа (`TaskRead.status: TaskStatus`) и превращалось в `500` из
+    недр ORM/валидатора. Теперь тип колонки — PostgreSQL enum, но чтение
+    остаётся защищённым: строка, пришедшая из бэкапа/ручной правки/отката
+    кода, даёт внятный отказ (`409`, `reason=unknown_enum_value`), а не `500`.
+
+    Наследуется от `DomainDataError` (не от `ValueError`) по той же причине,
+    что `UnknownStageError`: широкие `except ValueError` роутов не должны
+    перехватывать дефект данных и подменять обещанный ответ.
+
+    Несёт три факта для ответа и лога: фактическое значение, колонку и
+    объект домена (по нему дефект находится).
+    """
+
+    reason = UNKNOWN_ENUM_VALUE_REASON
+
+    def __init__(
+        self,
+        value: object,
+        *,
+        field: str,
+        enum_class: type[StrEnum],
+        object_label: str,
+    ) -> None:
+        self.value = value
+        self.field = field
+        self.object_label = object_label
+        self.allowed = ", ".join(member.value for member in enum_class)
+        super().__init__(
+            f"значение {value!r} колонки {field} ({object_label}) не входит "
+            f"в перечень {self.allowed} (причина {UNKNOWN_ENUM_VALUE_REASON})"
+        )
+
+
+def enum_from_db[EnumT: StrEnum](
+    enum_class: type[EnumT],
+    value: object,
+    *,
+    field: str,
+    object_label: str,
+) -> EnumT:
+    """Значение enum-колонки из строки БД → член перечисления.
+
+    Терпимого режима нет (в отличие от `stage_from_db`): подставлять первый
+    член перечисления значило бы подменить смысл управленческого решения.
+    Значение, которого нет в перечне, — дефект данных и внятный отказ.
+
+    Args:
+        enum_class: доменное перечисление колонки (`TaskStatus`, …).
+        value: значение из строки БД (может быть уже членом перечисления —
+        тогда оно возвращается как есть, без повторной обёртки).
+        field: имя колонки для ответа и лога (`tasks.status`, …).
+        object_label: человекочитаемое имя объекта («задача <id>»).
+
+    Returns:
+        Член перечисления.
+
+    Raises:
+        UnknownEnumValueError: значение не входит в перечень.
+    """
+    if isinstance(value, enum_class):
+        return value
+    text = str(value).strip() if value is not None else ""
+    try:
+        return enum_class(text)
+    except ValueError as err:
+        raise UnknownEnumValueError(
+            value, field=field, enum_class=enum_class, object_label=object_label
+        ) from err
+
+
 class TaskStatus(StrEnum):
     """Статус задачи."""
 

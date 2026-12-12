@@ -55,7 +55,6 @@ GUARD_STUB_MODULES = {
     "test_release_stage_scope_route.py": 6,
     "test_results_routes.py": 7,
     "test_revisions_routes.py": 10,
-    "test_route_200.py": 1,
     "test_rfis_routes.py": 19,
     "test_spine_pull_routes.py": 6,
     "test_spine_k0_routes.py": 15,
@@ -81,7 +80,7 @@ GUARD_STUB_MODULES = {
 #: относится; вынесена в `test_storage_port_contract.py` (вне реестра).
 #: `test_document_versions_routes.py` 8 → 7 тест-функций, 17 модулей,
 #: 133 → 132.
-BASELINE_MODULES = 15
+BASELINE_MODULES = 14
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
 #: проверяет именно отсутствие 403 по роли — то есть заглушка гварда не влияет
@@ -144,7 +143,16 @@ BASELINE_MODULES = 15
 #: парными кейсами на ветки `decision_id` и `norm_id` (участник → 204/200,
 #: чужой → 404 с `NOT_FOUND_DETAIL`) и мета-тестом «гвард не заглушён».
 #: 16 / 126 → 15 / 121. Доказательство — те же мутации M1/M2.
-BASELINE_TEST_FUNCTIONS = 121
+#: 05.07.2026 (долг №1, батч 2, шаг 3): из реестра выбыл `test_route_200.py`
+#: (1) — он был **не про изоляцию**: кейс проверял доступность роута
+#: (валидный токен → 200) при заглушённом гварде, то есть изоляцию не
+#: измерял вовсе. Модуль переклассифицирован и переведён: гвард живой, тот же
+#: список из 20 роутеров проходит парно (участник → 200, без членства → 404 с
+#: `NOT_FOUND_DETAIL`), два маршрута без владельца в пути (`document_types`,
+#: `projects`) зафиксированы явным перечнем `FAIL_OPEN` — гвард для них
+#: fail-open по устройству, и это не ослабляет 18 остальных проверок.
+#: 15 / 121 → 14 / 120.
+BASELINE_TEST_FUNCTIONS = 120
 
 
 def _test_functions(tree: ast.AST) -> int:

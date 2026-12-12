@@ -61,6 +61,33 @@ def message_payload_version(schema: str, payload: dict[str, Any]) -> str:
     return f"{schema}.{payload_digest(payload)[:12]}"
 
 
+#: Поля конверта pull-ответа К3–К5, которые меняются при каждом вызове и
+#: фактом не являются: момент формирования снимка (`generated_at`) и его
+#: собственная версия (`payload_version` — самоописание, в свой хеш не входит).
+VOLATILE_PAYLOAD_KEYS = frozenset({"generated_at", "payload_version"})
+
+
+def fact_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Факт конверта: тело без волатильных полей (§7.1 — версия на факт)."""
+    return {
+        key: value
+        for key, value in payload.items()
+        if key not in VOLATILE_PAYLOAD_KEYS
+    }
+
+
+def fact_payload_version(schema: str, payload: dict[str, Any]) -> str:
+    """Версия **факта**: `<schema>.<hash12>` канонического JSON без волатильных.
+
+    Отличие от `message_payload_version` — только в отбрасывании
+    `VOLATILE_PAYLOAD_KEYS`. Нужна приёмной стороне pull: два ответа СОД по
+    неизменным фактам отличаются лишь `generated_at`, и версия пакета вместо
+    версии факта превращала бы каждый повтор в новый ключ идемпотентности
+    (§7.1, дефект D2 живого прогона К3).
+    """
+    return message_payload_version(schema, fact_payload(payload))
+
+
 def link_idempotency_key(
     source: ExternalIdSource,
     external_id: str,

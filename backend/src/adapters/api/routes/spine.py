@@ -484,6 +484,9 @@ def _pull_result(result: Any) -> SpinePullResult:
         diagnostics=list(result.diagnostics or []),
         payload_version=result.payload_version,
         fetched_at=result.fetched_at,
+        # К3: снимок покрытия — отдельный факт, `accepted` его не считает
+        # (§5.8.1, дефект N2 прогона К3). У К4/К5 поля в результате нет.
+        coverage_stored=getattr(result, "coverage_stored", None),
     )
 
 

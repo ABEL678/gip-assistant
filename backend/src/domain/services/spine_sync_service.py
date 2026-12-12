@@ -118,6 +118,8 @@ from backend.src.domain.value_objects.spine import (
     K2PushResult,
     call_key_for,
     canonical_json,
+    fact_payload,
+    fact_payload_version,
     link_idempotency_key,
     message_payload_version,
     payload_digest,
@@ -953,12 +955,15 @@ class SpineSyncService:
                 duplicates += 1
 
         # Отчёт о покрытии (§5.8) — один снимок на **этап**, по образцу К4:
-        # `external_id` = id этапа, версия — всего ответа (правило 3 §5.8:
-        # смена области меняет версию снимка, даже если комплекты не менялись).
+        # `external_id` = id этапа, версия — версия факта (правило 3 §5.8:
+        # смена области меняет версию снимка, даже если комплекты не менялись;
+        # блок покрытия входит в канонический JSON факта). Версия берётся та
+        # же, что у pull'а: `generated_at` в неё не входит (§7.1), иначе
+        # холостой повтор создавал бы новый снимок.
         coverage_version: str | None = None
         coverage_stored = False
         if coverage is not None:
-            coverage_version = message_payload_version(start.schema, start.body)
+            coverage_version = start.payload_version
             coverage_stored = await self._progress_repo.add_if_absent(
                 StageProgress(
                     release_stage_id=release_stage_id,
@@ -979,7 +984,7 @@ class SpineSyncService:
                     uncovered_sections=list(coverage.uncovered_sections),
                     out_of_scope_waves=coverage.out_of_scope_waves,
                     source=ExternalIdSource.SOD,
-                    payload_hash=payload_digest(start.body),
+                    payload_hash=start.payload_hash,
                     raw=dict(start.body),
                     received_at=received_at,
                 )
@@ -992,8 +997,13 @@ class SpineSyncService:
                 *[fact.external_id for fact in facts],
             ],
             payload_version=start.payload_version,
+            # `skipped` — «применять было нечего». Снимок покрытия — тоже
+            # применённый факт (§5.8), поэтому pull с пустым `increments[]`,
+            # но записанным покрытием обязан попадать в журнал как `ok`:
+            # иначе `from_sod=skipped` читается как «ничего не применено»,
+            # хотя строка `stage_progress` появилась (дефект N1 прогона К3).
             status=SpineCallStatus.SKIPPED
-            if not facts
+            if not facts and not coverage_stored
             else SpineCallStatus.OK,
             request_id=start.request_id,
         )
@@ -1040,7 +1050,7 @@ class SpineSyncService:
         if reason is not None:
             return await self._rejected_k4(start, reason)
 
-        digest = payload_digest(start.body)
+        digest = start.payload_hash or payload_digest(fact_payload(start.body))
         received_at = datetime.now(UTC)
         accepted = 0
         duplicates = 0
@@ -1830,7 +1840,21 @@ class SpineSyncService:
             return start
 
         start.body = body
-        start.payload_version = message_payload_version(response_schema, body)
+        # Версия — **на факт**, не на пакет (§7.1). Конверт pull-ответа К3–К5
+        # несёт `generated_at` (момент формирования снимка в СОД), поэтому хеш
+        # всего тела менялся при каждом запросе и повторный pull без изменений
+        # фактов создавал новый снимок в `stage_progress` (живой прогон К3,
+        # дефект D2). `fact_payload_version` убирает волатильные поля конверта
+        # (`generated_at` и сам `payload_version`) и хеширует остальное —
+        # ровно то, из чего СОД считает свой `payload_version`
+        # (`waves/domain/k3_sets.py: канонический JSON схемы, комплектов и
+        # блока покрытия, без `generated_at`), с той же канонизацией. Поэтому
+        # версия ГИП стабильна и совпадает с объявленной версией СОД. При этом
+        # ГИП считает её сам: `payload_version` конверта не принимается на
+        # веру и не подставляется вместо расчёта — иначе дефектный источник
+        # мог бы склеить разные факты под одной версией.
+        start.payload_version = fact_payload_version(response_schema, body)
+        start.payload_hash = payload_digest(fact_payload(body))
         return start
 
     async def _version_rejection(
@@ -2038,6 +2062,9 @@ class _PullStart:
     project: Project | None = None
     body: dict[str, Any] = field(default_factory=dict)
     payload_version: str | None = None
+    #: sha256 факта (тело без волатильных полей) — та же величина, по которой
+    #: посчитана `payload_version`, поэтому хеш и версия описывают одно.
+    payload_hash: str | None = None
     stage_external_id: str = ""
     rejection: str | None = None
 

@@ -8,14 +8,18 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any, get_args
 
 import pytest
 from sqlalchemy import text
 
 from backend.src.domain.value_objects.enums import SpineCallStatus, SpineContract
+from backend.src.domain.value_objects.spine import canonical_json
 from backend.src.domain.value_objects.spine_pull import (
     KNOWN_K3_SECTION_STATES,
+    PULL_STATUS_DUPLICATE,
+    PULL_STATUS_OK,
     PULL_STATUS_REJECTED,
     K3SectionState,
 )
@@ -315,6 +319,83 @@ async def test_repeat_coverage_does_not_duplicate_snapshot(spine_session):
     assert first.coverage_stored is True
     assert second.coverage_stored is False
     assert len(await _coverage_rows(bundle, stage.id)) == 1
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_new_generated_at_does_not_create_new_snapshot(spine_session):
+    """D2: версия — на факт, не на пакет (§7.1).
+
+    Живой прогон К3 дал два снимка покрытия по одному и тому же факту:
+    повторный pull приходил с новым `generated_at`, и версия, посчитанная от
+    всего тела, отличалась. Здесь факт тот же, отличается только момент
+    формирования снимка в СОД.
+    """
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+
+    first_body = k3_with_coverage(project.code)
+    first_body["generated_at"] = "2026-12-12T19:43:56.604398Z"
+    sod.bodies["/increments/"] = first_body
+    first = await bundle.sync.pull_k3(stage.id)
+
+    second_body = k3_with_coverage(project.code)
+    second_body["generated_at"] = "2026-12-12T19:44:12.130893Z"
+    sod.bodies["/increments/"] = second_body
+    second = await bundle.sync.pull_k3(stage.id)
+
+    assert first.coverage_stored is True
+    assert second.coverage_stored is False
+    assert second.status == PULL_STATUS_DUPLICATE
+    # Одна строка-снимок покрытия: 1 комплект (`INC-1`) + покрытие этапа.
+    assert len(await _coverage_rows(bundle, stage.id)) == 1
+    assert await _count_progress(bundle, stage.id) == 2
+    # Версия — по формуле контракта `<schema>.<sha256(canonical_json факта)
+    # [:12]>`; факт — тело без `generated_at`. Величина получена здесь
+    # независимо от кода сервиса, поэтому совпадение с версией СОД
+    # (`k3-sets-v1.3480ef78bdcf` в живом прогоне) — проверка, а не тавтология.
+    fact = {
+        key: value
+        for key, value in second_body.items()
+        if key != "generated_at"
+    }
+    expected = (
+        "k3-sets-v1."
+        + hashlib.sha256(
+            canonical_json(fact).encode("utf-8")
+        ).hexdigest()[:12]
+    )
+    assert first.payload_version == second.payload_version == expected
+    assert first.coverage_version == second.coverage_version == expected
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_coverage_without_increments_logged_as_applied(spine_session):
+    """N1/N2: покрытие без комплектов — применение, а не «skipped».
+
+    Живая проба (а) прогона К3: `increments[]` пуст, блок покрытия записан, а
+    `spine_call_log.from_sod` получил `skipped` — для наблюдателя это «ничего
+    не применено». `accepted` считает только комплекты (§5.8.1), поэтому факт
+    применения покрытия должен быть виден отдельным полем ответа.
+    """
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    body = k3_with_coverage(
+        project.code, coverage_block(applied=False, uncovered=[])
+    )
+    body["increments"] = []
+    sod.bodies["/increments/"] = body
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == PULL_STATUS_OK
+    assert result.accepted == 0
+    assert result.coverage_stored is True
+    assert len(await _coverage_rows(bundle, stage.id)) == 1
+    logs = await _from_sod(bundle)
+    assert logs
+    assert logs[0].status is SpineCallStatus.OK
 
 
 @pytest.mark.asyncio(loop_scope="function")

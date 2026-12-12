@@ -136,6 +136,12 @@ class SpinePullResult(BaseModel):
     diagnostics: list[str] = Field(default_factory=list)
     payload_version: str | None = None
     fetched_at: datetime | None = None
+    #: Только К3: применён ли **снимок покрытия** этим вызовом (`None` — у
+    #: К4/К5 и у ответов без блока покрытия). `accepted` считает только факты
+    #: комплектов (§5.8.1), поэтому `accepted=0` при `coverage_stored=true`
+    #: читается как «комплекты не менялись, покрытие записано», а не
+    #: «блок покрытия отвергнут» (дефект N2 прогона К3).
+    coverage_stored: bool | None = None
 
 
 class StageProgressRead(BaseModel):

@@ -45,7 +45,6 @@ _AUTH_HELPER = "apply_auth_overrides"
 # `enforce_ownership`. Менять только осознанно: рост — новая слепая зона,
 # снижение — долг закрыт, и об этом надо сказать в отчёте.
 GUARD_STUB_MODULES = {
-    "test_actions_routes.py": 7,
     "test_agents_routes.py": 10,
     "test_decisions_routes.py": 9,
     "test_document_versions_routes.py": 7,
@@ -77,7 +76,7 @@ GUARD_STUB_MODULES = {
 #: относится; вынесена в `test_storage_port_contract.py` (вне реестра).
 #: `test_document_versions_routes.py` 8 → 7 тест-функций, 17 модулей,
 #: 133 → 132.
-BASELINE_MODULES = 11
+BASELINE_MODULES = 10
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
 #: проверяет именно отсутствие 403 по роли — то есть заглушка гварда не влияет
@@ -168,7 +167,15 @@ BASELINE_MODULES = 11
 #: кейсами на ветки `document_id`, `revision_id` (включая `/changes` и
 #: `/stop-flags`) и `change_id` (участник → 200/201, чужой → 404 с
 #: `NOT_FOUND_DETAIL`) и мета-тестом «гвард не заглушён». 12 / 107 → 11 / 97.
-BASELINE_TEST_FUNCTIONS = 97
+#: 05.07.2026 (долг №1, батч 4, ветка fix/gip-isolation-batch4), шаг 1: из
+#: реестра выбыл `test_actions_routes.py` (7) — модуль переведён на живой
+#: гвард с парными кейсами на ветки `project_id` (список/создание),
+#: `task_id` (действия задачи) и `action_id` (чтение/правка/удаление)
+#: (участник → 200/201/204, чужой → 404 с `NOT_FOUND_DETAIL`) и мета-тестом
+#: «гвард не заглушён». 11 / 97 → 10 / 90. Доказательство — мутации M1
+#: (`ensure_access` → `return`) и M2 (404 гварда → 200) в записке
+#: `_analysis/gip_debt1_batch4.md`.
+BASELINE_TEST_FUNCTIONS = 90
 
 
 def _test_functions(tree: ast.AST) -> int:
@@ -207,7 +214,7 @@ def _guard_stub_modules() -> dict[str, int]:
 def test_detector_finds_known_stub_modules():
     """Скан видит долг (иначе метрика «0 модулей» означала бы сломанный скан)."""
     found = _guard_stub_modules()
-    assert "test_actions_routes.py" in found, (
+    assert "test_decisions_routes.py" in found, (
         "модуль на apply_auth_overrides не найден — сломан детектор, "
         f"а не долг: {sorted(found)}"
     )

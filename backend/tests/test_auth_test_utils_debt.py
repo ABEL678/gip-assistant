@@ -52,7 +52,6 @@ GUARD_STUB_MODULES = {
     "test_decision_norms_routes.py": 5,
     "test_decisions_routes.py": 9,
     "test_document_versions_routes.py": 8,
-    "test_goals_routes.py": 18,
     "test_norms_routes.py": 6,
     "test_project_standards_routes.py": 7,
     "test_release_stage_read_routes.py": 5,
@@ -66,16 +65,16 @@ GUARD_STUB_MODULES = {
     "test_spine_routes.py": 6,
 }
 
-#: 2026-07-05, пилот долга №1 (ветка fix/gip-isolation-pilot), шаги 1–2:
-#: `test_projects_routes.py` (4) и `test_premises_routes.py` (15) переведены
-#: на живой `enforce_ownership` — 21 → 19 модулей, 178 → 159 тест-функций.
-#: Модули больше не строят приложение с заглушённым гвардом: подменяются
-#: только актор, сессия и репозитории, которые гвард читает, а отказ изоляции
-#: проверяется парными кейсами (участник → 200 / чужой → 404 с телом
-#: `NOT_FOUND_DETAIL`) плюс мета-тестом «гвард не заглушён». Доказательство —
-#: мутации M1–M3 в записке пилота (`_analysis/gip_debt1_pilot.md`): тесты
-#: падают при снятой защите.
-BASELINE_MODULES = 19
+#: 2026-07-05, пилот долга №1 (ветка fix/gip-isolation-pilot), шаги 1–3:
+#: `test_projects_routes.py` (4), `test_premises_routes.py` (15) и
+#: `test_goals_routes.py` (18) переведены на живой `enforce_ownership` —
+#: 21 → 18 модулей, 178 → 141 тест-функция. Модули больше не строят
+#: приложение с заглушённым гвардом: подменяются только актор, сессия и
+#: репозитории, которые гвард читает, а отказ изоляции проверяется парными
+#: кейсами (участник → 200 / чужой → 404 с телом `NOT_FOUND_DETAIL`) плюс
+#: мета-тестом «гвард не заглушён». Доказательство — мутации M1–M3 в записке
+#: пилота (`_analysis/gip_debt1_pilot.md`): тесты падают при снятой защите.
+BASELINE_MODULES = 18
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
 #: проверяет именно отсутствие 403 по роли — то есть заглушка гварда не влияет
@@ -105,11 +104,12 @@ BASELINE_MODULES = 19
 #: исход отказа и не рапортует ложное «в очереди». Гвард заглушён так же, как
 #: в остальных кейсах модуля (изоляция не измеряется), поэтому 175 → 178
 #: тест-функций, модулей по-прежнему 21.
-#: 05.07.2026 (пилот долга №1, шаги 1–2): `test_projects_routes.py` (4) и
-#: `test_premises_routes.py` (15) вышли из реестра — 178 → 159 тест-функций,
-#: 21 → 19 модулей. Гвард в них живой, изоляция проверяется парными кейсами;
-#: доказательство — мутации M1–M3 (записка `_analysis/gip_debt1_pilot.md`).
-BASELINE_TEST_FUNCTIONS = 159
+#: 05.07.2026 (пилот долга №1, шаги 1–3): `test_projects_routes.py` (4),
+#: `test_premises_routes.py` (15) и `test_goals_routes.py` (18) вышли из
+#: реестра — 178 → 141 тест-функция, 21 → 18 модулей. Гвард в них живой,
+#: изоляция проверяется парными кейсами; доказательство — мутации M1–M3
+#: (записка `_analysis/gip_debt1_pilot.md`).
+BASELINE_TEST_FUNCTIONS = 141
 
 
 def _test_functions(tree: ast.AST) -> int:

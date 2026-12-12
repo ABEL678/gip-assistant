@@ -2,6 +2,14 @@
 
 Используем httpx.AsyncClient + AsyncFixtures для обхода проблемы
 FastAPI 0.143.x + TestClient (middleware не инициализирует AsyncExitStack).
+
+Пилот долга №1: гвард (`enforce_ownership`) здесь **живой**, общего хелпера
+`apply_auth_overrides` в модуле нет — ни в бизнес-кейсах, ни в интеграционном
+классе на живой БД. Подменены только актор, сессия и репозитории, которые
+читает гвард; решение о доступе принимает доменная политика
+(`domain/services/project_access.py`). Кейсы ниже проверяют ветки гварда
+`goal_id` (GET/PATCH/DELETE/validate) и `project_id` (список/создание)
+парно: «участник → 200 / чужой → 404».
 """
 
 from datetime import UTC, date, datetime
@@ -12,13 +20,180 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from backend.src.adapters.api import dependencies as deps
+from backend.src.adapters.api.access import (
+    NOT_FOUND_DETAIL,
+    enforce_ownership,
+    require_permission,
+)
+from backend.src.adapters.api.dependencies import get_current_user
+from backend.src.adapters.api.routes.goals import router as goals_router
 from backend.src.application.dto.protocol_summary import ProtocolSummary
 from backend.src.application.dto.similarity_link import SimilarityLink
 from backend.src.application.dto.validation_result import (
     ValidationResult,
 )
-from backend.src.domain.value_objects.enums import GoalState, PremiseCategory, VerificationStatus
-from backend.tests.auth_test_utils import apply_auth_overrides
+from backend.src.domain.entities.project import Project
+from backend.src.domain.entities.project_member import ProjectMember
+from backend.src.domain.entities.user import User
+from backend.src.domain.value_objects.enums import (
+    GoalState,
+    PremiseCategory,
+    ProjectMemberRole,
+    UserRole,
+    VerificationStatus,
+)
+from backend.tests.auth_test_utils import TEST_USER
+
+# Роль участника в изоляционных кейсах — ГИП: порядок зависимостей
+# `[*AUTH_GUARDED, *ROLE_GUARD]`, поэтому с ролью ниже ГИП парный
+# положительный кейс ловил бы 403 от ролевого гейта, а негативный — 403
+# вместо 404 от гварда (риск 6 отчёта по инвентаризации).
+ACTOR_ROLE = UserRole.GIP
+
+#: (метод, суффикс пути, JSON-тело, ожидаемый код для участника) — операции
+#: над целью (ветка гварда `goal_id`).
+GOAL_OPERATIONS = [
+    ("GET", "", None, 200),
+    ("PATCH", "", {"formulation": "Обновлённая цель", "state": "in_progress"}, 200),
+    ("DELETE", "", None, 204),
+    ("POST", "/validate", None, 200),
+]
+
+#: Те же операции над целями проекта (ветка гварда `project_id`).
+PROJECT_GOAL_OPERATIONS = [
+    ("GET", "", None, 200),
+    (
+        "POST",
+        "",
+        {
+            "formulation": "Новая цель",
+            "premise_ids": [],
+            "deadline": None,
+            "responsible_id": None,
+            "priority": 1,
+            "state": "plan",
+            "verification_status": "requires_check",
+            "created_by": None,
+        },
+        201,
+    ),
+]
+
+
+async def _empty_session():
+    """Сессия-заглушка: гварду в этих кейсах БД не нужна."""
+    yield None
+
+
+def _project(project_id: UUID) -> Project:
+    return Project(
+        id=project_id,
+        name="P",
+        code="P",
+        owner_user_id=uuid4(),
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+
+def _project_repo_stub() -> AsyncMock:
+    """Репозиторий проекта для гварда: проект с запрошенным id существует."""
+
+    async def _get_by_id(project_id):
+        return _project(project_id)
+
+    return AsyncMock(get_by_id=AsyncMock(side_effect=_get_by_id))
+
+
+def _member_repo_stub(member_project_id: UUID | None) -> AsyncMock:
+    """Членство только в проекте `member_project_id`.
+
+    Ключ по id проекта — предмет проверки, а не подгонка: фейк, начавший
+    отдавать членство на любой проект (мутация M3), обязан ронять негативные
+    кейсы. `None` — «членства нет нигде».
+    """
+
+    async def _get_by_project_and_user(project_id, user_id):
+        if member_project_id is not None and project_id == member_project_id:
+            return ProjectMember(
+                project_id=project_id,
+                user_id=user_id,
+                role_in_project=ProjectMemberRole.GIP,
+            )
+        return None
+
+    return AsyncMock(
+        get_by_project_and_user=AsyncMock(side_effect=_get_by_project_and_user)
+    )
+
+
+def _goal_repo_stub(goal=None) -> AsyncMock:
+    """Репозиторий цели для гварда.
+
+    `goal` задан — гвард видит ровно эту цель (так проверяется отказ по её
+    проекту); иначе цель «существует» с запрошенным id — бизнес-кейсы модуля
+    проверяют сервис, а не отсутствие строки.
+    """
+    if goal is not None:
+        return AsyncMock(get_by_id=AsyncMock(return_value=goal))
+
+    async def _get_by_id(goal_id):
+        return _make_goal(id=goal_id)
+
+    return AsyncMock(get_by_id=AsyncMock(side_effect=_get_by_id))
+
+
+def _app(
+    *,
+    goal_service,
+    goal_proposal_service,
+    validator_service,
+    similarity_service,
+    protocol_service,
+    actor: User = TEST_USER,
+    member_project_id: UUID | None = None,
+    goal=None,
+) -> FastAPI:
+    """Приложение из роутера целей с живым гвардом и моками сервисов."""
+    from backend.src.adapters.api.dependencies import (
+        get_goal_proposal_service,
+        get_goal_service,
+        get_goal_validator_service,
+        get_goal_validators,
+        get_proposal_protocol_service,
+        get_similarity_matrix_service,
+    )
+
+    app = FastAPI()
+    app.include_router(goals_router)
+
+    app.dependency_overrides[get_current_user] = lambda: actor
+    app.dependency_overrides[deps.get_db_session] = _empty_session
+    app.dependency_overrides[deps.get_project_repo] = _project_repo_stub
+    app.dependency_overrides[deps.get_project_member_repo] = lambda: (
+        _member_repo_stub(member_project_id)
+    )
+    app.dependency_overrides[deps.get_goal_repo] = lambda: _goal_repo_stub(goal)
+
+    app.dependency_overrides[get_goal_service] = lambda: goal_service
+    app.dependency_overrides[get_goal_proposal_service] = lambda: (
+        goal_proposal_service
+    )
+    app.dependency_overrides[get_goal_validator_service] = lambda: validator_service
+    app.dependency_overrides[get_similarity_matrix_service] = lambda: (
+        similarity_service
+    )
+    app.dependency_overrides[get_proposal_protocol_service] = lambda: protocol_service
+    app.dependency_overrides[get_goal_validators] = lambda: [validator_service]
+    return app
+
+
+async def _request(app: FastAPI, method: str, path: str, body=None):
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        return await client.request(method, path, json=body)
 
 
 def _make_goal(
@@ -167,27 +342,13 @@ class TestGoalsRoutes:
         mock_protocol_service,
     ):
         """Создаём AsyncClient с моками зависимостей."""
-        from backend.src.adapters.api.dependencies import (
-            get_goal_proposal_service,
-            get_goal_service,
-            get_goal_validator_service,
-            get_goal_validators,
-            get_proposal_protocol_service,
-            get_similarity_matrix_service,
+        app = _app(
+            goal_service=mock_goal_service,
+            goal_proposal_service=mock_goal_proposal_service,
+            validator_service=mock_validator_service,
+            similarity_service=mock_similarity_service,
+            protocol_service=mock_protocol_service,
         )
-        from backend.src.adapters.api.routes.goals import router as goals_router
-
-        app = FastAPI()
-        app.include_router(goals_router)
-        apply_auth_overrides(app)
-
-        # Мокируем зависимости
-        app.dependency_overrides[get_goal_service] = lambda: mock_goal_service
-        app.dependency_overrides[get_goal_proposal_service] = lambda: mock_goal_proposal_service
-        app.dependency_overrides[get_goal_validator_service] = lambda: mock_validator_service
-        app.dependency_overrides[get_similarity_matrix_service] = lambda: mock_similarity_service
-        app.dependency_overrides[get_proposal_protocol_service] = lambda: mock_protocol_service
-        app.dependency_overrides[get_goal_validators] = lambda: [mock_validator_service]
 
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as ac:
@@ -486,6 +647,213 @@ class TestGoalsRoutes:
         assert response.status_code == 200
         assert response.json()["total"] == 0
 
+    # ============================================================
+    # Изоляция цели по членству (пилот долга №1)
+    # ============================================================
+
+    def test_guard_is_not_stubbed(
+        self,
+        mock_goal_service,
+        mock_goal_proposal_service,
+        mock_validator_service,
+        mock_similarity_service,
+        mock_protocol_service,
+    ):
+        """Защита от повторной тихой заглушки гварда (долг №1, п.4).
+
+        Кейс падает, если кто-то снова наденет общий хелпер-заглушку или
+        снимет гвард с роутера: тогда изоляционные кейсы снова ничего не
+        докажут.
+        """
+        app = _app(
+            goal_service=mock_goal_service,
+            goal_proposal_service=mock_goal_proposal_service,
+            validator_service=mock_validator_service,
+            similarity_service=mock_similarity_service,
+            protocol_service=mock_protocol_service,
+        )
+
+        assert enforce_ownership not in app.dependency_overrides
+        assert require_permission not in app.dependency_overrides
+        router_guards = {item.dependency for item in goals_router.dependencies}
+        assert enforce_ownership in router_guards, (
+            "роутер целей потерял гвард изоляции: изоляционные кейсы модуля "
+            "перестанут что-либо доказывать"
+        )
+
+    async def test_foreign_project_goal_404(
+        self,
+        mock_goal_service,
+        mock_goal_proposal_service,
+        mock_validator_service,
+        mock_similarity_service,
+        mock_protocol_service,
+    ):
+        """Чужая цель не видна и не меняется: 404 с телом гварда.
+
+        Сервисы-моки отдают «найденную» цель, поэтому при снятой или
+        подменённой защите кейс получает 200/204 и падает — он измеряет
+        именно отказ гварда (мутации M1–M3).
+        """
+        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        own_project_id = uuid4()
+        foreign_project_id = uuid4()
+        goal = _make_goal(project_id=foreign_project_id)
+        mock_goal_service.get.return_value = goal
+        mock_goal_service.update.return_value = goal
+        mock_validator_service.validate.return_value = ValidationResult(
+            goal_id=goal.id,
+            verification_status=VerificationStatus.CONFIRMED,
+        )
+        app = _app(
+            goal_service=mock_goal_service,
+            goal_proposal_service=mock_goal_proposal_service,
+            validator_service=mock_validator_service,
+            similarity_service=mock_similarity_service,
+            protocol_service=mock_protocol_service,
+            actor=actor,
+            member_project_id=own_project_id,
+            goal=goal,
+        )
+
+        for method, suffix, body, _ in GOAL_OPERATIONS:
+            response = await _request(
+                app, method, f"/api/goals/{goal.id}{suffix}", body
+            )
+            assert response.status_code == 404, (method, response.text)
+            assert response.json()["detail"] == NOT_FOUND_DETAIL, method
+
+    @pytest.mark.parametrize("method,suffix,body,expected", GOAL_OPERATIONS)
+    async def test_member_project_goal_allowed(
+        self,
+        method,
+        suffix,
+        body,
+        expected,
+        mock_goal_service,
+        mock_goal_proposal_service,
+        mock_validator_service,
+        mock_similarity_service,
+        mock_protocol_service,
+    ):
+        """Парный кейс: участник проекта проходит те же операции над целью."""
+        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        project_id = uuid4()
+        goal = _make_goal(project_id=project_id)
+        mock_goal_service.get.return_value = goal
+        mock_goal_service.update.return_value = goal
+        mock_validator_service.validate.return_value = ValidationResult(
+            goal_id=goal.id,
+            verification_status=VerificationStatus.CONFIRMED,
+        )
+        app = _app(
+            goal_service=mock_goal_service,
+            goal_proposal_service=mock_goal_proposal_service,
+            validator_service=mock_validator_service,
+            similarity_service=mock_similarity_service,
+            protocol_service=mock_protocol_service,
+            actor=actor,
+            member_project_id=project_id,
+            goal=goal,
+        )
+
+        response = await _request(app, method, f"/api/goals/{goal.id}{suffix}", body)
+
+        assert response.status_code == expected, (method, response.text)
+
+    async def test_foreign_project_goals_list_and_create_404(
+        self,
+        mock_goal_service,
+        mock_goal_proposal_service,
+        mock_validator_service,
+        mock_similarity_service,
+        mock_protocol_service,
+    ):
+        """Список и создание целей чужого проекта — 404 от гварда."""
+        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        own_project_id = uuid4()
+        foreign_project_id = uuid4()
+        mock_goal_service.list_by_project.return_value = []
+        mock_goal_service.create.return_value = _make_goal(
+            project_id=foreign_project_id
+        )
+        app = _app(
+            goal_service=mock_goal_service,
+            goal_proposal_service=mock_goal_proposal_service,
+            validator_service=mock_validator_service,
+            similarity_service=mock_similarity_service,
+            protocol_service=mock_protocol_service,
+            actor=actor,
+            member_project_id=own_project_id,
+        )
+
+        for method, suffix, body, _ in PROJECT_GOAL_OPERATIONS:
+            response = await _request(
+                app, method, f"/api/projects/{foreign_project_id}/goals{suffix}", body
+            )
+            assert response.status_code == 404, (method, response.text)
+            assert response.json()["detail"] == NOT_FOUND_DETAIL, method
+
+    @pytest.mark.parametrize("method,suffix,body,expected", PROJECT_GOAL_OPERATIONS)
+    async def test_member_project_goals_list_and_create_allowed(
+        self,
+        method,
+        suffix,
+        body,
+        expected,
+        mock_goal_service,
+        mock_goal_proposal_service,
+        mock_validator_service,
+        mock_similarity_service,
+        mock_protocol_service,
+    ):
+        """Парный кейс: цели своего проекта доступны участнику."""
+        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        project_id = uuid4()
+        mock_goal_service.list_by_project.return_value = []
+        mock_goal_service.create.return_value = _make_goal(project_id=project_id)
+        app = _app(
+            goal_service=mock_goal_service,
+            goal_proposal_service=mock_goal_proposal_service,
+            validator_service=mock_validator_service,
+            similarity_service=mock_similarity_service,
+            protocol_service=mock_protocol_service,
+            actor=actor,
+            member_project_id=project_id,
+        )
+
+        response = await _request(
+            app, method, f"/api/projects/{project_id}/goals{suffix}", body
+        )
+
+        assert response.status_code == expected, (method, response.text)
+
+    async def test_admin_reads_foreign_goal(
+        self,
+        mock_goal_service,
+        mock_goal_proposal_service,
+        mock_validator_service,
+        mock_similarity_service,
+        mock_protocol_service,
+    ):
+        """Администратор видит чужую цель без членства (исключение политики)."""
+        admin = User(id=uuid4(), name="admin", role=UserRole.ADMIN)
+        goal = _make_goal(project_id=uuid4())
+        mock_goal_service.get.return_value = goal
+        app = _app(
+            goal_service=mock_goal_service,
+            goal_proposal_service=mock_goal_proposal_service,
+            validator_service=mock_validator_service,
+            similarity_service=mock_similarity_service,
+            protocol_service=mock_protocol_service,
+            actor=admin,
+            goal=goal,
+        )
+
+        response = await _request(app, "GET", f"/api/goals/{goal.id}")
+
+        assert response.status_code == 200, response.text
+
 
 # ============================================================
 # Интеграционные тесты с реальной БД
@@ -493,7 +861,12 @@ class TestGoalsRoutes:
 
 
 class TestGoalPremiseIdsIntegration:
-    """Интеграционные тесты: реальный FastAPI app + реальная БД."""
+    """Интеграционные тесты: реальный FastAPI app + реальная БД.
+
+    Гвард здесь тоже живой (пилот долга №1): актору выдаётся только
+    `get_current_user`, членство в созданном проекте пишет сам `ProjectService`
+    (П-1), и гвард проверяет его реальными репозиториями на той же сессии.
+    """
 
     @pytest.fixture
     async def db_session(self):
@@ -557,11 +930,10 @@ class TestGoalPremiseIdsIntegration:
 
         app = FastAPI()
         app.include_router(projects_router)
-        apply_auth_overrides(app)
         app.include_router(premises_router)
-        apply_auth_overrides(app)
         app.include_router(goals_router)
-        apply_auth_overrides(app, auth_user)
+        # Гвард живой: подменяется только актор.
+        app.dependency_overrides[get_current_user] = lambda: auth_user
 
         # Переопределяем сессию на нашу тестовую
         async def _get_db():

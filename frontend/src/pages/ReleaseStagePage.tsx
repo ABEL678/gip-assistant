@@ -239,6 +239,17 @@ export function ReleaseStagePage() {
     .filter((item) => item.contract === "K4")
     .sort((a, b) => b.received_at.localeCompare(a.received_at))[0]
 
+  // Снимок покрытия разделов (§5.8): у него заполнен `coverage_applied`,
+  // в отличие от строк комплектов К3 и снимка К4.
+  const coverageSnapshot = progress
+    .filter(
+      (item) =>
+        item.contract === "K3" &&
+        item.coverage_applied !== null &&
+        item.coverage_applied !== undefined,
+    )
+    .sort((a, b) => b.received_at.localeCompare(a.received_at))[0]
+
   const normAccepted = latestK4 ? toNumber(latestK4.norm_hours_accepted) : null
   const normTotal = latestK4 ? toNumber(latestK4.norm_hours_total) : null
   const deviationHours =
@@ -442,6 +453,47 @@ export function ReleaseStagePage() {
         </CardHeader>
         <CardContent>
           <BurnupChart progress={progress} />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Разделы в области этапа без покрытия</CardTitle>
+          <CardDescription>
+            Отчёт СОД в снимке К3 (контракт §5.8): разделы, объявленные в
+            этапе, под которые в этом выпуске не отгружается ничего
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2 text-sm">
+          {!coverageSnapshot ? (
+            <p className="text-muted-foreground">
+              Снимок покрытия не получен: выполните приём К3.
+            </p>
+          ) : coverageSnapshot.coverage_applied === false ? (
+            <p className="text-muted-foreground">
+              Область не ограничена, покрытие не считается: у этапа не задан
+              перечень разделов.
+            </p>
+          ) : (coverageSnapshot.uncovered_sections ?? []).length === 0 ? (
+            <p className="text-muted-foreground">
+              Все разделы области покрыты выпуском.
+            </p>
+          ) : (
+            <ul className="flex flex-wrap gap-2">
+              {coverageSnapshot.uncovered_sections.map((code) => (
+                <li key={code}>
+                  <Badge className={STATUS_TONE.warning}>{code}</Badge>
+                </li>
+              ))}
+            </ul>
+          )}
+          {coverageSnapshot && (coverageSnapshot.out_of_scope_waves ?? 0) > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Циклов этапа вне объявленной области:{" "}
+              {coverageSnapshot.out_of_scope_waves} — не отвязаны, показаны
+              отдельно (§5.3.1)
+            </p>
+          )}
         </CardContent>
       </Card>
 

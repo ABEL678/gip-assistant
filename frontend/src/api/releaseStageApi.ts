@@ -175,11 +175,27 @@ export interface StageProgress {
   forecast_generated_at: string | null
   plan_deviation_norm_hours: DecimalLike | null
   plan_deviation_days: number | null
+  /** Отчёт о покрытии разделов К3 (§5.8): null — строка не снимок покрытия. */
+  coverage_applied: boolean | null
+  section_scope: string[] | null
+  section_coverage: SectionCoverageRow[] | null
+  uncovered_sections: string[]
+  out_of_scope_waves: number | null
   source: string
   payload_version: string
   received_at: string
   created_at?: string | null
   updated_at?: string | null
+}
+
+/** Строка `section_coverage[]` контракта К3 (§5.8.1). */
+export interface SectionCoverageRow {
+  code: string
+  section_state: string
+  waves_count: number
+  increments_count: number
+  accepted_count: number
+  has_gap: boolean
 }
 
 export interface PresentationRemark {

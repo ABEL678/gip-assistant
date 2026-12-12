@@ -408,3 +408,105 @@ async def test_full_coverage_rows_accepted(spine_session):
     assert stored[-1].section_scope == ["АР", "КР"]
     assert stored[-1].section_coverage is not None
     assert [row["code"] for row in stored[-1].section_coverage] == ["АР", "КР"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_applied_with_empty_scope_rejected_with_body(spine_session):
+    """ГИП-4: `coverage_applied=true` + `section_scope=[]` — отказ, тело в журнале.
+
+    Конверт «область применена и она пуста» самопротиворечив: до правки
+    разбор ловил только `null`, пустой список проходил, проверка полноты
+    (`missing=[]`) пропусков не находила, и снимок принимался с пустой
+    областью — тот же ложный успех, ради устранения которого вводилась П5.
+    """
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    rows: list[dict[str, Any]] = []
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code,
+        coverage_block(applied=True, scope=[], rows=rows, uncovered=[]),
+    )
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == PULL_STATUS_REJECTED
+    # Сообщение называет поле и фактическое значение.
+    assert "section_scope" in result.diagnostics[0]
+    assert "[]" in result.diagnostics[0]
+    assert await _count_progress(bundle, stage.id) == 0
+    logs = await _from_sod(bundle)
+    assert logs[0].status is SpineCallStatus.FAILED
+    assert "section_scope" in (logs[0].error or "")
+    # Тело ответа сохранено целиком — тем же механизмом, что для §5.8.1 п. 4.
+    assert logs[0].response_body is not None
+    assert logs[0].response_body["coverage_applied"] is True
+    assert logs[0].response_body["section_scope"] == []
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_applied_with_non_empty_scope_accepted(spine_session):
+    """ГИП-4 (б): `applied=true` + непустой `section_scope` — проходит."""
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code, coverage_block(scope=["АР", "КР"])
+    )
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == "ok"
+    assert result.coverage is not None
+    assert result.coverage.coverage_applied is True
+    assert result.coverage.section_scope == ["АР", "КР"]
+    stored = await _coverage_rows(bundle, stage.id)
+    assert len(stored) == 1
+    assert stored[0].coverage_applied is True
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_not_applied_with_null_scope_accepted(spine_session):
+    """ГИП-4 (в): `applied=false` + `section_scope=null` — штатный конверт."""
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code,
+        coverage_block(applied=False, scope=None, uncovered=[]),
+    )
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == "ok"
+    assert result.coverage is not None
+    assert result.coverage.section_scope is None
+    stored = await _coverage_rows(bundle, stage.id)
+    assert len(stored) == 1
+    assert stored[0].coverage_applied is False
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_not_applied_with_empty_scope_rejected(spine_session):
+    """Обратная несогласованность: `applied=false` + `section_scope=[]` — отказ.
+
+    Пустое эхо при неприменённой области — то же противоречие с другой
+    стороны; штатный способ сказать «этап по всем разделам» — `null`.
+    """
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code,
+        coverage_block(applied=False, scope=[], uncovered=[]),
+    )
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == PULL_STATUS_REJECTED
+    assert "section_scope" in result.diagnostics[0]
+    assert await _count_progress(bundle, stage.id) == 0
+    logs = await _from_sod(bundle)
+    assert logs[0].status is SpineCallStatus.FAILED
+    assert logs[0].response_body is not None
+    assert logs[0].response_body["section_scope"] == []

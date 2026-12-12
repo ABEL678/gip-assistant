@@ -249,7 +249,9 @@ def parse_k3_coverage(
       но его отсутствие не искажает ни один факт К3, а отказ отключил бы
       синхронизацию статусов у стороны, ещё не выкатившей отчёт;
     - **внутренние противоречия** — отказ (`PullValidationError`):
-      `coverage_applied=true` без `section_scope`, `section_coverage` не
+      `coverage_applied=true` без `section_scope` или с пустым `section_scope`
+      (`[]` — «область применена и пуста»; ГИП-4), `section_scope` не `null`
+      при `coverage_applied=false`, `section_coverage` не
       `null` при `coverage_applied=false`, отрицательные счётчики,
       `has_gap` ≠ (`increments_count = 0`), нарушение правила §5.8.1 п. 4
       (`uncovered_sections` = множество кодов с `has_gap=true`) и **неполный
@@ -294,10 +296,28 @@ def parse_k3_coverage(
             "coverage_applied=true, но section_scope=null: покрытие не по чему "
             "считать (§5.8)"
         )
-    if not applied and scope is not None:
+    if applied and not scope:
+        # ГИП-4: конверт «область применена, и она пуста» самопротиворечив —
+        # это ровно та двусмысленность «ничего не выпускаем / забыли передать»,
+        # ради устранения которой вводилась П5. Симметрия с §5.2.1, где пустая
+        # область в К2 отклоняется (`422`). СОД такое состояние не отдаёт:
+        # `_scope_codes` трактует пустой перечень как «область не задана»
+        # (`if not section_scope: return None`) и ветка `section_coverage`
+        # уходит с `coverage_applied=false, section_scope=null`
+        # (`k3_sets.py`, проверено по закоммиченной версии СОД), поэтому отказ
+        # бьёт только по сторонним реализациям и по самому факту противоречия.
         raise PullValidationError(
-            "coverage_applied=false при непустом section_scope: область "
-            "объявлена, но не применена (§5.8)"
+            "coverage_applied=true, но section_scope=[] (пусто): область "
+            "объявлена применённой и пустой одновременно — покрытие считать "
+            "не по чему (§5.8, симметрично §5.2.1)"
+        )
+    if not applied and scope is not None:
+        # Обратная несогласованность: эхо области есть (в том числе пустое
+        # `[]`), а применённой области нет; `null` — единственный штатный
+        # способ сказать «этап по всем разделам» (§5.8).
+        raise PullValidationError(
+            "coverage_applied=false, но section_scope не null: область "
+            f"объявлена (section_scope={scope!r}), но не применена (§5.8)"
         )
 
     rows_raw = body.get("section_coverage")

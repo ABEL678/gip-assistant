@@ -241,13 +241,62 @@ async def test_k0_sections_isolation_by_project_code(code, expected):
     """Изоляция К0-a по коду проекта **в адресе** (вариант A).
 
     Пара «свой код → 200 / чужой код → 404»: положительный кейс падает, если
-    отказа начнут отдавать всем; негативный — если снять резолв владельца по
-    коду (мутация M1 в записке реализации). Неизвестный код гвард отдаёт тем
+    отказа начнут отдавать всем; негативный — если доменная политика
+    `ensure_access` перестанет отказывать. Неизвестный код гвард отдаёт тем
     же телом `NOT_FOUND_DETAIL`, что и чужой, — по ответу нельзя отличить
     «нет проекта» от «проект чужой» (правило П-3).
+
+    **Что этот кейс не доказывает** (аудит 15.12.2026, MAJOR-1): изоляцию
+    именно гварда — тот же `404` отдаёт вторая линия обработчика
+    (`_project_by_code_for_access` + `_ensure_project_access`), поэтому кейс
+    зелёный при снятом гвардском резолве `project_code`. Гвард доказывает
+    `test_k0_sections_guard_alone_decides_by_project_code` ниже.
     """
     service = _SyncStub(_sections_result())
     app = _app(_user(UserRole.GIP), service)
+    async with _client(app) as client:
+        response = await client.post(
+            f"/api/spine/projects/{code}/pull/k0-sections",
+            json={"project_code": code},
+        )
+    assert response.status_code == expected, response.text
+    if expected == 404:
+        assert response.json()["detail"] == NOT_FOUND_DETAIL
+        assert service.section_calls == []
+    else:
+        assert service.section_calls == ["PRJ-1"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize("code,expected", [("PRJ-1", 200), ("FOREIGN", 404)])
+async def test_k0_sections_guard_alone_decides_by_project_code(
+    monkeypatch, code, expected
+):
+    """Изоляцию К0-a даёт **гвард**: вторая линия обработчика нейтрализована.
+
+    Аудит 15.12.2026 (MAJOR-1): негатив выше держит вторая линия
+    (`_project_by_code_for_access` + `_ensure_project_access`), поэтому снятие
+    гвардского резолва `project_code` (мутация M1a) его не роняло. Здесь вторая
+    линия — пропуск любого кода и no-op-проверка: `404` на чужой код может
+    дать только `enforce_ownership`. При отключённой ветке `project_code`
+    в гварде чужой код получает `200` и вызов СОД — кейс падает.
+    """
+    from backend.src.adapters.api.routes import spine as spine_routes
+
+    service = _SyncStub(_sections_result())
+    app = _app(_user(UserRole.GIP), service)
+
+    async def _pass_any_code(project_code, user, project_repo, member_repo):
+        return SimpleNamespace(id=uuid4(), code=project_code)
+
+    async def _noop(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(
+        spine_routes, "_project_by_code_for_access", _pass_any_code
+    )
+    monkeypatch.setattr(spine_routes, "_ensure_project_access", _noop)
+
     async with _client(app) as client:
         response = await client.post(
             f"/api/spine/projects/{code}/pull/k0-sections",

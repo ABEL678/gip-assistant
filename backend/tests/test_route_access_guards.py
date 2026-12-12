@@ -375,15 +375,32 @@ def test_no_ownership_inventory_size():
     сверху (`/assignments`) перестало быть исключением по той же причине
     (гвард научился разрешать `project_code`), поэтому из
     `UNGUARDED_PATH_PARAMS` ушла пара `("project_code", …/assignments)`:
-    3 → 2. Сокращение перечня — не подгонка: пункты ушли вместе с
-    доказательством (негативы «чужой project_code → 404 + `NOT_FOUND_DETAIL`»
-    на живом гварде, мутации M1/M3 в `_analysis/gip_spine_addressing_impl.md`).
+    **4 → 3** (на `main` = `f4ebf07` было четыре пары: `code` в
+    `/api/document-types/by-code/{code}`, `document_type_id` в
+    `/api/document-types/{document_type_id}`, `member_id` в
+    `/api/projects/{project_id}/members/{member_id}` и ушедшая
+    `project_code`; аудит 15.12.2026, MAJOR-3: прежняя запись «3 → 2» была
+    неверной и вводила следующий аудит в заблуждение). Сокращение перечня —
+    не подгонка: пункты ушли вместе с доказательством (негативы «чужой
+    project_code → 404 + `NOT_FOUND_DETAIL`» на живом гварде,
+    `test_spine_pull_routes.py::test_guard_alone_decides_by_project_code`).
+
+    Число пар проверяется машинно (`len(UNGUARDED_PATH_PARAMS) == 3`): цифра
+    в прозе и в `docs/context/TASKS.md` не должна расходиться с фактом.
     """
     without_param = _routes_without_ownership_param()
     assert len(without_param) == len(NO_OWNERSHIP_PARAM_ROUTES) == 17, (
         f"маршрутов без параметра владения: {len(without_param)}, "
         f"пунктов инвентаризации: {len(NO_OWNERSHIP_PARAM_ROUTES)} — "
         "обновите NO_OWNERSHIP_PARAM_ROUTES и пересмотрите решения R3.1"
+    )
+    # Размер реестра исключений зафиксирован: 4 → 3 после перевода
+    # `…/assignments` на гвардский `project_code` (MAJOR-3 аудита 15.12.2026).
+    assert len(UNGUARDED_PATH_PARAMS) == 3, (
+        f"пар в UNGUARDED_PATH_PARAMS: {len(UNGUARDED_PATH_PARAMS)}, "
+        "ожидалось 3 (code, document_type_id, member_id) — обновите число "
+        "в докстринге и в docs/context/TASKS.md, если исключение добавлено "
+        "или снято осознанно"
     )
     pending = [
         key

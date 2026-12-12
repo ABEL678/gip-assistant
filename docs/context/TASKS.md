@@ -1116,7 +1116,23 @@ DecisionLink), не смешиваются с 6.11a–e.
   200) и мета-тест «гвард не заглушён». Реестр
   `test_auth_test_utils_debt.py`: **3 модуля / 27 функций → 0 / 0**.
   `test_route_access_guards.py`: `NO_OWNERSHIP_PARAM_ROUTES` 22 → 17,
-  `UNGUARDED_PATH_PARAMS` 3 → 2 (пара `assignments` ушла — гвард понимает код).
+  `UNGUARDED_PATH_PARAMS` **4 → 3** (пара `assignments` ушла — гвард понимает
+  код; на `main` = `f4ebf07` было четыре пары, аудит 15.12.2026, MAJOR-3:
+  прежняя запись «3 → 2» была неверной). Число пар теперь проверяется
+  машинно (`assert len(UNGUARDED_PATH_PARAMS) == 3`).
+- ✅ **Правки по вердикту аудита 15.12.2026 (CHANGES REQUIRED, 4 MAJOR).**
+  MAJOR-1: тесты доказательства гварда отделены от второй линии —
+  `test_spine_pull_routes.py::test_guard_alone_decides_by_project_code` и
+  `test_project_by_code_resolver_direct`, `test_spine_k0_routes.py::
+  test_k0_sections_guard_alone_decides_by_project_code` (при нейтрализованной
+  второй линии 404 на чужой код может дать только `enforce_ownership`;
+  падают при снятом резолве `project_code` — мутация M1a). MAJOR-2:
+  `test_pull_stage_of_other_project_404_member_of_both` — актор участник
+  **обоих** проектов, чужой этап в адресе своего проекта → 404 (падает при
+  снятии сверки «этап ∈ проект адреса», мутация M2), рядом позитив «свой
+  этап → 200». Докстринги прежних негативов исправлены: они доказывают
+  доменную политику, а не проводку гварда. MAJOR-4 — отдельным коммитом
+  `1f089e7` (уникальность `projects.code`).
 - ✅ **Фронтенд:** `PULL_PATHS`/`pullContract(projectCode, stageId, contract)`/
   `usePullContract(projectCode, stageId)` + код проекта на странице этапа
   (`projectsApi.getById`, кэш общий с `ProjectPage`); `tsc -b` и `vite build`

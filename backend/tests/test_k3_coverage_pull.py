@@ -14,7 +14,11 @@ from typing import Any, get_args
 import pytest
 from sqlalchemy import text
 
-from backend.src.domain.value_objects.enums import SpineCallStatus, SpineContract
+from backend.src.domain.value_objects.enums import (
+    IncrementStatus,
+    SpineCallStatus,
+    SpineContract,
+)
 from backend.src.domain.value_objects.spine import canonical_json
 from backend.src.domain.value_objects.spine_pull import (
     KNOWN_K3_SECTION_STATES,
@@ -427,6 +431,59 @@ async def test_scope_change_creates_new_coverage_version(spine_session):
     stored = await _coverage_rows(bundle, stage.id)
     assert len(stored) == 2
     assert stored[-1].section_scope == ["АР"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_increments_change_creates_new_fact_version(spine_session):
+    """Сторож состава факта: изменение `increments[]` ОБЯЗАНО дать новую версию.
+
+    Обратная сторона D2 (`test_new_generated_at_does_not_create_new_snapshot`):
+    там требуется «волатильное на версию не влияет», здесь — «факт влияет».
+    Сторож ставится на `VOLATILE_PAYLOAD_KEYS` (`value_objects/spine.py:67`):
+    если её расширят ключом, производным от комплектов (`increments` или иным
+    ключом верхнего уровня из состава факта), комплекты выпадут из хешируемого
+    факта, обновления перестанут замечаться — pull по изменённому составу
+    вернёт прежнюю версию, а прежние тесты останутся зелёными.
+
+    Мутационная проверка (выполнена): `VOLATILE_PAYLOAD_KEYS =
+    {"generated_at", "payload_version", "increments"}` роняет именно этот тест
+    на первом же `assert second.payload_version != first.payload_version`.
+    """
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    sod.bodies["/increments/"] = k3_with_coverage(project.code)
+    first = await bundle.sync.pull_k3(stage.id)
+    assert first.status == PULL_STATUS_OK
+    assert first.coverage_stored is True
+
+    # Тот же этап, тот же блок покрытия — отличается только комплект:
+    # статус `INC-1` стал `rejected`, момент смены статуса другой.
+    body = k3_with_coverage(project.code)
+    body["increments"][0]["status"] = "rejected"
+    body["increments"][0]["status_changed_at"] = "2026-06-02T09:00:00+00:00"
+    sod.bodies["/increments/"] = body
+    second = await bundle.sync.pull_k3(stage.id)
+
+    # 1. Версия факта и следующая из неё версия снимка покрытия изменились:
+    #    комплекты входят в канонический JSON факта (§7.1 контракта).
+    assert second.payload_version != first.payload_version
+    assert second.coverage_version != first.coverage_version
+    # 2. Изменение не потеряно и не превратилось в «ничего не применено».
+    assert second.status == PULL_STATUS_OK
+    assert second.accepted == 1
+    assert second.duplicates == 0
+    # 3. История строк append-only: у комплекта две версии, последняя —
+    #    своя (не версия всего факта: у комплекта собственный хеш, §5.8.1).
+    rows = await bundle.progress_repo.list_by_stage(
+        stage.id, contract=SpineContract.K3
+    )
+    inc_rows = [row for row in rows if row.external_id == "INC-1"]
+    assert len(inc_rows) == 2
+    assert inc_rows[-1].payload_version != inc_rows[0].payload_version
+    assert inc_rows[-1].increment_status is IncrementStatus.REJECTED
+    # 4. Снимок покрытия по новой версии тоже добавлен: 2 + 2 строки.
+    assert await _count_progress(bundle, stage.id) == 4
 
 
 @pytest.mark.asyncio(loop_scope="function")

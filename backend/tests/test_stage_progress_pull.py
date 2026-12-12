@@ -30,18 +30,38 @@ from backend.tests.spine_test_utils import (
 )
 
 
-async def _from_sod(bundle, contract=SpineContract.K3):
-    logs = await bundle.log_repo.list_recent(200, contract=contract)
+async def _from_sod(
+    bundle, contract=SpineContract.K3, *, external_id=None, limit=200
+):
+    """Свои строки журнала `FROM_SOD`.
+
+    `external_id` — `spine_external_id` **своего** этапа: выборка сужается до
+    строк, где этот id есть в `external_ids` (JSONB-вхождение), поэтому окно
+    `limit` перестаёт быть границей достоверности — чужие K3-строки dev-базы
+    не вытесняют свои даже при их числе >200 (долг N2 аудита изоляции).
+    Без ключа (этап не создан) остаётся окно — там его приходится брать
+    заведомо шире объёма журнала прогона (см. `_sod_log_ids`).
+    """
+    logs = await bundle.log_repo.list_recent(
+        limit, contract=contract, external_id=external_id
+    )
     return [e for e in logs if e.direction is SpineDirection.FROM_SOD]
 
 
-async def _sod_log_ids(bundle, contract=SpineContract.K3) -> set:
+async def _sod_log_ids(
+    bundle, contract=SpineContract.K3, *, external_id=None, limit=200
+) -> set:
     """id строк журнала, существовавших до действия теста.
 
     В dev-базе могут лежать чужие строки `spine_call_log` (живые прогоны),
     поэтому «своё» считаем разницей, а не абсолютным количеством.
     """
-    return {e.id for e in await _from_sod(bundle, contract)}
+    return {
+        e.id
+        for e in await _from_sod(
+            bundle, contract, external_id=external_id, limit=limit
+        )
+    }
 
 
 def _new_entries(before_ids: set, after) -> list:
@@ -73,7 +93,7 @@ async def test_pull_k3_creates_rows_and_log(spine_session):
     bundle = make_pull_bundle(spine_session, sod)
     project, stage = await _setup(bundle)
     sod.bodies["/increments/"] = k3_body(project.code, "stage-ext-1")
-    before_ids = await _sod_log_ids(bundle)
+    before_ids = await _sod_log_ids(bundle, external_id=stage.spine_external_id)
 
     result = await bundle.sync.pull_k3(stage.id)
 
@@ -88,7 +108,10 @@ async def test_pull_k3_creates_rows_and_log(spine_session):
     assert rows[0].increment_status is IncrementStatus.ACCEPTED
     assert rows[0].source.value == "sod"
 
-    own_logs = _new_entries(before_ids, await _from_sod(bundle))
+    own_logs = _new_entries(
+        before_ids,
+        await _from_sod(bundle, external_id=stage.spine_external_id),
+    )
     assert len(own_logs) == 1
     assert own_logs[0].status is SpineCallStatus.OK
 
@@ -200,7 +223,7 @@ async def test_k3_unsupported_schema_rejected(spine_session):
     assert result.status == PULL_STATUS_REJECTED
     assert "неизвестная версия схемы" in result.diagnostics[0]
     assert await _count_rows(bundle.session, stage.id) == 0
-    logs = await _from_sod(bundle)
+    logs = await _from_sod(bundle, external_id=stage.spine_external_id)
     assert logs[0].status is SpineCallStatus.FAILED
 
 
@@ -232,13 +255,16 @@ async def test_k3_version_downgrade_rejected_without_partial(spine_session):
 async def test_k3_unknown_stage_rejected(spine_session):
     sod = SodMock()
     bundle = make_pull_bundle(spine_session, sod)
-    before_ids = await _sod_log_ids(bundle)
+    # Этапа нет, поэтому своего `spine_external_id` для фильтра тоже нет:
+    # строку журнала опознаём по разнице id в окне, взятом заведомо шире
+    # журнала одного прогона (иначе окно 200 — узкое место, долг N2).
+    before_ids = await _sod_log_ids(bundle, limit=5000)
 
     result = await bundle.sync.pull_k3(uuid4())
 
     assert result.status == PULL_STATUS_REJECTED
     assert "не найден" in result.diagnostics[0]
-    own_logs = _new_entries(before_ids, await _from_sod(bundle))
+    own_logs = _new_entries(before_ids, await _from_sod(bundle, limit=5000))
     assert len(own_logs) == 1
     assert own_logs[0].status is SpineCallStatus.FAILED
 
@@ -280,7 +306,7 @@ async def test_k3_non_dict_body_rejected(spine_session):
 
     assert result.status == PULL_STATUS_REJECTED
     assert "пуст" in result.diagnostics[0]
-    logs = await _from_sod(bundle)
+    logs = await _from_sod(bundle, external_id=stage.spine_external_id)
     assert logs[0].status is SpineCallStatus.FAILED
 
 
@@ -308,11 +334,11 @@ async def test_k3_all_duplicates_writes_exactly_one_log(spine_session):
         ],
     )
     await bundle.sync.pull_k3(stage.id)
-    before = len(await _from_sod(bundle))
+    before = len(await _from_sod(bundle, external_id=stage.spine_external_id))
 
     result = await bundle.sync.pull_k3(stage.id)
 
-    after = len(await _from_sod(bundle))
+    after = len(await _from_sod(bundle, external_id=stage.spine_external_id))
     assert after - before == 1  # одна строка применения на pull
     assert result.status == "duplicate"
     assert result.duplicates == 2

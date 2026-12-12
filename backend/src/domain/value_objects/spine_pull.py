@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from backend.src.domain.value_objects.enums import (
     IncrementStatus,
@@ -28,6 +28,30 @@ PULL_STATUS_NOT_FOUND = "not_found"
 #: начиналось, но строка журнала с причиной пишется как на любой исход.
 PULL_STATUS_UNAVAILABLE = "unavailable"
 
+#: Состояние раздела в строке `section_coverage[]` К3 (§5.8.1). Значения —
+#: дословно §5.8.1 ред. 2.6; здесь, а не в `enums.SectionState`: у К0-a
+#: (`SectionState`) перечисление своё и остаётся двухэлементным.
+K3_SECTION_STATE_ACTIVE = "active"
+K3_SECTION_STATE_ARCHIVED = "archived"
+#: К3-4 вариант (б): третье состояние — раздела **нет** в актуальном составе
+#: проекта. СОД отдаёт его вместо прежней подстановки `archived`, чтобы не
+#: сообщать состояние, которого не наблюдал (§2.3, «честное отсутствие»).
+K3_SECTION_STATE_MISSING = "missing"
+
+#: Тип для аннотаций: известные значения К3. Рантайм-приём шире (см.
+#: `KNOWN_K3_SECTION_STATES`) — неизвестное значение не теряется.
+K3SectionState = Literal["active", "archived", "missing"]
+
+#: Все известные состояния. Расширять при появлении нового значения в
+#: контракте; значение вне набора принимается как есть с диагностикой.
+KNOWN_K3_SECTION_STATES: frozenset[str] = frozenset(
+    {
+        K3_SECTION_STATE_ACTIVE,
+        K3_SECTION_STATE_ARCHIVED,
+        K3_SECTION_STATE_MISSING,
+    }
+)
+
 
 @dataclass
 class K3IncrementFact:
@@ -41,12 +65,14 @@ class K3IncrementFact:
 
 @dataclass
 class K3SectionCoverage:
-    """Строка `section_coverage[]` контракта К3 (§5.8.1).
+    """Строка `section_coverage[]` контракта К3 (§5.8.1, ред. 2.6).
 
-    `section_state` — строка, а не enum: контракт задаёт два значения
-    (`active`/`archived`), но неизвестное значение не должно терять факт
-    покрытия — оно сохраняется как есть и уходит в диагностику (тот же приём,
-    что у `severity` в К5).
+    `section_state` — строка, а не enum: известные значения заданы
+    `K3SectionState` (`active`/`archived`/`missing`), но неизвестное значение
+    не должно терять факт покрытия — оно сохраняется как есть и уходит в
+    диагностику (тот же приём, что у `severity` в К5). Разбор — через
+    `KNOWN_K3_SECTION_STATES` и свойства ниже, не сравнением литералов на
+    местах.
     """
 
     code: str
@@ -55,6 +81,21 @@ class K3SectionCoverage:
     increments_count: int
     accepted_count: int
     has_gap: bool
+
+    @property
+    def section_state_known(self) -> bool:
+        """Состояние входит в известные §5.8.1 (иное — сохранено как есть)."""
+        return self.section_state in KNOWN_K3_SECTION_STATES
+
+    @property
+    def section_is_missing(self) -> bool:
+        """К3-4 (б): раздела нет в составе проекта — не «архив»."""
+        return self.section_state == K3_SECTION_STATE_MISSING
+
+    @property
+    def section_is_archived(self) -> bool:
+        """Раздел есть в проекте, но архивирован (факт наблюдаем)."""
+        return self.section_state == K3_SECTION_STATE_ARCHIVED
 
     def as_dict(self) -> dict[str, Any]:
         """Строка для JSONB-снимка: ровно поля §5.8.1, без производных."""

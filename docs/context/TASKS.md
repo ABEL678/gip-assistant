@@ -1081,6 +1081,35 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 15.12.2026 — К3-4 (ГИП-сторона): `section_state="missing"` распознаётся и показывается отдельно от `archived`
+
+Ветка `feat/gip-k3-4-missing-state` от `main` `e0c9197`. Источник —
+`_analysis/contract_gaps_package.md`, раздел К3-4 (вариант **б**: третье
+значение `missing`; решение владельца). **Только код ГИП:** текст контракта и
+эмиссия `missing` в СОД — отдельная задача, здесь не тронуты.
+
+- ✅ **Первоклассность.** `KNOWN_K3_SECTION_STATES` +
+  `K3SectionState` (`active`/`archived`/`missing`) в
+  `domain/value_objects/spine_pull.py`; свойства `section_state_known`,
+  `section_is_missing`, `section_is_archived`. Разбор в
+  `parse_k3_coverage` идёт по набору, а не по двум литералам.
+- ✅ **Терпимость сохранена (ГИП-3 = б).** Значение вне набора — по-прежнему
+  диагностика без отказа, факт сохраняется как есть; есть тест на четвёртое
+  значение. Иначе введение `missing` стало бы ломающим.
+- ✅ **UI.** `ReleaseStagePage`: у непокрытых разделов со состоянием `missing`
+  бейдж красный и явная подпись «раздел отсутствует в составе проекта»; под
+  списком — блок «Состояние разделов области» с подписями из
+  `SECTION_STATE_LABELS`/`SECTION_STATE_TONE` (`spineDictionary.ts`).
+  Неизвестное состояние выводится как есть.
+- ✅ **Арифметика не пересчитывается.** `has_gap`, `increments_count`,
+  `waves_count` приходят от СОД как есть; инвариант
+  `uncovered_sections == has_gap`-множество проверен тестом и на `missing`.
+- ✅ **Тесты.** 4 новых в `backend/tests/test_k3_coverage_pull.py`: приём и
+  сохранение `missing`; различие с `archived`; терпимость к четвёртому
+  значению; сохранность арифметики и инварианта. Полный прогон — 1846 passed.
+- ✅ `ruff check backend/` — 23 (не хуже базы), `tsc --noEmit` и
+  `npm run build` — зелёные.
+
 ### 15.12.2026 — ГИП-4 закрыт: `coverage_applied=true` с пустым эхом области отклоняется (ГИП, только приёмник)
 
 Ветка `fix/gip-4-empty-scope` от `main` `ac5688d`. Источник —

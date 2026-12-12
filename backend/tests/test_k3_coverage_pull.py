@@ -510,3 +510,172 @@ async def test_not_applied_with_empty_scope_rejected(spine_session):
     assert logs[0].status is SpineCallStatus.FAILED
     assert logs[0].response_body is not None
     assert logs[0].response_body["section_scope"] == []
+
+
+# --- К3-4 вариант (б): третье состояние `section_state="missing"` -----------
+
+
+def row(
+    code: str,
+    state: str,
+    *,
+    waves: int = 1,
+    increments: int = 0,
+    accepted: int = 0,
+) -> dict[str, Any]:
+    """Строка `section_coverage[]` с согласованным `has_gap` (§5.8.1)."""
+    return {
+        "code": code,
+        "section_state": state,
+        "waves_count": waves,
+        "increments_count": increments,
+        "accepted_count": accepted,
+        "has_gap": increments == 0,
+    }
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_missing_section_state_accepted_and_stored_as_is(spine_session):
+    """(а) `missing` — известное состояние: принимается и хранится как `missing`.
+
+    До К3-4 (б) приёмник знал два значения и складывал `missing` в
+    «неизвестные»: факт сохранялся, но диагностика не отличала новое
+    контрактное состояние от мусора. Теперь `missing` первоклассно.
+    """
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    rows = [row("КР", "missing", waves=0)]
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code,
+        coverage_block(scope=["КР"], rows=rows, uncovered=["КР"]),
+    )
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == "ok"
+    assert result.coverage is not None
+    parsed = result.coverage.section_coverage[0]
+    assert parsed.section_state == "missing"
+    # Неизвестным не считается — иначе шум в диагностике на каждом снимке.
+    assert parsed.section_state_known is True
+    assert not any(
+        "неизвестный section_state" in item for item in result.diagnostics
+    )
+
+    stored = await _coverage_rows(bundle, stage.id)
+    assert stored[0].section_coverage[0]["section_state"] == "missing"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_missing_section_state_distinct_from_archived(spine_session):
+    """(б) `missing` не сливается с `archived`: различие видно на факте."""
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    rows = [row("АР", "archived"), row("КР", "missing")]
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code,
+        coverage_block(scope=["АР", "КР"], rows=rows, uncovered=["АР", "КР"]),
+    )
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == "ok"
+    archived, missing = result.coverage.section_coverage
+    assert archived.section_is_archived is True
+    assert archived.section_is_missing is False
+    assert missing.section_is_missing is True
+    assert missing.section_is_archived is False
+    assert archived.section_state != missing.section_state
+
+    stored = (await _coverage_rows(bundle, stage.id))[0].section_coverage
+    assert [item["section_state"] for item in stored] == ["archived", "missing"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_unknown_fourth_section_state_still_tolerated(spine_session):
+    """(в) Четвёртое значение (не из §5.8.1) приём не ломает — терпимость цела.
+
+    ГИП-3 = «б»: неизвестное состояние остаётся диагностикой, а не отказом;
+    иначе введение `missing` сделало бы расширение перечисления ломающим.
+    """
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    rows = [row("КР", "dissolved", increments=1)]
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code,
+        coverage_block(scope=["КР"], rows=rows, uncovered=[]),
+    )
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == "ok"
+    assert result.coverage_stored is True
+    parsed = result.coverage.section_coverage[0]
+    assert parsed.section_state == "dissolved"
+    assert parsed.section_state_known is False
+    assert parsed.section_is_missing is False
+    assert any(
+        "неизвестный section_state 'dissolved'" in item
+        for item in result.diagnostics
+    )
+
+    stored = (await _coverage_rows(bundle, stage.id))[0].section_coverage
+    assert stored[0]["section_state"] == "dissolved"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_missing_section_state_keeps_coverage_arithmetic(spine_session):
+    """(г) Арифметика СОД не пересчитывается, инвариант `uncovered == has_gap` цел.
+
+    `missing` меняет только метку состояния: `has_gap`/`increments_count`/
+    `waves_count` приходят от СОД как есть, и правило §5.8.1 п. 4 продолжает
+    отклонять расхождение — приёмник ничего не достраивает.
+    """
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    rows = [
+        row("АР", "missing", waves=3, increments=2, accepted=1),
+        row("КР", "missing", waves=0),
+    ]
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code,
+        coverage_block(scope=["АР", "КР"], rows=rows, uncovered=["КР"]),
+    )
+
+    result = await bundle.sync.pull_k3(stage.id)
+
+    assert result.status == "ok"
+    coverage = result.coverage
+    assert coverage.uncovered_sections == ["КР"]
+    assert coverage.gapped_codes == ["КР"]
+    by_code = {item.code: item for item in coverage.section_coverage}
+    # Счётчики — ровно то, что прислал СОД.
+    assert (
+        by_code["АР"].waves_count,
+        by_code["АР"].increments_count,
+        by_code["АР"].accepted_count,
+        by_code["АР"].has_gap,
+    ) == (3, 2, 1, False)
+    assert by_code["КР"].has_gap is True
+    # Состояние `missing` не делает раздел «непокрытым» само по себе.
+    assert by_code["АР"].section_is_missing is True
+    assert by_code["АР"].has_gap is False
+
+    # Нарушение инварианта по-прежнему отказ, в том числе у `missing`.
+    broken = [
+        row("АР", "missing", waves=3, increments=2),
+        row("КР", "missing", waves=0),
+    ]
+    broken[0]["has_gap"] = True
+    sod.bodies["/increments/"] = k3_with_coverage(
+        project.code,
+        coverage_block(scope=["АР", "КР"], rows=broken, uncovered=["АР", "КР"]),
+    )
+    rejected = await bundle.sync.pull_k3(stage.id)
+
+    assert rejected.status == PULL_STATUS_REJECTED
+    assert "has_gap" in rejected.diagnostics[0]

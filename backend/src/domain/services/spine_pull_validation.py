@@ -30,6 +30,7 @@ from backend.src.domain.value_objects.spine_mirror import (
     K0SectionsSnapshot,
 )
 from backend.src.domain.value_objects.spine_pull import (
+    KNOWN_K3_SECTION_STATES,
     K3Coverage,
     K3IncrementFact,
     K3SectionCoverage,
@@ -260,8 +261,15 @@ def parse_k3_coverage(
       покрыты» стал бы ложным успехом, ради устранения которого вводилась
       проверка П5;
     - **неизвестные, но не противоречивые данные** — диагностика без отказа:
-      неизвестный `section_state`, повтор кода в `section_coverage`, код
-      строки вне эха `section_scope`.
+      `section_state` вне `KNOWN_K3_SECTION_STATES`, повтор кода в
+      `section_coverage`, код строки вне эха `section_scope`.
+
+    `section_state` разбирается по `KNOWN_K3_SECTION_STATES` (§5.8.1 ред. 2.6:
+    `active` | `archived` | `missing`). `missing` — **известное** состояние
+    (К3-4 вариант (б): раздела нет в составе проекта) и потому проходит без
+    диагностики; его различие с `archived` несёт сама строка факта, а арифметику
+    покрытия (`has_gap`, `increments_count`, `waves_count`) по-прежнему считает
+    СОД — приёмник ничего не пересчитывает.
 
     Args:
         body: Тело ответа К3.
@@ -355,7 +363,10 @@ def parse_k3_coverage(
                 raw.get("section_state"),
                 f"section_coverage[{index}].section_state",
             )
-            if state not in {"active", "archived"}:
+            if state not in KNOWN_K3_SECTION_STATES:
+                # Терпимость (ГИП-3 = «б», §2.3): неизвестное состояние не
+                # отказ — факт покрытия сохраняется как есть, случай называется
+                # в диагностике. Тот же приём, что в К5 у `severity`.
                 diagnostics.append(
                     f"section_coverage: код {code}, неизвестный section_state "
                     f"{state!r} — сохранён как есть (§5.8.1)"

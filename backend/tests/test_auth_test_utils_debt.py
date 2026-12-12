@@ -47,7 +47,6 @@ _AUTH_HELPER = "apply_auth_overrides"
 GUARD_STUB_MODULES = {
     "test_actions_routes.py": 7,
     "test_agents_routes.py": 10,
-    "test_cross_project_refs.py": 8,
     "test_decision_links_routes.py": 6,
     "test_decision_norms_routes.py": 5,
     "test_decisions_routes.py": 9,
@@ -74,7 +73,12 @@ GUARD_STUB_MODULES = {
 #: кейсами (участник → 200 / чужой → 404 с телом `NOT_FOUND_DETAIL`) плюс
 #: мета-тестом «гвард не заглушён». Доказательство — мутации M1–M3 в записке
 #: пилота (`_analysis/gip_debt1_pilot.md`): тесты падают при снятой защите.
-BASELINE_MODULES = 18
+#: 05.07.2026 (долг №1, остаток, ветка fix/gip-isolation-debt), шаг 1:
+#: `test_cross_project_refs.py` (8) выбыл из реестра — 7 из 8 кейсов сервисные
+#: (приложение не строится, заглушка гварда к ним не относилась), восьмой
+#: переведён на живой гвард без заявки на изоляцию. 18 → 17 модулей,
+#: 141 → 133 тест-функции.
+BASELINE_MODULES = 17
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
 #: проверяет именно отсутствие 403 по роли — то есть заглушка гварда не влияет
@@ -109,7 +113,7 @@ BASELINE_MODULES = 18
 #: реестра — 178 → 141 тест-функция, 21 → 18 модулей. Гвард в них живой,
 #: изоляция проверяется парными кейсами; доказательство — мутации M1–M3
 #: (записка `_analysis/gip_debt1_pilot.md`).
-BASELINE_TEST_FUNCTIONS = 141
+BASELINE_TEST_FUNCTIONS = 133
 
 
 def _test_functions(tree: ast.AST) -> int:

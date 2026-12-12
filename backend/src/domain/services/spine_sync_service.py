@@ -122,6 +122,7 @@ from backend.src.domain.value_objects.spine import (
     fact_payload_version,
     link_idempotency_key,
     message_payload_version,
+    parse_rejected_elements,
     payload_digest,
 )
 from backend.src.domain.value_objects.spine_mirror import (
@@ -155,6 +156,17 @@ logger = logging.getLogger(__name__)
 # необязательное (`section_scope`, §5.2 «Дополнение 2.1») — старый потребитель
 # без него работает как раньше, по всем разделам.
 K1_SCHEMA = "k1-backlog-v1"
+
+# Пределы длины формулировки элемента К1 (аудит К1, B2 — согласование сторон).
+# ГИП — источник истины по составу работ (§1.1): собственный предел 1000
+# символов (`application/dto/spine.py`, `String(1000)` в модели, уже введённые
+# данные им ограничены). Приёмник СОД сейчас принимает 500 и отклоняет более
+# длинные элементы проверкой полей; решение аудита — привести приёмник к 1000
+# (ревизия 2.7, миграция на стороне СОД, вне этого репозитория).
+# Сужать ГИП до 500 нельзя: легальные (по собственному API) данные стали бы
+# неотправляемыми без возможности исправить их через API (§7.1, B2 аудита).
+GIP_FORMULATION_MAX_LENGTH = 1000
+SOD_FORMULATION_MAX_LENGTH = 500
 K2_SCHEMA = "k2-stage-v1"
 K1_PATH_TEMPLATE = "/projects/{project_code}/backlog/sync/"
 K2_PATH_TEMPLATE = "/projects/{project_code}/release-stage/sync/"
@@ -390,6 +402,16 @@ class SpineSyncService:
                 diagnostics=["все элементы не изменены"],
             )
 
+        # Готовим заранее: у приёмника свой предел формулировки (аудит К1, B2),
+        # и человек должен узнать о расхождении в том же ответе, что и об
+        # успехе, а не из тихого отказа через сутки.
+        too_long = [
+            str(element["external_id"])
+            for element in changed_payload
+            if len(str(element.get("formulation") or ""))
+            > SOD_FORMULATION_MAX_LENGTH
+        ]
+
         body = {
             "payload_version": K1_SCHEMA,
             "project_code": project.code,
@@ -448,7 +470,20 @@ class SpineSyncService:
                 diagnostics=["спайн отключён"],
             )
 
-        await self._commit_links(items, registry_updates)
+        # §7.3 ред. 2.7 / аудит К1 (B1): элементы из `rejected[]` НЕ считаются
+        # доставленными. Их `payload_hash` не фиксируется, поэтому следующий
+        # проход отправит их снова; иначе `2xx` от СОД навсегда прятал бы
+        # отклонённый элемент (совпадение хеша → вечный пропуск, :375).
+        # Принятые элементы фиксируются как раньше — идемпотентность цела.
+        rejected = parse_rejected_elements(response.body)
+        rejected_ids = {record.external_id for record in rejected}
+        delivered_updates = [
+            update
+            for update in registry_updates
+            if update["external_id"] not in rejected_ids
+        ]
+        await self._commit_links(items, delivered_updates)
+
         await self._outbox_service.supersede_pending(
             SpineContract.K1,
             external_ids,
@@ -456,11 +491,33 @@ class SpineSyncService:
             mode=mode,
             decision_id=decision.id if decision else None,
         )
+        rejected_diagnostics = [record.as_diagnostic() for record in rejected]
+        if rejected:
+            logger.warning(
+                "К1: СОД отклонил %d из %d элементов — повтор обязателен: %s",
+                len(rejected),
+                len(changed_payload),
+                "; ".join(rejected_diagnostics)[:800],
+            )
+        if too_long:
+            logger.warning(
+                "К1: формулировка длиннее предела приёмника у элементов: %s",
+                ", ".join(too_long)[:400],
+            )
+            rejected_diagnostics.append(
+                "формулировка длиннее "
+                f"{SOD_FORMULATION_MAX_LENGTH} символов у элементов "
+                f"{', '.join(too_long)}: приёмник СОД отклонит их, пока предел "
+                f"не приведён к {GIP_FORMULATION_MAX_LENGTH} (ревизия 2.7) — "
+                "сократите текст или дождитесь расширения предела в СОД"
+            )
         return K1PushResult(
             status=SpineCallStatus.OK,
             external_ids=external_ids,
             call_key=call_key,
             items_sent=len(changed_payload),
+            rejected=rejected,
+            diagnostics=rejected_diagnostics,
         )
 
     def _element_payload(

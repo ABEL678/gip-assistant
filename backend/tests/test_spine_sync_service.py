@@ -46,7 +46,11 @@ from backend.src.domain.entities.external_id_link import (
     ExternalIdLink,
     ExternalIdLinkConflictError,
 )
-from backend.src.domain.ports.spine_port import SpineUnavailableError
+from backend.src.domain.ports.spine_port import (
+    SpineAttempt,
+    SpineResponse,
+    SpineUnavailableError,
+)
 from backend.src.domain.services.spine_call_service import SpineCallService
 from backend.src.domain.services.spine_outbox_service import SpineOutboxService
 from backend.src.domain.services.spine_sync_service import SpineSyncService
@@ -471,3 +475,119 @@ async def test_outbox_delivery_keeps_sod_source(bundle):
     assert len(active) == 1
     assert active[0].source == ExternalIdSource.SOD
     assert active[0].external_id == "SOD-BI-1"
+
+
+# ----------------------------------------------------------------------
+# Аудит К1 (B1): отклонённые СОД элементы не считаются доставленными
+# ----------------------------------------------------------------------
+
+
+def _partial_response(rejected: list[dict]) -> SpineResponse:
+    """Ответ приёмника `200 partial` с непустым `rejected[]` (§7.3)."""
+    return SpineResponse(
+        final_status=SpineCallStatus.OK,
+        http_status=200,
+        body={"status": "partial", "accepted": 1, "rejected": rejected},
+        error=None,
+        attempts=[
+            SpineAttempt(
+                status=SpineCallStatus.OK, http_status=200, duration_ms=2
+            )
+        ],
+    )
+
+
+async def _two_items_with_fixed_ids(bundle):
+    project = await seed_project(bundle.session)
+    stage = await seed_stage(bundle.session, project.id)
+    accepted = await seed_backlog_item(
+        bundle.session, project.id, stage.id, formulation="Принятый элемент"
+    )
+    rejected = await seed_backlog_item(
+        bundle.session, project.id, stage.id, formulation="Отклонённый элемент"
+    )
+    ids = {
+        accepted.id: "gip-backlog-acc00001",
+        rejected.id: "gip-backlog-rej00001",
+    }
+
+    async def _fixed_id(item):
+        return ids[item.id], ExternalIdSource.ASSISTANT
+
+    bundle.sync._external_id_for_item = _fixed_id  # type: ignore[method-assign]
+    response = _partial_response(
+        [
+            {
+                "index": 1,
+                "external_id": ids[rejected.id],
+                "reason": "unknown_section_code",
+                "detail": {"section_code": "АР"},
+            }
+        ]
+    )
+    bundle.port.responses["K1"] = response
+    return stage, accepted, rejected, ids
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_rejected_element_is_resent_on_next_push(bundle):
+    """Отклонённый элемент уходит снова, принятый — нет (B1 + идемпотентность)."""
+    stage, accepted, rejected, ids = await _two_items_with_fixed_ids(bundle)
+
+    first = await bundle.sync.push_backlog_items(stage.id, mode="all")
+    assert first.status == SpineCallStatus.OK
+    assert [record.external_id for record in first.rejected] == [
+        ids[rejected.id]
+    ]
+    assert first.items_sent == 2
+
+    # Принятый элемент получил хеш — повторно не пойдёт.
+    accepted_links = await bundle.link.list_by_object(
+        ExternalIdObjectType.BACKLOG_ITEM, accepted.id
+    )
+    assert [link for link in accepted_links if link.is_active][0].payload_hash
+
+    # Отклонённый — без хеша: он не доставлен, а не «доставлен и забыт».
+    rejected_links = await bundle.link.list_by_object(
+        ExternalIdObjectType.BACKLOG_ITEM, rejected.id
+    )
+    assert all(link.payload_hash is None for link in rejected_links)
+
+    # Второй прогон: отклонённый ОТПРАВЛЯЕТСЯ СНОВА, принятый не шлётся.
+    second = await bundle.sync.push_backlog_items(stage.id, mode="all")
+    assert second.status == SpineCallStatus.OK
+    assert len(bundle.port.calls) == 2
+    resent = [item["external_id"] for item in bundle.port.calls[-1].payload["items"]]
+    assert resent == [ids[rejected.id]]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_rejected_reason_is_visible_with_fix_hint(bundle):
+    """Человеку видно: какой элемент, причина СОД и чем чинится (B1)."""
+    stage, _accepted, rejected, ids = await _two_items_with_fixed_ids(bundle)
+
+    result = await bundle.sync.push_backlog_items(stage.id, mode="all")
+
+    assert any(
+        ids[rejected.id] in text and "unknown_section_code" in text
+        for text in result.diagnostics
+    ), result.diagnostics
+    assert any("К0-a" in text for text in result.diagnostics), result.diagnostics
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_long_formulation_warns_about_receiver_limit(bundle):
+    """Формулировка 501–1000 символов: предупреждение, а не тихий отказ (B2)."""
+    project = await seed_project(bundle.session)
+    stage = await seed_stage(bundle.session, project.id)
+    await seed_backlog_item(
+        bundle.session, project.id, stage.id, formulation="Д" * 700
+    )
+
+    result = await bundle.sync.push_backlog_items(stage.id, mode="all")
+
+    assert result.status == SpineCallStatus.OK
+    assert any(
+        "500" in text and "1000" in text for text in result.diagnostics
+    ), result.diagnostics
+

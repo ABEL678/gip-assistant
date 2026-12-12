@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -33,7 +34,12 @@ from backend.src.domain.value_objects.enums import (
     SpineContract,
     SpineOutboxStatus,
 )
-from backend.src.domain.value_objects.spine import link_idempotency_key
+from backend.src.domain.value_objects.spine import (
+    link_idempotency_key,
+    parse_rejected_elements,
+)
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -147,10 +153,24 @@ class SpineOutboxService:
 
         await self._outbox_repo.mark_sent(entry.id)
         result.sent += 1
+        # Аудит К1 (B1): отклонённые приёмником элементы не считаются
+        # доставленными — их строки реестра не фиксируются, повтор обязателен
+        # (§7.3 ред. 2.7). Строка очереди при этом закрывается как `sent`:
+        # отправка состоялась, а повтор идёт обычным проходом К1 (по отсутствию
+        # хеша в реестре), а не вторым дублем из очереди.
+        rejected = parse_rejected_elements(response.body)
+        if rejected:
+            logger.warning(
+                "очередь К1: СОД отклонил %d элементов, повтор обязателен: %s",
+                len(rejected),
+                "; ".join(record.as_diagnostic() for record in rejected)[:800],
+            )
         # Побочные эффекты после доставки не должны ронять разбор: строка
         # уже sent, ошибка реестра/статусов — только диагностика.
         try:
-            await self._apply_registry_updates(entry)
+            await self._apply_registry_updates(
+                entry, {record.external_id for record in rejected}
+            )
             await self._advance_statuses(entry)
         except Exception as err:  # noqa: BLE001 - доставка уже состоялась
             result.errors.append(
@@ -185,8 +205,16 @@ class SpineOutboxService:
         delay = min(self._backoff_base * (2**exponent), self._backoff_max)
         return datetime.now(UTC) + timedelta(seconds=delay)
 
-    async def _apply_registry_updates(self, entry: SpineOutboxEntry) -> None:
+    async def _apply_registry_updates(
+        self,
+        entry: SpineOutboxEntry,
+        rejected_ids: set[str] | None = None,
+    ) -> None:
         for update in entry.registry_updates or []:
+            if rejected_ids and str(update.get("external_id")) in rejected_ids:
+                # Аудит К1 (B1): отклонённый элемент не доставлен — хеш не
+                # фиксируется, следующий проход К1 отправит его повторно.
+                continue
             try:
                 object_type = ExternalIdObjectType(update["object_type"])
                 object_id = UUID(str(update["object_id"]))

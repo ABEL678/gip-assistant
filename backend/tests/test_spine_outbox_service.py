@@ -26,7 +26,11 @@ from backend.src.domain.entities.implementation_plan import (
 )
 from backend.src.domain.entities.management_decision import ManagementDecision
 from backend.src.domain.entities.spine_outbox import SpineOutboxEntry
-from backend.src.domain.ports.spine_port import SpineUnavailableError
+from backend.src.domain.ports.spine_port import (
+    SpineAttempt,
+    SpineResponse,
+    SpineUnavailableError,
+)
 from backend.src.domain.services.spine_call_service import SpineCallService
 from backend.src.domain.services.spine_outbox_service import SpineOutboxService
 from backend.src.domain.value_objects.enums import (
@@ -34,6 +38,7 @@ from backend.src.domain.value_objects.enums import (
     ImplementationPlanStatus,
     ManagementDecisionBasis,
     ManagementDecisionStatus,
+    SpineCallStatus,
     SpineContract,
     SpineOutboxStatus,
 )
@@ -387,3 +392,71 @@ async def test_count_by_status_has_all_keys_on_empty(bundle):
     """Пустая очередь: health-панель получает все четыре ключа с нулями."""
     counts = await bundle.outbox_repo.count_by_status()
     assert counts == {"pending": 0, "in_flight": 0, "sent": 0, "dead": 0}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_outbox_delivery_keeps_rejected_element_undelivered(bundle):
+    """Аудит К1 (B1): отклонённый элемент не фиксируется в реестре и из очереди."""
+    project = await seed_project(bundle.session)
+    stage = await seed_stage(bundle.session, project.id)
+    accepted = await seed_backlog_item(bundle.session, project.id, stage.id)
+    rejected = await seed_backlog_item(
+        bundle.session, project.id, stage.id, formulation="Отклонённый элемент"
+    )
+    entry = _entry(
+        call_key="call:partial",
+        external_ids=["gip-backlog-acc00001", "gip-backlog-rej00001"],
+    )
+    entry.registry_updates = [
+        {
+            "external_id": "gip-backlog-acc00001",
+            "object_type": "backlog_item",
+            "object_id": str(accepted.id),
+            "payload_version": "k1-backlog-v1.acc",
+            "payload_hash": "a" * 64,
+        },
+        {
+            "external_id": "gip-backlog-rej00001",
+            "object_type": "backlog_item",
+            "object_id": str(rejected.id),
+            "payload_version": "k1-backlog-v1.rej",
+            "payload_hash": "b" * 64,
+        },
+    ]
+    bundle.port.responses["K1"] = SpineResponse(
+        final_status=SpineCallStatus.OK,
+        http_status=200,
+        body={
+            "status": "partial",
+            "accepted": 1,
+            "rejected": [
+                {
+                    "external_id": "gip-backlog-rej00001",
+                    "reason": "unknown_section_code",
+                }
+            ],
+        },
+        error=None,
+        attempts=[
+            SpineAttempt(
+                status=SpineCallStatus.OK, http_status=200, duration_ms=2
+            )
+        ],
+    )
+    await bundle.service.enqueue(entry)
+
+    result = await bundle.service.process_due()
+
+    assert result.sent == 1
+    accepted_links = await bundle.link_repo.list_by_object(
+        ExternalIdObjectType.BACKLOG_ITEM, accepted.id
+    )
+    assert [link for link in accepted_links if link.is_active][0].payload_hash == (
+        "a" * 64
+    )
+    # Отклонённый не попал в реестр: следующий проход К1 отправит его снова.
+    rejected_links = await bundle.link_repo.list_by_object(
+        ExternalIdObjectType.BACKLOG_ITEM, rejected.id
+    )
+    assert rejected_links == []
+

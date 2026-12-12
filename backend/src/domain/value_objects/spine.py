@@ -149,9 +149,109 @@ class ExternalStructureMapping:
     object_id: UUID
 
 
+#: Чем чинится причина отказа приёмника (аудит К1, B1; §7.3 ред. 2.7).
+#: Человек должен видеть не только код причины, но и действие: «повторить»
+#: без указания, что именно исправить, оставляет тот же вечный отказ.
+REJECTED_REASON_FIXES: dict[str, str] = {
+    "unknown_section_code": (
+        "кода раздела нет в составе К0-a — обновите состав разделов "
+        "и повторите отправку"
+    ),
+    "payload_rejected": (
+        "элемент не прошёл проверку полей §7.1 — исправьте элемент "
+        "и повторите отправку"
+    ),
+    "version_rollback": (
+        "версия старее активной в СОД — измените элемент (новая версия) "
+        "и повторите отправку"
+    ),
+    "object_mismatch": (
+        "external_id занят другим объектом в СОД — сверьте реестр "
+        "и повторите отправку"
+    ),
+    "idempotency_conflict": (
+        "та же версия с другим содержимым — измените элемент "
+        "и повторите отправку"
+    ),
+}
+
+#: Подсказка для незнакомой причины: догадку не выдаём за диагноз.
+REJECTED_REASON_DEFAULT_FIX = (
+    "разберите причину в ответе СОД и повторите отправку"
+)
+
+
+@dataclass
+class RejectedElement:
+    """Элемент пакета, отклонённый приёмником СОД (`rejected[]`, §7.3).
+
+    Аудит К1 (B1): отклонённый элемент **не считается доставленным** — его
+    `payload_hash` не фиксируется, поэтому следующая отправка повторит его.
+    `reason` — код причины от СОД (`unknown_section_code`, `payload_rejected`,
+    `version_rollback`, …), `detail` — исходный `detail` приёмника.
+    """
+
+    external_id: str
+    reason: str
+    detail: dict[str, Any] = field(default_factory=dict)
+    index: int | None = None
+
+    def as_diagnostic(self) -> str:
+        """Строка для человека: что отклонено, почему и чем чинится."""
+        hint = REJECTED_REASON_FIXES.get(
+            self.reason, REJECTED_REASON_DEFAULT_FIX
+        )
+        where = "" if self.index is None else f" (позиция {self.index})"
+        return (
+            f"СОД отклонил элемент {self.external_id}{where}: "
+            f"{self.reason} — {hint}"
+        )
+
+
+def parse_rejected_elements(
+    body: dict[str, Any] | None,
+) -> list[RejectedElement]:
+    """`rejected[]` ответа К1 → список отклонённых элементов.
+
+    Форма записи приёмника — `{index, external_id, reason, detail}` (§7.3
+    ред. 2.7, п. 2 «форма `rejected[]`»). Неразборчивые записи (нет
+    `external_id`) пропускаются: по ним нельзя понять, какой элемент СОД
+    не принял, а «непонятное» нельзя выдать за «доставлено».
+    """
+    if not isinstance(body, dict):
+        return []
+    raw = body.get("rejected")
+    if not isinstance(raw, list):
+        return []
+    rejected: list[RejectedElement] = []
+    for record in raw:
+        if not isinstance(record, dict):
+            continue
+        external_id = str(record.get("external_id") or "").strip()
+        if not external_id:
+            continue
+        index = record.get("index")
+        detail = record.get("detail")
+        rejected.append(
+            RejectedElement(
+                external_id=external_id,
+                reason=str(record.get("reason") or "unknown"),
+                detail=dict(detail) if isinstance(detail, dict) else {},
+                index=index if isinstance(index, int) else None,
+            )
+        )
+    return rejected
+
+
 @dataclass
 class K1PushResult:
-    """Результат передачи состава работ (К1 вниз)."""
+    """Результат передачи состава работ (К1 вниз).
+
+    `rejected` — элементы, которые СОД отклонил в ответе `200 partial`
+    (§7.3). Они **не доставлены**: хеш не зафиксирован, повтор обязателен
+    (аудит К1, B1). `items_sent` — сколько элементов ушло в HTTP;
+    принято = `items_sent - len(rejected)`.
+    """
 
     status: SpineCallStatus
     external_ids: list[str] = field(default_factory=list)
@@ -161,6 +261,7 @@ class K1PushResult:
     diagnostics: list[str] = field(default_factory=list)
     items_sent: int = 0
     skipped: bool = False
+    rejected: list[RejectedElement] = field(default_factory=list)
 
 
 @dataclass

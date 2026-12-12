@@ -53,6 +53,21 @@ class Settings(BaseSettings):
     # Шаг 6.1: команды к БД (/link, /status) и digest отключены до сервисного механизма.
     TELEGRAM_BOT_DB_COMMANDS: bool = False
 
+    # --- Email (задача 6.1a «Email-подтверждение») ---
+    # Срок жизни ссылки подтверждения. Одноразовость обеспечивает БД.
+    EMAIL_VERIFICATION_TOKEN_TTL_HOURS: int = Field(default=24, gt=0)
+    # База ссылки в письме (прод — gip-assistant.ru).
+    APP_PUBLIC_BASE_URL: str = "http://localhost:5173"
+    # SMTP-транспорт писем. Пустой SMTP_HOST = транспорт выключен: письмо не
+    # уходит, регистрация от этого не падает (в лог — warning без токена).
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""  # только из .env, не логируется
+    SMTP_FROM: str = "noreply@gip-assistant.ru"
+    SMTP_USE_TLS: bool = True
+    SMTP_TIMEOUT_SECONDS: float = 10.0
+
     # --- LLM ---
     LLM_ENCRYPTION_KEY: str = ""
 

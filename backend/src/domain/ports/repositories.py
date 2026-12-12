@@ -20,6 +20,9 @@ from backend.src.domain.entities.document import Document
 from backend.src.domain.entities.document_link import DocumentLink
 from backend.src.domain.entities.document_type import DocumentType
 from backend.src.domain.entities.document_version import DocumentVersion
+from backend.src.domain.entities.email_verification_token import (
+    EmailVerificationToken,
+)
 from backend.src.domain.entities.entity import Entity
 from backend.src.domain.entities.entity_type import EntityType
 from backend.src.domain.entities.external_id_link import ExternalIdLink
@@ -228,6 +231,45 @@ class UserRepository(ABC):
 
     @abstractmethod
     async def save(self, user: User) -> User: ...
+
+
+class EmailVerificationRepository(ABC):
+    """Порт одноразовых токенов подтверждения email (задача 6.1a).
+
+    Отдельный порт, а не методы `UserRepository`: реализацию `UserRepository`
+    подменяют in-memory дублёры в роут-тестах, и новые абстрактные методы
+    сломали бы их все без пользы для проверки подтверждения.
+    """
+
+    @abstractmethod
+    async def create(
+        self, user_id: UUID, token_hash: str, expires_at: datetime
+    ) -> None:
+        """Выдать токен (хеш + срок). Прежние непогашенные не трогает."""
+
+    @abstractmethod
+    async def get_by_token_hash(
+        self, token_hash: str
+    ) -> EmailVerificationToken | None:
+        """Токен по хешу (в т.ч. протухший/использованный) — для разбора ошибки."""
+
+    @abstractmethod
+    async def consume(self, token_hash: str, now: datetime) -> UUID | None:
+        """Погасить токен атомарно; вернуть `user_id` или None.
+
+        Условия в одном UPDATE: `used_at IS NULL` и `expires_at > now`.
+        Повторный/протухший токен → None (одноразовость не на честном слове).
+        """
+
+    @abstractmethod
+    async def invalidate_pending(self, user_id: UUID, now: datetime) -> int:
+        """Погасить все непогашенные токены пользователя (перед перевыпуском)."""
+
+    @abstractmethod
+    async def mark_user_verified(
+        self, user_id: UUID, now: datetime
+    ) -> User | None:
+        """Выставить `users.email_verified_at`, если он ещё не выставлен."""
 
 
 class ProjectMemberRepository(ABC):

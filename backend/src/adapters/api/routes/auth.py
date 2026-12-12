@@ -1,11 +1,15 @@
 """Роуты аутентификации (каркас Auth, веха 6).
 
-POST /api/auth/register — регистрация по email и паролю
-POST /api/auth/login    — вход, выдаёт JWT access-токен
-GET  /api/auth/me       — текущий пользователь (Bearer-токен)
+POST /api/auth/register            — регистрация по email и паролю
+POST /api/auth/login               — вход, выдаёт JWT access-токен
+GET  /api/auth/me                  — текущий пользователь (Bearer-токен)
+POST /api/auth/verify-email        — подтверждение email по токену (6.1a)
+POST /api/auth/resend-verification — повторная отправка письма (6.1a)
 
 Каркас: остальные эндпоинты публичны до вехи 6.
 """
+
+import logging
 
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.exc import IntegrityError
@@ -13,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from backend.src.adapters.api.dependencies import (
     AuthServiceDep,
     CurrentUserDep,
+    EmailVerificationServiceDep,
     PasswordHasherDep,
     TokenServiceDep,
     UserRepoDep,
@@ -20,20 +25,32 @@ from backend.src.adapters.api.dependencies import (
 from backend.src.application.dto.auth import (
     AuthUserProfileRead,
     AuthUserRead,
+    EmailVerificationRead,
     LoginRequest,
     RefreshRequest,
     RegisterRequest,
+    ResendVerificationRequest,
     TokenRead,
+    VerifyEmailRequest,
 )
 from backend.src.domain.entities.user import User
+from backend.src.domain.ports.email_port import EmailDeliveryError
 from backend.src.domain.ports.token_service_port import InvalidTokenError
+from backend.src.domain.services.email_verification_service import (
+    ExpiredVerificationTokenError,
+    InvalidVerificationTokenError,
+)
 from backend.src.domain.value_objects.enums import UserRole
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 # Единый detail: не раскрывает, что именно неверно (email / пароль / активность).
 _INVALID_CREDENTIALS = "Неверный email или пароль"
 _EMAIL_TAKEN = "Пользователь с таким email уже зарегистрирован"
+_INVALID_VERIFICATION = "Ссылка недействительна или уже использована"
+_EXPIRED_VERIFICATION = "Срок действия ссылки истёк"
 
 
 @router.post(
@@ -46,6 +63,7 @@ async def register(
     payload: RegisterRequest,
     user_repo: UserRepoDep,
     password_hasher: PasswordHasherDep,
+    verification: EmailVerificationServiceDep,
 ) -> AuthUserRead:
     email = str(payload.email)
     if await user_repo.get_by_email(email) is not None:
@@ -68,6 +86,17 @@ async def register(
             status_code=status.HTTP_409_CONFLICT,
             detail=_EMAIL_TAKEN,
         ) from err
+
+    # Учётная запись создаётся независимо от почты: отказ транспорта — это
+    # warning в лог (и повтор через /resend-verification), а не 500, после
+    # которого пользователь остался бы без учётки. Токен в лог не попадает.
+    try:
+        await verification.send_verification(saved)
+    except EmailDeliveryError:
+        logger.warning(
+            "Письмо подтверждения не отправлено при регистрации: user_id=%s",
+            saved.id,
+        )
     return AuthUserRead.model_validate(saved, from_attributes=True)
 
 
@@ -149,3 +178,55 @@ async def read_current_user(current_user: CurrentUserDep) -> AuthUserProfileRead
     return AuthUserProfileRead.model_validate(
         current_user, from_attributes=True
     )
+
+
+@router.post(
+    "/verify-email",
+    response_model=EmailVerificationRead,
+    summary="Подтвердить email по токену из письма",
+)
+async def verify_email(
+    payload: VerifyEmailRequest,
+    verification: EmailVerificationServiceDep,
+) -> EmailVerificationRead:
+    """Погасить одноразовый токен и выставить факт подтверждения.
+
+    Токен — единственный идентификатор запроса (авторизация не нужна: письмо
+    открывают из клиента почты). Повторное использование даёт 400, просрочка —
+    410: пользователю нужно понять, что письмо надо запросить заново.
+    Ответ не содержит токена и не различает «чужая ссылка» / «мусор».
+    """
+    try:
+        user = await verification.confirm(payload.token)
+    except ExpiredVerificationTokenError as err:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail=_EXPIRED_VERIFICATION,
+        ) from err
+    except InvalidVerificationTokenError as err:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_INVALID_VERIFICATION,
+        ) from err
+
+    return EmailVerificationRead(
+        email=user.email, email_verified=user.email_verified
+    )
+
+
+@router.post(
+    "/resend-verification",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Повторно отправить письмо подтверждения",
+)
+async def resend_verification(
+    payload: ResendVerificationRequest,
+    verification: EmailVerificationServiceDep,
+) -> None:
+    """Выдать новый токен и отправить письмо ещё раз.
+
+    Ответ всегда 202: и для неизвестного адреса, и для уже подтверждённого, и
+    при отказе SMTP. Иначе эндпоинт стал бы проверкой «кто зарегистрирован»
+    (перебор адресов) — это тот же принцип, что единый detail логина.
+    """
+    await verification.resend(str(payload.email))

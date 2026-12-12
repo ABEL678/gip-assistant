@@ -72,19 +72,34 @@ def token_service() -> JoseTokenService:
 
 @pytest.fixture
 async def client(user_repo, password_hasher, token_service):
-    """AsyncClient с подменёнными зависимостями auth-роутов."""
+    """AsyncClient с подменёнными зависимостями auth-роутов.
+
+    Почтовый порт и репозиторий токенов подтверждения (задача 6.1a) тоже
+    подменяются: регистрация отправляет письмо, и тест не должен ни ходить
+    в SMTP, ни открывать сессию БД.
+    """
     from backend.src.adapters.api.dependencies import (
+        get_email_sender,
+        get_email_verification_repo,
         get_password_hasher,
         get_token_service,
         get_user_repo,
     )
     from backend.src.adapters.api.routes.auth import router as auth_router
+    from backend.tests.email_verification_test_utils import (
+        FakeEmailSender,
+        FakeEmailVerificationRepository,
+    )
 
     app = FastAPI()
     app.include_router(auth_router)
     app.dependency_overrides[get_user_repo] = lambda: user_repo
     app.dependency_overrides[get_password_hasher] = lambda: password_hasher
     app.dependency_overrides[get_token_service] = lambda: token_service
+    app.dependency_overrides[get_email_verification_repo] = lambda: (
+        FakeEmailVerificationRepository(user_repo.users)
+    )
+    app.dependency_overrides[get_email_sender] = lambda: FakeEmailSender()
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:

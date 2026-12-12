@@ -18,6 +18,9 @@ from backend.src.domain.services.document_link_service import DocumentLinkServic
 from backend.src.domain.services.document_service import DocumentService
 from backend.src.domain.services.document_type_service import DocumentTypeService
 from backend.src.domain.services.document_version_service import DocumentVersionService
+from backend.src.domain.services.email_verification_service import (
+    EmailVerificationService,
+)
 from backend.src.domain.services.entity_service import EntityService
 from backend.src.domain.services.entity_type_service import EntityTypeService
 from backend.src.domain.services.goal_proposal_service import GoalProposalService
@@ -78,6 +81,7 @@ __all__ = [
     "DocumentService",
     "DocumentTypeService",
     "DocumentVersionService",
+    "EmailVerificationService",
     "EntityService",
     "EntityTypeService",
     "GoalProposalService",

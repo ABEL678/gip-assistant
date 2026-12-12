@@ -29,6 +29,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyDocumentRepository,
     SqlAlchemyDocumentTypeRepository,
     SqlAlchemyDocumentVersionRepository,
+    SqlAlchemyEmailVerificationRepository,
     SqlAlchemyEntityRepository,
     SqlAlchemyEntityTypeRepository,
     SqlAlchemyExternalIdLinkRepository,
@@ -62,6 +63,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyUserRepository,
 )
 from backend.src.adapters.db.session import AsyncSessionLocal
+from backend.src.adapters.notifications.email_sender import SmtpEmailSender
 from backend.src.adapters.security.argon2_password_hasher import (
     Argon2PasswordHasher,
 )
@@ -75,6 +77,7 @@ from backend.src.adapters.security.jose_token_service import JoseTokenService
 from backend.src.bootstrap import get_container
 from backend.src.config import Settings, get_settings, settings
 from backend.src.domain.entities.user import User
+from backend.src.domain.ports.email_port import EmailPort
 from backend.src.domain.ports.external_structure_resolver import (
     ExternalStructureResolverPort,
 )
@@ -95,6 +98,7 @@ from backend.src.domain.ports.repositories import (
     DocumentRepository,
     DocumentTypeRepository,
     DocumentVersionRepository,
+    EmailVerificationRepository,
     EntityRepository,
     EntityTypeRepository,
     ExternalIdLinkRepository,
@@ -148,6 +152,7 @@ from backend.src.domain.services import (
     DocumentService,
     DocumentTypeService,
     DocumentVersionService,
+    EmailVerificationService,
     EntityService,
     EntityTypeService,
     GoalProposalService,
@@ -530,6 +535,49 @@ def get_auth_service(
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 
 
+# ---------- Email-подтверждение (задача 6.1a) ----------
+
+
+def get_email_verification_repo(session: DbSession) -> EmailVerificationRepository:
+    """Токены подтверждения email (таблица `email_verification_tokens`)."""
+    return SqlAlchemyEmailVerificationRepository(session)
+
+
+def get_email_sender() -> EmailPort:
+    """SMTP-транспорт писем; пустой `SMTP_HOST` = транспорт выключен."""
+    return SmtpEmailSender(
+        host=settings.SMTP_HOST,
+        port=settings.SMTP_PORT,
+        user=settings.SMTP_USER,
+        password=settings.SMTP_PASSWORD,
+        sender=settings.SMTP_FROM,
+        use_tls=settings.SMTP_USE_TLS,
+        timeout_seconds=settings.SMTP_TIMEOUT_SECONDS,
+    )
+
+
+def get_email_verification_service(
+    token_repo: "EmailVerificationRepoDep",
+    user_repo: UserRepoDep,
+    email_port: "EmailSenderDep",
+) -> EmailVerificationService:
+    """Выдача/погашение токенов подтверждения (TTL — из settings)."""
+    return EmailVerificationService(
+        token_repo=token_repo,
+        user_repo=user_repo,
+        email_port=email_port,
+        ttl_hours=settings.EMAIL_VERIFICATION_TOKEN_TTL_HOURS,
+        link_base_url=settings.APP_PUBLIC_BASE_URL,
+    )
+
+
+EmailVerificationRepoDep = Annotated[
+    EmailVerificationRepository, Depends(get_email_verification_repo)
+]
+EmailSenderDep = Annotated[EmailPort, Depends(get_email_sender)]
+EmailVerificationServiceDep = Annotated[
+    EmailVerificationService, Depends(get_email_verification_service)
+]
 # ---------- Security (сервисный токен gateway→backend, шаг 4.3) ----------
 
 

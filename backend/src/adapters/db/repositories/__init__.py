@@ -39,6 +39,9 @@ from backend.src.adapters.db.repositories.document_type_repository import (
 from backend.src.adapters.db.repositories.document_version_repository import (
     SqlAlchemyDocumentVersionRepository,
 )
+from backend.src.adapters.db.repositories.email_verification_repo import (
+    SqlAlchemyEmailVerificationRepository,
+)
 from backend.src.adapters.db.repositories.entity_repository import (
     SqlAlchemyEntityRepository,
 )
@@ -147,6 +150,7 @@ __all__ = [
     "SqlAlchemyDocumentRepository",
     "SqlAlchemyDocumentTypeRepository",
     "SqlAlchemyDocumentVersionRepository",
+    "SqlAlchemyEmailVerificationRepository",
     "SqlAlchemyEntityRepository",
     "SqlAlchemyEntityTypeRepository",
     "SqlAlchemyExternalIdLinkRepository",

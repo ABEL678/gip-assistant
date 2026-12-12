@@ -23,6 +23,18 @@ class User:
     created_at: datetime | None = None
     # Argon2-хеш пароля. None — вход по паролю недоступен (telegram-пользователь).
     password_hash: str | None = None
+    # Момент подтверждения email (задача 6.1a). None — адрес не подтверждён
+    # (в т.ч. у всех учёток, созданных до появления подтверждения).
+    email_verified_at: datetime | None = None
+
+    @property
+    def email_verified(self) -> bool:
+        """Адрес подтверждён (производное от `email_verified_at`).
+
+        Отдельного булева флага нет намеренно: два источника истины
+        разошлись бы после первой же ручной правки.
+        """
+        return self.email_verified_at is not None
 
     def is_administrator(self) -> bool:
         """Админ-привилегия — только роль `ADMIN` (шаг R2.x).

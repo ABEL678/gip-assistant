@@ -38,6 +38,9 @@ class AuthUserRead(BaseModel):
     #: R2.x, но **вычисляется из роли**, а не из `users.is_admin`. Снятие поля
     #: из ответа — отдельный шаг вместе с правкой фронта.
     is_admin: bool = False
+    #: Подтверждён ли email (задача 6.1a). Вычисляется из
+    #: `users.email_verified_at`; отдельной колонки-флага нет.
+    email_verified: bool = False
 
     @model_validator(mode="after")
     def _admin_flag_is_derived_from_role(self) -> "AuthUserRead":
@@ -65,3 +68,26 @@ class RefreshRequest(BaseModel):
     """Тело POST /api/auth/refresh и /api/auth/logout."""
 
     refresh_token: str
+
+
+class VerifyEmailRequest(BaseModel):
+    """Тело POST /api/auth/verify-email (задача 6.1a).
+
+    Токен передаётся телом, а не в query: query-строка оседает в логах
+    прокси/веб-сервера, а это одноразовый секрет.
+    """
+
+    token: str = Field(..., min_length=8, max_length=512)
+
+
+class ResendVerificationRequest(BaseModel):
+    """Тело POST /api/auth/resend-verification."""
+
+    email: EmailStr
+
+
+class EmailVerificationRead(BaseModel):
+    """Ответ подтверждения email: токен наружу не возвращается."""
+
+    email: str | None = None
+    email_verified: bool = True

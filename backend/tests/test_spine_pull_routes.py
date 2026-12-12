@@ -11,6 +11,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from backend.src.adapters.api.access import NOT_FOUND_DETAIL
 from backend.src.adapters.api.dependencies import (
     get_current_user,
     get_project_member_repo,
@@ -103,19 +104,22 @@ class _MemberRepoStub:
     """Членство актора в проекте этапа (R2.3): доступ решает `project_members`.
 
     Без этой строки `_ensure_stage_access` отвергает запрос (404): в тестах
-    нет данных `project_members`, а политика fail-closed. Тестируется
-    поведение pull-роутов, а не изоляция, поэтому членство подставляется —
-    сама изоляция проверяется в `test_membership_isolation.py`.
+    нет данных `project_members`, а политика fail-closed. `member=False` —
+    «членства нет»: так проверяется, что отказ даёт политика доступа, а не
+    ролевой гейт (`test_pull_k4_access_refusal_source`).
     """
 
-    def __init__(self, user_id: UUID) -> None:
+    def __init__(self, user_id: UUID, *, member: bool = True) -> None:
         self.user_id = user_id
+        self.member = member
 
     async def get_by_project_and_user(self, project_id, user_id):
+        if not self.member:
+            return None
         return SimpleNamespace(project_id=project_id, user_id=user_id or self.user_id)
 
 
-def _app(user: User | None, service: _PullStub) -> FastAPI:
+def _app(user: User | None, service: _PullStub, *, member: bool = True) -> FastAPI:
     app = FastAPI()
     app.include_router(router)
     if user is not None:
@@ -127,7 +131,7 @@ def _app(user: User | None, service: _PullStub) -> FastAPI:
             user.id
         )
         app.dependency_overrides[get_project_member_repo] = lambda: (
-            _MemberRepoStub(user.id)
+            _MemberRepoStub(user.id, member=member)
         )
     app.dependency_overrides[get_spine_sync_service] = lambda: service
     app.dependency_overrides[get_release_stage_repo] = lambda: _StageStub()
@@ -154,15 +158,48 @@ async def test_pull_k3_without_jwt_401():
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_pull_k4_non_gip_403():
+@pytest.mark.parametrize(
+    "role,member,expected",
+    [
+        (UserRole.OBSERVER, True, 403),
+        (UserRole.GIP, False, 404),
+        (UserRole.GIP, True, 200),
+    ],
+    ids=["role-gate-403", "no-membership-404", "member-200"],
+)
+async def test_pull_k4_access_refusal_source(role, member, expected):
+    """Три источника отказа различены; изоляцию даёт политика доступа, не роль.
+
+    Ловушка прежнего кейса (`test_pull_k4_non_gip_403`): он назывался
+    проверкой доступа, а утверждал лишь `403` от **ролевого** гейта — снятие
+    изоляции такой кейс не роняло. Здесь один параметризованный набор данных
+    различает все три исхода: ниже ГИП — `403` роли (сервис не вызван);
+    ГИП без членства в проекте этапа — `404` с телом `NOT_FOUND_DETAIL` от
+    доменной политики (`_ensure_stage_access` → `ensure_access`), тоже до
+    вызова СОД; ГИП-участник — `200` (парный позитив, чтобы «404 на всё» не
+    проходило).
+
+    `release_stage_id` приходит телом, поэтому `enforce_ownership` до этих
+    маршрутов не доходит (fail-open, см. `adapters/api/access.py`): изоляция
+    здесь по телу, и её снятие ловится мутацией `ensure_access`.
+    """
     service = _PullStub(_result("K4"))
-    app = _app(_user(UserRole.OBSERVER), service)
+    app = _app(_user(role), service, member=member)
+    stage_id = uuid4()
     async with _client(app) as client:
         response = await client.post(
-            "/api/spine/pull/k4", json={"release_stage_id": str(uuid4())}
+            "/api/spine/pull/k4", json={"release_stage_id": str(stage_id)}
         )
-    assert response.status_code == 403
-    assert service.calls == []
+    assert response.status_code == expected, response.text
+    if expected == 403:
+        # Отказ роли не маскируется под отказ изоляции: тело другое.
+        assert response.json()["detail"] != NOT_FOUND_DETAIL
+        assert service.calls == []
+    elif expected == 404:
+        assert response.json()["detail"] == NOT_FOUND_DETAIL
+        assert service.calls == []
+    else:
+        assert service.calls == [stage_id]
 
 
 @pytest.mark.asyncio(loop_scope="function")

@@ -203,16 +203,28 @@ async def test_create_project_with_red_security_level():
 
 @pytest.mark.asyncio
 async def test_create_project_writes_gip_membership_for_owner():
-    """П-1: роут создаёт проект с владельцем и членством `gip` этого владельца.
+    """П-1: роут пишет владельца и членство `gip`, и оно же открывает доступ.
 
-    Проверяется именно порядок «проект → членство» в одной сессии: сервис
-    получает `saved.id` (id проекта) и пишет членство с `user_id` текущего
-    пользователя и `role_in_project='gip'`.
+    Две части, обе обязательные (прежняя версия кейса зеленела только за счёт
+    двойной записи членства, ничего не говоря о доступе):
+
+    1. **Бизнес-логика П-1** — проект и членство в одной сессии: сервис
+       получает `saved.id` и пишет членство с `user_id` текущего пользователя
+       и `role_in_project='gip'`;
+    2. **Следствие для изоляции** — парные кейсы через живой гвард: тот, кому
+       членство записано, читает созданный проект (200), а другой ГИП без
+       членства получает 404 с телом `NOT_FOUND_DETAIL`. Без второй части
+       кейс доказывал бы только запись, и снятие `ensure_access` его бы не
+       роняло.
+
+    Создатель — ГИП, а не `TEST_USER` (ADMIN): администратор обходит политику
+    доступа, и положительный кейс проходил бы по чужой причине.
     """
     repo = _repo_mock()
     member_repo = _member_repo_mock()
+    owner = User(id=uuid4(), name="gip-owner", role=ACTOR_ROLE)
 
-    app = _app(repo, _section_repo_mock(), member_repo)
+    app = _app(repo, _section_repo_mock(), member_repo, actor=owner)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.post(
@@ -220,15 +232,38 @@ async def test_create_project_writes_gip_membership_for_owner():
             json={"name": "Проект П-1", "code": "TEST-P1"},
         )
 
-    assert response.status_code == 201
+    assert response.status_code == 201, response.text
     saved = repo.save.call_args.args[0]
-    assert saved.owner_user_id == TEST_USER.id
+    assert saved.owner_user_id == owner.id
 
     member_repo.upsert.assert_awaited_once()
     member = member_repo.upsert.await_args.args[0]
     assert member.project_id == saved.id
-    assert member.user_id == TEST_USER.id
+    assert member.user_id == owner.id
     assert member.role_in_project is ProjectMemberRole.GIP
+
+    # (2) Парные кейсы: записанное членство — то, что открывает проект.
+    member_app = _app(
+        repo,
+        _section_repo_mock(),
+        member_repo,
+        actor=owner,
+        member_project_id=saved.id,
+    )
+    own = await _request(member_app, "GET", f"/api/projects/{saved.id}")
+    assert own.status_code == 200, own.text
+
+    stranger = User(id=uuid4(), name="gip-stranger", role=ACTOR_ROLE)
+    stranger_app = _app(
+        repo,
+        _section_repo_mock(),
+        member_repo,
+        actor=stranger,
+        member_project_id=uuid4(),
+    )
+    foreign = await _request(stranger_app, "GET", f"/api/projects/{saved.id}")
+    assert foreign.status_code == 404, foreign.text
+    assert foreign.json()["detail"] == NOT_FOUND_DETAIL
 
 
 @pytest.mark.asyncio

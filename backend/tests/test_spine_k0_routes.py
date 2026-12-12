@@ -17,6 +17,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
+from backend.src.adapters.api.access import NOT_FOUND_DETAIL
 from backend.src.adapters.api.dependencies import (
     get_current_user,
     get_project_member_repo,
@@ -215,16 +216,41 @@ async def test_k0_sections_unknown_project_404_without_call():
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_k0_sections_without_membership_404():
-    """Изоляция по членству: чужой проект не отличим от отсутствующего."""
+@pytest.mark.parametrize(
+    "member,expected",
+    [(True, 200), (False, 404)],
+    ids=["member", "no-membership"],
+)
+async def test_k0_sections_isolation_by_body_membership(member, expected):
+    """Доступ к К0-a решает членство в проекте; отказ — до вызова СОД.
+
+    Ловушка прежнего кейса (`test_k0_sections_without_membership_404`):
+    докстринг заявлял «изоляция по членству», а проверялся только код 404 —
+    такой кейс зеленел и на 404 «нет такого проекта», и от чужой причины.
+    Здесь пара «участник проходит / чужой получает 404» из **одного** набора
+    данных: положительный кейс падает, если отказа начнут отдавать всем,
+    негативный — если снять защиту. Тело `NOT_FOUND_DETAIL` отличает отказ
+    изоляции от прочих 404, а `section_calls` доказывает, что защита
+    срабатывает раньше вызова СОД.
+
+    Граница, которую надо знать: `enforce_ownership` читает только
+    path/query (`adapters/api/access.py`), код проекта приходит телом, поэтому
+    гвард до К0-a не доходит по конструкции (fail-open). Здесь изоляция — по
+    телу, в коде роута (`_ensure_project_access` → доменная `ensure_access`);
+    сверка «гвард тела не видит» — `test_route_access_guards.py`.
+    """
     service = _SyncStub(_sections_result())
-    app = _app(_user(UserRole.GIP), service, member=False)
+    app = _app(_user(UserRole.GIP), service, member=member)
     async with _client(app) as client:
         response = await client.post(
             "/api/spine/pull/k0-sections", json={"project_code": "PRJ-1"}
         )
-    assert response.status_code == 404
-    assert service.section_calls == []
+    assert response.status_code == expected, response.text
+    if expected == 404:
+        assert response.json()["detail"] == NOT_FOUND_DETAIL
+        assert service.section_calls == []
+    else:
+        assert service.section_calls == ["PRJ-1"]
 
 
 @pytest.mark.asyncio(loop_scope="function")

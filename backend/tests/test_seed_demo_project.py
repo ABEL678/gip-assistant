@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -30,6 +31,7 @@ from backend.scripts.seed_demo_project import (
 )
 from backend.src.domain.entities.project import Project
 from backend.src.domain.entities.project_section import ProjectSection
+from backend.src.domain.entities.release_stage import ReleaseStage
 from backend.src.domain.value_objects.enums import (
     ProjectMemberRole,
     StageType,
@@ -336,6 +338,40 @@ async def test_single_stage_keeps_section_scope_from_option():
     assert stages[0].stage is StageType.PD
     assert len(report.stage_ids) == 1
     assert report.stage_ids[0][0] == "gip-demo-demo-2026-stage-a"
+
+
+@pytest.mark.asyncio
+async def test_stage_with_foreign_external_id_is_reused_by_frame():
+    """Этап живого прогона (свой `spine_external_id`) не дублируется.
+
+    Живой прогон К3 создал этапы руками; после К2-синхронизации спайн выдал им
+    `gip-stage-…`, которого сид знать не может. Такой этап узнаётся по рамке
+    «даты + область» — иначе повторная подготовка добавила бы второй комплект
+    этапов рядом с существующим (наблюдалось на dev-базе 16.12.2026).
+    """
+    repos = Repos()
+    first = await repos.seed(SeedOptions(stages=0))
+    project_id = first.project_id
+    await repos.stages.save(
+        ReleaseStage(
+            project_id=project_id,
+            name="K3-e2e этап ПД (область АР+КР)",
+            stage=StageType.PD,
+            planned_start_date=date(2026, 12, 15),
+            planned_end_date=date(2026, 12, 21),
+            section_codes=["АР", "КР"],
+            spine_external_id="gip-stage-efc171edcc1e3ff9",
+        )
+    )
+
+    report = await repos.seed(SeedOptions(stages=1))
+
+    assert report.created["stages"] == 0, "этап под ту же рамку не создаётся заново"
+    assert report.existing["stages"] == 1
+    assert report.stage_ids == [
+        ("gip-stage-efc171edcc1e3ff9", report.stage_ids[0][1])
+    ]
+    assert len(repos.stages.stages) == 1
 
 
 @pytest.mark.asyncio

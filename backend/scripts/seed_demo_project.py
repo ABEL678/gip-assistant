@@ -337,6 +337,15 @@ async def _ensure_stages(
     Существующий этап не перезаписывается: `section_scope` ручного прогона
     остаётся прежним даже при другом `--stage-section-scope` — иначе повторный
     запуск менял бы уже проверенные живые данные.
+
+    Ключи поиска — от точного к терпимому: `spine_external_id` сида, затем
+    название внутри проекта (ручной прогон создавал этапы до появления
+    идентификатора обмена), затем рамка «даты + область» того же типа этапа.
+    Третий ключ нужен из-за живого прогона К3: этапы, созданные руками, позже
+    получили от спайна **свой** `spine_external_id` (`gip-stage-…`), которого
+    сид предсказать не может, — без этой ветки повторная подготовка добавила бы
+    второй комплект этапов рядом с существующим (наблюдалось 16.12.2026 на
+    dev-базе до правки).
     """
     existing_stages = await stage_repo.list_by_project(project_id)
     by_name = {stage.name: stage for stage in existing_stages}
@@ -352,6 +361,28 @@ async def _ensure_stages(
             continue
         if stage is None:
             stage = by_name.get(spec.name)
+        if stage is None:
+            stage = next(
+                (
+                    candidate
+                    for candidate in existing_stages
+                    if candidate.stage is options.project_stage
+                    and candidate.planned_start_date == spec.planned_start_date
+                    and candidate.planned_end_date == spec.planned_end_date
+                    and list(candidate.section_codes)
+                    == list(spec.section_codes)
+                ),
+                None,
+            )
+            if stage is not None:
+                logger.info(
+                    "Этап под рамку %s..%s и область %s уже есть (%s) — "
+                    "переиспользован, не создан",
+                    spec.planned_start_date,
+                    spec.planned_end_date,
+                    list(spec.section_codes),
+                    stage.spine_external_id or stage.name,
+                )
         if stage is not None:
             report.existing["stages"] += 1
             report.stage_ids.append((stage.spine_external_id or spec.name, stage.id))

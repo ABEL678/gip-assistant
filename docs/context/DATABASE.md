@@ -36,7 +36,7 @@ assigned_by_label`/`assigned_at` — ревизия `8d4b2f7c1a90`, **head
 
 **СУБД:** PostgreSQL 15+
 **ORM:** SQLAlchemy 2.0 async
-**Текущая миграция:** `7c1d9e3a5b02` (head)
+**Текущая миграция:** `848492512dbf` (head)
 
 > **Если alembic падает с `Can't locate revision identified by 'c4e6a8b0d2f4'`** —
 > это копия, поднятая из промежуточного коммита `bfe8737` (ревизия удалена).

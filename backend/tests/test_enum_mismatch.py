@@ -116,6 +116,75 @@ def test_column_default_is_enum_member(model, attr, enum_class, type_name) -> No
     assert default in enum_class
 
 
+# ------------------------------------- привязка «миграция ↔ перечисление» (M-2)
+
+
+def _load_enum_migration():
+    """Загрузить модуль миграции по пути (имя модуля начинается с цифры)."""
+    import importlib.util
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "alembic"
+        / "versions"
+        / "848492512dbf_enum_types_for_task_status_stage_cross_.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "gip_enum_migration_848492512dbf", path
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _migration_columns() -> dict[tuple[str, str], tuple[str, tuple[str, ...]]]:
+    """`(таблица, колонка) → (имя PG-типа, метки)` из миграции."""
+    module = _load_enum_migration()
+    return {
+        (table, column): (type_name, labels)
+        for table, column, type_name, labels, _length in module._COLUMNS
+    }
+
+
+def test_migration_covers_exactly_the_four_debt_columns() -> None:
+    """Перечень колонок миграции совпадает с перечнем долга №2 (полнота).
+
+    Тест-привязка от рецидива долга №2: миграция и модели рассинхрониваются
+    молча, если перечень меток живёт только в миграции. Расширение или
+    сужение `_COLUMNS` без правки `FIELDS` здесь падает.
+    """
+    migration = _migration_columns()
+    expected = {(model.__tablename__, attr) for model, attr, _, _ in FIELDS}
+
+    assert set(migration) == expected, (
+        "перечень колонок миграции 848492512dbf разошёлся с перечнем полей "
+        f"долга №2: только в миграции — {set(migration) - expected}, "
+        f"только в тесте — {expected - set(migration)}"
+    )
+
+
+@pytest.mark.parametrize(("model", "attr", "enum_class", "type_name"), FIELDS, ids=FIELD_IDS)
+def test_migration_columns_match_domain_enums(
+    model, attr, enum_class, type_name
+) -> None:
+    """Метки PG-типа в миграции = значения доменного перечисления, по порядку.
+
+    `ALTER TYPE`/`CREATE TYPE` собирается из кортежа `_COLUMNS` миграции,
+    поэтому рассинхрон «перечисление ↔ тип в БД» ловится этим тестом, а не
+    `LookupError` на первой вставке в рантайме (аудит «долг №2», M-2).
+    """
+    migration_type, labels = _migration_columns()[
+        (model.__tablename__, attr)
+    ]
+
+    assert migration_type == type_name
+    assert labels == tuple(member.value for member in enum_class)
+    # Имя типа одинаково у миграции и у колонки модели.
+    assert model.__table__.columns[attr].type.name == migration_type
+
+
 # ------------------------------------------------------- чтение (неизвестное значение)
 
 

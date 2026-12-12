@@ -50,7 +50,7 @@ GUARD_STUB_MODULES = {
     "test_decision_links_routes.py": 6,
     "test_decision_norms_routes.py": 5,
     "test_decisions_routes.py": 9,
-    "test_document_versions_routes.py": 8,
+    "test_document_versions_routes.py": 7,
     "test_norms_routes.py": 6,
     "test_project_standards_routes.py": 7,
     "test_release_stage_read_routes.py": 5,
@@ -78,6 +78,11 @@ GUARD_STUB_MODULES = {
 #: (приложение не строится, заглушка гварда к ним не относилась), восьмой
 #: переведён на живой гвард без заявки на изоляцию. 18 → 17 модулей,
 #: 141 → 133 тест-функции.
+#: 05.07.2026 (долг №1, шаг 2): `test_storage_error_type_importable` —
+#: проверка типа исключения порта: приложение не строится, гвард к ней не
+#: относится; вынесена в `test_storage_port_contract.py` (вне реестра).
+#: `test_document_versions_routes.py` 8 → 7 тест-функций, 17 модулей,
+#: 133 → 132.
 BASELINE_MODULES = 17
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
@@ -113,7 +118,7 @@ BASELINE_MODULES = 17
 #: реестра — 178 → 141 тест-функция, 21 → 18 модулей. Гвард в них живой,
 #: изоляция проверяется парными кейсами; доказательство — мутации M1–M3
 #: (записка `_analysis/gip_debt1_pilot.md`).
-BASELINE_TEST_FUNCTIONS = 133
+BASELINE_TEST_FUNCTIONS = 132
 
 
 def _test_functions(tree: ast.AST) -> int:

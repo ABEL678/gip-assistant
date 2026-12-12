@@ -17,7 +17,6 @@ from backend.src.adapters.api.dependencies import get_document_version_service
 from backend.src.adapters.api.routes.document_versions import router as versions_router
 from backend.src.domain.entities.document import Document
 from backend.src.domain.entities.document_version import DocumentVersion
-from backend.src.domain.ports.storage_port import StorageObjectNotFoundError
 from backend.src.domain.services.document_version_service import DocumentVersionService
 from backend.tests.auth_test_utils import apply_auth_overrides
 
@@ -198,8 +197,3 @@ async def test_version_read_has_no_file_path(client, version_repo):
     body = response.json()
     assert body["s3_key"] == "documents/d/v1.0/abc"
     assert "file_path" not in body
-
-
-def test_storage_error_type_importable() -> None:
-    """StorageObjectNotFoundError — публичный контракт порта (не адаптера)."""
-    assert issubclass(StorageObjectNotFoundError, RuntimeError)

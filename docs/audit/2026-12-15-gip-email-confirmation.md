@@ -318,3 +318,36 @@ STARTTLS-сценарий (порт 587); неявный TLS (465) не реал
 ---
 
 Подготовил: **code-reviewer**
+
+---
+
+## 6. Правки по вердикту (ветка `feat/email-confirmation-fixes`)
+
+Внесены после вердикта §0; отчёт аудитора выше не изменялся. База ветки —
+`feat/email-confirmation` (`3af1989` = `main` `4878626` + 3 коммита фичи):
+в `main` кода подтверждения ещё нет, поэтому «от `main`» буквально означало бы
+ветку без предмета правок. `main` не тронут.
+
+| Находка | Что сделано | Где |
+|---|---|---|
+| **M1** | Кулдаун повторной выдачи на пользователя, значение — из настроек (`EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS`, 60 с; `0` — выкл.). Внутри окна письмо не уходит, живая ссылка не гасится, наружу тот же 202. Основание — `last_pending_issued_at` (считаются только живые выдачи, поэтому отказ SMTP окно не запускает). Лимит по IP — за прокси (в приложении не реализуется). | `email_verification_service.py` (`resend`, `_is_cooling_down`), `ports/repositories.py`, `settings.py` |
+| **M2** | Порядок: создать токен → отправить → погасить прежние (`invalidate_pending(..., keep_token_hash=...)`). При `EmailDeliveryError` — компенсация `invalidate(token_hash)`, прежняя ссылка остаётся рабочей. | `email_verification_service.py:send_verification`, `email_verification_repo.py` |
+| **M3** | Интеграционный тест на реальном PostgreSQL в savepoint-транзакции: повторный `consume` → `None`; двойной `confirm` → один успех + `InvalidVerificationTokenError`; просрочка; `invalidate`/`invalidate_pending(keep=…)`; `purge_expired` не задевает живые строки. Оговорка: конкуренция двух соединений в savepoint-изоляции невоспроизводима — проверен последовательный повтор на том же SQL-предикате. | `backend/tests/test_email_verification_repository.py` |
+| **M4** | `.env.example`: блок email-ключей без секретов (SMTP, TTL, кулдаун, retention, `APP_PUBLIC_BASE_URL`) + пометка «только STARTTLS». Дефолт `http://localhost:5173` убран; `validate_email_config` на старте: warning в dev, `RuntimeError` в prod при настроенном SMTP. | `.env.example`, `config/settings.py`, `main.py`, `backend/tests/test_email_sender.py::TestConfigValidation` |
+| **M5** | Полный уход от ссылки-URL (одноразовый код в письме) меняет UX и требует решения владельца — вынесено в записку. Реализовано минимальное смягчение: обязательный контракт UI 6.1b зафиксирован в `API.md` §10 (`history.replaceState`, токен только телом, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`). | `docs/context/API.md` |
+| **S1** | `except EmailDeliveryError` + отдельная ветка `logger.exception` для прочих сбоев (анти-оракул сохранён, диагностика не теряется). | `email_verification_service.py:resend` |
+| **S3** | Тесты доказывают чтение настроек: TTL 2 ч (не дефолт), кулдаун 45 с в сервисе, база ссылки из `APP_PUBLIC_BASE_URL`. | `test_auth_email_verification.py` |
+| **S4** | Тесты SMTP-адаптера без сети (`smtplib.SMTP` — заглушка): пустой `SMTP_HOST`, сборка `EmailMessage`, `starttls`/`login` по настройкам, `OSError`/`SMTPException` → `EmailDeliveryError` без утечки текста письма/учётных данных/адресата. | `backend/tests/test_email_sender.py` |
+| **S5** | `TASKS.md`: «API.md §20» → §10 (такой секции нет). `ARCHITECTURE.md`: `notifications/email_sender.py` в карте адаптеров. `CONTEXT.md`: упоминание verify-email/resend. `DATABASE.md`: перевод строки в конце + раздел уборки. | доки |
+| **S6** | `purge_expired(cutoff)` удаляет строки с `expires_at < now − EMAIL_VERIFICATION_TOKEN_RETENTION_DAYS` (30 суток) при каждой выдаче. | `email_verification_repo.py`, `email_verification_service.py` |
+
+**Не вносилось (осознанно):** S2 закрыт попутно (алиасы-аннотации перенесены
+выше сервиса, строковые forward-ref убраны, разделитель секций восстановлен);
+S7 (письмо до commit регистрации) и S8 (400/410) оставлены как принятые риски
+вердикта — правка S7 требует выбора механизма отложенной отправки, это
+отдельное решение.
+
+**Прогоны после правок:** `pytest backend/tests/ -q` — см. записку
+`_analysis/gip_email_fixes.md` (число тестов и статус); `ruff check backend/` —
+23 (база); `alembic heads` — одна голова `b8d1c6a4e2f7`, `alembic check` — без
+дрейфа (модели не менялись, миграций нет).

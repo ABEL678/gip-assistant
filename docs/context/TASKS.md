@@ -776,8 +776,13 @@
   `b8d1c6a4e2f7`), письмо через новый порт `EmailPort` (SMTP-адаптер),
   `POST /api/auth/verify-email` и `POST /api/auth/resend-verification`,
   `email_verified` в ответах auth. Вход неподтверждённых не блокируется
-  (минимально-инвазивное решение, обоснование — API.md §20 и записка
-  `_analysis/gip_email_confirmation.md`). Остаётся открытым: решение владельца
+  (минимально-инвазивное решение, обоснование — API.md §10 и записка
+  `_analysis/gip_email_confirmation.md`). Правки по вердикту аудита 15.12.2026
+  (ветка `feat/email-confirmation-fixes`): кулдаун повторной выдачи (M1),
+  гашение прежней ссылки только после успешной отправки (M2), автотест
+  одноразовости на реальном SQL (M3), блок почты в `.env.example` и отказ от
+  дефолта `localhost` (M4), требование к UI по токену в URL (M5, вопрос
+  владельцу — в записке). Остаётся открытым: решение владельца
   об ограничениях для неподтверждённых и настройка SMTP в `.env` стенда.
 - ⏳ **Самостоятельный сброс пароля** — до снятия инварианта публичного контура.
 - ⏳ **Refresh в httpOnly-cookie** — до снятия инварианта публичного контура (ТЗ 8.0 §2.6); остаточный XSS-риск localStorage.
@@ -1102,6 +1107,37 @@ DecisionLink), не смешиваются с 6.11a–e.
   содержит (проверяется тестом `test_sod_only_sections.py`).
 
 ## 5. Журнал (Changelog)
+
+### 15.12.2026 — правки по вердикту аудита email-подтверждения (6.1a)
+
+Ветка `feat/email-confirmation-fixes` от `feat/email-confirmation` (`3af1989`),
+то есть от `main` `4878626` + 3 коммита самой фичи (в `main` кода
+подтверждения ещё нет). Отчёт — `docs/audit/2026-12-15-gip-email-confirmation.md`
+(§6 «Правки по вердикту»), записка — `_analysis/gip_email_fixes.md`.
+
+- ✅ **M1 — кулдаун повторной выдачи.** `EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS`
+  (60 с, из настроек; `0` — выключен). Внутри окна `resend` тихо выходит: ответ
+  202, живая ссылка не гасится. Основание — `last_pending_issued_at` (только
+  живые выдачи). Лимит по IP — на прокси (`limit_req`), в приложении не делался.
+- ✅ **M2 — порядок «отправка → гашение».** `send_verification` создаёт токен,
+  отправляет письмо и лишь затем гасит прежние (`invalidate_pending` с
+  `keep_token_hash`); при отказе SMTP выдача компенсируется (`invalidate`), а
+  прежняя ссылка остаётся рабочей.
+- ✅ **M3 — автотест одноразовости на реальном SQL.** `backend/tests/test_email_verification_repository.py`:
+  PostgreSQL в savepoint-транзакции, повторный `consume` → `None`, двойной
+  `confirm` → один успех и `InvalidVerificationTokenError`.
+- ✅ **M4 — конфигурация почты.** `.env.example` получил блок email-ключей без
+  секретов; у `APP_PUBLIC_BASE_URL` дефолта больше нет, `validate_email_config`
+  на старте: warning в dev, `RuntimeError` в prod при настроенном SMTP.
+- ✅ **M5 — токен в URL письма (смягчение).** Полный уход от ссылки-URL меняет
+  UX и требует решения владельца (записка). Реализован минимум: в `API.md`
+  §10 зафиксирован обязательный контракт UI 6.1b (`history.replaceState`,
+  токен только телом, `Referrer-Policy: no-referrer`).
+- ✅ **MINOR:** узкий `except EmailDeliveryError` + `logger.exception` в `resend`
+  (S1); тесты TTL/кулдауна/базы ссылки доказывают чтение настроек (S3); тесты
+  SMTP-адаптера `backend/tests/test_email_sender.py` (S4); уборка протухших
+  токенов `purge_expired` (S6); синхронные доки — `API.md` (§10 вместо §20 в
+  ссылке), `ARCHITECTURE.md` (карта адаптеров), `CONTEXT.md`, `DATABASE.md` (S5).
 
 ### 16.12.2026 — воспроизводимый сид прогона К3 + закрытие двух слепых зон сторожа детектора
 

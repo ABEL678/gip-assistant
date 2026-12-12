@@ -147,10 +147,11 @@
     │       ├── matrix.py
     │       ├── entity_types.py
     │       └── ...
-    ├── notifications/            # Telegram-бот
+    ├── notifications/            # Telegram-бот + почтовый адаптер
     │   ├── telegram_bot.py
     │   ├── handlers.py
-    │   └── digest.py
+    │   ├── digest.py
+    │   └── email_sender.py       # SmtpEmailSender (порт EmailPort, задача 6.1a)
     ├── import_export/            # Excel-парсер
     │   └── excel_parser.py
     ├── storage/                  # Хранилище файлов: local (dev) / S3 (prod), boto3
@@ -420,7 +421,7 @@ rfis, actions/cross-tasks, projects, import (Excel), agents, matrix, tasks
 | **application** | domain, Pydantic | FastAPI, SQLAlchemy |
 | **adapters/db** | domain, application, SQLAlchemy, asyncpg | FastAPI |
 | **adapters/api** | domain, application, adapters/db, FastAPI | — |
-| **adapters/notifications** | domain, application, aiogram | FastAPI |
+| **adapters/notifications** | domain, application, aiogram, stdlib `smtplib`/`email.message` | FastAPI |
 | **frontend** | — | напрямую backend |
 
 **Проверка:** если в `domain/` появился `import fastapi` — это **ошибка архитектуры**.

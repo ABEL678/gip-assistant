@@ -26,14 +26,20 @@ from backend.src.domain.value_objects.enums import (
 )
 
 
-def _request(contract: SpineContract = SpineContract.K1) -> SpineRequest:
+def _request(
+    contract: SpineContract = SpineContract.K1,
+    *,
+    external_ids: list[str] | None = None,
+) -> SpineRequest:
     return SpineRequest(
         contract=contract,
         path="/projects/P/backlog/sync/",
         payload={"items": []},
         payload_version="k1-backlog-v1",
         call_key=f"call:{uuid4().hex}",
-        external_ids=["GIP-BI-1"],
+        external_ids=(
+            ["GIP-BI-1"] if external_ids is None else external_ids
+        ),
         request_id=uuid4().hex,
     )
 
@@ -83,16 +89,18 @@ async def test_send_ok_bearer_and_log(spine_session, log_repo):
 
     client = _client(handler, scopes={"backlog:sync"})
     service = SpineCallService(port=client, log_repo=log_repo)
-    request = _request()
+    # Свой уникальный external_id: чужие строки журнала не попадают в выборку.
+    ext_id = f"GIP-BI-1-{uuid4().hex[:8]}"
+    request = _request(external_ids=[ext_id])
     response = await service.execute(request)
 
     assert response.final_status == SpineCallStatus.OK
     assert seen["auth"] == "Bearer secret-token"
     assert seen["idem"] == request.call_key
-    entries = await log_repo.list_recent(10)
+    entries = await log_repo.list_recent(10, external_id=ext_id)
     assert len(entries) == 1
     assert entries[0].status == SpineCallStatus.OK
-    assert entries[0].external_ids == ["GIP-BI-1"]
+    assert entries[0].external_ids == [ext_id]
     assert entries[0].direction == SpineDirection.TO_SOD
 
 
@@ -156,12 +164,13 @@ async def test_retry_exponential_then_ok(spine_session, log_repo):
 
     client = _client(handler, scopes={"backlog:sync"}, sleeps=sleeps)
     service = SpineCallService(port=client, log_repo=log_repo)
-    response = await service.execute(_request())
+    ext_id = f"GIP-BI-1-{uuid4().hex[:8]}"
+    response = await service.execute(_request(external_ids=[ext_id]))
 
     assert response.final_status == SpineCallStatus.OK
     assert calls["n"] == 3
     assert sleeps == [0.5, 1.0]
-    entries = await log_repo.list_recent(10)
+    entries = await log_repo.list_recent(10, external_id=ext_id)
     assert len(entries) == 3
     assert len({e.request_id for e in entries}) == 1
 
@@ -176,11 +185,12 @@ async def test_retry_limit_raises_unavailable(spine_session, log_repo):
 
     client = _client(handler, scopes={"backlog:sync"}, max_attempts=3)
     service = SpineCallService(port=client, log_repo=log_repo)
+    ext_id = f"GIP-BI-1-{uuid4().hex[:8]}"
     with pytest.raises((SpineAuthError, SpineScopeError, SpineUnavailableError)) as exc:
-        await service.execute(_request())
+        await service.execute(_request(external_ids=[ext_id]))
     assert "500" in str(exc.value)
     assert calls["n"] == 3
-    entries = await log_repo.list_recent(10)
+    entries = await log_repo.list_recent(10, external_id=ext_id)
     assert len(entries) == 3
     assert all(e.status == SpineCallStatus.FAILED for e in entries)
 

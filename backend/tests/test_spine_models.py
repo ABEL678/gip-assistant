@@ -298,30 +298,35 @@ async def test_backlog_item_premises_m2m(session):
 async def test_spine_call_log_jsonb_gin(session):
     """external_ids пишется в JSONB, выборка по содержанию и GIN-индекс."""
     repo = SqlAlchemySpineCallLogRepository(session)
+    # Свои уникальные ключи: чужие строки журнала в dev-базе не влияют.
+    suffix = uuid4().hex[:8]
+    ext_id_1 = f"SOD-BI-0001-{suffix}"
+    ext_id_2 = f"SOD-BI-0002-{suffix}"
     saved = await repo.save(
         SpineCallLog(
             contract=SpineContract.K1,
             direction=SpineDirection.TO_SOD,
             status=SpineCallStatus.OK,
-            external_ids=["SOD-BI-0001", "SOD-BI-0002"],
+            external_ids=[ext_id_1, ext_id_2],
             duration_ms=42,
             payload_version="k1.v1",
             http_status=200,
-            request_id="req-0001",
+            request_id=f"req-{suffix}",
         )
     )
 
-    loaded = await repo.list_recent(limit=10)
+    loaded = await repo.list_recent(limit=10, external_id=ext_id_1)
     assert [e.id for e in loaded] == [saved.id]
-    assert loaded[0].external_ids == ["SOD-BI-0001", "SOD-BI-0002"]
+    assert loaded[0].external_ids == [ext_id_1, ext_id_2]
     assert loaded[0].contract is SpineContract.K1
 
     found = (
         await session.execute(
             text(
                 "SELECT count(*) FROM spine_call_log "
-                "WHERE external_ids @> '[\"SOD-BI-0001\"]'::jsonb"
-            )
+                "WHERE external_ids @> CAST(:ids AS jsonb)"
+            ),
+            {"ids": f'["{ext_id_1}"]'},
         )
     ).scalar_one()
     assert found == 1

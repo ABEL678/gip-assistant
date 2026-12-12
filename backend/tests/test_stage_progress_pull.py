@@ -31,8 +31,21 @@ from backend.tests.spine_test_utils import (
 
 
 async def _from_sod(bundle, contract=SpineContract.K3):
-    logs = await bundle.log_repo.list_recent(50, contract=contract)
+    logs = await bundle.log_repo.list_recent(200, contract=contract)
     return [e for e in logs if e.direction is SpineDirection.FROM_SOD]
+
+
+async def _sod_log_ids(bundle, contract=SpineContract.K3) -> set:
+    """id строк журнала, существовавших до действия теста.
+
+    В dev-базе могут лежать чужие строки `spine_call_log` (живые прогоны),
+    поэтому «своё» считаем разницей, а не абсолютным количеством.
+    """
+    return {e.id for e in await _from_sod(bundle, contract)}
+
+
+def _new_entries(before_ids: set, after) -> list:
+    return [e for e in after if e.id not in before_ids]
 
 
 async def _setup(bundle):
@@ -60,6 +73,7 @@ async def test_pull_k3_creates_rows_and_log(spine_session):
     bundle = make_pull_bundle(spine_session, sod)
     project, stage = await _setup(bundle)
     sod.bodies["/increments/"] = k3_body(project.code, "stage-ext-1")
+    before_ids = await _sod_log_ids(bundle)
 
     result = await bundle.sync.pull_k3(stage.id)
 
@@ -74,9 +88,9 @@ async def test_pull_k3_creates_rows_and_log(spine_session):
     assert rows[0].increment_status is IncrementStatus.ACCEPTED
     assert rows[0].source.value == "sod"
 
-    logs = await _from_sod(bundle)
-    assert len(logs) == 1
-    assert logs[0].status is SpineCallStatus.OK
+    own_logs = _new_entries(before_ids, await _from_sod(bundle))
+    assert len(own_logs) == 1
+    assert own_logs[0].status is SpineCallStatus.OK
 
 
 @pytest.mark.asyncio(loop_scope="function")
@@ -218,14 +232,15 @@ async def test_k3_version_downgrade_rejected_without_partial(spine_session):
 async def test_k3_unknown_stage_rejected(spine_session):
     sod = SodMock()
     bundle = make_pull_bundle(spine_session, sod)
+    before_ids = await _sod_log_ids(bundle)
 
     result = await bundle.sync.pull_k3(uuid4())
 
     assert result.status == PULL_STATUS_REJECTED
     assert "не найден" in result.diagnostics[0]
-    logs = await _from_sod(bundle)
-    assert len(logs) == 1
-    assert logs[0].status is SpineCallStatus.FAILED
+    own_logs = _new_entries(before_ids, await _from_sod(bundle))
+    assert len(own_logs) == 1
+    assert own_logs[0].status is SpineCallStatus.FAILED
 
 
 @pytest.mark.asyncio(loop_scope="function")

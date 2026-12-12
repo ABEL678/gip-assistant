@@ -1,12 +1,17 @@
 """Тесты MatrixService."""
 
+from datetime import date, timedelta
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
 
 from backend.src.domain.entities.task import Task
-from backend.src.domain.services.matrix_service import MatrixService
+from backend.src.domain.services.matrix_service import (
+    MatrixService,
+    _aggregate_status,
+)
+from backend.src.domain.value_objects.enums import CrossTaskStatus, TaskStatus
 
 
 @pytest.fixture
@@ -216,3 +221,53 @@ async def test_matrix_idempotent(cross_task_repo, task_repo, project_id):
 
     assert first == 1
     assert second == 0  # ничего не создалось заново
+
+
+# ---------- Агрегация: полнота и приоритеты (правка по вердикту, B-1) ----------
+
+
+@pytest.mark.parametrize("task_status", list(TaskStatus), ids=[s.value for s in TaskStatus])
+def test_aggregate_status_covers_every_task_status(task_status):
+    """Каждый `TaskStatus` агрегируется в существующий `CrossTaskStatus`.
+
+    Смысл теста — полнота отображения: перечисление задачи не должно
+    приводить к обращению к несуществующему члену `CrossTaskStatus`
+    (`AttributeError` → 500). Именно так ломался `TaskStatus.REWORK`
+    (аудит «долг №2», B-1).
+    """
+    task = Task(
+        project_id=uuid4(),
+        title="T",
+        status=task_status,
+        deadline=date.today() + timedelta(days=5),
+    )
+
+    result = _aggregate_status([task])
+
+    assert isinstance(result, CrossTaskStatus)
+    assert result in set(CrossTaskStatus)
+    # «На доработке» отдельным членом ячейки не существует — и не появляется.
+    assert not hasattr(CrossTaskStatus, "REWORK")
+
+
+def test_overdue_wins_over_rework():
+    """Просрочка важнее доработки: REWORK + истёкший срок → OVERDUE.
+
+    Доработка без просрочки — обычная незавершённая задача (`IN_PROGRESS`).
+    Порядок проверок в `_aggregate_status` не обходится.
+    """
+    overdue_rework = Task(
+        project_id=uuid4(),
+        title="На доработке, срок истёк",
+        status=TaskStatus.REWORK,
+        deadline=date.today() - timedelta(days=1),
+    )
+    fresh_rework = Task(
+        project_id=uuid4(),
+        title="На доработке, срок впереди",
+        status=TaskStatus.REWORK,
+        deadline=date.today() + timedelta(days=3),
+    )
+
+    assert _aggregate_status([overdue_rework]) is CrossTaskStatus.OVERDUE
+    assert _aggregate_status([fresh_rework]) is CrossTaskStatus.IN_PROGRESS

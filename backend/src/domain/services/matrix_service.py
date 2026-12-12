@@ -18,7 +18,7 @@ from backend.src.domain.ports.repositories import (
     CrossTaskRepository,
     TaskRepository,
 )
-from backend.src.domain.value_objects.enums import CrossTaskStatus
+from backend.src.domain.value_objects.enums import CrossTaskStatus, TaskStatus
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +87,9 @@ class MatrixService:
             status = _aggregate_status(pair_tasks_sorted)
             overdue_count = sum(1 for t in pair_tasks_sorted if _is_overdue(t))
             total = len(pair_tasks_sorted)
-            done = sum(1 for t in pair_tasks_sorted if t.status == "DONE")
+            done = sum(
+                1 for t in pair_tasks_sorted if t.status == TaskStatus.DONE
+            )
 
             description = (
                 f"Задач: {total}, просрочено: {overdue_count}, готово: {done}"
@@ -127,10 +129,16 @@ class MatrixService:
 
 
 def _is_overdue(task: Task) -> bool:
-    """Просрочена ли задача."""
+    """Просрочена ли задача.
+
+    Завершённая (`TaskStatus.DONE`) и отменённая (`TaskStatus.CANCELLED`)
+    задачи не просрочены. Задача с нераспознанным статусом (`status=None`,
+    терпимое чтение по решению владельца M-3) считается незавершённой: иначе
+    дефект данных прятал бы просрочку из описания ячейки.
+    """
     if not task.deadline:
         return False
-    if task.status in ("DONE", "CANCELLED"):
+    if task.status in (TaskStatus.DONE, TaskStatus.CANCELLED):
         return False
     return task.deadline < date.today()
 
@@ -138,32 +146,44 @@ def _is_overdue(task: Task) -> bool:
 def _aggregate_status(tasks: list[Task]) -> CrossTaskStatus:
     """Агрегировать статус ячейки по статусам задач.
 
-    Приоритет:
+    Приоритет (порядок проверок не меняется):
       1. Если все DONE → DONE
-      2. Если есть REWORK → REWORK
-      3. Если есть OVERDUE → OVERDUE
-      4. Если есть IN_PROGRESS → IN_PROGRESS
-      5. Иначе → NOT_STARTED
+      2. Если есть просрочка → OVERDUE
+      3. Если есть IN_PROGRESS или REWORK → IN_PROGRESS
+      4. Иначе → NOT_STARTED
+
+    Отдельного члена «на доработке» в `CrossTaskStatus` нет и не будет:
+    задача `TaskStatus.REWORK` — это незавершённая задача, возвращённая в
+    работу, поэтому ячейка агрегируется как `IN_PROGRESS`, а при
+    просроченном сроке — `OVERDUE` (проверка просрочки идёт раньше).
+
+    Ветка, возвращавшая `CrossTaskStatus.REWORK`, удалена правкой по вердикту
+    аудита пакета «долг №2» (B-1): такого члена в перечислении нет,
+    `AttributeError` давал `500` на любой задаче на доработке.
+
+    Задача с нераспознанным статусом (`status=None`) считается незавершённой
+    и в работе не числится: ячейка получает `OVERDUE` при просрочке, иначе —
+    `NOT_STARTED` (молчаливая подстановка «в работе» запрещена, Д2).
     """
     if not tasks:
         return CrossTaskStatus.NOT_STARTED
 
-    statuses = [str(t.status) for t in tasks]
+    statuses = [t.status for t in tasks]
 
     # Все готовы
-    if all(s == "DONE" for s in statuses):
+    if all(status == TaskStatus.DONE for status in statuses):
         return CrossTaskStatus.DONE
 
-    # Есть доработка
-    if any(s == "REWORK" for s in statuses):
-        return CrossTaskStatus.REWORK
-
-    # Есть просрочка
+    # Есть просрочка: важнее доработки — задача на доработке с истёкшим
+    # сроком агрегируется как OVERDUE.
     if any(_is_overdue(t) for t in tasks):
         return CrossTaskStatus.OVERDUE
 
-    # Есть в работе
-    if any(s == "IN_PROGRESS" for s in statuses):
+    # Есть в работе (доработка — это тоже незавершённая работа)
+    if any(
+        status in (TaskStatus.IN_PROGRESS, TaskStatus.REWORK)
+        for status in statuses
+    ):
         return CrossTaskStatus.IN_PROGRESS
 
     return CrossTaskStatus.NOT_STARTED

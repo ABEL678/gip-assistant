@@ -101,6 +101,12 @@ from backend.src.domain.value_objects.enums import (
     TaskStatus,
     UserRole,
 )
+from backend.src.domain.value_objects.release_stage_scope import (
+    SectionScopeOutcome,
+    section_scope_payload,
+    unknown_section_codes,
+    unknown_sections_message,
+)
 from backend.src.domain.value_objects.spine import (
     ExternalStructure,
     ExternalStructureMapping,
@@ -139,8 +145,14 @@ from backend.src.domain.value_objects.spine_pull import (
 logger = logging.getLogger(__name__)
 
 # PROVISIONAL: пути К1/К2 вниз (Ф3.1 СОД ещё не зафиксировал).
+# Схема К2 — `k2-stage-v1`: имя зафиксировано контрактом ред. 2.5 (§5.2) и
+# согласовано с приёмной стороной (пакет С4, `POST /api/v1/projects/{code}/
+# release-stage/sync/`). Прежнее `k2-frame-v1` было временным обозначением
+# рамки до П5; поля груза при смене имени не менялись, добавлено одно
+# необязательное (`section_scope`, §5.2 «Дополнение 2.1») — старый потребитель
+# без него работает как раньше, по всем разделам.
 K1_SCHEMA = "k1-backlog-v1"
-K2_SCHEMA = "k2-frame-v1"
+K2_SCHEMA = "k2-stage-v1"
 K1_PATH_TEMPLATE = "/projects/{project_code}/backlog/sync/"
 K2_PATH_TEMPLATE = "/projects/{project_code}/release-stage/sync/"
 
@@ -581,6 +593,12 @@ class SpineSyncService:
             "goal_candidate": candidate_payload,
             "notified_by_owner": False,
         }
+        # Область этапа (П5, §5.2.1): `section_codes` впервые уходит в СОД
+        # кодами без наименований. Пустой список даёт **отсутствие** поля —
+        # «все разделы» (`.update({})` ничего не добавляет), `[]` в груз не
+        # попадает никогда (§8 Г9). Дефектная область (все коды пусты) даёт
+        # `ValueError` до сети: молча расширить её до «всех разделов» нельзя.
+        body.update(section_scope_payload(stage.section_codes))
         version = message_payload_version(K2_SCHEMA, body)
         external_ids = [stage_external_id, *milestone_ids]
 
@@ -615,6 +633,40 @@ class SpineSyncService:
         )
         try:
             response = await self._call_service.execute(request)
+        except SpinePayloadConflictError as err:
+            # 409 от СОД на К2 (пакет Г9, §5.2.1/§5.5): два разных смысла одного
+            # кода, и человеку их нельзя показывать одинаково.
+            #
+            # - `state_conflict` + `details.unknown_section_codes` — «кода нет в
+            #   актуальном составе К0-a»: запись не создана, лечится
+            #   обновлением состава и повтором того же груза. Разбирается здесь
+            #   в человеческий исход (§8 Г9: «обновите К0-a и повторите», а не
+            #   сбой сети);
+            # - `idempotency_conflict` и 409 без конверта — прежнее поведение:
+            #   исключение уходит в общий маппинг ошибок спайна. Подставлять
+            #   здесь диагноз про К0-a значило бы врать о причине (§5.5).
+            codes = unknown_section_codes(
+                code=err.code, reason=err.reason, details=err.details
+            )
+            if codes is None:
+                raise
+            logger.warning(
+                "К2: СОД не нашёл разделы области этапа %s: %s",
+                stage_external_id,
+                ", ".join(codes) or "список не прислан",
+            )
+            return K2PushResult(
+                status=SpineCallStatus.FAILED,
+                external_ids=external_ids,
+                call_key=call_key,
+                outcome=SectionScopeOutcome.UNKNOWN_SECTIONS.value,
+                message=unknown_sections_message(codes),
+                unknown_section_codes=codes,
+                diagnostics=[
+                    "СОД не нашёл в составе разделы области этапа: "
+                    + (", ".join(codes) or "список не прислан")
+                ],
+            )
         except (SpineUnavailableError, SpineNotFoundError) as err:
             # См. комментарий в push_backlog_items: 404 сохраняет прежний путь
             # «недоставленное → очередь».

@@ -30,6 +30,7 @@ import {
   type SpinePullResult,
   describeApiError,
   hideUuids,
+  sectionScopeRefusal,
   toNumber,
 } from "@/api/releaseStageApi"
 import {
@@ -95,6 +96,55 @@ function pullNotice(result: SpinePullResult): string {
   return `${base}. Диагностика: ${result.diagnostics.join("; ")}`
 }
 
+/**
+ * Область этапа: ограничение части разделов проекта (П5, ред. 2.5 §5.2.1).
+ *
+ * Пустая область — не «ничего не выпускаем», а «все разделы»: поле в СОД не
+ * отправляется. Так и написано человеку рядом с кодами, чтобы ограничение
+ * нельзя было прочитать как «этап по всему проекту» или наоборот.
+ */
+function SectionScopeCard({ sectionCodes }: { sectionCodes: string[] }) {
+  const codes = sectionCodes.filter((code) => code.trim().length > 0)
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Область этапа</CardTitle>
+        <CardDescription>
+          Область — ограничение: этап относится к перечисленным разделам, а не
+          ко всему проекту. В СОД уходят только коды разделов, без
+          наименований.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {codes.length === 0 ? (
+          <>
+            <p className="font-medium">Все разделы проекта</p>
+            <p className="text-sm text-muted-foreground">
+              Ограничение не задано — поле области в СОД не отправляется.
+              Пустой выбор означает «все разделы», а не «выпускаем ничего».
+            </p>
+          </>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-1">
+              {codes.map((code) => (
+                <Badge key={code} className={STATUS_TONE.neutral}>
+                  {code}
+                </Badge>
+              ))}
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Этап ограничен этими разделами ({codes.length}). Чтобы вернуть
+              этап по всем разделам, нужно очистить область целиком — пустая
+              область в СОД не отправляется.
+            </p>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 export function ReleaseStagePage() {
   const { id: projectId, stageId } = useParams<{
     id: string
@@ -122,7 +172,22 @@ export function ReleaseStagePage() {
                 ? `. Диагностика: ${result.diagnostics.join("; ")}`
                 : ""),
           ),
-        onError: (err) => setErrorText(describeApiError(err)),
+        onError: (err) => {
+          // `409` по области — не сбой связи и не «ошибка запроса»: СОД
+          // ответил, что разделов из области нет в составе (Г9, §8). Показываем
+          // текст СОД и список кодов, а не «проверьте сеть».
+          const refusal = sectionScopeRefusal(err)
+          if (refusal) {
+            setNotice(
+              refusal.message +
+                (refusal.unknownSectionCodes.length > 0
+                  ? ` Коды: ${refusal.unknownSectionCodes.join(", ")}.`
+                  : ""),
+            )
+            return
+          }
+          setErrorText(describeApiError(err))
+        },
       },
     )
   }
@@ -260,6 +325,8 @@ export function ReleaseStagePage() {
           ))}
         </CardContent>
       </Card>
+
+      <SectionScopeCard sectionCodes={stage.section_codes ?? []} />
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
         <Card>

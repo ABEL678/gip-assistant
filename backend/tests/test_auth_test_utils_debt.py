@@ -58,6 +58,7 @@ GUARD_STUB_MODULES = {
     "test_project_standards_routes.py": 7,
     "test_projects_routes.py": 4,
     "test_release_stage_read_routes.py": 5,
+    "test_release_stage_scope_route.py": 3,
     "test_results_routes.py": 7,
     "test_revisions_routes.py": 10,
     "test_rfis_routes.py": 19,
@@ -67,7 +68,7 @@ GUARD_STUB_MODULES = {
     "test_spine_routes.py": 6,
 }
 
-BASELINE_MODULES = 20
+BASELINE_MODULES = 21
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
 #: проверяет именно отсутствие 403 по роли — то есть заглушка гварда не влияет
@@ -84,7 +85,15 @@ BASELINE_MODULES = 20
 #: переведены на живой `enforce_ownership` (образец `test_rfis_isolation.py`),
 #: подменяются только актор и репозитории; `test_stages_pp_pd_rd.py` из реестра
 #: убран (21 → 20 модулей, 188 → 172 тест-функции).
-BASELINE_TEST_FUNCTIONS = 172
+#: 15.12.2026 (пакет Г9): `test_release_stage_scope_route.py` (3) — роут-кейсы
+#: отказа СОД по области этапа (`409` с `outcome`/`message`/
+#: `unknown_section_codes` и прежний маппинг остальных кодов). Модуль поднимает
+#: роутер спайна на подменённом репозитории этапа, поэтому `enforce_ownership`
+#: заглушён; изоляцию владельца кейсы не измеряют — форма ответа и текст для
+#: человека. Сервисные правила области (что уходит в груз) живут в
+#: `test_release_stage_section_scope.py` — без роутера и без заглушки гварда,
+#: поэтому в реестр не попадают (20 → 21 модуль, 172 → 175 тест-функций).
+BASELINE_TEST_FUNCTIONS = 175
 
 
 def _test_functions(tree: ast.AST) -> int:

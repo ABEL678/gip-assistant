@@ -67,6 +67,9 @@ from backend.src.domain.value_objects.enums import (
     UnknownStageError,
 )
 from backend.src.domain.value_objects.permissions import Operation
+from backend.src.domain.value_objects.release_stage_scope import (
+    SectionScopeOutcome,
+)
 from backend.src.domain.value_objects.spine import GoalCandidate
 from backend.src.domain.value_objects.spine_assignment import (
     OUTCOME_HTTP_STATUS,
@@ -202,7 +205,7 @@ async def sync_release_stage(
     user: CurrentUserDep,
     stage_repo: ReleaseStageRepoDep,
     sync_service: SpineSyncServiceDep,
-) -> SpineSyncResult:
+) -> Any:
     require_gip_or_admin(user)
     stage = await stage_repo.get(stage_id)
     if stage is None:
@@ -241,6 +244,13 @@ async def sync_release_stage(
                 result.outbox_ids.append(k2.outbox_id)
             if k2.skipped:
                 result.skipped = True
+            # Отказ СОД по области этапа (Г9, §5.2.1): не «сбой сети», а
+            # расхождение состава. Разбор — в домене, здесь только перенос
+            # исхода в HTTP: тело то же, что у успеха, чтобы UI не разбирал
+            # axios-ошибку и не показывал «ошибку запроса» вместо причины.
+            result.outcome = k2.outcome
+            result.message = k2.message
+            result.unknown_section_codes = list(k2.unknown_section_codes)
     except UnknownStageError:
         # Дефект строки (`UnknownStageError`) не должен уходить в `400`
         # «плохой запрос»: клиент не виноват в дефекте своих данных. Правка
@@ -255,6 +265,19 @@ async def sync_release_stage(
         result.status = "queued"
     elif statuses == {"skipped"}:
         result.status = "skipped"
+    if result.outcome == SectionScopeOutcome.UNKNOWN_SECTIONS.value:
+        # `409`, а не `202 queued`: запрос до СОД дошёл и был отвергнут по
+        # факту состава, повторять его вслепую из очереди нельзя — сначала
+        # человек обновляет К0-a (§8 Г9). `raise HTTPException` откатил бы
+        # транзакцию вместе со строкой `spine_call_log`, поэтому `JSONResponse`
+        # (то же решение, что у Г11 и pull К0/К3/К4/К5).
+        # `status` не «queued»: в очередь ничего не положено (см. `outbox_ids`),
+        # иначе тело противоречило бы само себе.
+        result.status = "rejected"
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content=result.model_dump(mode="json"),
+        )
     return result
 
 

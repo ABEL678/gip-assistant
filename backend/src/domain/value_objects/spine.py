@@ -138,7 +138,14 @@ class K1PushResult:
 
 @dataclass
 class K2PushResult:
-    """Результат передачи рамки этапа (К2)."""
+    """Результат передачи рамки этапа (К2).
+
+    `outcome`/`message`/`unknown_section_codes` — разбор отказа СОД по области
+    этапа (пакет Г9, §5.2.1): `409 state_conflict` с неизвестными кодами
+    приходит в ГИП человеческим текстом «обновите состав (К0-a) и повторите»,
+    а не как сбой сети. Пустые поля означают прежнее поведение: отказ ушёл
+    исключением в общий маппинг ошибок спайна.
+    """
 
     status: SpineCallStatus
     external_ids: list[str] = field(default_factory=list)
@@ -147,6 +154,9 @@ class K2PushResult:
     spine_call_log_ids: list[UUID] = field(default_factory=list)
     diagnostics: list[str] = field(default_factory=list)
     skipped: bool = False
+    outcome: str | None = None
+    message: str | None = None
+    unknown_section_codes: list[str] = field(default_factory=list)
 
 
 @dataclass

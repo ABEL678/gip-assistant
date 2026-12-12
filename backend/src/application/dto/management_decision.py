@@ -33,7 +33,14 @@ class ReleaseStageSyncRequest(BaseModel):
 
 
 class SpineSyncResult(BaseModel):
-    """Результат sync: статусы по контрактам + очередь/диагностика."""
+    """Результат sync: статусы по контрактам + очередь/диагностика.
+
+    `outcome`/`message`/`unknown_section_codes` — разбор отказа СОД по области
+    этапа (пакет Г9, §5.2.1): при `outcome="unknown_sections"` поле `message`
+    содержит человеческое «обновите состав (К0-a) и повторите», а роут отвечает
+    `409` тем же телом. Успешная синхронизация оставляет их пустыми — новые
+    поля необязательные, прежние клиенты от них не зависят.
+    """
 
     status: str
     k1_status: str | None = None
@@ -41,6 +48,9 @@ class SpineSyncResult(BaseModel):
     outbox_ids: list[UUID] = Field(default_factory=list)
     diagnostics: list[str] = Field(default_factory=list)
     skipped: bool = False
+    outcome: str | None = None
+    message: str | None = None
+    unknown_section_codes: list[str] = Field(default_factory=list)
 
 
 class ManagementDecisionCreate(BaseModel):

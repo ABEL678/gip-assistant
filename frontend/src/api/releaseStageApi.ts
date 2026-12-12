@@ -311,6 +311,67 @@ export interface SpineSyncResult {
   outbox_ids: string[]
   diagnostics: string[]
   skipped: boolean
+  /**
+   * Исход отказа СОД по области этапа (пакет Г9, контракт спайна ред. 2.5
+   * §5.2.1). `null` — синхронизация прошла без отказа по области.
+   */
+  outcome?: SectionScopeOutcome | null
+  /** Человеческий текст исхода: что произошло и что делать. */
+  message?: string | null
+  /** Коды области, которых нет в актуальном составе проекта СОД (К0-a). */
+  unknown_section_codes?: string[]
+}
+
+/**
+ * Отказ СОД по области этапа (§5.2.1, §8 Г9).
+ *
+ * Один исход: `unknown_sections` — `409 state_conflict`, кода нет в актуальном
+ * составе К0-a. Это **не** сбой сети и не отказ схемы: этап просто не записан,
+ * лечится обновлением состава и повтором того же действия.
+ */
+export type SectionScopeOutcome = "unknown_sections"
+
+/** Разобранный отказ по области — то, что человеку нужно показать. */
+export interface SectionScopeRefusal {
+  outcome: SectionScopeOutcome
+  message: string
+  unknownSectionCodes: string[]
+}
+
+/**
+ * Узнать в ошибке запроса отказ СОД по области этапа.
+ *
+ * Возвращает `null` для всех остальных ответов (другие `409`, `422`, `403`,
+ * `404`, сеть): их разбор остаётся прежним, и подменять их диагнозом про К0-a
+ * нельзя — причина другая (§5.2.1, «Почему 409, а не 422»).
+ */
+export function sectionScopeRefusal(
+  error: unknown,
+): SectionScopeRefusal | null {
+  if (typeof error !== "object" || error === null) return null
+  const response = (
+    error as { response?: { data?: unknown; status?: number } }
+  ).response
+  if (response?.status !== 409) return null
+  const data = response.data
+  if (typeof data !== "object" || data === null) return null
+  const candidate = data as {
+    outcome?: unknown
+    message?: unknown
+    unknown_section_codes?: unknown
+  }
+  if (candidate.outcome !== "unknown_sections") return null
+  if (typeof candidate.message !== "string" || !candidate.message.trim()) {
+    return null
+  }
+  const codes = Array.isArray(candidate.unknown_section_codes)
+    ? candidate.unknown_section_codes.map((code) => String(code))
+    : []
+  return {
+    outcome: "unknown_sections",
+    message: hideUuids(candidate.message),
+    unknownSectionCodes: codes,
+  }
 }
 
 // ====== Запросы ======

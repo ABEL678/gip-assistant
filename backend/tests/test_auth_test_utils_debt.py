@@ -47,9 +47,8 @@ _AUTH_HELPER = "apply_auth_overrides"
 GUARD_STUB_MODULES = {
     "test_actions_routes.py": 7,
     "test_agents_routes.py": 10,
-    "test_decision_links_routes.py": 6,
-    "test_decision_norms_routes.py": 5,
     "test_decisions_routes.py": 9,
+    "test_decision_norms_routes.py": 5,
     "test_document_versions_routes.py": 7,
     "test_norms_routes.py": 6,
     "test_project_standards_routes.py": 7,
@@ -57,8 +56,8 @@ GUARD_STUB_MODULES = {
     "test_release_stage_scope_route.py": 6,
     "test_results_routes.py": 7,
     "test_revisions_routes.py": 10,
-    "test_rfis_routes.py": 19,
     "test_route_200.py": 1,
+    "test_rfis_routes.py": 19,
     "test_spine_pull_routes.py": 6,
     "test_spine_k0_routes.py": 15,
     "test_spine_routes.py": 6,
@@ -83,7 +82,7 @@ GUARD_STUB_MODULES = {
 #: относится; вынесена в `test_storage_port_contract.py` (вне реестра).
 #: `test_document_versions_routes.py` 8 → 7 тест-функций, 17 модулей,
 #: 133 → 132.
-BASELINE_MODULES = 17
+BASELINE_MODULES = 16
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
 #: проверяет именно отсутствие 403 по роли — то есть заглушка гварда не влияет
@@ -133,7 +132,15 @@ BASELINE_MODULES = 17
 #: гварда там инертна, и конвертировать модули ради метрики смысла нет —
 #: изоляцию этих путей проверяют парные кейсы выше плюс
 #: `test_membership_isolation.py`.
-BASELINE_TEST_FUNCTIONS = 132
+#: 05.07.2026 (долг №1, батч 2, ветка fix/gip-isolation-batch2): из реестра
+#: выбыл `test_decision_links_routes.py` (6) — модуль переведён на живой гвард:
+#: подменяются только актор, сессия и репозитории, которые читает гвард,
+#: добавлены парные кейсы «участник / чужой 404 с `NOT_FOUND_DETAIL`» на ветки
+#: `project_id`, `link_id`, `decision_id` и мета-тест «гвард не заглушён».
+#: 17 модулей / 132 тест-функции → 16 / 126. Доказательство — мутации M1
+#: (`ensure_access` → `return`) и M2 (404 гварда → 200) в записке
+#: `_analysis/gip_debt1_batch2.md`.
+BASELINE_TEST_FUNCTIONS = 126
 
 
 def _test_functions(tree: ast.AST) -> int:

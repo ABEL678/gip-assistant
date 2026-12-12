@@ -18,6 +18,9 @@ from backend.src.adapters.db.models.document import DocumentModel
 from backend.src.adapters.db.models.document_link import DocumentLinkModel
 from backend.src.adapters.db.models.document_type import DocumentTypeModel
 from backend.src.adapters.db.models.document_version import DocumentVersionModel
+from backend.src.adapters.db.models.email_verification_token import (
+    EmailVerificationTokenModel,
+)
 from backend.src.adapters.db.models.entity import EntityModel
 from backend.src.adapters.db.models.entity_type import EntityTypeModel
 from backend.src.adapters.db.models.executor import Executor
@@ -81,6 +84,7 @@ __all__ = [
     "DocumentModel",
     "DocumentTypeModel",
     "DocumentVersionModel",
+    "EmailVerificationTokenModel",
     "EntityModel",
     "EntityTypeModel",
     "Executor",

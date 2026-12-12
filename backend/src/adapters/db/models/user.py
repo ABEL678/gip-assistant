@@ -56,6 +56,13 @@ class User(Base):
         nullable=True,
     )
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Подтверждение email (задача 6.1a). NULL — адрес не подтверждён; момент
+    # подтверждения фиксируется, чтобы факт нельзя было «потерять» повторной
+    # записью пользователя. Сами токены — в email_verification_tokens.
+    email_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     # Deprecated (пакет R1.1): источник истины привилегий — роль ADMIN.
     # Колонка сохраняется в схеме до отдельной миграции удаления.

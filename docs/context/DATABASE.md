@@ -263,6 +263,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | telegram_id | BIGINT | UNIQUE, nullable | Telegram ID |
 | role | VARCHAR(20) | NOT NULL, default='OBSERVER' | GIP / ORG_HEAD / GROUP_LEAD / ADMIN / OBSERVER |
 | is_active | BOOLEAN | NOT NULL, default=true | Активен |
+| email_verified_at | TIMESTAMPTZ | nullable | **Момент подтверждения email** (задача 6.1a, миграция `b8d1c6a4e2f7`). NULL — адрес не подтверждён (в т. ч. у всех учёток, созданных до шага). Отдельного булева флага нет: два источника истины разошлись бы после первой ручной правки |
 | is_admin | BOOLEAN | NOT NULL, default=false, **deprecated** | Флаг вытеснен ролью `ADMIN` (пакет R1.1); с шага R2.x проверки прав его не читают нигде, а ответы API вычисляют `is_admin` из роли. Колонка остаётся до снятия поля из контракта (вместе с фронтом) |
 | created_at | TIMESTAMPTZ | NOT NULL | Создано |
 
@@ -275,7 +276,13 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 `password_hash` хранит только Argon2-хеш; пароль в БД и логах не хранится.
 
 **FK (обратные):** от `projects.owner_user_id` (RESTRICT), `project_members.user_id`
-(CASCADE — удаление пользователя убирает членство).
+(CASCADE — удаление пользователя убирает членство), `email_verification_tokens.user_id`
+(CASCADE — токены подтверждения живут ровно столько, сколько учётка).
+
+**Подтверждение email (задача 6.1a):** флаг — `users.email_verified_at`,
+одноразовые токены — таблица `email_verification_tokens` (§2.44). Правила
+входа не меняются: неподтверждённый пользователь входит как раньше, факт
+виден в ответах как `email_verified`.
 
 ### 2.7. import_logs
 
@@ -1266,7 +1273,8 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `7c1d9e3a5b02` | `spine_assignment` (пакет Г11, правки по аудиту): новая таблица замороженного факта задания + PG-типы `assignment_kind`/`assignment_outcome` | 2026-12-14 |
 | `8d4b2f7c1a90` | признаки задания (зеркало К0, §3.1/§3.2): PG-типы `object_type_source` (`sod`/`gip`), `section_origin` (`preset`/`manual`/`assigned`) + nullable `projects.object_type_source`, `project_sections.origin`/`assigned_by_label`/`assigned_at`. Данные не заполняются (СОД пришлёт pull'ом). Откат снимает колонки и типы | 2026-12-15 |
 
-**Голова:** `8d4b2f7c1a90`. Ревизия переноса старых кодов `c4e6a8b0d2f4`
+**Голова:** `b8d1c6a4e2f7` (задача 6.1a; до неё `a4d5e6f7b8c9`, `03c835e43eef`,
+`848492512dbf` — в таблицу выше не внесены). Ревизия переноса старых кодов `c4e6a8b0d2f4`
 **удалена** (15.12.2026): по решению владельца от 14.12.2026 старые данные ГИП не
 переносятся, база пересоздаётся, архивов нет, СОД — единственный источник
 истины. Удаление **безопасно для чистых баз и для баз, стоящих на
@@ -1788,3 +1796,29 @@ R1.5; до M4 защита от «висячих» кодов — доменно
 два запроса с одним решением дают гонку вставки (побеждает последняя запись).
 Практический сценарий — повторное нажатие человеком, а не параллельные
 воркеры; отдельного ключа идемпотентности не заводится.
+
+## 2.44. email_verification_tokens (задача 6.1a, миграция `b8d1c6a4e2f7`)
+
+**Назначение:** одноразовые токены подтверждения email. Отдельная таблица, а
+не колонки `users`: `UserRepository.save()` пишет доменного `User` через
+`merge()`, и колонка-токен в `users` сбрасывалась бы в NULL любым сохранением
+без токена — висящее подтверждение отменялось бы молча. Журнал выдач заодно
+различает «протухла» и «уже использована».
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| id | UUID | да | PK, default=uuid4 |
+| user_id | UUID | да | FK `users.id` CASCADE |
+| token_hash | VARCHAR(64) | да | SHA-256 (hex) значения из письма; raw-токен в БД не хранится |
+| expires_at | TIMESTAMPTZ | да | срок жизни (`EMAIL_VERIFICATION_TOKEN_TTL_HOURS`, по умолчанию 24 ч) |
+| used_at | TIMESTAMPTZ | нет | момент погашения; NULL — токен ещё живой |
+| created_at | TIMESTAMPTZ | да | выдача |
+
+**Индексы:** `email_verification_tokens_pkey` (PK),
+`uq_email_verification_tokens_token_hash` (UNIQUE — поиск при подтверждении),
+`ix_email_verification_tokens_user_id` (перевыпуск/гашение по пользователю).
+
+**Одноразовость:** погашение — один `UPDATE … WHERE token_hash = :h AND
+used_at IS NULL AND expires_at > now RETURNING user_id`; повтор и просрочка
+не проходят предикат, поэтому «второй раз» не зависит от честности кода
+выше по стеку. Перевыпуск гасит прежние непогашенные токены (`invalidate_pending`).

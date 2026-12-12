@@ -1,7 +1,21 @@
-"""Тесты роутов RFI (14 тестов).
+"""Тесты роутов RFI (16 бизнес-кейсов + 3 изоляционных + дедупликация).
 
 Используем httpx.AsyncClient + AsyncFixtures для обхода проблемы
 FastAPI 0.143.x + TestClient (middleware не инициализирует AsyncExitStack).
+
+Долг №1, батч 6 (ветка `fix/gip-isolation-batch6`): гвард
+(`enforce_ownership`) здесь **живой** — общего хелпера `apply_auth_overrides`
+в модуле нет. Подменяются только актор, сессия и репозитории, которые читает
+гвард: `project_repo`, `project_member_repo` (общие фейки из
+`auth_test_utils`) и `task_repo` (RFI — это `Task` с `is_rfi=true`, гвард
+читает `project_id` у задачи). Отказ изоляции проверяется парными кейсами
+(«участник → 200/201/204» и «чужой → 404 с телом `NOT_FOUND_DETAIL`») плюс
+мета-тестом «гвард не заглушён».
+
+Доказательство, что кейсы измеряют именно защиту: фейки гварда отдают
+**существующий** RFI (сервис готов вернуть его же), поэтому единственный
+источник 404 в негативном кейсе — решение политики доступа, а не «строки
+нет» (мутации M1/M2 в записке `_analysis/gip_debt1_batch6.md`).
 """
 
 from datetime import UTC, date, datetime, timedelta
@@ -12,10 +26,30 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from backend.src.adapters.api import dependencies as deps
+from backend.src.adapters.api.access import (
+    NOT_FOUND_DETAIL,
+    enforce_ownership,
+    require_permission,
+)
+from backend.src.adapters.api.dependencies import (
+    get_current_user,
+    get_rfi_proposal_service,
+    get_rfi_service,
+)
+from backend.src.adapters.api.routes.rfis import router as rfis_router
 from backend.src.application.dto.rfi import RfiProposal
 from backend.src.domain.entities.task import Task
+from backend.src.domain.entities.user import User
 from backend.src.domain.value_objects.enums import RfiState, TaskStatus
-from backend.tests.auth_test_utils import apply_auth_overrides
+from backend.tests.auth_test_utils import (
+    PERMISSIVE_MEMBERSHIP,
+    TEST_USER,
+    empty_session,
+    make_actor,
+    member_repo_stub,
+    project_repo_stub,
+)
 
 
 def _make_task(
@@ -84,6 +118,57 @@ def _make_proposal(
     )
 
 
+class _GuardRepos:
+    """Репозитории, которые читает живой гвард: RFI (это `Task`) существует.
+
+    Фейк намеренно не зависит от запрошенного id: гвард идёт по цепочке
+    `rfi_id` → `task.project_id`, и 404 в негативном кейсе обязан приходить от
+    политики доступа (`domain/services/project_access.py`), а не от
+    отсутствующей строки.
+    """
+
+    def __init__(self) -> None:
+        self.project_id = uuid4()
+        self.task = _make_task(
+            project_id=self.project_id,
+            rfi_state=RfiState.OPEN,
+            title="RFI доступного проекта",
+        )
+
+    def task_repo(self) -> AsyncMock:
+        return AsyncMock(get_by_id=AsyncMock(return_value=self.task))
+
+
+def _app(
+    service: AsyncMock,
+    proposal_service: AsyncMock,
+    *,
+    actor: User | None = None,
+    member_scope=PERMISSIVE_MEMBERSHIP,
+    guard: _GuardRepos | None = None,
+) -> FastAPI:
+    """Приложение RFI с **живым** гвардом изоляции."""
+    guard = guard or _GuardRepos()
+    app = FastAPI()
+    app.include_router(rfis_router)
+
+    app.dependency_overrides[get_current_user] = lambda: actor or TEST_USER
+    app.dependency_overrides[deps.get_db_session] = empty_session
+    app.dependency_overrides[deps.get_project_repo] = project_repo_stub
+    app.dependency_overrides[deps.get_project_member_repo] = lambda: (
+        member_repo_stub(member_scope)
+    )
+    app.dependency_overrides[deps.get_task_repo] = guard.task_repo
+
+    app.dependency_overrides[get_rfi_service] = lambda: service
+    app.dependency_overrides[get_rfi_proposal_service] = lambda: proposal_service
+    return app
+
+
+def _client(app: FastAPI) -> AsyncClient:
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+
+
 class TestRfisRoutes:
     """Тесты роутов RFI."""
 
@@ -108,25 +193,8 @@ class TestRfisRoutes:
 
     @pytest.fixture
     async def client(self, mock_rfi_service, mock_proposal_service):
-        """Создаём AsyncClient с моками зависимостей."""
-        from backend.src.adapters.api.dependencies import (
-            get_rfi_proposal_service,
-            get_rfi_service,
-        )
-        from backend.src.adapters.api.routes.rfis import router as rfis_router
-
-        app = FastAPI()
-        app.include_router(rfis_router)
-        apply_auth_overrides(app)
-
-        def override_get_rfi_service():
-            return mock_rfi_service
-
-        def override_get_proposal_service():
-            return mock_proposal_service
-
-        app.dependency_overrides[get_rfi_service] = override_get_rfi_service
-        app.dependency_overrides[get_rfi_proposal_service] = override_get_proposal_service
+        """Создаём AsyncClient с моками зависимостей и живым гвардом."""
+        app = _app(mock_rfi_service, mock_proposal_service)
 
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as ac:
@@ -281,13 +349,18 @@ class TestRfisRoutes:
     # --- #7 GET /rfis/{id} — 404 ---
 
     async def test_get_rfi_not_found(self, client, mock_rfi_service):
-        """GET /rfis/{id} — 404, не найден."""
+        """GET /rfis/{id} — 404.
+
+        Гвард видит свой существующий RFI, поэтому этот 404 — собственный ответ
+        роута, а не отказ изоляции: тело отличается от `NOT_FOUND_DETAIL`.
+        """
         task_id = uuid4()
         mock_rfi_service.get.return_value = None
 
         response = await client.get(f"/api/rfis/{task_id}")
 
         assert response.status_code == 404
+        assert response.json()["detail"] != NOT_FOUND_DETAIL
 
     # --- #8 PATCH /rfis/{id} ---
 
@@ -446,6 +519,123 @@ class TestRfisRoutes:
 
 
 # ============================================================
+# Изоляция RFI по членству (долг №1, батч 6)
+# ============================================================
+
+
+def test_guard_is_not_stubbed():
+    """Защита от повторной тихой заглушки гварда (долг №1).
+
+    Кейс падает, если кто-то снова наденет общий хелпер-заглушку или снимет
+    гвард с роутера: тогда изоляционные кейсы снова ничего не докажут.
+    """
+    app = _app(AsyncMock(), AsyncMock())
+
+    assert enforce_ownership not in app.dependency_overrides
+    assert require_permission not in app.dependency_overrides
+    router_guards = {item.dependency for item in rfis_router.dependencies}
+    assert enforce_ownership in router_guards, (
+        "роутер RFI потерял гвард изоляции: изоляционные кейсы модуля "
+        "перестанут что-либо доказывать"
+    )
+    assert require_permission in router_guards, (
+        "роутер RFI потерял ролевой гейт: отказ по роли больше не отличим от "
+        "отказа изоляции"
+    )
+
+
+@pytest.mark.asyncio
+async def test_foreign_rfi_resources_404():
+    """Чужой проект и чужой RFI — 404 с телом гварда на всех ветках.
+
+    Строки существуют (фейки гварда отдают RFI, сервис готов вернуть его же),
+    актор — не администратор без членства, поэтому при снятой защите кейс
+    получает 200/201/204 и падает: он измеряет именно отказ гварда.
+    """
+    guard = _GuardRepos()
+    service = AsyncMock(
+        get=AsyncMock(return_value=guard.task),
+        list_by_project=AsyncMock(return_value=[guard.task]),
+        create=AsyncMock(return_value=guard.task),
+        update=AsyncMock(return_value=guard.task),
+        delete=AsyncMock(return_value=None),
+        escalate=AsyncMock(return_value=guard.task),
+    )
+    app = _app(
+        service,
+        AsyncMock(),
+        actor=make_actor(),
+        member_scope=uuid4(),
+        guard=guard,
+    )
+
+    async with _client(app) as client:
+        listed = await client.get(f"/api/projects/{guard.project_id}/rfis")
+        created = await client.post(
+            f"/api/projects/{guard.project_id}/rfis",
+            json={"title": "Чужой RFI", "rfi_cause_decision_id": str(uuid4())},
+        )
+        read = await client.get(f"/api/rfis/{guard.task.id}")
+        updated = await client.patch(
+            f"/api/rfis/{guard.task.id}",
+            json={"title": "Правка чужого"},
+        )
+        escalated = await client.post(f"/api/rfis/{guard.task.id}/escalate")
+        deleted = await client.delete(f"/api/rfis/{guard.task.id}")
+
+    for response in (listed, created, read, updated, escalated, deleted):
+        assert response.status_code == 404, response.text
+        assert response.json()["detail"] == NOT_FOUND_DETAIL
+
+
+@pytest.mark.asyncio
+async def test_member_rfi_resources_200():
+    """Участник проекта видит и меняет тот же RFI (парный позитив).
+
+    Та же строка и те же запросы, что в `test_foreign_rfi_resources_404`,
+    меняется только членство актора — иначе негатив доказывал бы лишь
+    «что-то не работает».
+    """
+    guard = _GuardRepos()
+    service = AsyncMock(
+        get=AsyncMock(return_value=guard.task),
+        list_by_project=AsyncMock(return_value=[guard.task]),
+        create=AsyncMock(return_value=guard.task),
+        update=AsyncMock(return_value=guard.task),
+        delete=AsyncMock(return_value=None),
+        escalate=AsyncMock(return_value=guard.task),
+    )
+    app = _app(
+        service,
+        AsyncMock(),
+        actor=make_actor(),
+        member_scope=guard.project_id,
+        guard=guard,
+    )
+
+    async with _client(app) as client:
+        listed = await client.get(f"/api/projects/{guard.project_id}/rfis")
+        created = await client.post(
+            f"/api/projects/{guard.project_id}/rfis",
+            json={"title": "Свой RFI", "rfi_cause_decision_id": str(uuid4())},
+        )
+        read = await client.get(f"/api/rfis/{guard.task.id}")
+        updated = await client.patch(
+            f"/api/rfis/{guard.task.id}",
+            json={"title": "Правка своего"},
+        )
+        escalated = await client.post(f"/api/rfis/{guard.task.id}/escalate")
+        deleted = await client.delete(f"/api/rfis/{guard.task.id}")
+
+    assert listed.status_code == 200, listed.text
+    assert created.status_code == 201, created.text
+    assert read.status_code == 200, read.text
+    assert updated.status_code == 200, updated.text
+    assert escalated.status_code == 200, escalated.text
+    assert deleted.status_code == 204, deleted.text
+
+
+# ============================================================
 # Серверная дедупликация предложений (сквозь роут, реальный сервис)
 # ============================================================
 
@@ -483,25 +673,20 @@ class _FakeRfiRepo:
 
 
 def _dedup_client(decision_repo, rfi_repo):
-    """App с реальным RfiProposalService поверх фейковых репозиториев."""
-    from backend.src.adapters.api.dependencies import (
-        get_rfi_proposal_service,
-        get_rfi_service,
-    )
-    from backend.src.adapters.api.routes.rfis import router as rfis_router
+    """App с реальным RfiProposalService поверх фейковых репозиториев.
+
+    Гвард живой (долг №1, батч 6): актор — администратор `TEST_USER`, поэтому
+    доступ к проекту решается матрицей прав, а `project_id` в пути проверяется
+    изоляцией на общем фейке проекта.
+    """
     from backend.src.domain.services.rfi_proposal_service import (
         RfiProposalService,
     )
 
-    app = FastAPI()
-    app.include_router(rfis_router)
-    apply_auth_overrides(app)
     service = RfiProposalService(
         decision_repo=decision_repo, rfi_repo=rfi_repo
     )
-    app.dependency_overrides[get_rfi_proposal_service] = lambda: service
-    app.dependency_overrides[get_rfi_service] = lambda: AsyncMock()
-    return app
+    return _app(service, service)
 
 
 class TestRfiProposalDedup:

@@ -45,7 +45,6 @@ _AUTH_HELPER = "apply_auth_overrides"
 # `enforce_ownership`. Менять только осознанно: рост — новая слепая зона,
 # снижение — долг закрыт, и об этом надо сказать в отчёте.
 GUARD_STUB_MODULES = {
-    "test_rfis_routes.py": 19,
     "test_spine_pull_routes.py": 6,
     "test_spine_k0_routes.py": 15,
     "test_spine_routes.py": 6,
@@ -70,7 +69,7 @@ GUARD_STUB_MODULES = {
 #: относится; вынесена в `test_storage_port_contract.py` (вне реестра).
 #: `test_document_versions_routes.py` 8 → 7 тест-функций, 17 модулей,
 #: 133 → 132.
-BASELINE_MODULES = 4
+BASELINE_MODULES = 3
 #: R2.x добавил `test_admin_passes_all_spine_mutations` в `test_spine_routes.py`
 #: (156 → 157): модуль глушит `enforce_ownership` своей `_app`, но кейс
 #: проверяет именно отсутствие 403 по роли — то есть заглушка гварда не влияет
@@ -219,7 +218,14 @@ BASELINE_MODULES = 4
 #: реестре (spine-тройка). Живых модулей с `apply_auth_overrides` в реестре
 #: больше нет, поэтому import-ветка скана держится сторожем на синтетическом
 #: источнике — иначе она сломалась бы молча.
-BASELINE_TEST_FUNCTIONS = 46
+#: 12.12.2026 (долг №1, батч 6, шаг 2): из реестра выбыл `test_rfis_routes.py`
+#: (19) — модуль переведён на живой гвард: подменяются только актор, сессия и
+#: `task_repo` (RFI — это `Task` с `is_rfi=true`), пары стоят на ветках
+#: `project_id` (список/создание) и `rfi_id` (чтение/правка/эскалация/удаление)
+#: — участник → 200/201/204, чужой → 404 с `NOT_FOUND_DETAIL`, плюс мета-тест
+#: «гвард не заглушён». 4 / 46 → 3 / 27. Доказательство — мутации M1/M2/M3 в
+#: записке `_analysis/gip_debt1_batch6.md`.
+BASELINE_TEST_FUNCTIONS = 27
 
 
 def _test_functions(tree: ast.AST) -> int:

@@ -48,9 +48,13 @@ from backend.src.domain.value_objects.spine_pull import (
     K3SectionCoverage,
     K4BurnupSection,
     K4Completeness,
+    K4CycleRow,
     K4IncrementNorm,
+    K4SpeedSummary,
     K5Presentation,
+    K5PresentationIncrement,
     K5Remark,
+    SpineNotImplementedItem,
 )
 
 MAX_ID_LEN = 200
@@ -72,8 +76,20 @@ class K4Snapshot:
     norm_hours_total: Decimal | None = None
     plan_deviation_norm_hours: Decimal | None = None
     plan_deviation_days: int | None = None
+    #: `summary` конверта ред. 2.7 (§4.1): сводка этапа. `None` — конверт
+    #: старой формы, где числа лежали на верхнем уровне.
+    summary: K4SpeedSummary | None = None
+    #: `cycles[]` конверта ред. 2.7 (§4.1) — строки циклов, порядок СОД.
+    cycles: list[K4CycleRow] = field(default_factory=list)
+    #: `not_implemented[]` как есть: что СОД объявил неотдаваемым (§4.1).
+    not_implemented: list[SpineNotImplementedItem] = field(default_factory=list)
     #: Полнота конверта: пустой/частичный снимок не выдаётся за полный факт.
     completeness: K4Completeness | None = None
+
+    @property
+    def is_revision_27(self) -> bool:
+        """Конверт новой формы: сводка и/или строки циклов (§4.1)."""
+        return self.summary is not None or bool(self.cycles)
 
 
 def _require_str(value: Any, field_name: str, *, max_len: int = MAX_ID_LEN) -> str:
@@ -490,16 +506,22 @@ def parse_k3_coverage(
     return coverage, diagnostics
 
 
-#: Маркеры неполноты, которые СОД может положить в конверт К4. Имена —
-#: из аудита 2026-12-15; схема ред. 2.7 не ратифицирована, поэтому чтение
-#: терпимое: маркер ищется в любой разумной форме и в любом из контейнеров.
+#: Маркеры неполноты, которые СОД может положить в конверт К4. Имена — из
+#: аудита 2026-12-15; в ред. 2.7 `not_implemented` — перечень строк, а
+#: `approximation`/`basis` переехали в `summary` (§4.1).
 K4_MARKER_KEYS = ("not_implemented", "approximation", "basis")
 #: Блоки, куда маркеры кладут вложенно (`{"meta": {"not_implemented": true}}`).
-K4_MARKER_CONTAINERS = ("meta", "markers", "data_state", "completeness")
+#: `summary` — контейнер ред. 2.7: без него `approximation: true` из сводки не
+#: виден, и приближение показалось бы точным числом (§4.3 п. 4).
+K4_MARKER_CONTAINERS = ("meta", "markers", "data_state", "completeness", "summary")
 #: Группы данных К4 в отчёте о неполноте (порядок = приоритет для UI).
 K4_DATA_GROUPS = ("burnup", "increments", "norm_hours", "plan_deviation", "forecast")
 #: Без любой из этих групп конверт не содержит факта скорости — это не «ok».
 K4_CORE_GROUPS = frozenset({"burnup", "increments", "norm_hours"})
+#: Ядро данных конверта ред. 2.7 (§4.1): строки циклов и/или сводка этапа.
+#: Burn-up, прогноз и отклонение в ядро не входят: их отдача объявлена
+#: остатком Ф2.2 и перечислена в `not_implemented[]`, а не отсутствует молча.
+K4_CORE_GROUPS_REV_27 = frozenset({"cycles", "speed_summary"})
 
 
 def _compact_json(value: Any, *, max_len: int = 300) -> str:
@@ -570,7 +592,14 @@ def _read_pull_markers(body: dict[str, Any]) -> dict[str, str]:
 
 
 def k4_missing_groups(snapshot: K4Snapshot) -> tuple[str, ...]:
-    """Группы данных, которых в снимке К4 не было (для причины и для UI)."""
+    """Группы данных, которых в снимке К4 не было (для причины и для UI).
+
+    Для конверта ред. 2.7 отсутствие burn-up, прогноза и отклонения — не
+    пробел: эти величины объявлены в `not_implemented[]`, и объявленное не
+    считается отсутствующим молча (§4.1, §4.3 п. 5).
+    """
+    if snapshot.is_revision_27:
+        return _k4_missing_groups_rev_27(snapshot)
     missing: list[str] = []
     if not snapshot.burnup:
         missing.append("burnup")
@@ -591,22 +620,98 @@ def k4_missing_groups(snapshot: K4Snapshot) -> tuple[str, ...]:
     return tuple(missing)
 
 
+def _k4_missing_groups_rev_27(snapshot: K4Snapshot) -> tuple[str, ...]:
+    """Группы конверта ред. 2.7, которых нет и которые СОД не объявил."""
+    declared = {item.field for item in snapshot.not_implemented}
+    missing: list[str] = []
+    if not snapshot.cycles:
+        missing.append("cycles")
+    if (
+        snapshot.summary is None
+        or snapshot.summary.norm_hours_cycles_with_acceptance is None
+    ):
+        missing.append("speed_summary")
+    if not snapshot.burnup and "burn_up" not in declared:
+        missing.append("burnup")
+    if (
+        snapshot.plan_deviation_norm_hours is None
+        and snapshot.plan_deviation_days is None
+        and "plan_deviation" not in declared
+    ):
+        missing.append("plan_deviation")
+    if (
+        snapshot.forecast_acceptance_date is None
+        and snapshot.forecast_generated_at is None
+        and "forecast" not in declared
+    ):
+        missing.append("forecast")
+    return tuple(missing)
+
+
+def _declared_reason(
+    declared: list[SpineNotImplementedItem], contract: str
+) -> str:
+    """Причина для человека из `not_implemented[]` (§4.1/§4.2).
+
+    Текст `reason` показывается как объяснение СОД и машиной не парсится.
+    """
+    parts = [
+        f"{item.field} ({item.reason})" if item.reason else item.field
+        for item in declared
+    ]
+    return (
+        f"СОД объявил часть предмета {contract} неотдаваемой "
+        f"(not_implemented): " + "; ".join(parts)
+    )
+
+
+def _k4_rev_27_is_empty(snapshot: K4Snapshot) -> bool:
+    """Снимок ред. 2.7 без единого факта: «данных ещё нет», а не ноль (§4.5)."""
+    if snapshot.cycles:
+        return False
+    summary = snapshot.summary
+    if summary is None:
+        return True
+    return (
+        not summary.cycles_total
+        and not summary.increments_count
+        and not summary.norm_hours_cycles_with_acceptance
+    )
+
+
 def k4_completeness(
     snapshot: K4Snapshot, markers: dict[str, str] | None = None
 ) -> K4Completeness:
     """Состояние полноты снимка К4 и причина для человека.
 
     Правило не опирается на конкретный набор ключей конверта: «пусто» — когда
-    нет ни одной группы из `K4_CORE_GROUPS`, «частично» — когда СОД сам
-    пометил данные (`not_implemented`/`approximation`), остальное — «полно».
+    нет ни одной группы из ядра данных, «частично» — когда СОД сам пометил
+    данные (`not_implemented`/`approximation`), остальное — «полно».
+
+    Для конверта ред. 2.7 (Г-1…Г-3 записки `sod_spine_enable.md`, §4.1):
+    ядро — `cycles[]` и `summary`; признак неполноты — **наличие**
+    `not_implemented[]`, а `summary.approximation: true` — не признак
+    неполноты, а пометка базы расчёта (§4.3 п. 2, §4.5): она сохраняется и
+    показывается, но не превращает полноценный конверт в «частичный».
     """
     markers = dict(markers or {})
+    declared = list(snapshot.not_implemented)
+    declared_fields = tuple(item.field for item in declared)
     missing = k4_missing_groups(snapshot)
-    has_core = not K4_CORE_GROUPS.issubset(missing)
     not_implemented = "not_implemented" in markers
     approximation = markers.get("approximation")
     marker_text = (markers.get("not_implemented") or "").strip()
 
+    if snapshot.is_revision_27:
+        return _k4_completeness_rev_27(
+            snapshot,
+            markers=markers,
+            missing=missing,
+            declared=declared,
+            declared_fields=declared_fields,
+        )
+
+    has_core = not K4_CORE_GROUPS.issubset(missing)
     if not has_core:
         if not_implemented:
             reason = marker_text or (
@@ -649,9 +754,185 @@ def k4_completeness(
     )
 
 
+def _k4_completeness_rev_27(
+    snapshot: K4Snapshot,
+    *,
+    markers: dict[str, str],
+    missing: tuple[str, ...],
+    declared: list[SpineNotImplementedItem],
+    declared_fields: tuple[str, ...],
+) -> K4Completeness:
+    """Полнота конверта К4 ред. 2.7 (§4.1, §4.3, §4.5)."""
+    summary = snapshot.summary
+    basis = (summary.basis if summary is not None else None) or markers.get("basis")
+    notes: list[str] = []
+    if basis:
+        notes.append(f"источник чисел по сообщению СОД: {basis}")
+    if summary is not None and summary.approximation:
+        notes.append(
+            "нормо-часы — объём циклов с приёмкой (приближение), "
+            "а не принятые нормо-часы"
+        )
+        # Пояснение для UI: булев `approximation: true` сам текста не несёт.
+        if not markers.get("approximation"):
+            markers["approximation"] = (
+                "база расчёта — объём циклов с приёмкой, а не принятые "
+                "нормо-часы"
+            )
+    note_text = "; ".join(notes)
+
+    if _k4_rev_27_is_empty(snapshot):
+        return K4Completeness(
+            state=K4_STATE_EMPTY,
+            reason=(
+                "СОД отдал снимок К4 ред. 2.7 без фактов: у этапа нет ни "
+                "циклов, ни комплектов — «данных ещё нет», а не нулевая "
+                "скорость"
+            ),
+            markers=markers,
+            missing=missing,
+            not_implemented_fields=declared_fields,
+        )
+
+    if declared:
+        reason = _declared_reason(declared, "К4")
+        if note_text:
+            reason = f"{reason}; {note_text}"
+        if missing:
+            reason = f"{reason}; нет групп данных: {', '.join(missing)}"
+        return K4Completeness(
+            state=K4_STATE_PARTIAL,
+            reason=reason,
+            markers=markers,
+            missing=missing,
+            not_implemented_fields=declared_fields,
+        )
+
+    return K4Completeness(
+        state=K4_STATE_COMPLETE,
+        reason=note_text or None,
+        markers=markers,
+        missing=missing,
+        not_implemented_fields=declared_fields,
+    )
+
+
+def _parse_not_implemented(body: dict[str, Any]) -> list[SpineNotImplementedItem]:
+    """Прочитать `not_implemented[]` конверта К4/К5 (§4.1).
+
+    Перечень — схема ред. 2.7. Признак неполноты читается терпимо: конверт
+    старой формы мог нести `not_implemented` булевым или строкой — такие
+    формы остаются маркером (`K4_MARKER_KEYS`), а не перечнем полей.
+    Неизвестное имя величины перечень не отклоняет: оно показывается
+    человеку (§4.1, симметрично `section_state`).
+    """
+    raw = body.get("not_implemented")
+    if not isinstance(raw, list | tuple):
+        return []
+    items: list[SpineNotImplementedItem] = []
+    for entry in raw:
+        if isinstance(entry, dict):
+            field = _optional_str(entry.get("field")) or ""
+            reason = _optional_str(entry.get("reason"), max_len=1000)
+            if field or reason:
+                items.append(
+                    SpineNotImplementedItem(field=field or "поле не названо",
+                                            reason=reason)
+                )
+            continue
+        text = _optional_str(entry, max_len=1000)
+        if text:
+            items.append(SpineNotImplementedItem(field=text, reason=None))
+    return items
+
+
+def _parse_k4_summary(body: dict[str, Any]) -> K4SpeedSummary | None:
+    """Прочитать `summary` снимка К4 ред. 2.7 (§4.1)."""
+    raw = _require_dict(body, "summary")
+    if raw is None:
+        return None
+    approximation = raw.get("approximation")
+    return K4SpeedSummary(
+        approximation=bool(approximation),
+        basis=_optional_str(raw.get("basis"), max_len=200),
+        cycles_total=_parse_int(raw.get("cycles_total"), "summary.cycles_total"),
+        cycles_accepted=_parse_int(
+            raw.get("cycles_accepted"), "summary.cycles_accepted"
+        ),
+        increments_count=_parse_int(
+            raw.get("increments_count"), "summary.increments_count"
+        ),
+        accepted_increments_count=_parse_int(
+            raw.get("accepted_increments_count"),
+            "summary.accepted_increments_count",
+        ),
+        unassigned_cycles=_parse_int(
+            raw.get("unassigned_cycles"), "summary.unassigned_cycles"
+        ),
+        norm_hours_cycles_with_acceptance=_parse_decimal(
+            raw.get("norm_hours_cycles_with_acceptance"),
+            "summary.norm_hours_cycles_with_acceptance",
+        ),
+        norm_hours_per_accepted_cycle=_parse_decimal(
+            raw.get("norm_hours_per_accepted_cycle"),
+            "summary.norm_hours_per_accepted_cycle",
+        ),
+    )
+
+
+def _parse_k4_cycles(body: dict[str, Any]) -> list[K4CycleRow]:
+    """Прочитать `cycles[]` снимка К4 ред. 2.7 (§4.1)."""
+    cycles: list[K4CycleRow] = []
+    for index, raw in enumerate(_require_list(body, "cycles")):
+        if not isinstance(raw, dict):
+            raise PullValidationError(f"cycles[{index}]: ожидался объект")
+        cycles.append(
+            K4CycleRow(
+                wave_id=_parse_int(raw.get("wave_id"), f"cycles[{index}].wave_id"),
+                wave_number=_parse_int(
+                    raw.get("wave_number"), f"cycles[{index}].wave_number"
+                ),
+                wave_status=_optional_str(raw.get("wave_status"), max_len=100),
+                increments_count=_parse_int(
+                    raw.get("increments_count"),
+                    f"cycles[{index}].increments_count",
+                ),
+                accepted_increments_count=_parse_int(
+                    raw.get("accepted_increments_count"),
+                    f"cycles[{index}].accepted_increments_count",
+                ),
+                tasks_count=_parse_int(
+                    raw.get("tasks_count"), f"cycles[{index}].tasks_count"
+                ),
+                norm_hours=_parse_decimal(
+                    raw.get("norm_hours"), f"cycles[{index}].norm_hours"
+                ),
+                is_accepted=(
+                    raw.get("is_accepted")
+                    if isinstance(raw.get("is_accepted"), bool)
+                    else None
+                ),
+                norm_hours_cycles_with_acceptance=_parse_decimal(
+                    raw.get("norm_hours_cycles_with_acceptance"),
+                    f"cycles[{index}].norm_hours_cycles_with_acceptance",
+                ),
+            )
+        )
+    return cycles
+
+
 def parse_k4(body: dict[str, Any]) -> K4Snapshot:
-    """Разобрать снимок К4 (burn-up, нормо-часы, прогноз, отклонение)."""
+    """Разобрать снимок К4: конверт ред. 2.7 (§4.1) и прежнюю форму.
+
+    Читаются **оба** набора: `summary`/`cycles[]`/`not_implemented[]`
+    (ред. 2.7) и прежние `burnup`/`increments`/`norm_hours_*`/
+    `plan_deviation_*`/`forecast`. Неизвестные поля игнорируются — снимок из-за
+    них не отклоняется (§4.6).
+    """
     snapshot = K4Snapshot()
+    snapshot.summary = _parse_k4_summary(body)
+    snapshot.cycles = _parse_k4_cycles(body)
+    snapshot.not_implemented = _parse_not_implemented(body)
     forecast = _require_dict(body, "forecast")
     if forecast is not None:
         snapshot.forecast_acceptance_date = _parse_date(
@@ -861,9 +1142,35 @@ def _k5_rows(body: dict[str, Any]) -> tuple[list[Any], str | None]:
     return [], None
 
 
+#: Поля `summary` снимка К5 ред. 2.7 (§4.2) — сводка этапа.
+K5_SUMMARY_KEYS = (
+    "presentations_total",
+    "presentations_with_outcome",
+    "presentations_without_outcome",
+    "increments_with_outcome",
+    "increments_accepted",
+    "increments_accepted_with_remarks",
+    "increments_rejected",
+)
+
+
+def _parse_k5_summary(body: dict[str, Any]) -> dict[str, int | None] | None:
+    """Прочитать `summary` снимка К5 ред. 2.7 (§4.2)."""
+    raw = _require_dict(body, "summary")
+    if raw is None:
+        return None
+    return {
+        key: _parse_int(raw.get(key), f"summary.{key}")
+        for key in K5_SUMMARY_KEYS
+    }
+
+
 def k5_completeness(
     presentations: list[K5Presentation],
     markers: dict[str, str] | None = None,
+    *,
+    declared: list[SpineNotImplementedItem] | None = None,
+    summary: dict[str, int | None] | None = None,
 ) -> K4Completeness:
     """Состояние полноты снимка К5 и причина для человека.
 
@@ -872,12 +1179,29 @@ def k5_completeness(
     объявил это маркером `not_implemented`, «частично» — СОД пометил данные
     (`not_implemented`/`approximation`), остальное — «полно». `basis`
     сохраняется и в полном конверте: это пояснение источника, а не оговорка.
+
+    Для конверта ред. 2.7 (`summary` присутствует, §4.2): пустой перечень —
+    не «источника нет», а «протоколы ещё без исходов» — так их и считает СОД
+    (`presentations_without_outcome`); неполнота — **наличие**
+    `not_implemented[]`, а не сам факт маркера.
     """
     markers = dict(markers or {})
+    declared = list(declared or [])
+    declared_fields = tuple(item.field for item in declared)
     not_implemented = "not_implemented" in markers
     approximation = markers.get("approximation")
     marker_text = (markers.get("not_implemented") or "").strip()
     missing = () if presentations else (K5_DATA_GROUP,)
+
+    if summary is not None:
+        return _k5_completeness_rev_27(
+            presentations,
+            markers=markers,
+            missing=missing,
+            declared=declared,
+            declared_fields=declared_fields,
+            summary=summary,
+        )
 
     if not presentations:
         if not_implemented:
@@ -893,7 +1217,11 @@ def k5_completeness(
             )
             state = K5_STATE_EMPTY
         return K4Completeness(
-            state=state, reason=reason, markers=markers, missing=missing
+            state=state,
+            reason=reason,
+            markers=markers,
+            missing=missing,
+            not_implemented_fields=declared_fields,
         )
 
     if not_implemented or approximation is not None:
@@ -907,7 +1235,11 @@ def k5_completeness(
         else:
             reason = "СОД сообщил, что К5 реализован частично (not_implemented)"
         return K4Completeness(
-            state=K5_STATE_PARTIAL, reason=reason, markers=markers, missing=missing
+            state=K5_STATE_PARTIAL,
+            reason=reason,
+            markers=markers,
+            missing=missing,
+            not_implemented_fields=declared_fields,
         )
 
     basis = markers.get("basis")
@@ -916,6 +1248,59 @@ def k5_completeness(
         reason=f"основание по сообщению СОД: {basis}" if basis else None,
         markers=markers,
         missing=missing,
+        not_implemented_fields=declared_fields,
+    )
+
+
+def _k5_completeness_rev_27(
+    presentations: list[K5Presentation],
+    *,
+    markers: dict[str, str],
+    missing: tuple[str, ...],
+    declared: list[SpineNotImplementedItem],
+    declared_fields: tuple[str, ...],
+    summary: dict[str, int | None],
+) -> K4Completeness:
+    """Полнота конверта К5 ред. 2.7 (§4.2, §4.3)."""
+    if not presentations:
+        total = summary.get("presentations_total")
+        without = summary.get("presentations_without_outcome")
+        counters = (
+            f"всего протоколов: {total if total is not None else '—'}, "
+            f"без записанных исходов: {without if without is not None else '—'}"
+        )
+        return K4Completeness(
+            state=K5_STATE_EMPTY,
+            reason=(
+                "СОД отдал сводку К5 ред. 2.7 без строк предъявлений: "
+                f"протоколы ещё на согласовании ({counters}) — "
+                "«данных ещё нет», а не «предъявлений не было»"
+            ),
+            markers=markers,
+            missing=missing,
+            not_implemented_fields=declared_fields,
+        )
+
+    if declared:
+        reason = _declared_reason(declared, "К5")
+        basis = markers.get("basis")
+        if basis:
+            reason = f"{reason}; основание по сообщению СОД: {basis}"
+        return K4Completeness(
+            state=K5_STATE_PARTIAL,
+            reason=reason,
+            markers=markers,
+            missing=missing,
+            not_implemented_fields=declared_fields,
+        )
+
+    basis = markers.get("basis")
+    return K4Completeness(
+        state=K5_STATE_COMPLETE,
+        reason=f"основание по сообщению СОД: {basis}" if basis else None,
+        markers=markers,
+        missing=missing,
+        not_implemented_fields=declared_fields,
     )
 
 
@@ -941,6 +1326,11 @@ class K5Snapshot:
     #: комплекта/тома): наихудший статус комплекта считает СОД, приёмник его
     #: только принимает. Индекс в индекс с `rows`.
     statuses: list[Any] = field(default_factory=list)
+    #: `summary` конверта ред. 2.7 (§4.2): счётчики этапа. `None` — конверт
+    #: старой формы, счётчиков в нём не было.
+    summary: dict[str, int | None] | None = None
+    #: `not_implemented[]` как есть (§4.2): что СОД объявил неотдаваемым.
+    not_implemented: list[SpineNotImplementedItem] = field(default_factory=list)
 
 
 def parse_k5_snapshot(body: dict[str, Any]) -> K5Snapshot:
@@ -968,6 +1358,8 @@ def parse_k5_snapshot(body: dict[str, Any]) -> K5Snapshot:
         PullValidationError: строка предъявления противоречит контракту.
     """
     snapshot = K5Snapshot()
+    snapshot.summary = _parse_k5_summary(body)
+    snapshot.not_implemented = _parse_not_implemented(body)
     rows, container = _k5_rows(body)
     if container is not None and container != "presentations":
         snapshot.diagnostics.append(
@@ -1043,8 +1435,59 @@ def parse_k5_snapshot(body: dict[str, Any]) -> K5Snapshot:
                         remark.get("due_date"),
                         f"presentations[{index}].remarks.due_date",
                     ),
+                    # «Открыто/снято» — объявленное поле контракта (§4.2):
+                    # отсутствие признака не превращается в «снято».
+                    is_open=(
+                        remark.get("is_open")
+                        if isinstance(remark.get("is_open"), bool)
+                        else None
+                    ),
                 )
             )
+        increments: list[K5PresentationIncrement] = []
+        for inc_index, increment in enumerate(
+            _require_list(raw, "increments")
+        ):
+            if not isinstance(increment, dict):
+                raise PullValidationError(
+                    f"presentations[{index}].increments[{inc_index}]: "
+                    "ожидался объект"
+                )
+            inc_outcome: PresentationOutcomeStatus | None = None
+            inc_outcome_raw = _optional_str(
+                increment.get("outcome"), max_len=40
+            )
+            if inc_outcome_raw is not None:
+                try:
+                    inc_outcome = PresentationOutcomeStatus(inc_outcome_raw)
+                except ValueError as err:
+                    raise PullValidationError(
+                        f"presentations[{index}].increments[{inc_index}]"
+                        f".outcome: неизвестный исход {inc_outcome_raw!r}"
+                    ) from err
+            increments.append(
+                K5PresentationIncrement(
+                    external_id=_require_str(
+                        increment.get("external_id"),
+                        f"presentations[{index}].increments[{inc_index}]"
+                        ".external_id",
+                    ),
+                    name=_optional_str(increment.get("name"), max_len=500),
+                    outcome=inc_outcome,
+                    set_status=_optional_str(
+                        increment.get("set_status"), max_len=40
+                    ),
+                )
+            )
+        # Объявленное поле комплекта читается напрямую (Г-6): эвристика по
+        # именам полей остаётся запасным путём, готовое значение сильнее
+        # угаданного.
+        declared_set_status = _optional_str(raw.get("set_status"), max_len=40)
+        set_status = declared_set_status or (
+            statuses.set_status.state
+            if statuses.set_status is not None
+            else None
+        )
         presentations.append(
             K5Presentation(
                 external_id=external_id,
@@ -1061,6 +1504,11 @@ def parse_k5_snapshot(body: dict[str, Any]) -> K5Snapshot:
                     raw.get("backlog_item_external_ids"),
                     f"presentations[{index}].backlog_item_external_ids",
                 ),
+                number=_parse_int(
+                    raw.get("number"), f"presentations[{index}].number"
+                ),
+                set_status=set_status,
+                increments=increments,
             )
         )
     snapshot.presentations = presentations
@@ -1068,7 +1516,10 @@ def parse_k5_snapshot(body: dict[str, Any]) -> K5Snapshot:
     # Маркеры читаются всегда: полный конверт тоже может нести `approximation`
     # или `basis`, а пустой обязан получить причину, а не тихий «ok».
     snapshot.completeness = k5_completeness(
-        presentations, _read_pull_markers(body)
+        presentations,
+        _read_pull_markers(body),
+        declared=snapshot.not_implemented,
+        summary=snapshot.summary,
     )
     return snapshot
 

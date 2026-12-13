@@ -165,6 +165,59 @@ class K4BurnupSection:
     total_norm_hours: Decimal
 
 
+@dataclass(frozen=True)
+class SpineNotImplementedItem:
+    """Строка `not_implemented[]` конверта К4/К5 (контракт §4.1/§4.2).
+
+    Означает «объявлено предметом обмена, но не отдаётся»: величины в снимке
+    нет вовсе, и достраивать её приёмнику запрещено (§4.3 п. 5).
+    """
+
+    field: str
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class K4SpeedSummary:
+    """`summary` снимка К4 ред. 2.7 (§4.1): сводка этапа и база расчёта.
+
+    `approximation` — единственный машинно-читаемый признак того, что
+    `norm_hours_cycles_with_acceptance` — объём циклов **с приёмкой**, а не
+    принятые нормо-часы (§4.5): показывать его как «принятые нормо-часы»
+    запрещено.
+    """
+
+    approximation: bool = False
+    basis: str | None = None
+    cycles_total: int | None = None
+    cycles_accepted: int | None = None
+    increments_count: int | None = None
+    accepted_increments_count: int | None = None
+    unassigned_cycles: int | None = None
+    norm_hours_cycles_with_acceptance: Decimal | None = None
+    #: `None` — принятых циклов нет (§4.5): `"0.00"` означал бы «мгновенно».
+    norm_hours_per_accepted_cycle: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class K4CycleRow:
+    """Строка `cycles[]` снимка К4 ред. 2.7 (§4.1).
+
+    `wave_id` — непрозрачный ключ: выводить из него семантику запрещено,
+    человекочитаемый адрес — `wave_number`.
+    """
+
+    wave_id: int | None = None
+    wave_number: int | None = None
+    wave_status: str | None = None
+    increments_count: int | None = None
+    accepted_increments_count: int | None = None
+    tasks_count: int | None = None
+    norm_hours: Decimal | None = None
+    is_accepted: bool | None = None
+    norm_hours_cycles_with_acceptance: Decimal | None = None
+
+
 #: Состояния полноты снимка К4 (ред. 2.7 **не** ратифицирована, поэтому
 #: набор — про наличие/отсутствие данных, а не про конкретные ключи конверта).
 K4_STATE_COMPLETE = "complete"
@@ -201,6 +254,9 @@ class K4Completeness:
     reason: str | None = None
     markers: dict[str, Any] = field(default_factory=dict)
     missing: tuple[str, ...] = ()
+    #: Имена величин из `not_implemented[]` конверта (К4/К5, §4.1/§4.2).
+    #: Пусто — «весь предмет обмена отдаётся» либо конверт старой формы.
+    not_implemented_fields: tuple[str, ...] = ()
 
     @property
     def is_complete(self) -> bool:
@@ -238,6 +294,9 @@ class K4Completeness:
             "state": self.state,
             "reason": self.reason,
             "not_implemented": self.not_implemented,
+            #: Имена величин из `not_implemented[]` (§4.1): что СОД объявил
+            #: неотдаваемым. Показывается человеку, снимок не отклоняет.
+            "not_implemented_fields": list(self.not_implemented_fields),
             "approximation": self.approximation,
             "basis": self.basis,
             "missing": list(self.missing),
@@ -254,8 +313,10 @@ K5Completeness = K4Completeness
 class K5Remark:
     """Замечание предъявления (факт СОД, без правок).
 
-    `severity` — строка: `blocking`/`major`/`minor` (контракт Ф3.3 payload
-    не зафиксирован → PG-тип не вводим преждевременно).
+    `severity` — строка: `blocking`/`major`/`minor` (контракт ред. 2.7
+    фиксирует `blocking`/`minor`; `major` оставлен для совместимости).
+    `is_open` — открыто ли замечание (`False` — снято/аннулировано);
+    `None` — СОД признак не передал, и «снято» из этого не выводится (§4.2).
     """
 
     formulation: str
@@ -263,6 +324,22 @@ class K5Remark:
     external_id: str | None = None
     section_code: str | None = None
     due_date: date | None = None
+    is_open: bool | None = None
+
+
+@dataclass
+class K5PresentationIncrement:
+    """Комплект внутри протокола К5 (§4.2, `presentations[].increments[]`).
+
+    `outcome` — `None`, когда исход ещё не записан: пустая строка вместо
+    `None` запрещена контрактом, поэтому «нет исхода» и «пустое значение»
+    здесь не сливаются.
+    """
+
+    external_id: str
+    name: str | None = None
+    outcome: PresentationOutcomeStatus | None = None
+    set_status: str | None = None
 
 
 @dataclass
@@ -275,6 +352,13 @@ class K5Presentation:
     presented_at: datetime | None = None
     remarks: list[K5Remark] = field(default_factory=list)
     backlog_item_external_ids: list[str] = field(default_factory=list)
+    #: Номер протокола в проекте (§4.2) — человекочитаемый адрес строки.
+    number: int | None = None
+    #: Объявленное СОД состояние комплектов протокола (§4.4): `A`/`B`/`C`/
+    #: `under_review`/`annulled`; `None` — статуса нет («молчание источника»).
+    set_status: str | None = None
+    #: Состав протокола. Пусто — состав этим ответом не передан.
+    increments: list[K5PresentationIncrement] = field(default_factory=list)
 
 
 @dataclass

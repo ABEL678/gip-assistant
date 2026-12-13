@@ -102,3 +102,44 @@ class StageProgress:
     id: UUID = field(default_factory=uuid4)
     created_at: datetime | None = None
     updated_at: datetime | None = None
+
+    # ---------- Проекции конверта ред. 2.7 (К4/К5, §4.1/§4.2) ----------
+    #
+    # `summary`/`cycles`/`not_implemented[]` сохраняются в `raw` (принятый факт
+    # как есть) — отдельной колонки не заводим: снимок append-only, а форма
+    # блока объявлена контрактом и может расширяться (§4.6). Проекции нужны,
+    # чтобы панель читала числа 2.7 после перезагрузки, а не пустоту.
+
+    @property
+    def summary(self) -> dict[str, Any] | None:
+        """`summary` конверта (К4 — сводка скорости, К5 — счётчики)."""
+        block = self.raw.get("summary") if isinstance(self.raw, dict) else None
+        return dict(block) if isinstance(block, dict) else None
+
+    @property
+    def cycles(self) -> list[dict[str, Any]]:
+        """`cycles[]` конверта К4 ред. 2.7 (пусто — строк не было)."""
+        rows = self.raw.get("cycles") if isinstance(self.raw, dict) else None
+        if not isinstance(rows, list):
+            return []
+        return [dict(row) for row in rows if isinstance(row, dict)]
+
+    @property
+    def not_implemented_fields(self) -> list[str]:
+        """Имена величин из `not_implemented[]`: что СОД не отдаёт."""
+        rows = (
+            self.raw.get("not_implemented")
+            if isinstance(self.raw, dict)
+            else None
+        )
+        if not isinstance(rows, list):
+            return []
+        fields: list[str] = []
+        for row in rows:
+            if isinstance(row, dict):
+                name = str(row.get("field") or "").strip()
+            else:
+                name = str(row or "").strip()
+            if name:
+                fields.append(name)
+        return fields

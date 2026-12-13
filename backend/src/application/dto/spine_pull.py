@@ -184,6 +184,12 @@ class StageProgressRead(BaseModel):
     #: Что СОД сказал о своих данных: `reason`, `not_implemented`,
     #: `approximation`, `basis`, `missing`. Пусто — оговорок не было.
     completeness: dict[str, Any] | None = None
+    #: Проекции конверта ред. 2.7 из принятого факта (`raw`): `summary`
+    #: (К4 — сводка скорости с `approximation`/`basis`, К5 — счётчики этапа),
+    #: `cycles[]` (К4) и имена неотдаваемых величин (§4.1/§4.2).
+    summary: dict[str, Any] | None = None
+    cycles: list[dict[str, Any]] = Field(default_factory=list)
+    not_implemented_fields: list[str] = Field(default_factory=list)
     source: ExternalIdSource = ExternalIdSource.SOD
     payload_version: str
     received_at: datetime | None = None

@@ -248,12 +248,6 @@ class EmailVerificationRepository(ABC):
         """Выдать токен (хеш + срок). Прежние непогашенные не трогает."""
 
     @abstractmethod
-    async def get_by_token_hash(
-        self, token_hash: str
-    ) -> EmailVerificationToken | None:
-        """Токен по хешу (в т.ч. протухший/использованный) — для разбора ошибки."""
-
-    @abstractmethod
     async def get_pending_for_user(
         self, user_id: UUID
     ) -> EmailVerificationToken | None:
@@ -274,6 +268,10 @@ class EmailVerificationRepository(ABC):
         Инкремент атомарный (один UPDATE). При достижении `max_attempts`
         запись гасится (`used_at = now`) — исчерпанный код больше не
         принимается, нужен новый запрос письма.
+
+        Реализация обязана зафиксировать счётчик так, чтобы он пережил откат
+        транзакции запроса: неверный код завершается доменной ошибкой, и
+        обычная (откатываемая) запись лимит бы не исполняла (аудит B-1).
         """
 
     @abstractmethod

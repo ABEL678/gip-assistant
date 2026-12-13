@@ -7,6 +7,13 @@
 SAVEPOINT — данные теста откатываются (образец:
 `test_external_id_link_repository.py`).
 
+Отдельная группа тестов (`TestAttemptsSurviveRollback`) работает на
+**закоммиченных** строках и в отдельных сессиях: счётчик попыток пишется
+своей транзакцией (аудит B-1), поэтому savepoint-изоляция для него не
+годится — незакоммиченная строка заблокировала бы второй UPDATE, а сам
+смысл проверки в том, что счётчик переживает `rollback` транзакции запроса.
+Такие строки убираются в `finally` фикстуры.
+
 Ограничение: настоящая конкуренция двух соединений в savepoint-изоляции
 невоспроизводима (второе соединение не увидит незакоммиченную строку),
 поэтому проверяется последовательный повтор на реальном SQL — то самое
@@ -19,7 +26,11 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import delete, insert, select
 
+from backend.src.adapters.db.models.email_verification_token import (
+    EmailVerificationTokenModel,
+)
 from backend.src.adapters.db.models.user import User as UserModel
 from backend.src.adapters.db.repositories.email_verification_repo import (
     SqlAlchemyEmailVerificationRepository,
@@ -95,6 +106,104 @@ def _service(session) -> EmailVerificationService:
     )
 
 
+async def _read_token_state(
+    token_hash: str, session=None
+) -> tuple[int, datetime | None] | None:
+    """Состояние записи токена: число попыток и момент погашения.
+
+    Без `session` читаем **своим** соединением: счётчик попыток пишется
+    отдельной транзакцией (аудит B-1), и только чтение «снаружи» показывает
+    то, что реально зафиксировано. Тесты внутри savepoint-транзакции обязаны
+    передать свою сессию — их строки ещё не закоммичены и снаружи не видны.
+    """
+    if session is not None:
+        return await _fetch_token_state(session, token_hash)
+    async with AsyncSessionLocal() as own:
+        return await _fetch_token_state(own, token_hash)
+
+
+async def _fetch_token_state(
+    session, token_hash: str
+) -> tuple[int, datetime | None] | None:
+    row = (
+        await session.execute(
+            select(
+                EmailVerificationTokenModel.attempts,
+                EmailVerificationTokenModel.used_at,
+            ).where(EmailVerificationTokenModel.token_hash == token_hash)
+        )
+    ).first()
+    if row is None:
+        return None
+    return int(row[0]), row[1]
+
+
+async def _confirm_in_request(email: str, code: str, max_attempts: int) -> None:
+    """Повторить `POST /api/auth/verify-email` так, как это делает запрос.
+
+    Своя сессия на вызов + `rollback` на исключении — ровно то, что делает
+    `get_db_session` при `HTTPException(400)`.
+    """
+    async with AsyncSessionLocal() as session:
+        service = EmailVerificationService(
+            token_repo=SqlAlchemyEmailVerificationRepository(session),
+            user_repo=SqlAlchemyUserRepository(session),
+            email_port=FakeEmailSender(),
+            max_attempts=max_attempts,
+            code_secret=CODE_SECRET,
+        )
+        try:
+            await service.confirm_by_code(email, code)
+        except Exception:
+            await session.rollback()
+            raise
+
+
+@pytest.fixture
+async def committed_user_and_code():
+    """Пользователь и живой код, **зафиксированные** в БД.
+
+    Нужны там, где счётчик попыток пишется отдельным соединением: строка,
+    созданная в savepoint-транзакции теста, заблокировала бы этот UPDATE.
+    Уборка — в `finally` (тестовый откат такие строки не уносит).
+    """
+    user_id = uuid4()
+    email = f"ev-{uuid4().hex[:8]}@example.com"
+    code_hash = hash_code(user_id, CODE, CODE_SECRET)
+    async with AsyncSessionLocal() as session:
+        session.add(
+            UserModel(
+                id=user_id,
+                name="Email Verification Attempts",
+                email=email,
+                role="OBSERVER",
+                is_active=True,
+            )
+        )
+        await session.flush()
+        await session.execute(
+            insert(EmailVerificationTokenModel).values(
+                user_id=user_id,
+                token_hash=code_hash,
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+        )
+        await session.commit()
+    try:
+        yield user_id, email, code_hash
+    finally:
+        async with AsyncSessionLocal() as session:
+            await session.execute(
+                delete(EmailVerificationTokenModel).where(
+                    EmailVerificationTokenModel.user_id == user_id
+                )
+            )
+            await session.execute(
+                delete(UserModel).where(UserModel.id == user_id)
+            )
+            await session.commit()
+
+
 class TestConsume:
     """Одноразовость держится на SQL, а не на коде сервиса."""
 
@@ -113,8 +222,8 @@ class TestConsume:
         # Повтор на реальном SQL: предикат `used_at IS NULL` не проходит.
         assert await repo.consume(token_hash, now) is None
         # Погашение видно и через чтение.
-        stored = await repo.get_by_token_hash(token_hash)
-        assert stored is not None and stored.used_at is not None
+        state = await _read_token_state(token_hash, session)
+        assert state is not None and state[1] is not None
 
     async def test_expired_token_is_not_consumed(self, session):
         user_id = await _seed_user(session)
@@ -176,50 +285,42 @@ class TestServiceOnRealSql:
 class TestAttemptsOnRealSql:
     """Лимит попыток ввода кода держится на SQL, а не на коде сервиса."""
 
-    async def test_register_failed_attempt_increments_and_blocks(self, session):
-        user_id = await _seed_user(session)
-        repo = SqlAlchemyEmailVerificationRepository(session)
+    async def test_register_failed_attempt_increments_and_blocks(
+        self, committed_user_and_code
+    ):
+        # Строки закоммичены: инкремент пишется отдельным соединением (B-1).
+        _user_id, _email, token_hash = committed_user_and_code
         now = datetime.now(UTC)
-        token_hash = hash_code(user_id, CODE, CODE_SECRET)
-        await repo.create(
-            user_id=user_id,
-            token_hash=token_hash,
-            expires_at=now + timedelta(hours=1),
-        )
 
-        assert await repo.register_failed_attempt(token_hash, now, 3) == 1
-        assert await repo.register_failed_attempt(token_hash, now, 3) == 2
-        # Третья неудача достигает лимита и гасит код одним UPDATE.
-        assert await repo.register_failed_attempt(token_hash, now, 3) == 3
+        async with AsyncSessionLocal() as session:
+            repo = SqlAlchemyEmailVerificationRepository(session)
+            assert await repo.register_failed_attempt(token_hash, now, 3) == 1
+            assert await repo.register_failed_attempt(token_hash, now, 3) == 2
+            # Третья неудача достигает лимита и гасит код одним UPDATE.
+            assert await repo.register_failed_attempt(token_hash, now, 3) == 3
+            # Четвёртая попытка ничего не накручивает на погашенной записи.
+            assert await repo.register_failed_attempt(token_hash, now, 3) == 3
+            # Погашенный код уже не принимается.
+            assert await repo.consume(token_hash, now) is None
 
-        stored = await repo.get_by_token_hash(token_hash)
-        assert stored is not None
-        assert stored.attempts == 3
-        assert stored.used_at is not None
-        # Погашенный код уже не принимается.
-        assert await repo.consume(token_hash, now) is None
-        # Четвёртая попытка ничего не накручивает на погашенной записи.
-        assert await repo.register_failed_attempt(token_hash, now, 3) == 3
+            state = await _read_token_state(token_hash)
+            assert state is not None
+            assert state[0] == 3
+            assert state[1] is not None
 
-    async def test_wrong_code_blocks_after_limit(self, session):
-        user_id, email = await _seed_user_with_email(session)
-        service = _service(session)  # max_attempts=3
-        token_hash = hash_code(user_id, CODE, CODE_SECRET)
-        await service._token_repo.create(
-            user_id=user_id,
-            token_hash=token_hash,
-            expires_at=datetime.now(UTC) + timedelta(hours=1),
-        )
+    async def test_wrong_code_blocks_after_limit(self, committed_user_and_code):
+        _user_id, email, token_hash = committed_user_and_code
+        max_attempts = 3
 
         for _ in range(2):
             with pytest.raises(InvalidVerificationCodeError):
-                await service.confirm_by_code(email, "999999")
+                await _confirm_in_request(email, "999999", max_attempts)
         with pytest.raises(VerificationCodeBlockedError):
-            await service.confirm_by_code(email, "999999")
+            await _confirm_in_request(email, "999999", max_attempts)
 
         # Код заблокирован: верное значение тоже не принимается.
         with pytest.raises(InvalidVerificationCodeError):
-            await service.confirm_by_code(email, CODE)
+            await _confirm_in_request(email, CODE, max_attempts)
 
     async def test_get_pending_for_user_returns_live_issue(self, session):
         user_id = await _seed_user(session)
@@ -235,6 +336,62 @@ class TestAttemptsOnRealSql:
 
         await repo.invalidate(old_hash, now)
         assert await repo.get_pending_for_user(user_id) is None
+
+
+class TestAttemptsSurviveRollback:
+    """Счётчик попыток не откатывается вместе с бизнес-транзакцией (аудит B-1).
+
+    Каждая попытка идёт «как запрос»: своя сессия + `rollback` на доменной
+    ошибке (`get_db_session` при `HTTPException(400)`). Проверяется то, что
+    нельзя увидеть на фейковом репозитории: счётчик зафиксирован в БД, после
+    лимита код погашен, и верный код уже не принимается.
+    """
+
+    #: Значение `EMAIL_VERIFICATION_MAX_ATTEMPTS` по умолчанию (settings).
+    MAX_ATTEMPTS = 5
+
+    async def test_single_failed_attempt_survives_rollback(
+        self, committed_user_and_code
+    ):
+        _user_id, email, token_hash = committed_user_and_code
+
+        with pytest.raises(InvalidVerificationCodeError):
+            await _confirm_in_request(email, "000000", self.MAX_ATTEMPTS)
+
+        state = await _read_token_state(token_hash)
+        assert state is not None
+        # Без правки B-1 здесь был бы 0: инкремент откатывался вместе с 400.
+        assert state[0] == 1
+        assert state[1] is None
+
+    async def test_code_blocked_after_five_rollbacks_and_counter_kept(
+        self, committed_user_and_code
+    ):
+        _user_id, email, token_hash = committed_user_and_code
+
+        for _ in range(self.MAX_ATTEMPTS - 1):
+            with pytest.raises(InvalidVerificationCodeError):
+                await _confirm_in_request(email, "000000", self.MAX_ATTEMPTS)
+
+        with pytest.raises(VerificationCodeBlockedError):
+            await _confirm_in_request(email, "000000", self.MAX_ATTEMPTS)
+
+        state = await _read_token_state(token_hash)
+        assert state is not None
+        # Счётчик дошёл до лимита и сохранён, код погашен (блокировка).
+        assert state[0] == self.MAX_ATTEMPTS
+        assert state[1] is not None
+
+        # Заблокированный код не принимает даже верное значение.
+        with pytest.raises(InvalidVerificationCodeError):
+            await _confirm_in_request(email, CODE, self.MAX_ATTEMPTS)
+
+        # Шестая неудача на погашенной записи лимит не «раскручивает».
+        with pytest.raises(InvalidVerificationCodeError):
+            await _confirm_in_request(email, "000000", self.MAX_ATTEMPTS)
+        state_after = await _read_token_state(token_hash)
+        assert state_after is not None
+        assert state_after[0] == self.MAX_ATTEMPTS
 
 
 class TestInvalidation:
@@ -254,8 +411,10 @@ class TestInvalidation:
             )
 
         assert await repo.invalidate_pending(user_id, now, keep_token_hash=new_hash) == 1
-        assert (await repo.get_by_token_hash(old_hash)).used_at is not None
-        assert (await repo.get_by_token_hash(new_hash)).used_at is None
+        old_state = await _read_token_state(old_hash, session)
+        new_state = await _read_token_state(new_hash, session)
+        assert old_state is not None and old_state[1] is not None
+        assert new_state is not None and new_state[1] is None
 
     async def test_invalidate_single_token(self, session):
         user_id = await _seed_user(session)
@@ -270,7 +429,8 @@ class TestInvalidation:
 
         await repo.invalidate(token_hash, now)
 
-        assert (await repo.get_by_token_hash(token_hash)).used_at is not None
+        state = await _read_token_state(token_hash, session)
+        assert state is not None and state[1] is not None
 
     async def test_last_pending_issued_at_reflects_live_token(self, session):
         user_id = await _seed_user(session)
@@ -312,5 +472,5 @@ class TestInvalidation:
         removed = await repo.purge_expired(now - timedelta(days=30))
 
         assert removed == 1
-        assert await repo.get_by_token_hash(stale_hash) is None
-        assert await repo.get_by_token_hash(live_hash) is not None
+        assert await _read_token_state(stale_hash, session) is None
+        assert await _read_token_state(live_hash, session) is not None

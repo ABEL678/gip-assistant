@@ -67,14 +67,6 @@ class FakeEmailVerificationRepository(EmailVerificationRepository):
         )
         self.created_at[token_hash] = utc_now()
 
-    async def get_by_token_hash(
-        self, token_hash: str
-    ) -> EmailVerificationToken | None:
-        for token in self.tokens:
-            if token.token_hash == token_hash:
-                return token
-        return None
-
     async def get_pending_for_user(
         self, user_id: UUID
     ) -> EmailVerificationToken | None:

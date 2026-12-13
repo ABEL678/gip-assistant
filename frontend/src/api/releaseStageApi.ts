@@ -158,6 +158,22 @@ export interface K4IncrementNorm {
   norm_hours_accepted: DecimalLike
 }
 
+/**
+ * Полнота снимка К4. `empty`/`not_implemented` — данных ещё нет;
+ * `partial` — СОД пометил данные неполными или приблизительными.
+ */
+export type K4DataState = "complete" | "partial" | "empty" | "not_implemented"
+
+/** Что СОД сказал о своих данных К4 (причина для человека). */
+export interface K4Completeness {
+  state: K4DataState
+  reason: string | null
+  not_implemented: boolean
+  approximation: string | null
+  basis: string | null
+  missing: string[]
+}
+
 /** Снимок факта К3 (статус комплекта) или К4 (скорость/прогноз). */
 export interface StageProgress {
   id: string
@@ -181,6 +197,10 @@ export interface StageProgress {
   section_coverage: SectionCoverageRow[] | null
   uncovered_sections: string[]
   out_of_scope_waves: number | null
+  /** Полнота снимка К4: null — ответ признаков неполноты не содержал. */
+  data_state: K4DataState | null
+  /** Причина/оговорки ответа К4 (not_implemented, approximation, basis). */
+  completeness: K4Completeness | null
   source: string
   payload_version: string
   received_at: string

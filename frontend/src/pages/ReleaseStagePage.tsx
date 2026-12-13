@@ -253,6 +253,25 @@ export function ReleaseStagePage() {
     .filter((item) => item.contract === "K4")
     .sort((a, b) => b.received_at.localeCompare(a.received_at))[0]
 
+  // К4: пустая/частичная панель обязана объяснить причину (дефект «молча
+  // пустая панель»). `complete` или отсутствие маркеров — оговорки не нужны.
+  const k4Completeness = latestK4?.completeness ?? null
+  const k4DataState = latestK4?.data_state ?? null
+  const k4NoticeTitle = !latestK4
+    ? "Снимок К4 ещё не получен"
+    : k4DataState === "not_implemented"
+      ? "СОД сообщает, что К4 ещё не реализован"
+      : k4DataState === "empty"
+        ? "Данных скорости пока нет"
+        : k4DataState === "partial"
+          ? "Данные К4 неполные"
+          : null
+  const k4NoticeReason =
+    k4Completeness?.reason ??
+    (latestK4
+      ? null
+      : "Запросите К4 у СОД кнопкой выше — до этого показывать нечего.")
+
   // Снимок покрытия разделов (§5.8): у него заполнен `coverage_applied`,
   // в отличие от строк комплектов К3 и снимка К4.
   const coverageSnapshot = progress
@@ -371,6 +390,30 @@ export function ReleaseStagePage() {
       </Card>
 
       <SectionScopeCard sectionCodes={stage.section_codes ?? []} />
+
+      {k4NoticeTitle ? (
+        <div className="rounded-md border border-dashed bg-muted/40 p-4 text-sm">
+          <p className="font-medium">{k4NoticeTitle}</p>
+          {k4NoticeReason ? (
+            <p className="mt-1 text-muted-foreground">{k4NoticeReason}</p>
+          ) : null}
+          {k4Completeness?.approximation ? (
+            <p className="mt-1 text-muted-foreground">
+              Оговорка СОД: {k4Completeness.approximation}
+            </p>
+          ) : null}
+          {k4Completeness?.basis ? (
+            <p className="mt-1 text-muted-foreground">
+              Основание чисел: {k4Completeness.basis}
+            </p>
+          ) : null}
+          {k4DataState === "partial" && k4Completeness?.missing?.length ? (
+            <p className="mt-1 text-xs text-muted-foreground">
+              Нет групп данных: {k4Completeness.missing.join(", ")}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
         <Card>

@@ -739,8 +739,13 @@ def get_document_link_service(
 def get_premise_service(
     premise_repo: PremiseRepoDep,
     goal_repo: GoalRepoDep,
+    agent_log_repo: AgentLogRepoDep,
 ) -> PremiseService:
-    return PremiseService(repo=premise_repo, goal_repo=goal_repo)
+    return PremiseService(
+        repo=premise_repo,
+        goal_repo=goal_repo,
+        agent_log_repo=agent_log_repo,
+    )
 
 
 def get_goal_service(

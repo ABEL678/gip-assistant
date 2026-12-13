@@ -19,7 +19,11 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import StreamingResponse
 
 from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
-from backend.src.adapters.api.dependencies import PremiseServiceDep, StoragePortDep
+from backend.src.adapters.api.dependencies import (
+    CurrentUserDep,
+    PremiseServiceDep,
+    StoragePortDep,
+)
 from backend.src.application.dto.premise import (
     PremiseCreate,
     PremiseRead,
@@ -164,15 +168,21 @@ async def update_premise(
 async def acknowledge_premise_change(
     premise_id: UUID,
     service: PremiseServiceDep,
+    current_user: CurrentUserDep,
 ) -> PremiseRead:
     """Ознакомление с изменением доказательства (DOMAIN.md §4.4.1).
 
     Ставит `Premise.notified = true` и снимает сигнал «изменено молча» с
     вердиктов зависимых целей: `changed_silently` → `requires_check`.
-    Идемпотентно.
+    Идемпотентно; сигнал снимается только когда ознакомление покрывает все
+    вводные цели. Право — общее право записи в проект (`POST`). Кто и когда
+    ознакомился, видно в журнале действий (`AgentLog`).
     """
     try:
-        updated = await service.acknowledge_change(premise_id)
+        updated = await service.acknowledge_change(
+            premise_id,
+            actor_user_id=current_user.id,
+        )
     except ValueError as err:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)

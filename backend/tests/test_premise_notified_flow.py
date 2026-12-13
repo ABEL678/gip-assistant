@@ -17,10 +17,10 @@
 Ветка `not_confirmed → requires_check` здесь **не** проверяется и не меняется —
 вопрос остаётся владельцу (аудит `feat/validator-agent`, m-1).
 
-Репозитории — in-memory реализации портов (без PostgreSQL): таблица
-`premises` в dev-базе ещё не содержит колонку `notified` (миграция
-`b8d2f0a1c3e7` не накатывалась по условию задачи), поэтому БД-раунд-трип
-проверяется отдельно после `alembic upgrade head`.
+Репозитории — in-memory реализации портов (без PostgreSQL): этот файл
+проверяет поток по слоям HTTP → сервис → порт, а маппинг `notified` и живая
+БД — отдельным файлом `test_premise_notified_repository_roundtrip.py`
+(аудит `docs/audit/2026-12-15-gip-premise-notified.md`, п. 5.3).
 """
 
 from datetime import UTC, date, datetime
@@ -37,11 +37,13 @@ from backend.src.adapters.api.dependencies import (
     get_premise_service,
 )
 from backend.src.adapters.api.routes.premises import router as premises_router
+from backend.src.domain.entities.agent_log import AgentLogEntry
 from backend.src.domain.entities.goal import Goal
 from backend.src.domain.entities.premise import Premise
 from backend.src.domain.entities.project import Project
 from backend.src.domain.entities.project_member import ProjectMember
 from backend.src.domain.ports.repositories import (
+    AgentLogRepository,
     GoalRepository,
     PremiseRepository,
 )
@@ -106,6 +108,32 @@ class InMemoryGoalRepository(GoalRepository):
         self.items.pop(goal_id, None)
 
 
+class InMemoryAgentLogRepository(AgentLogRepository):
+    """Реализация порта журнала действий в памяти (след ознакомления)."""
+
+    def __init__(self) -> None:
+        self.items: list[AgentLogEntry] = []
+
+    async def save(self, entry: AgentLogEntry) -> AgentLogEntry:
+        if entry.created_at is None:
+            entry.created_at = datetime.now(UTC)
+        self.items.append(entry)
+        return entry
+
+    async def list_recent(
+        self,
+        *,
+        project_id: UUID | None = None,
+        limit: int = 50,
+    ) -> list[AgentLogEntry]:
+        entries = [
+            e
+            for e in self.items
+            if project_id is None or e.project_id == project_id
+        ]
+        return entries[-limit:][::-1]
+
+
 # ---------- Сборка приложения ----------
 
 
@@ -150,6 +178,7 @@ def _app(
     premise_repo: PremiseRepository,
     goal_repo: GoalRepository,
     project_id: UUID,
+    agent_log_repo: AgentLogRepository | None = None,
 ) -> FastAPI:
     """Приложение из роутера вводных: живой гвард, живой сервис, фейк-репозитории."""
     app = FastAPI()
@@ -178,7 +207,9 @@ def _app(
     )
     app.dependency_overrides[deps.get_premise_repo] = lambda: premise_repo
     app.dependency_overrides[get_premise_service] = lambda: PremiseService(
-        premise_repo, goal_repo
+        premise_repo,
+        goal_repo,
+        agent_log_repo,
     )
     # get_current_user импортируется роутером из dependencies — переопределяем
     # оба имени, чтобы подмена действовала в любом варианте резолва.
@@ -433,3 +464,173 @@ async def test_acknowledgement_unknown_premise_is_404():
     )
 
     assert response.status_code == 404
+
+
+# ---------- (в) Исторический сигнал: notified=true, цель changed_silently ----------
+
+
+@pytest.mark.asyncio
+async def test_acknowledgement_lifts_historical_signal_when_flag_already_true():
+    """Ознакомление закрывает сигнал, даже если `notified` уже `true`.
+
+    Состояние «флаг true + цель `changed_silently`» — реальность: после
+    миграции с `DEFAULT true` у всех старых строк флаг уже `true`, а цели,
+    попавшие в `changed_silently` до ветки, остаются в нём. Второй путь —
+    цель, созданная сразу в `changed_silently` (`GoalCreate`).
+    Ранний выход «флаг уже true ⇒ ничего не делать» оставлял такой сигнал
+    неисправимым через ознакомление. Тест падает без правки.
+    """
+    project_id = uuid4()
+    premise = _make_premise(
+        project_id=project_id,
+        data={"deadline": {"value": "2026-10-20", "owner": "ГИП"}},
+        notified=True,
+    )
+    goal = _make_goal(
+        project_id=project_id,
+        premise=premise,
+        status=VerificationStatus.CHANGED_SILENTLY,
+    )
+    goal_repo = InMemoryGoalRepository(goal)
+    app = _app(
+        premise_repo=InMemoryPremiseRepository(premise),
+        goal_repo=goal_repo,
+        project_id=project_id,
+    )
+
+    response = await _request(
+        app, "POST", f"/api/premises/{premise.id}/acknowledge"
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["notified"] is True
+    assert (await goal_repo.get_by_id(goal.id)).verification_status is (
+        VerificationStatus.REQUIRES_CHECK
+    )
+
+
+# ---------- (г) Частичное ознакомление многосвязной цели ----------
+
+
+@pytest.mark.asyncio
+async def test_partial_acknowledgement_keeps_silent_change_signal():
+    """Ознакомление с одной вводной не гасит сигнал по другой.
+
+    Цель опирается на две вводные (`A` и `B`). Изменили `B` (цель →
+    `changed_silently`), затем `A`, и ознакомились с `A`. Молчаливое
+    изменение `B` ещё никем не принято ⇒ вердикт обязан остаться
+    `changed_silently`. Тест падает без правки (сигнал гас раньше).
+    """
+    project_id = uuid4()
+    premise_a = _make_premise(project_id=project_id, notified=False)
+    premise_b = _make_premise(project_id=project_id, notified=False)
+    goal = Goal(
+        id=uuid4(),
+        project_id=project_id,
+        formulation="Разработать РД",
+        verification_status=VerificationStatus.CHANGED_SILENTLY,
+        premise_ids=[premise_a.id, premise_b.id],
+    )
+    goal_repo = InMemoryGoalRepository(goal)
+    app = _app(
+        premise_repo=InMemoryPremiseRepository(premise_a, premise_b),
+        goal_repo=goal_repo,
+        project_id=project_id,
+    )
+
+    partial = await _request(
+        app, "POST", f"/api/premises/{premise_a.id}/acknowledge"
+    )
+
+    assert partial.status_code == 200, partial.text
+    assert (await goal_repo.get_by_id(goal.id)).verification_status is (
+        VerificationStatus.CHANGED_SILENTLY
+    )
+
+    full = await _request(
+        app, "POST", f"/api/premises/{premise_b.id}/acknowledge"
+    )
+
+    assert full.status_code == 200, full.text
+    assert (await goal_repo.get_by_id(goal.id)).verification_status is (
+        VerificationStatus.REQUIRES_CHECK
+    )
+
+
+@pytest.mark.asyncio
+async def test_acknowledgement_does_not_cover_deleted_premise():
+    """Вводная, которой нет в проекте, покрытой не считается — сигнал жив.
+
+    Связь в `goal.premise_ids` может пережить удаление вводной. Доказать,
+    что изменение по ней принято, нельзя, поэтому вердикт не понижается.
+    """
+    project_id = uuid4()
+    premise = _make_premise(project_id=project_id, notified=False)
+    missing_id = uuid4()
+    goal = Goal(
+        id=uuid4(),
+        project_id=project_id,
+        formulation="Разработать РД",
+        verification_status=VerificationStatus.CHANGED_SILENTLY,
+        premise_ids=[premise.id, missing_id],
+    )
+    goal_repo = InMemoryGoalRepository(goal)
+    app = _app(
+        premise_repo=InMemoryPremiseRepository(premise),
+        goal_repo=goal_repo,
+        project_id=project_id,
+    )
+
+    response = await _request(
+        app, "POST", f"/api/premises/{premise.id}/acknowledge"
+    )
+
+    assert response.status_code == 200, response.text
+    assert (await goal_repo.get_by_id(goal.id)).verification_status is (
+        VerificationStatus.CHANGED_SILENTLY
+    )
+
+
+# ---------- (д) След действия: кто и когда ----------
+
+
+@pytest.mark.asyncio
+async def test_acknowledgement_leaves_trace_in_agent_log():
+    """Ознакомление оставляет след: действие, актор, объект, затронутые цели.
+
+    По одному `notified: bool` нельзя ответить, кто и когда ознакомился,
+    поэтому след пишется в журнал действий (`AgentLog`) — в том числе когда
+    вердиктов целей не затронуто вовсе.
+    """
+    project_id = uuid4()
+    premise = _make_premise(project_id=project_id, notified=False)
+    goal = _make_goal(
+        project_id=project_id,
+        premise=premise,
+        status=VerificationStatus.CHANGED_SILENTLY,
+    )
+    log_repo = InMemoryAgentLogRepository()
+    app = _app(
+        premise_repo=InMemoryPremiseRepository(premise),
+        goal_repo=InMemoryGoalRepository(goal),
+        project_id=project_id,
+        agent_log_repo=log_repo,
+    )
+
+    response = await _request(
+        app, "POST", f"/api/premises/{premise.id}/acknowledge"
+    )
+
+    assert response.status_code == 200, response.text
+    assert len(log_repo.items) == 1
+    entry = log_repo.items[0]
+    assert entry.action == PremiseService.ACTION_ACKNOWLEDGE
+    assert entry.actor_user_id == TEST_USER.id
+    assert entry.project_id == project_id
+    assert entry.entity_type == "premise"
+    assert entry.entity_id == premise.id
+    assert entry.created_at is not None
+    assert entry.evidence["notified"] is True
+    assert entry.evidence["flag_changed"] is True
+    assert entry.evidence["lifted_goal_ids"] == [str(goal.id)]
+

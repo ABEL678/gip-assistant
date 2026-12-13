@@ -58,6 +58,10 @@ export function TimelinePage() {
           <p className="text-sm text-muted-foreground">
             План-график задач: сроки, просрочки, критический путь.
           </p>
+          <p className="text-sm text-muted-foreground">
+            Начало полосы — дата создания задачи: плановой даты начала работ в
+            модели нет.
+          </p>
         </div>
       </div>
 
@@ -68,8 +72,10 @@ export function TimelinePage() {
             Окно графика
           </CardTitle>
           <CardDescription>
-            Фильтр по диапазону дат сужает выборку на сервере. Пустые поля —
-            весь проект (в пределах лимита строк).
+            Фильтр по диапазону дат сужает выборку на сервере; окно
+            применяется раньше лимита, поэтому задачи окна не отсекаются.
+            Пустые поля — весь проект в пределах лимита (не больше 500 строк
+            на ответ); о неполной выдаче страница предупреждает.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -134,6 +140,22 @@ export function TimelinePage() {
             available={view.criticalPathAvailable}
             reason={view.criticalPathReason}
           />
+
+          {view.truncated && (
+            <div
+              className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+              role="status"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
+              <span>
+                <span className="font-semibold">
+                  Показана только часть задач.
+                </span>{" "}
+                Задач в окне больше, чем помещается в лимит строк — сузьте окно
+                дат, чтобы увидеть остальные.
+              </span>
+            </div>
+          )}
 
           {view.isEmpty ? (
             <Card>
@@ -231,6 +253,10 @@ export function TimelinePage() {
                 <span className="flex items-center gap-2">
                   <span className="h-3 w-4 rounded bg-slate-400" />
                   в графике
+                </span>
+                <span>
+                  начало полосы — дата создания задачи (плановой даты начала
+                  работ в модели нет)
                 </span>
                 <span>Диапазон: {view.rangeStartLabel} — {view.rangeEndLabel}</span>
                 <span>Просрочено: {view.overdueCount}</span>

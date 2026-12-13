@@ -39,6 +39,8 @@ export interface TimelineResponse {
   range_end: string | null
   rows: TimelineRow[]
   critical_path: CriticalPathInfo
+  /** Строк в окне больше, чем помещается в `limit`: показана только часть. */
+  truncated?: boolean
 }
 
 /** Полоса задачи на шкале. */
@@ -81,6 +83,8 @@ export interface TimelineView {
   isEmpty: boolean
   criticalPathAvailable: boolean
   criticalPathReason: string | null
+  /** Выдача усечена лимитом строк — страница обязана это подписать. */
+  truncated: boolean
   overdueCount: number
   onCriticalPathCount: number
   bars: TimelineBarView[]
@@ -147,6 +151,7 @@ export function buildTimelineView(
   const rows = data.rows ?? []
   const criticalPathAvailable = data.critical_path?.available === true
   const criticalPathReason = data.critical_path?.reason ?? null
+  const truncated = data.truncated === true
   const todayDay = dayNumber(toIsoDate(today))
 
   if (rows.length === 0) {
@@ -154,6 +159,7 @@ export function buildTimelineView(
       isEmpty: true,
       criticalPathAvailable,
       criticalPathReason,
+      truncated,
       overdueCount: 0,
       onCriticalPathCount: 0,
       bars: [],
@@ -220,6 +226,7 @@ export function buildTimelineView(
     isEmpty: false,
     criticalPathAvailable,
     criticalPathReason,
+    truncated,
     overdueCount: rows.filter((row) => row.is_overdue).length,
     onCriticalPathCount: bars.filter((bar) => bar.onCriticalPath).length,
     bars,

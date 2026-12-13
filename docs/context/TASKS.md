@@ -785,7 +785,17 @@
   владельцу — в записке). Остаётся открытым: решение владельца
   об ограничениях для неподтверждённых и настройка SMTP в `.env` стенда.
 - ⏳ **Самостоятельный сброс пароля** — до снятия инварианта публичного контура.
-- ⏳ **Refresh в httpOnly-cookie** — до снятия инварианта публичного контура (ТЗ 8.0 §2.6); остаточный XSS-риск localStorage.
+- ✅ **Refresh в httpOnly-cookie** — ветка `feat/refresh-httponly` (от `57da81c`):
+  refresh выдаётся только `Set-Cookie` (HttpOnly; Secure по окружению
+  `AUTH_REFRESH_COOKIE_SECURE`, авто при `APP_ENV=prod`; SameSite по
+  топологии; `Path=/api/auth`; `Max-Age` = `JWT_REFRESH_EXPIRE_DAYS`),
+  `/api/auth/refresh` читает cookie (тела нет) и ротирует токен,
+  `/api/auth/logout` гасит cookie **и** запись в `revoked_tokens`,
+  `refresh_token` удалён из всех JSON-ответов (`AccessTokenRead`),
+  фронт не хранит refresh в JS (`withCredentials: true`, `credentials`-CORS
+  с явным origin). Записка: `_analysis/gip_refresh_httponly.md` (что нужно
+  на стенде: SameSite/домены, если фронт и API окажутся на разных хостах).
+  Закрывает остаточный XSS-риск localStorage.
 - ⏳ **Telegram-бот**: сервисный механизм (JWT scope `telegram:bot`, привязка к проекту) — после пилота; в 6.1 команды к БД отключены.
 - ⏳ **Сброс пароля на пилоте** — вручную администратором.
 
@@ -1124,6 +1134,37 @@ DecisionLink), не смешиваются с 6.11a–e.
   содержит (проверяется тестом `test_sod_only_sections.py`).
 
 ## 5. Журнал (Changelog)
+
+### 15.12.2026 — refresh-токен переведён в httpOnly-cookie (ветка `feat/refresh-httponly`)
+
+Закрыт пункт §3 «Refresh в httpOnly-cookie» — остаточный XSS-риск
+localStorage снят.
+
+- ✅ Backend: `adapters/api/auth_cookies.py` — единственная точка работы с
+  cookie (HttpOnly, `Secure` по окружению через `AUTH_REFRESH_COOKIE_SECURE`,
+  SameSite по фактической топологии, `Path=/api/auth`, `Max-Age` = сроку
+  refresh-токена). Настройки — `AUTH_REFRESH_COOKIE_*` в `Settings`,
+  fail-fast `validate_auth_cookie_config` (SameSite=None без Secure,
+  `CORS_ORIGINS=*` несовместим с credentials).
+- ✅ `POST /api/auth/login` — access в теле, refresh только в `Set-Cookie`;
+  `POST /api/auth/refresh` — без тела, читает cookie, ротирует (старый jti
+  гасится атомарно, повтор → 401); `POST /api/auth/logout` — 204, гасит
+  cookie (`Max-Age=0`) и запись в `revoked_tokens`.
+- ✅ DTO: `TokenRead`/`RefreshRequest` → `AccessTokenRead`; `refresh_token`
+  отсутствует в любом JSON-ответе (инвариант под тестом).
+- ✅ Frontend: `session.ts` больше не пишет refresh в localStorage (старые
+  ключи `gip_refresh_token`/`gip_token` вычищаются при старте);
+  `client.ts` — `withCredentials: true`, один повтор на 401 через
+  single-flight `refreshSession()`, без циклов; bootstrap `AuthContext`
+  восстанавливает сессию по cookie.
+- ✅ Тесты: `test_auth_refresh_routes.py` переписан на cookie-поток
+  (атрибуты cookie, refresh без тела, ротация, повтор старого → 401,
+  logout гасит cookie и запись, отсутствие `refresh_token` в телах),
+  новый `test_auth_cookie_config.py` (валидация конфигурации и авто-Secure).
+- ✅ Доки: API.md (§10 auth — новая схема выдачи), ARCHITECTURE.md §2.4.1
+  (где живёт refresh), TASKS.md (этот журнал + §3).
+- ⏳ На стенде: `AUTH_REFRESH_COOKIE_*` выставить по топологии (см. записку
+  `_analysis/gip_refresh_httponly.md`); вопрос SameSite/доменов — владельцу.
 
 ### 15.12.2026 — правки по вердикту аудита email-подтверждения (6.1a)
 
@@ -3737,7 +3778,7 @@ API не проверялся нигде, кроме трёх точечных �
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 1847 passed + 0 xfailed (15.12.2026, прогон после MINOR-пакета: 1846 после К3-4 + 1 страж `K3SectionState` ↔ `KNOWN_K3_SECTION_STATES`; ранее 1842 = база 1838 + 4 в `test_k3_coverage_pull.py` после ГИП-4; 0 failed, 0 errors, 2:41) | — |
+| Тесты pytest (backend) | 1922 passed + 0 xfailed (15.12.2026, прогон после перевода refresh в httpOnly-cookie: 1910 → 1922 = +5 в `test_auth_refresh_routes.py` (cookie-поток) + 7 в `test_auth_cookie_config.py`; 0 failed, 0 errors, 3:10) | — |
 | `ruff check backend/` | 23 (baseline 23; в изменённых файлах чистого старта — 0) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
 | Таблиц в БД | 55 = 53 прикладных + `alembic_version` + `alembic_seed_sections` (15.12.2026, сверено с живой базой; правки по аудиту Г11: +1 — `spine_assignment`) | — |

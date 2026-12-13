@@ -55,6 +55,7 @@ from backend.src.domain.value_objects.executor_demand import (
     REASON_NO_VOLUME,
     ExecutorDemandState,
     ExecutorPlanDeniedError,
+    HoursPerDayOutOfRangeError,
     SplitExceedsVolumeError,
     VolumeNotAvailableError,
 )
@@ -704,3 +705,142 @@ async def test_history_before_any_decision_is_not_found() -> None:
             project_section_id=section.id,
             actor=user,
         )
+
+
+# ---------------------------------------------------------------------------
+# Правки по аудиту: источник «ГИП проекта» и роль нормы рабочего дня
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_project_gip_by_membership_sees_all_sections() -> None:
+    """ГИП проекта — `project_members.role_in_project = gip`, а не глобальная роль.
+
+    Штатный сценарий: глобальная роль — должность (`group_lead`), проектная —
+    `gip`. До правки такой участник получал 403 на всех разделах своего же
+    проекта (аудит I-1), хотя во всём проекте ГИП определяется этой привязкой
+    (`project_service.py`, `project_member_service.py`).
+    """
+    stage = _stage()
+    own, foreign = _section("АР", 1), _section("КЖ", 2)
+    user = _user(UserRole.GROUP_LEAD)
+    service, _, _ = _service(
+        stage=stage,
+        sections=[own, foreign],
+        k4_rows=[_k4(stage.id)],
+        actor=user,
+        membership=ProjectMember(
+            project_id=PROJECT_ID,
+            user_id=user.id,
+            role_in_project=ProjectMemberRole.GIP,
+        ),
+        own_sections=[own],
+    )
+
+    cards = await service.list_cards(
+        project_id=PROJECT_ID, release_stage_id=stage.id, actor=user
+    )
+
+    assert [card.section.code for card in cards] == ["АР", "КЖ"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_project_gip_by_membership_can_decide_foreign_section() -> None:
+    """ГИП проекта по привязке решает за любой раздел проекта (не 403)."""
+    stage = _stage()
+    own, foreign = _section("АР", 1), _section("КЖ", 2)
+    user = _user(UserRole.GROUP_LEAD)
+    service, repo, _ = _service(
+        stage=stage,
+        sections=[own, foreign],
+        k4_rows=[
+            _k4(
+                stage.id,
+                burnup=[
+                    {"section_code": "АР", "total_norm_hours": 800, "accepted_norm_hours": 0},
+                    {"section_code": "КЖ", "total_norm_hours": 400, "accepted_norm_hours": 0},
+                ],
+            )
+        ],
+        actor=user,
+        membership=ProjectMember(
+            project_id=PROJECT_ID,
+            user_id=user.id,
+            role_in_project=ProjectMemberRole.GIP,
+        ),
+        own_sections=[own],
+    )
+
+    card = await service.decide(
+        project_id=PROJECT_ID,
+        release_stage_id=stage.id,
+        project_section_id=foreign.id,
+        own_hours=Decimal("100"),
+        subcontract_hours=Decimal("0"),
+        actor=user,
+        today=MONDAY,
+    )
+
+    assert card.section.code == "КЖ"
+    assert len(repo.plans) == 1
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_section_lead_cannot_set_hours_per_day() -> None:
+    """Норму рабочего дня задаёт ГИП: руководителю раздела — отказ (403)."""
+    stage = _stage()
+    section = _section("АР", 1)
+    user, own_sections = _lead([section])
+    service, repo, _ = _service(
+        stage=stage,
+        sections=[section],
+        k4_rows=[_k4(stage.id)],
+        actor=user,
+        membership=ProjectMember(
+            project_id=PROJECT_ID,
+            user_id=user.id,
+            role_in_project=ProjectMemberRole.GROUP_LEAD,
+        ),
+        own_sections=own_sections,
+    )
+
+    with pytest.raises(ExecutorPlanDeniedError):
+        await service.decide(
+            project_id=PROJECT_ID,
+            release_stage_id=stage.id,
+            project_section_id=section.id,
+            own_hours=Decimal("10"),
+            subcontract_hours=Decimal("5"),
+            actor=user,
+            hours_per_day=Decimal("4"),
+            today=MONDAY,
+        )
+    assert repo.plans == {}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_gip_hours_per_day_out_of_range_is_rejected() -> None:
+    """Даже ГИП не может задать норму вне 1..24 ч: делитель не подделывается."""
+    stage = _stage()
+    section = _section("АР", 1)
+    user = _user()
+    service, repo, _ = _service(
+        stage=stage,
+        sections=[section],
+        k4_rows=[_k4(stage.id)],
+        actor=user,
+        membership=None,
+    )
+
+    with pytest.raises(HoursPerDayOutOfRangeError):
+        await service.decide(
+            project_id=PROJECT_ID,
+            release_stage_id=stage.id,
+            project_section_id=section.id,
+            own_hours=Decimal("10"),
+            subcontract_hours=Decimal("0"),
+            actor=user,
+            hours_per_day=Decimal("0.0001"),
+            today=MONDAY,
+        )
+    assert repo.plans == {}

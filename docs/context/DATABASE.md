@@ -1910,7 +1910,13 @@ EMAIL_VERIFICATION_TOKEN_RETENTION_DAYS` (по умолчанию 30 суток)
   «этап + раздел» (повторная запись — обновление, а не вторая строка);
 - `ck_section_executor_plans_within_volume` —
   `own_hours + subcontract_hours <= norm_hours_volume`: домен проверяет то же
-  самое до записи (`409`), БД — последний рубеж, как у остальных инвариантов;
+  самое до записи (`409`), БД — последний рубеж, как у остальных инвариантов.
+  **Формулировка точная:** рубеж сравнивает сумму со **снимком объёма этой же
+  строки**, а не с объёмом К4 — запись мимо домена с завышенным
+  `norm_hours_volume` его пройдёт; он ловит «сумма больше собственного снимка
+  объёма». Проверено интеграционным тестом
+  `backend/tests/test_section_executor_plan_check.py` (вставка мимо домена →
+  `IntegrityError`), а не только рассуждением;
 - `ck_section_executor_plans_hours_not_negative` — отрицательных часов не бывает;
 - `ix_section_executor_plans_project_stage` — `(project_id, release_stage_id)`.
 

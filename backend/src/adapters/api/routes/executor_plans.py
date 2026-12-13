@@ -59,8 +59,10 @@ from backend.src.domain.services.section_executor_plan_service import (
     StageNotFoundError,
 )
 from backend.src.domain.value_objects.executor_demand import (
-    WORK_HOURS_PER_DAY,
     ExecutorPlanDeniedError,
+    HoursPerDayOutOfRangeError,
+    NegativeHoursError,
+    RequiredExecutorsOutOfRangeError,
     SplitExceedsVolumeError,
     VolumeNotAvailableError,
 )
@@ -82,6 +84,12 @@ def _forbidden(detail: str) -> HTTPException:
 
 def _conflict(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+
+def _unprocessable(detail: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail
+    )
 
 
 def _card(card: SectionPlanCard, stage_id: UUID) -> SectionExecutorPlanRead:
@@ -119,6 +127,8 @@ def _card(card: SectionPlanCard, stage_id: UUID) -> SectionExecutorPlanRead:
             planned_start_date=demand.planned_start_date,
             planned_end_date=demand.planned_end_date,
             counted_from=demand.counted_from,
+            contract_working_days=demand.contract_working_days,
+            overdue_working_days=demand.overdue_working_days,
         ),
         decision=decision,
         own_executors=card.own_executors,
@@ -217,9 +227,12 @@ async def save_executor_plan(
 ) -> SectionExecutorPlanRead:
     """Записать решение с проверкой «свои силы + субподряд ≤ объём».
 
-    `409` при превышении объёма и при неизвестном объёме (нет К4 по разделу):
-    тело запроса корректно, принять решение не по чему. `403` — раздел не
-    руководителя этого актора и он не ГИП проекта.
+    `409` при превышении объёма, при неизвестном объёме (нет К4 по разделу) и
+    при отрицательных часах (причина — именно отрицательное значение, а не
+    «сумма больше объёма»). `422` — норма рабочего дня вне 1..24 ч или расчёт
+    дающий больше исполнителей, чем допустимо (снимок `smallint`); `403` —
+    раздел не руководителя этого актора, либо норму рабочего дня пытается
+    задать не ГИП проекта.
     """
     try:
         card = await service.decide(
@@ -229,15 +242,19 @@ async def save_executor_plan(
             own_hours=payload.own_hours,
             subcontract_hours=payload.subcontract_hours,
             actor=current_user,
-            hours_per_day=payload.hours_per_day
-            if payload.hours_per_day is not None
-            else WORK_HOURS_PER_DAY,
+            hours_per_day=payload.hours_per_day,
         )
     except (StageNotFoundError, SectionNotFoundError) as err:
         raise _not_found() from err
     except ExecutorPlanDeniedError as err:
         raise _forbidden(str(err)) from err
-    except (SplitExceedsVolumeError, VolumeNotAvailableError) as err:
+    except (HoursPerDayOutOfRangeError, RequiredExecutorsOutOfRangeError) as err:
+        raise _unprocessable(str(err)) from err
+    except (
+        SplitExceedsVolumeError,
+        NegativeHoursError,
+        VolumeNotAvailableError,
+    ) as err:
         raise _conflict(str(err)) from err
     cards = _cards(payload.release_stage_id, [card])
     return cards[0]

@@ -20,6 +20,7 @@ from backend.src.domain.value_objects.executor_demand import (
     REASON_NO_CONTRACT_DATES,
     REASON_NO_VOLUME,
     ExecutorDemandState,
+    NegativeHoursError,
     SplitExceedsVolumeError,
     VolumeNotAvailableError,
 )
@@ -176,8 +177,13 @@ def test_demand_requires_volume() -> None:
     assert demand.planned_end_date == FRIDAY
 
 
-def test_demand_expired_deadline_is_not_available() -> None:
-    """Договорный срок истёк — считать не из чего (`deadline_expired`)."""
+def test_demand_expired_deadline_keeps_estimate_not_none() -> None:
+    """Договорный срок истёк — причина названа, но число людей остаётся.
+
+    Правка по аудиту (I-3): раньше `required_executors` исчезал (`None`), и
+    просроченный этап выпадал из планирования целиком. Теперь число — оценка
+    по исходному договорному окну с пометкой о просрочке.
+    """
     demand = calculate_executor_demand(
         norm_hours_total=Decimal("100"),
         norm_hours_accepted=Decimal("0"),
@@ -187,7 +193,9 @@ def test_demand_expired_deadline_is_not_available() -> None:
     )
     assert demand.state is ExecutorDemandState.NOT_AVAILABLE
     assert demand.reason == REASON_DEADLINE_EXPIRED
-    assert demand.required_executors is None
+    assert demand.required_executors == 3  # 100 ч / (5 дн. × 8 ч) → 2.5 → 3
+    assert demand.overdue_working_days is not None
+    assert demand.working_days == 0
 
 
 def test_executors_for_hours_uses_same_scale() -> None:
@@ -241,7 +249,7 @@ def test_split_above_volume_is_rejected() -> None:
 
 def test_split_negative_hours_are_rejected() -> None:
     """Отрицательные часы — неверное решение, а не «минус субподряд»."""
-    with pytest.raises(SplitExceedsVolumeError):
+    with pytest.raises(NegativeHoursError):
         ensure_split_within_volume(
             norm_hours_total=Decimal("100"),
             own_hours=Decimal("120"),

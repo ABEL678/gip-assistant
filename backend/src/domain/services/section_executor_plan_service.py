@@ -44,6 +44,7 @@ from backend.src.domain.services.executor_demand_service import (
     calculate_executor_demand,
     ensure_split_within_volume,
     explain_demand,
+    not_available,
 )
 from backend.src.domain.value_objects.enums import (
     ProjectMemberRole,
@@ -51,9 +52,14 @@ from backend.src.domain.value_objects.enums import (
     UserRole,
 )
 from backend.src.domain.value_objects.executor_demand import (
+    MAX_HOURS_PER_DAY,
+    MIN_HOURS_PER_DAY,
+    REASON_RESULT_OUT_OF_RANGE,
     WORK_HOURS_PER_DAY,
     ExecutorDemand,
     ExecutorPlanDeniedError,
+    HoursPerDayOutOfRangeError,
+    RequiredExecutorsOutOfRangeError,
 )
 
 #: Роли, которые видят планирование по всему проекту (границу проекта держит
@@ -146,14 +152,26 @@ class SectionExecutorPlanService:
         cards: list[SectionPlanCard] = []
         for section in sections:
             volume = volumes.get(section.code)
-            demand = calculate_executor_demand(
-                norm_hours_total=volume["total"] if volume else None,
-                norm_hours_accepted=volume["accepted"] if volume else None,
-                planned_start_date=stage.planned_start_date,
-                planned_end_date=stage.planned_end_date,
-                today=today,
-                hours_per_day=hours_per_day,
-            )
+            try:
+                demand = calculate_executor_demand(
+                    norm_hours_total=volume["total"] if volume else None,
+                    norm_hours_accepted=volume["accepted"] if volume else None,
+                    planned_start_date=stage.planned_start_date,
+                    planned_end_date=stage.planned_end_date,
+                    today=today,
+                    hours_per_day=hours_per_day,
+                )
+            except RequiredExecutorsOutOfRangeError as err:
+                # Читать не запрещаем, но и правдоподобное число не выдумываем:
+                # расчёт вне допустимого диапазона — состояние not_available.
+                demand = not_available(
+                    REASON_RESULT_OUT_OF_RANGE,
+                    working_days=None,
+                    hours_per_day=hours_per_day,
+                    planned_start_date=stage.planned_start_date,
+                    planned_end_date=stage.planned_end_date,
+                    required_executors=err.required_executors,
+                )
             plan = plans.get(section.id)
             cards.append(
                 SectionPlanCard(
@@ -220,7 +238,7 @@ class SectionExecutorPlanService:
         own_hours: Decimal,
         subcontract_hours: Decimal,
         actor: User,
-        hours_per_day: Decimal = WORK_HOURS_PER_DAY,
+        hours_per_day: Decimal | None = None,
         today: date | None = None,
     ) -> SectionPlanCard:
         """Записать решение руководителя с проверкой суммы и историей.
@@ -229,12 +247,25 @@ class SectionExecutorPlanService:
         субподряда не может превысить объём работ раздела; объём неизвестен —
         решение не принимается (проверять нечем).
 
+        Норма рабочего дня — параметр ГИПа/договора, а не решения по разделу:
+        задавать её вправе только ГИП проекта, руководитель организации или
+        администратор (иначе `403`) и только в диапазоне
+        `MIN_HOURS_PER_DAY..MAX_HOURS_PER_DAY` (иначе `422`). Без этого норма —
+        управляемый делитель формулы, подделывающий снимок
+        `required_executors` (`0.0001` ч давало 2 000 000 человек и
+        необработанный 500 на `smallint`).
+
         Raises:
             StageNotFoundError: этап не найден в проекте.
             SectionNotFoundError: раздел не найден в проекте.
-            ExecutorPlanDeniedError: актор не вправе решать за этот раздел.
+            ExecutorPlanDeniedError: актор не вправе решать за этот раздел или
+                задавать норму рабочего дня.
+            HoursPerDayOutOfRangeError: норма рабочего дня вне 1..24 ч.
+            RequiredExecutorsOutOfRangeError: расчёт даёт больше
+                `MAX_REQUIRED_EXECUTORS` исполнителей.
             VolumeNotAvailableError: объёма раздела нет в К4.
-            SplitExceedsVolumeError: сумма больше объёма или часы отрицательны.
+            NegativeHoursError: часы решения отрицательные.
+            SplitExceedsVolumeError: сумма больше объёма.
         """
         stage = await self._require_stage(project_id, release_stage_id)
         section = await self._require_section(project_id, project_section_id)
@@ -244,6 +275,7 @@ class SectionExecutorPlanService:
                 f"раздел {section.code}: решение принимает его руководитель "
                 "или ГИП проекта"
             )
+        per_day = _resolve_hours_per_day(hours_per_day, actor)
         volumes, forecast = await self._k4_facts(release_stage_id)
         volume = volumes.get(section.code)
         volume_hours = volume["total"] if volume else None
@@ -259,7 +291,7 @@ class SectionExecutorPlanService:
             planned_start_date=stage.planned_start_date,
             planned_end_date=stage.planned_end_date,
             today=today,
-            hours_per_day=hours_per_day,
+            hours_per_day=per_day,
         )
 
         existing = await self._plan_repo.get(
@@ -329,7 +361,14 @@ class SectionExecutorPlanService:
     async def _visible_sections(
         self, project_id: UUID, actor: User
     ) -> list[ProjectSection]:
-        """Разделы, за которые актор отвечает: ГИП — все, руководитель — свои.
+        """Разделы, за которые актор отвечает: ГИП проекта — все, руководитель — свои.
+
+        «ГИП проекта» — это **проектная** роль участника
+        (`project_members.role_in_project is ProjectMemberRole.GIP`), как во
+        всём остальном проекте (`project_service.py`: передача владения,
+        `project_member_service.py`: смена ГИПа). Глобальная роль — должность
+        (`UserRole.GIP`/`ORG_HEAD`/администратор) и даёт полный обзор поверх
+        этого правила.
 
         «Свои» — дисциплины из `project_member_sections` его членства (шаг
         R1.4): это единственная действующая связь «участник ↔ раздел», и она же
@@ -346,7 +385,11 @@ class SectionExecutorPlanService:
             raise ExecutorPlanDeniedError(
                 "планирование исполнителей доступно участникам проекта"
             )
-        if membership.role_in_project != ProjectMemberRole.GROUP_LEAD:
+        if membership.role_in_project is ProjectMemberRole.GIP:
+            # ГИП проекта, назначенный привязкой проекта (штатный сценарий:
+            # глобальная роль — должность, проектная — роль в проекте).
+            return await self._section_repo.list_by_project(project_id)
+        if membership.role_in_project is not ProjectMemberRole.GROUP_LEAD:
             raise ExecutorPlanDeniedError(
                 "планирование исполнителей доступно ГИПу проекта и "
                 "руководителям разделов"
@@ -397,6 +440,33 @@ class SectionExecutorPlanService:
                 row.created_at or datetime.min,
             ),
         )
+
+
+def _resolve_hours_per_day(
+    hours_per_day: Decimal | None, actor: User
+) -> Decimal:
+    """Норма рабочего дня решения: кто вправе её задать и в каких границах.
+
+    Норма — параметр ГИПа/договора (решение владельца: числа спускает ГИП, а
+    руководитель раздела распределяет объём), поэтому `None` означает «не
+    задана» и берётся норма по умолчанию `WORK_HOURS_PER_DAY`. Явно переданную
+    норму принимаем только от ГИПа проекта/руководителя организации/
+    администратора и только в диапазоне `MIN_HOURS_PER_DAY..MAX_HOURS_PER_DAY`.
+
+    Raises:
+        ExecutorPlanDeniedError: роль не вправе задавать норму (403).
+        HoursPerDayOutOfRangeError: норма вне диапазона 1..24 ч (422).
+    """
+    if hours_per_day is None:
+        return WORK_HOURS_PER_DAY
+    if not (actor.is_administrator() or actor.role in _FULL_VIEW_ROLES):
+        raise ExecutorPlanDeniedError(
+            "норму рабочего дня задаёт ГИП проекта: руководитель раздела "
+            "распределяет объём, но не пересчитывает людей"
+        )
+    if not (MIN_HOURS_PER_DAY <= hours_per_day <= MAX_HOURS_PER_DAY):
+        raise HoursPerDayOutOfRangeError(hours_per_day)
+    return hours_per_day
 
 
 def _to_decimal(value: Any) -> Decimal | None:

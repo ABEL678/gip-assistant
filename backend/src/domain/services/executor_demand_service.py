@@ -28,6 +28,9 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from backend.src.domain.value_objects.executor_demand import (
+    MAX_HOURS_PER_DAY,
+    MAX_REQUIRED_EXECUTORS,
+    MIN_HOURS_PER_DAY,
     REASON_DEADLINE_EXPIRED,
     REASON_NO_CONTRACT_DATES,
     REASON_NO_VOLUME,
@@ -35,6 +38,9 @@ from backend.src.domain.value_objects.executor_demand import (
     WORK_HOURS_PER_DAY,
     ExecutorDemand,
     ExecutorDemandState,
+    HoursPerDayOutOfRangeError,
+    NegativeHoursError,
+    RequiredExecutorsOutOfRangeError,
     SplitExceedsVolumeError,
     VolumeNotAvailableError,
 )
@@ -87,14 +93,27 @@ def calculate_executor_demand(
         planned_start_date: Договорное начало этапа (К2 `planned_start_date`).
         planned_end_date: Договорное окончание этапа (К2 `planned_end_date`).
         today: Дата расчёта; `None` — системная (подменяется в тестах).
-        hours_per_day: Норма рабочего дня, чел.-ч (по умолчанию 8).
+        hours_per_day: Норма рабочего дня, чел.-ч (по умолчанию 8), в
+            диапазоне `MIN_HOURS_PER_DAY..MAX_HOURS_PER_DAY`.
 
     Returns:
         `ExecutorDemand`: при `not_available` — причина и известные величины,
         при `available` — `required_executors` (`0` — работ не осталось).
+        При `deadline_expired` число людей тоже возвращается — как **оценка**
+        по исходному договорному окну (`contract_working_days`) с явной
+        пометкой о просрочке (`overdue_working_days`), а не как расчёт по
+        остатку срока.
+
+    Raises:
+        HoursPerDayOutOfRangeError: норма рабочего дня вне диапазона 1..24 ч.
+        RequiredExecutorsOutOfRangeError: расчёт даёт больше
+            `MAX_REQUIRED_EXECUTORS` исполнителей (проверка перед записью
+            снимка в `SmallInteger`).
     """
+    if not (MIN_HOURS_PER_DAY <= hours_per_day <= MAX_HOURS_PER_DAY):
+        raise HoursPerDayOutOfRangeError(hours_per_day)
     moment = today or date.today()
-    per_day = hours_per_day if hours_per_day > 0 else WORK_HOURS_PER_DAY
+    per_day = hours_per_day
     total = norm_hours_total
     accepted = norm_hours_accepted or Decimal("0")
     remaining = (
@@ -111,18 +130,28 @@ def calculate_executor_demand(
     }
 
     if planned_start_date is None or planned_end_date is None:
-        return _not_available(REASON_NO_CONTRACT_DATES, **base)
+        return not_available(REASON_NO_CONTRACT_DATES, **base)
 
     counted_from = max(planned_start_date, moment)
     working_days = count_working_days(counted_from, planned_end_date)
+    contract_days = count_working_days(planned_start_date, planned_end_date)
 
     if total is None:
-        return _not_available(
-            REASON_NO_VOLUME, working_days=working_days, **base
+        return not_available(
+            REASON_NO_VOLUME,
+            working_days=working_days,
+            contract_working_days=contract_days,
+            **base,
         )
     if working_days <= 0:
-        return _not_available(
-            REASON_DEADLINE_EXPIRED, working_days=working_days, **base
+        return _deadline_expired(
+            contract_days=contract_days,
+            overdue_days=count_working_days(
+                planned_end_date + timedelta(days=1), moment
+            ),
+            remaining=remaining,
+            per_day=per_day,
+            **base,
         )
 
     available_hours = Decimal(working_days) * per_day
@@ -133,29 +162,94 @@ def calculate_executor_demand(
                 rounding="ROUND_CEILING"
             )
         )
+        if required > MAX_REQUIRED_EXECUTORS:
+            raise RequiredExecutorsOutOfRangeError(
+                required_executors=required
+            )
     return ExecutorDemand(
         state=ExecutorDemandState.AVAILABLE,
         working_days=working_days,
         available_hours=available_hours,
         required_executors=required,
         counted_from=counted_from,
+        contract_working_days=contract_days,
         **base,
     )
 
 
-def _not_available(
+def _deadline_expired(
+    *,
+    contract_days: int,
+    overdue_days: int,
+    remaining: Decimal | None,
+    per_day: Decimal,
+    **base,
+) -> ExecutorDemand:
+    """Срок истёк: причина называется, но число людей не исчезает.
+
+    Делить остаток на «ноль доступных дней» нельзя, поэтому число — оценка по
+    **исходному** договорному окну (`contract_working_days`), и это прямо
+    сказано в `reason_text`: ГИПу нужен ответ «сколько людей нужно было бы»,
+    а не пустое место вместо числа. Если и в исходном окне рабочих дней не
+    было, числа не будет — тогда его не из чего получить.
+    """
+    estimate: int | None = None
+    if remaining and remaining > 0 and contract_days > 0:
+        reference_hours = Decimal(contract_days) * per_day
+        estimate = int(
+            (remaining / reference_hours).to_integral_value(
+                rounding="ROUND_CEILING"
+            )
+        )
+        if estimate > MAX_REQUIRED_EXECUTORS:
+            raise RequiredExecutorsOutOfRangeError(
+                required_executors=estimate
+            )
+
+    text = REASON_TEXT[REASON_DEADLINE_EXPIRED]
+    end_date = base.get("planned_end_date")
+    if overdue_days > 0:
+        text += f" (просрочено рабочих дней: {overdue_days})"
+    if estimate is None:
+        text += (
+            "; оценку дать нельзя: в исходном договорном окне рабочих дней "
+            f"не было (окончание {end_date:%d.%m.%Y})"
+        )
+    else:
+        text += (
+            f"; ниже — оценка по исходному договорному окну "
+            f"({contract_days} раб. дн.), а не расчёт по остатку срока"
+        )
+    return not_available(
+        REASON_DEADLINE_EXPIRED,
+        working_days=0,
+        contract_working_days=contract_days,
+        overdue_working_days=overdue_days,
+        required_executors=estimate,
+        reason_text=text,
+        **base,
+    )
+
+
+def not_available(
     reason: str,
     *,
     working_days: int | None = None,
+    contract_working_days: int | None = None,
+    overdue_working_days: int | None = None,
+    required_executors: int | None = None,
+    reason_text: str | None = None,
     **fields,
 ) -> ExecutorDemand:
     """Состояние «посчитать не из чего» с причиной и тем, что всё же известно."""
     return ExecutorDemand(
         state=ExecutorDemandState.NOT_AVAILABLE,
         reason=reason,
-        reason_text=REASON_TEXT[reason],
-        required_executors=None,
+        reason_text=reason_text or REASON_TEXT[reason],
+        required_executors=required_executors,
         working_days=working_days,
+        contract_working_days=contract_working_days,
+        overdue_working_days=overdue_working_days,
         **fields,
     )
 
@@ -177,11 +271,12 @@ def ensure_split_within_volume(
     Raises:
         VolumeNotAvailableError: объём неизвестен (нет К4 по разделу) —
             проверять нечем, поэтому решение не принимается.
-        SplitExceedsVolumeError: сумма больше объёма или часы отрицательны.
+        NegativeHoursError: часы отрицательные (причина — «неверное
+            значение», а не «сумма больше объёма»).
+        SplitExceedsVolumeError: сумма больше объёма.
     """
     if own_hours < 0 or subcontract_hours < 0:
-        raise SplitExceedsVolumeError(
-            volume_hours=norm_hours_total or Decimal("0"),
+        raise NegativeHoursError(
             own_hours=own_hours,
             subcontract_hours=subcontract_hours,
             section_code=section_code,
@@ -207,24 +302,102 @@ def explain_demand(
     собран: UI показывает эту строку под карточкой, и ГИП с руководителем
     раздела спорят о данных, а не о «магии системы». При `not_available` строка
     называет причину и **не** содержит нуля-результата.
+
+    Арифметика в строке обязана быть верной: частное печатается как есть
+    (с двумя знаками), округление вверх — отдельным шагом. Раньше строка
+    писала `remaining / available = результат`, что верно только при делении
+    без остатка и вводило в заблуждение ровно тогда, когда её читают.
     """
     prefix = f"Раздел {section_code}: " if section_code else ""
-    if not demand.is_available:
-        return prefix + (demand.reason_text or "расчёт недоступен")
-
     total = _fmt(demand.norm_hours_total)
     accepted = _fmt(demand.norm_hours_accepted)
     remaining = _fmt(demand.norm_hours_remaining)
-    available = _fmt(demand.available_hours)
-    days = demand.working_days
     per_day = _fmt(demand.hours_per_day)
+
+    if not demand.is_available:
+        text = prefix + (demand.reason_text or "расчёт недоступен")
+        estimate = _estimate_line(demand)
+        return f"{text} {estimate}" if estimate else text
+
+    head = _remaining_head(demand, total=total, accepted=accepted,
+                           remaining=remaining)
+    days = demand.working_days
+    available = _fmt(demand.available_hours)
     result = demand.required_executors
-    return (
-        f"{prefix}объём {total} ч − принято {accepted} ч = {remaining} ч; "
-        f"рабочих дней {days} × {per_day} ч = {available} ч на исполнителя; "
-        f"{remaining} / {available} = {result} (округление вверх) "
-        f"→ требуется исполнителей: {result}"
+    if not demand.norm_hours_remaining:
+        return (
+            f"{prefix}{head}; рабочих дней {days} × {per_day} ч = "
+            f"{available} ч на исполнителя; работ не осталось "
+            f"→ требуется исполнителей: {result}"
+        )
+    line = _quotient_line(
+        remaining=demand.norm_hours_remaining,
+        available=demand.available_hours,
+        result=result,
     )
+    return (
+        f"{prefix}{head}; рабочих дней {days} × {per_day} ч = {available} ч "
+        f"на исполнителя; {line}"
+    )
+
+
+def _remaining_head(
+    demand: ExecutorDemand,
+    *,
+    total: str,
+    accepted: str,
+    remaining: str,
+) -> str:
+    """Остаток объёма — без ложного «= 0» при принятом сверх объёма."""
+    if (
+        demand.norm_hours_total is not None
+        and demand.norm_hours_accepted is not None
+        and demand.norm_hours_accepted > demand.norm_hours_total
+    ):
+        return (
+            f"объём {total} ч, принято {accepted} ч — принято больше объёма, "
+            f"остаток принят за {remaining} ч"
+        )
+    return f"объём {total} ч − принято {accepted} ч = {remaining} ч остатка"
+
+
+def _quotient_line(
+    *,
+    remaining: Decimal | None,
+    available: Decimal | None,
+    result: int | None,
+) -> str:
+    """`remaining / available = частное → округление вверх = N` (точные числа)."""
+    if remaining is None or available in (None, 0):
+        return f"требуется исполнителей: {result}"
+    quotient = (remaining / available).quantize(_HUNDREDTH)
+    return (
+        f"{_fmt(remaining)} ч / {_fmt(available)} ч = {_fmt(quotient)} "
+        f"→ округление вверх = {result} → требуется исполнителей: {result}"
+    )
+
+
+def _estimate_line(demand: ExecutorDemand) -> str:
+    """Строка оценки при истёкшем сроке (число людей, а не пустое место)."""
+    if demand.required_executors is None:
+        return ""
+    reference = _fmt(
+        Decimal(demand.contract_working_days or 0) * demand.hours_per_day
+    )
+    quotient_line = _quotient_line(
+        remaining=demand.norm_hours_remaining,
+        available=Decimal(demand.contract_working_days or 0)
+        * demand.hours_per_day,
+        result=demand.required_executors,
+    )
+    return (
+        f"Оценка по исходному договорному окну "
+        f"({demand.contract_working_days} раб. дн., {reference} ч): "
+        f"{quotient_line}"
+    )
+
+
+_HUNDREDTH = Decimal("0.01")
 
 
 def _fmt(value: Decimal | None) -> str:

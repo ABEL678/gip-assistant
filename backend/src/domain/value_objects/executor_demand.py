@@ -26,6 +26,18 @@ from enum import StrEnum
 #: отрасли: договор может задать другую норму, поэтому он приходит аргументом.
 WORK_HOURS_PER_DAY = Decimal("8.00")
 
+#: Допустимый диапазон нормы рабочего дня, чел.-ч. Снизу — рабочий день не
+#: может быть короче часа, сверху — сутки (норму задаёт ГИП проекта/договор,
+#: а не руководитель раздела): без верхней границы норма превращается в
+#: управляемый делитель формулы и подделывает снимок `required_executors`.
+MIN_HOURS_PER_DAY = Decimal("1")
+MAX_HOURS_PER_DAY = Decimal("24")
+
+#: Предел количества исполнителей в расчёте: `section_executor_plans.
+#: required_executors` — `SmallInteger` (до 32 767), а снимок обязан быть
+#: правдоподобным; выход за предел — отказ (422), а не `DataError` при `flush`.
+MAX_REQUIRED_EXECUTORS = 999
+
 
 class ExecutorDemandState(StrEnum):
     """Состояние расчёта: посчитан или не из чего считать."""
@@ -38,6 +50,7 @@ class ExecutorDemandState(StrEnum):
 REASON_NO_CONTRACT_DATES = "no_contract_dates"
 REASON_NO_VOLUME = "no_volume"
 REASON_DEADLINE_EXPIRED = "deadline_expired"
+REASON_RESULT_OUT_OF_RANGE = "result_out_of_range"
 
 #: Причина → объяснение для человека (UI и API отдают одно и то же).
 REASON_TEXT: dict[str, str] = {
@@ -50,7 +63,13 @@ REASON_TEXT: dict[str, str] = {
         "раздела (или скорость ещё не принималась)"
     ),
     REASON_DEADLINE_EXPIRED: (
-        "договорный срок истёк: доступных рабочих дней нет, делить не на что"
+        "договорный срок истёк: доступных рабочих дней не осталось, поэтому "
+        "число людей на остаток срока посчитать не из чего"
+    ),
+    REASON_RESULT_OUT_OF_RANGE: (
+        "расчёт даёт неправдоподобно много исполнителей (больше "
+        f"{MAX_REQUIRED_EXECUTORS}): проверьте объём раздела в снимке К4 и "
+        "договорный срок этапа"
     ),
 }
 
@@ -101,6 +120,72 @@ class SplitExceedsVolumeError(ExecutorPlanError):
         )
 
 
+class NegativeHoursError(ExecutorPlanError):
+    """Часы решения отрицательные — это неверное решение, а не превышение.
+
+    Отдельный тип, потому что сообщение `SplitExceedsVolumeError` («сумма
+    больше объёма») для `own_hours = -5` ложно: причина отказа обязана
+    совпадать с фактом.
+    """
+
+    def __init__(
+        self,
+        *,
+        own_hours: Decimal,
+        subcontract_hours: Decimal,
+        section_code: str | None = None,
+    ) -> None:
+        self.own_hours = own_hours
+        self.subcontract_hours = subcontract_hours
+        self.section_code = section_code
+        prefix = f"раздел {section_code}: " if section_code else ""
+        super().__init__(
+            prefix
+            + "часы не могут быть отрицательными: "
+            f"свои силы {own_hours} ч, субподряд {subcontract_hours} ч"
+        )
+
+
+class HoursPerDayOutOfRangeError(ExecutorPlanError):
+    """Норма рабочего дня вне допустимого диапазона (1..24 ч).
+
+    Отдельный тип: в API это отказ валидации (422), а не конфликт данных,
+    и не внутренняя ошибка — норма пришла из тела запроса.
+    """
+
+    def __init__(self, hours_per_day: Decimal) -> None:
+        self.hours_per_day = hours_per_day
+        super().__init__(
+            f"норма рабочего дня {hours_per_day} ч вне допустимого диапазона "
+            f"{MIN_HOURS_PER_DAY}..{MAX_HOURS_PER_DAY} ч"
+        )
+
+
+class RequiredExecutorsOutOfRangeError(ExecutorPlanError):
+    """Расчёт даёт больше исполнителей, чем допустимо (`MAX_REQUIRED_EXECUTORS`).
+
+    Защищает снимок `required_executors` (`SmallInteger`) от переполнения на
+    `flush`: вместо необработанного 500 — отказ с числами и подсказкой, что
+    проверить (объём К4, договорный срок).
+    """
+
+    def __init__(
+        self,
+        *,
+        required_executors: int,
+        section_code: str | None = None,
+    ) -> None:
+        self.required_executors = required_executors
+        self.section_code = section_code
+        prefix = f"раздел {section_code}: " if section_code else ""
+        super().__init__(
+            prefix
+            + f"расчёт даёт {required_executors} исполнителей — это больше "
+            f"допустимого предела {MAX_REQUIRED_EXECUTORS}; проверьте объём "
+            "раздела в снимке К4 и договорный срок этапа"
+        )
+
+
 class ExecutorPlanDeniedError(ExecutorPlanError):
     """Актор не вправе менять решение по этому разделу."""
 
@@ -127,9 +212,18 @@ class ExecutorDemand:
         hours_per_day: Норма рабочего дня, принятая в расчёте.
         available_hours: `working_days × hours_per_day` — часы одного исполнителя.
         required_executors: `ceil(remaining / available_hours)`; `None` при
-            `not_available`, `0` — работ не осталось.
+            `not_available`, `0` — работ не осталось. При `deadline_expired`
+            число **остаётся** (оценка по исходному договорному окну) — это
+            справка «сколько людей нужно было бы», а не расчёт по остатку
+            срока; отсутствие числа означает, что и в исходном окне рабочих
+            дней не было.
         planned_start_date / planned_end_date: Договорные даты этапа (К2).
         counted_from: Дата, с которой считается срок (`max(начало, сегодня)`).
+        contract_working_days: Рабочих дней в исходном договорном окне этапа
+            (`[planned_start_date, planned_end_date]`) — база оценки при
+            `deadline_expired`.
+        overdue_working_days: На сколько рабочих дней договорный срок уже
+            просрочен (0 — не просрочен).
     """
 
     state: ExecutorDemandState
@@ -145,6 +239,13 @@ class ExecutorDemand:
     planned_start_date: date | None = None
     planned_end_date: date | None = None
     counted_from: date | None = None
+    contract_working_days: int | None = None
+    overdue_working_days: int | None = None
+
+    @property
+    def is_overdue(self) -> bool:
+        """Договорный срок просрочен (число людей — оценка, а не расчёт)."""
+        return bool(self.overdue_working_days)
 
     @property
     def is_available(self) -> bool:

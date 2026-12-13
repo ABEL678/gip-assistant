@@ -19,13 +19,21 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from backend.src.domain.value_objects.executor_demand import (
+    MAX_HOURS_PER_DAY,
+    MIN_HOURS_PER_DAY,
     WORK_HOURS_PER_DAY,
     ExecutorDemandState,
 )
 
 
 class ExecutorDemandRead(BaseModel):
-    """Расчёт количества исполнителей: формула целиком, с подстановкой."""
+    """Расчёт количества исполнителей: формула целиком, с подстановкой.
+
+    `required_executors` при `deadline_expired` **не исчезает**: остаётся
+    оценка по исходному договорному окну (`contract_working_days`) с пометкой
+    о просрочке (`overdue_working_days`). `None` — числа нет вовсе (и в
+    исходном окне рабочих дней не было).
+    """
 
     state: ExecutorDemandState
     reason: str | None = None
@@ -40,6 +48,8 @@ class ExecutorDemandRead(BaseModel):
     planned_start_date: date | None = None
     planned_end_date: date | None = None
     counted_from: date | None = None
+    contract_working_days: int | None = None
+    overdue_working_days: int | None = None
 
 
 class SectionExecutorDecisionRead(BaseModel):
@@ -77,6 +87,13 @@ class SectionExecutorPlanUpdate(BaseModel):
 
     Часы проверяются доменом против объёма раздела (`sum <= volume`), поэтому
     здесь только неотрицательность: объём — данные К4, а не вход запроса.
+
+    `hours_per_day` — норма рабочего дня, делитель формулы количества
+    исполнителей. Без ограничения сверху она превращается в управляемый
+    делитель и подделывает снимок `required_executors` (проба аудита:
+    `0.0001` ч → 2 000 000 человек и 500 на `smallint`), поэтому диапазон
+    `1..24` проверяется и схемой (422), и доменом; задавать норму вправе
+    только ГИП проекта/руководитель организации/администратор (иначе 403).
     """
 
     release_stage_id: UUID
@@ -85,8 +102,12 @@ class SectionExecutorPlanUpdate(BaseModel):
     subcontract_hours: Decimal = Field(ge=0, description="Часы на субподряд")
     hours_per_day: Decimal | None = Field(
         default=None,
-        gt=0,
-        description="Норма рабочего дня для пересчёта часов в людей",
+        ge=MIN_HOURS_PER_DAY,
+        le=MAX_HOURS_PER_DAY,
+        description=(
+            "Норма рабочего дня, ч (1..24) для пересчёта часов в людей. "
+            "Задаёт только ГИП проекта; по умолчанию 8 ч"
+        ),
     )
 
 

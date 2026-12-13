@@ -512,3 +512,101 @@ async def test_unknown_stage_and_history_are_not_found() -> None:
     for response in (unknown_stage, no_history):
         assert response.status_code == 404, response.text
         assert response.json()["detail"] == NOT_FOUND_DETAIL
+
+
+# ---------------------------------------------------------------------------
+# Правка по аудиту (B-1): норма рабочего дня — границы, роль и внятный отказ
+# ---------------------------------------------------------------------------
+
+
+def _put_body(**extra) -> dict:
+    body = {
+        "release_stage_id": str(STAGE.id),
+        "project_section_id": str(SECTION.id),
+        "own_hours": "10",
+        "subcontract_hours": "5",
+    }
+    body.update(extra)
+    return body
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_hours_per_day_without_upper_bound_is_refused() -> None:
+    """Проба аудита (0.0001 ч) — 422, а не 2 000 000 человек и не 500."""
+    actor = make_actor(UserRole.GIP)
+    service, plans = _service(actor=actor)
+    app = _app(actor, service)
+    async with _client(app) as client:
+        response = await client.put(
+            _plan_url(), json=_put_body(hours_per_day="0.0001")
+        )
+    assert response.status_code == 422, response.text
+    assert plans.plans == {}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_hours_per_day_above_24_is_refused() -> None:
+    """Норма 1000 ч в сутки — тоже отказ валидации (422)."""
+    actor = make_actor(UserRole.GIP)
+    service, _ = _service(actor=actor)
+    app = _app(actor, service)
+    async with _client(app) as client:
+        response = await client.put(
+            _plan_url(), json=_put_body(hours_per_day="1000")
+        )
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_hours_per_day_by_section_lead_is_forbidden() -> None:
+    """Руководитель раздела не задаёт норму рабочего дня — 403 от домена.
+
+    Схема значение пропускает (оно в диапазоне), отказ даёт ролевая проверка
+    домена: числа спускает ГИП, а руководитель распределяет объём.
+    """
+    actor = make_actor(UserRole.GROUP_LEAD)
+    service, plans = _service(actor=actor, lead=True)
+    app = _app(actor, service)
+    async with _client(app) as client:
+        response = await client.put(
+            _plan_url(), json=_put_body(hours_per_day="4")
+        )
+    assert response.status_code == 403, response.text
+    assert "ГИП" in response.json()["detail"]
+    assert plans.plans == {}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_gip_hours_per_day_within_range_is_applied() -> None:
+    """Норма ГИПа в диапазоне принимается и попадает в снимок и объяснение."""
+    actor = make_actor(UserRole.GIP)
+    service, plans = _service(actor=actor)
+    app = _app(actor, service)
+    async with _client(app) as client:
+        response = await client.put(
+            _plan_url(), json=_put_body(hours_per_day="4")
+        )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["demand"]["hours_per_day"] == "4"
+    assert body["demand"]["required_executors"] == 40  # 800 / (5 × 4)
+    assert len(plans.plans) == 1
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_huge_volume_does_not_overflow_smallint() -> None:
+    """Объём К4, дающий больше 999 человек, — 422 с числами, а не 500 на flush."""
+    actor = make_actor(UserRole.GIP)
+    service, plans = _service(
+        actor=actor,
+        burnup=[
+            {"section_code": "АР", "total_norm_hours": 10_000_000,
+             "accepted_norm_hours": 0}
+        ],
+    )
+    app = _app(actor, service)
+    async with _client(app) as client:
+        response = await client.put(_plan_url(), json=_put_body())
+    assert response.status_code == 422, response.text
+    assert "999" in response.json()["detail"]
+    assert plans.plans == {}

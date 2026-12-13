@@ -75,11 +75,20 @@ _REFRESH_REQUIRED = "Требуется повторный вход"
     summary="Регистрация по email и паролю",
 )
 async def register(
+    request: Request,
     payload: RegisterRequest,
     user_repo: UserRepoDep,
     password_hasher: PasswordHasherDep,
     verification: EmailVerificationServiceDep,
+    app_settings: SettingsDep,
 ) -> AuthUserRead:
+    """Создать учётную запись по email и паролю.
+
+    Источник проверяется как и на остальных auth-эндпоинтах (аудит M-1):
+    при `SameSite=None` чужой сайт иначе мог бы завести учётку «за жертву»;
+    при `Lax/Strict` проверка не выполняется.
+    """
+    ensure_trusted_origin(request, app_settings)
     email = str(payload.email)
     if await user_repo.get_by_email(email) is not None:
         raise HTTPException(
@@ -121,6 +130,7 @@ async def register(
     summary="Вход по email и паролю",
 )
 async def login(
+    request: Request,
     payload: LoginRequest,
     user_repo: UserRepoDep,
     password_hasher: PasswordHasherDep,
@@ -133,7 +143,13 @@ async def login(
     Повторный вход выставляет новую cookie (старая запись refresh в БД
     остаётся живой до TTL — она одноразовая и будет погашена при первом
     использовании/ротации).
+
+    Источник проверяется до проверки пароля (аудит M-1, login-CSRF): при
+    `SameSite=None` чужой сайт иначе мог бы залогинить жертву под своей
+    учётной записью и дальше читать её действия в своей сессии. При
+    `Lax/Strict` проверка не выполняется — поведение прежнее.
     """
+    ensure_trusted_origin(request, app_settings)
     user = await user_repo.get_by_email(str(payload.email))
     if (
         user is None

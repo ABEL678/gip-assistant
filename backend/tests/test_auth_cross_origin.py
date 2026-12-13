@@ -274,6 +274,69 @@ class TestCrossOriginCsrf:
 
         assert response.status_code == 200, response.text
 
+    async def test_sec_fetch_site_same_site_denied(self, user):
+        """`same-site` (соседний поддомен) не доверяется — аудит M-2.
+
+        Поддомен — другой origin, которого нет в `CORS_ORIGINS`; при
+        `SameSite=None` его cookie тоже уходит, поэтому пускаем только
+        `same-origin`/`none`, а поддомен — через явный `Origin`.
+        """
+        app_settings = _cross_origin_settings()
+        async with _build_client(app_settings, user) as client:
+            set_cookie = await _login(client)
+
+            response = await client.post(
+                "/api/auth/refresh",
+                headers={
+                    "Sec-Fetch-Site": "same-site",
+                    "Cookie": _cookie_header(set_cookie, app_settings),
+                },
+            )
+
+        assert response.status_code == 403, response.text
+        assert "set-cookie" not in response.headers
+
+    async def test_login_foreign_origin_denied(self, user):
+        """Login-CSRF закрыт: чужой сайт не залогинит жертву (аудит M-1)."""
+        app_settings = _cross_origin_settings()
+        async with _build_client(app_settings, user) as client:
+            response = await client.post(
+                "/api/auth/login",
+                json={"email": "t@example.com", "password": PASSWORD},
+                headers={"Origin": FOREIGN_ORIGIN},
+            )
+
+        assert response.status_code == 403, response.text
+        # Сессия не выставлена: cookie от чужого сайта не появляется.
+        assert "set-cookie" not in response.headers
+
+    async def test_login_without_origin_denied(self, user):
+        """Ни Origin, ни Sec-Fetch-Site на логине — тоже отказ (fail-closed)."""
+        app_settings = _cross_origin_settings()
+        async with _build_client(app_settings, user) as client:
+            response = await client.post(
+                "/api/auth/login",
+                json={"email": "t@example.com", "password": PASSWORD},
+            )
+
+        assert response.status_code == 403, response.text
+
+    async def test_register_foreign_origin_denied(self, user):
+        """Регистрация с чужого origin отклоняется до создания учётки (M-1)."""
+        app_settings = _cross_origin_settings()
+        async with _build_client(app_settings, user) as client:
+            response = await client.post(
+                "/api/auth/register",
+                json={
+                    "name": "Attacker",
+                    "email": "attacker@example.com",
+                    "password": PASSWORD,
+                },
+                headers={"Origin": FOREIGN_ORIGIN},
+            )
+
+        assert response.status_code == 403, response.text
+
     async def test_same_site_mode_skips_csrf_check(self, user):
         """SameSite=Lax: cookie и так не уходит с чужого сайта, проверки нет."""
         app_settings = _cross_origin_settings(

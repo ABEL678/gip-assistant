@@ -1,4 +1,4 @@
-"""CSRF-защита refresh/logout при кросс-origin (`SameSite=None`).
+"""CSRF-защита cookie-эндпоинтов при кросс-origin (`SameSite=None`).
 
 Почему это нужно. `SameSite` — единственная встроенная защита cookie от
 cross-site запросов, но при `SameSite=None` её нет по определению: браузер
@@ -8,6 +8,12 @@ cross-site запросов, но при `SameSite=None` её нет по опр
 (разлогинить пользователя) или ротировать его refresh, оставив его без
 сессии. Защита переносится на проверку источника запроса.
 
+Отдельно — **login-CSRF** (аудит M-1): без проверки источника чужой сайт мог
+бы залогинить жертву под своей учётной записью (`POST /api/auth/login` с
+cookie-побочкой в виде `Set-Cookie`), а дальше жертва работала бы в чужой
+сессии. Поэтому проверка стоит и на `login`/`register`, хотя там нет
+cookie-входа: она одинаково закрывает «вход по чужой воле».
+
 Правило (решение владельца «делай правильно»):
 
 - при `SameSite=Lax/Strict` проверка не нужна и не выполняется: браузер сам
@@ -16,8 +22,10 @@ cross-site запросов, но при `SameSite=None` её нет по опр
 - при `SameSite=None` запрос без подтверждённого источника **отклоняется**
   (fail-closed): источники — заголовок `Origin` (сравнение с белым списком
   `CORS_ORIGINS`, нормализованное) либо `Sec-Fetch-Site` со значением
-  `same-origin`/`same-site`/`none` (браузер ставит их сам, JS подделать не
-  может). Ни `Referer`, ни `Origin: null` доверия не заслуживают.
+  `same-origin`/`none` (браузер ставит их сам, JS подделать не может).
+  `same-site` **не** доверяется (аудит M-2): это соседний поддомен — другой
+  origin, которого нет в белом списке, и при `SameSite=None` его cookie тоже
+  уходит. Ни `Referer`, ни `Origin: null` доверия не заслуживают.
 
 Нормализация origin'а нужна потому, что `Origin` не содержит пути и
 приходит без завершающего `/`, а `CORS_ORIGINS` в `.env` люди пишут по
@@ -31,8 +39,13 @@ from fastapi import HTTPException, Request, status
 from backend.src.config import Settings
 
 #: Значения `Sec-Fetch-Site`, при которых запрос не является кросс-сайтовым.
-#: `none` — пользователь набрал адрес сам, `same-*` — тот же сайт.
-_TRUSTED_SEC_FETCH_SITE = frozenset({"same-origin", "same-site", "none"})
+#: `none` — пользователь набрал адрес сам, `same-origin` — тот же origin.
+#: `same-site` сюда **не** входит (аудит M-2): это соседний поддомен, то есть
+#: другой origin, которого нет в белом списке `CORS_ORIGINS`; пускать его —
+#: значит отдавать cookie-эндпоинты любому поддомену домена (в т.ч. чужому
+#: сервису на `*.example.com`). Кому такой поддомен нужен — добавляет его в
+#: `CORS_ORIGINS` явно, и он проходит по ветке `Origin`.
+_TRUSTED_SEC_FETCH_SITE = frozenset({"same-origin", "none"})
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -67,7 +80,7 @@ def allowed_origins(app_settings: Settings) -> frozenset[str]:
 
 
 def ensure_trusted_origin(request: Request, app_settings: Settings) -> None:
-    """Отклонить cross-site запрос к cookie-эндпоинту (403).
+    """Отклонить cross-site запрос к auth-эндпоинту (403).
 
     Проверка включается только при `SameSite=None`: при `Lax/Strict` cookie
     и так не уходит с чужого сайта, а проверка лишь ломала бы не-браузерных

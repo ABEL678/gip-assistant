@@ -27,6 +27,9 @@ import { PresentationOutcomesPanel } from "@/components/PresentationOutcomesPane
 import { SpineHealthPanel } from "@/components/SpineHealthPanel"
 import { formatIsoDate } from "@/api/rfiApi"
 import {
+  type K4CycleRow,
+  type K4SpeedSummary,
+  type K5Summary,
   type PullContract,
   type SpinePullResult,
   describeApiError,
@@ -287,6 +290,23 @@ export function ReleaseStagePage() {
     .sort((a, b) => b.received_at.localeCompare(a.received_at))[0]
   const k5DataState = latestK5?.data_state ?? null
   const k5Completeness = latestK5?.completeness ?? null
+  // Счётчики К5 ред. 2.7 (§4.2): протоколы без записанного исхода в
+  // `presentations[]` не приходят — без счётчика они невидимы (Г-8).
+  const k5Summary = (latestK5?.summary ?? null) as K5Summary | null
+  const k5WithoutOutcome = k5Summary?.presentations_without_outcome ?? null
+
+  // Сводка скорости К4 ред. 2.7 (§4.1): числа лежат в `summary`/`cycles[]`,
+  // и `approximation: true` обязана стоять рядом с числом, а не в стороне.
+  const k4Summary = (latestK4?.summary ?? null) as K4SpeedSummary | null
+  const k4Cycles: K4CycleRow[] = latestK4?.cycles ?? []
+  const k4Declared = latestK4?.not_implemented_fields ?? []
+  const k4Approximate = k4Summary?.approximation === true
+  const k4SpeedHours = toNumber(
+    k4Summary?.norm_hours_cycles_with_acceptance ?? null,
+  )
+  const k4HoursPerCycle = toNumber(
+    k4Summary?.norm_hours_per_accepted_cycle ?? null,
+  )
 
   // Снимок покрытия разделов (§5.8): у него заполнен `coverage_applied`,
   // в отличие от строк комплектов К3 и снимка К4.
@@ -431,6 +451,112 @@ export function ReleaseStagePage() {
         </div>
       ) : null}
 
+      {k4Summary || k4Cycles.length ? (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Скорость по циклам (К4)</CardTitle>
+            <CardDescription>
+              Сводка этапа из конверта СОД ред. 2.7: нормо-часы циклов,
+              в которых есть приёмка
+              {k4Approximate
+                ? " — это приближение, а не принятые нормо-часы"
+                : ""}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            <div className="flex flex-wrap gap-x-6 gap-y-1">
+              <span>
+                Циклов: {k4Summary?.cycles_total ?? "—"}
+                <span className="text-muted-foreground">
+                  {" "}
+                  (с приёмкой: {k4Summary?.cycles_accepted ?? "—"})
+                </span>
+              </span>
+              <span>
+                Комплектов: {k4Summary?.increments_count ?? "—"}
+                <span className="text-muted-foreground">
+                  {" "}
+                  (принято: {k4Summary?.accepted_increments_count ?? "—"})
+                </span>
+              </span>
+              <span>
+                Вне этапа циклов: {k4Summary?.unassigned_cycles ?? "—"}
+              </span>
+            </div>
+            <div>
+              Нормо-часы циклов с приёмкой:{" "}
+              <span className="font-medium">{formatHours(k4SpeedHours)}</span>
+              {k4Approximate ? (
+                <span className="ml-2 rounded border px-1 text-xs text-muted-foreground">
+                  приближение
+                </span>
+              ) : null}
+              <span className="ml-4 text-muted-foreground">
+                на принятый цикл: {formatHours(k4HoursPerCycle)}
+              </span>
+            </div>
+            {k4Declared.length ? (
+              <p className="text-xs text-muted-foreground">
+                СОД не отдаёт: {k4Declared.join(", ")}
+              </p>
+            ) : null}
+            {k4Cycles.length ? (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Цикл</TableHead>
+                    <TableHead>Состояние</TableHead>
+                    <TableHead>Комплектов</TableHead>
+                    <TableHead>Заданий с оценкой</TableHead>
+                    <TableHead>Нормо-часы</TableHead>
+                    <TableHead>Вклад в скорость</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {k4Cycles.map((cycle) => (
+                    <TableRow
+                      key={`${cycle.wave_id ?? "x"}-${cycle.wave_number ?? "y"}`}
+                    >
+                      <TableCell>{cycle.wave_number ?? "—"}</TableCell>
+                      <TableCell>
+                        {cycle.wave_status ?? "—"}
+                        {cycle.is_accepted ? (
+                          <span className="ml-2 text-xs text-muted-foreground">
+                            принят
+                          </span>
+                        ) : null}
+                      </TableCell>
+                      <TableCell>
+                        {cycle.increments_count ?? "—"}
+                        <span className="text-muted-foreground">
+                          {" "}
+                          / принято {cycle.accepted_increments_count ?? "—"}
+                        </span>
+                      </TableCell>
+                      {/* «Оценок не заводили» и «оценки нулевые» различаются
+                          парой `tasks_count` + `norm_hours` (§4.5). */}
+                      <TableCell>{cycle.tasks_count ?? "—"}</TableCell>
+                      <TableCell>
+                        {cycle.tasks_count === 0
+                          ? "оценок не заведено"
+                          : formatHours(toNumber(cycle.norm_hours ?? null))}
+                      </TableCell>
+                      <TableCell>
+                        {formatHours(
+                          toNumber(
+                            cycle.norm_hours_cycles_with_acceptance ?? null,
+                          ),
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
+
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
         <Card>
           <CardHeader>
@@ -524,6 +650,16 @@ export function ReleaseStagePage() {
               )
               .join(" · ")}
           </div>
+          {k5WithoutOutcome !== null ? (
+            <div className="mt-1 text-xs text-muted-foreground">
+              Протоколов без записанных исходов (на согласовании):{" "}
+              {k5WithoutOutcome}
+              {k5Summary?.presentations_total !== null &&
+              k5Summary?.presentations_total !== undefined
+                ? ` из ${k5Summary.presentations_total}`
+                : ""}
+            </div>
+          ) : null}
         </CardContent>
       </Card>
 

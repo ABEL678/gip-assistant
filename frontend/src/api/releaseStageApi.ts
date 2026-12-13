@@ -179,9 +179,55 @@ export interface K4Completeness {
   state: K4DataState
   reason: string | null
   not_implemented: boolean
+  /** Имена величин из `not_implemented[]`: что СОД не отдаёт (ред. 2.7). */
+  not_implemented_fields?: string[]
   approximation: string | null
   basis: string | null
   missing: string[]
+}
+
+/**
+ * `summary` снимка К4 ред. 2.7 (§4.1 контракта СОД).
+ *
+ * `approximation: true` — единственный машинно-читаемый признак того, что
+ * `norm_hours_cycles_with_acceptance` — объём циклов с приёмкой, а **не**
+ * принятые нормо-часы: показывать его как «принято» запрещено.
+ * `norm_hours_per_accepted_cycle` — `null`, когда принятых циклов нет.
+ */
+export interface K4SpeedSummary {
+  approximation?: boolean
+  basis?: string | null
+  cycles_total?: number | null
+  cycles_accepted?: number | null
+  increments_count?: number | null
+  accepted_increments_count?: number | null
+  unassigned_cycles?: number | null
+  norm_hours_cycles_with_acceptance?: DecimalLike | null
+  norm_hours_per_accepted_cycle?: DecimalLike | null
+}
+
+/** Строка `cycles[]` снимка К4 ред. 2.7: `wave_id` — непрозрачный ключ. */
+export interface K4CycleRow {
+  wave_id?: number | null
+  wave_number?: number | null
+  wave_status?: string | null
+  increments_count?: number | null
+  accepted_increments_count?: number | null
+  tasks_count?: number | null
+  norm_hours?: DecimalLike | null
+  is_accepted?: boolean | null
+  norm_hours_cycles_with_acceptance?: DecimalLike | null
+}
+
+/** Счётчики `summary` снимка К5 ред. 2.7 (§4.2): знаменатель у каждого нуля. */
+export interface K5Summary {
+  presentations_total?: number | null
+  presentations_with_outcome?: number | null
+  presentations_without_outcome?: number | null
+  increments_with_outcome?: number | null
+  increments_accepted?: number | null
+  increments_accepted_with_remarks?: number | null
+  increments_rejected?: number | null
 }
 
 /**
@@ -219,6 +265,15 @@ export interface StageProgress {
   data_state: PullDataState | null
   /** Причина/оговорки ответа (not_implemented, approximation, basis). */
   completeness: PullCompleteness | null
+  /**
+   * Проекции конверта ред. 2.7 из принятого факта: `summary` (К4 — сводка
+   * скорости, К5 — счётчики этапа) и `cycles[]` (К4). `null`/`[]` — конверт
+   * старой формы либо блок не передавался.
+   */
+  summary?: K4SpeedSummary | K5Summary | null
+  cycles?: K4CycleRow[]
+  /** Имена величин из `not_implemented[]` (ред. 2.7). */
+  not_implemented_fields?: string[]
   source: string
   payload_version: string
   received_at: string

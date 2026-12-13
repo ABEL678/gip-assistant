@@ -34,6 +34,38 @@ RFI_DUE_DATE_DELTA_DAYS = 14
 # Терминальные состояния RFI: по такой причине новый RFI не предлагается.
 TERMINAL_RFI_STATES = frozenset({RfiState.CLOSED, RfiState.REGISTERED})
 
+# Белый список состояний цели: RFI предлагается только по активной цели.
+# Белый список, а не чёрный (`!= cancelled`): новая терминальная стадия
+# (сегодня — `achieved`) не должна по умолчанию попадать в предложения.
+ACTIVE_GOAL_STATES = frozenset({GoalState.PLAN, GoalState.IN_PROGRESS})
+
+
+def goal_rfi_blocked_reason(goal: Goal) -> str | None:
+    """Почему RFI по причине-цели больше не обоснован (`None` — обоснован).
+
+    Используется на подтверждении предложения (`POST .../rfis/from-proposal`):
+    между показом предложения и кликом ГИП цель могла получить новый вердикт
+    валидатора или закрыться, поэтому основание перепроверяется. Второй
+    валидатор не заводится — читается последний **сохранённый** вердикт
+    (`Goal.verification_status`), а не текущее состояние данных.
+    """
+    if goal.state not in ACTIVE_GOAL_STATES:
+        active = ", ".join(sorted(s.value for s in ACTIVE_GOAL_STATES))
+        return (
+            f"Цель «{goal.formulation}» в состоянии «{goal.state.value}»:"
+            f" RFI предлагается только для активных целей ({active}),"
+            " предложение устарело — обновите список предложений"
+        )
+    verdict = goal.verification_status
+    if verdict != VerificationStatus.NO_DATA:
+        verdict_label = verdict.value if verdict is not None else "нет вердикта"
+        return (
+            f"Последний сохранённый вердикт цели «{goal.formulation}» —"
+            f" «{verdict_label}», а не «нет данных» (no_data):"
+            " основание для RFI отпало — обновите список предложений"
+        )
+    return None
+
 
 class RfiProposalService:
     """Сервис предложений RFI.
@@ -45,7 +77,8 @@ class RfiProposalService:
 
     Правило «когда данных нет» не прогоняет валидатор повторно: оно читает
     уже сохранённый вердикт `Goal.verification_status` (DOMAIN.md §4.4.1,
-    `RuleBasedGoalValidator`), поэтому второго валидатора нет.
+    `RuleBasedGoalValidator`), поэтому второго валидатора нет. Вердикт —
+    последний сохранённый, текущее состояние данных правило не проверяет.
     """
 
     def __init__(
@@ -66,8 +99,9 @@ class RfiProposalService:
            нет связанных Premise, created_at > N дней назад.
         2. rfi_просрочен — Task is_rfi=true, rfi_due_date < today,
            rfi_state NOT IN (closed, registered).
-        3. goal_без_данных — Goal.verification_status == no_data
-           (вердикт агента-валидатора) и Goal не отменена.
+        3. goal_без_данных — последний сохранённый вердикт
+           `Goal.verification_status == no_data` (вердикт
+           агента-валидатора) и цель активна (`ACTIVE_GOAL_STATES`).
 
         Args:
             project_id: UUID проекта.
@@ -252,14 +286,17 @@ class RfiProposalService:
     def _rule_goal_without_data(self, goal: Goal) -> list[RfiProposal]:
         """Правило 3 — goal_без_данных («RFI-предложение, когда данных нет»).
 
-        Признак «данных нет» не вычисляется заново: берётся сохранённый
-        вердикт агента-валидатора `Goal.verification_status == no_data`
-        (`RuleBasedGoalValidator`, DOMAIN.md §4.4.1: «нет данных — сигнал
-        к RFI»). Отменённая цель RFI не порождает.
+        Признак «данных нет» не вычисляется заново: берётся **последний
+        сохранённый** вердикт агента-валидатора
+        `Goal.verification_status == no_data` (`RuleBasedGoalValidator`,
+        DOMAIN.md §4.4.1: «нет данных — сигнал к RFI»). Свежести вердикта
+        правило не гарантирует: статус обновляется прогоном валидатора и не
+        отражает правки данных, сделанные в обход него. Предлагается только
+        активная цель (белый список `ACTIVE_GOAL_STATES`).
         """
-        if goal.verification_status != VerificationStatus.NO_DATA:
+        if goal.state not in ACTIVE_GOAL_STATES:
             return []
-        if goal.state == GoalState.CANCELLED:
+        if goal.verification_status != VerificationStatus.NO_DATA:
             return []
 
         return [
@@ -269,12 +306,14 @@ class RfiProposalService:
                 rule="goal_без_данных",
                 formulation=f"Запросить ИД для цели: {goal.formulation}",
                 rationale=(
-                    "Валидатор: по цели нет доказанных данных (статус"
-                    " «нет данных», no_data) — не хватает вводных с"
-                    " владельцем. RFI запросит недостающие ИД."
-                    " Вердикт виден в проверке цели; RFI создаётся"
-                    " подтверждением этого предложения (кнопка «Создать»)"
-                    " либо вручную на странице RFI проекта."
+                    "По последнему сохранённому вердикту валидатора у цели"
+                    " «нет данных» (no_data) — не хватает вводных с"
+                    " владельцем. RFI запросит недостающие ИД. Вердикт"
+                    " виден в проверке цели; свежесть данных он не"
+                    " гарантирует — при сомнении перепроверьте цель."
+                    " RFI создаётся подтверждением этого предложения"
+                    " (кнопка «Создать») либо вручную на странице RFI"
+                    " проекта."
                 ),
                 reason_decision_id=None,
                 reason_goal_id=goal.id,

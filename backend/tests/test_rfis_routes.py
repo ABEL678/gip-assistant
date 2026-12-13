@@ -43,6 +43,7 @@ from backend.src.domain.entities.goal import Goal
 from backend.src.domain.entities.task import Task
 from backend.src.domain.entities.user import User
 from backend.src.domain.value_objects.enums import (
+    GoalState,
     RfiState,
     TaskStatus,
     VerificationStatus,
@@ -146,6 +147,24 @@ class _GuardRepos:
         return AsyncMock(get_by_id=AsyncMock(return_value=self.task))
 
 
+def _goal_stub(goal: Goal | None) -> AsyncMock:
+    """Мок `GoalRepository` для перепроверки основания на подтверждении.
+
+    Роут `from-proposal` читает цель, чтобы не создать RFI по устаревшему
+    предложению (И-1): важен только ответ `get_by_id`.
+    """
+    return AsyncMock(get_by_id=AsyncMock(return_value=goal))
+
+
+def _fresh_no_data_goal(project_id: UUID) -> Goal:
+    """Активная цель с последним сохранённым вердиктом `no_data`."""
+    return Goal(
+        project_id=project_id,
+        formulation="Разработать раздел ВК",
+        verification_status=VerificationStatus.NO_DATA,
+    )
+
+
 def _app(
     service: AsyncMock,
     proposal_service: AsyncMock,
@@ -153,6 +172,8 @@ def _app(
     actor: User | None = None,
     member_scope=PERMISSIVE_MEMBERSHIP,
     guard: _GuardRepos | None = None,
+    goal: Goal | None = None,
+    goal_provided: bool = False,
 ) -> FastAPI:
     """Приложение RFI с **живым** гвардом изоляции."""
     guard = guard or _GuardRepos()
@@ -169,6 +190,11 @@ def _app(
 
     app.dependency_overrides[get_rfi_service] = lambda: service
     app.dependency_overrides[get_rfi_proposal_service] = lambda: proposal_service
+    # По умолчанию — «свежая» цель: старые кейсы подтверждения остаются
+    # валидными; негативные кейсы И-1 передают свою цель явно.
+    app.dependency_overrides[deps.get_goal_repo] = lambda: _goal_stub(
+        goal if goal_provided else _fresh_no_data_goal(uuid4())
+    )
     return app
 
 
@@ -291,6 +317,105 @@ class TestRfisRoutes:
         assert call_kwargs["rfi_cause_goal_id"] == goal_id
         assert call_kwargs["rfi_cause_decision_id"] is None
         assert call_kwargs["description"] == "Валидатор: no_data"
+
+    # --- И-1 аудита: перепроверка основания по причине-цели на подтверждении ---
+
+    async def _post_from_proposal_with_goal(
+        self, mock_rfi_service, mock_proposal_service, goal, project_id
+    ):
+        """POST /from-proposal с причиной-целью при заданном ответе GoalRepo."""
+        app = _app(
+            mock_rfi_service,
+            mock_proposal_service,
+            goal=goal,
+            goal_provided=True,
+        )
+        async with _client(app) as client:
+            return await client.post(
+                f"/api/projects/{project_id}/rfis/from-proposal",
+                json={
+                    "formulation": "Запросить ИД для цели X",
+                    "rationale": "По последнему сохранённому вердикту: no_data",
+                    "rfi_cause_goal_id": str(uuid4()),
+                    "rfi_due_date": "2026-11-07",
+                },
+            )
+
+    async def test_from_proposal_rejects_goal_with_new_verdict(
+        self, mock_rfi_service, mock_proposal_service
+    ):
+        """409: цель получила вердикт `confirmed` — RFI не создаётся (И-1).
+
+        Без перепроверки на подтверждении этот тест создаёт RFI (201),
+        хотя основание «нет данных» уже отпало.
+        """
+        project_id = uuid4()
+        goal = Goal(
+            project_id=project_id,
+            formulation="Разработать раздел ВК",
+            state=GoalState.IN_PROGRESS,
+            verification_status=VerificationStatus.CONFIRMED,
+        )
+
+        response = await self._post_from_proposal_with_goal(
+            mock_rfi_service, mock_proposal_service, goal, project_id
+        )
+
+        assert response.status_code == 409
+        assert "confirmed" in response.json()["detail"]
+        mock_rfi_service.create.assert_not_called()
+
+    async def test_from_proposal_rejects_cancelled_goal(
+        self, mock_rfi_service, mock_proposal_service
+    ):
+        """409: цель отменена между показом и кликом — RFI не создаётся."""
+        project_id = uuid4()
+        goal = Goal(
+            project_id=project_id,
+            formulation="Разработать раздел ВК",
+            state=GoalState.CANCELLED,
+            verification_status=VerificationStatus.NO_DATA,
+        )
+
+        response = await self._post_from_proposal_with_goal(
+            mock_rfi_service, mock_proposal_service, goal, project_id
+        )
+
+        assert response.status_code == 409
+        assert "cancelled" in response.json()["detail"]
+        mock_rfi_service.create.assert_not_called()
+
+    async def test_from_proposal_rejects_achieved_goal(
+        self, mock_rfi_service, mock_proposal_service
+    ):
+        """409: цель достигнута — по закрытой цели RFI не предлагается (И-3)."""
+        project_id = uuid4()
+        goal = Goal(
+            project_id=project_id,
+            formulation="Разработать раздел ВК",
+            state=GoalState.ACHIEVED,
+            verification_status=VerificationStatus.NO_DATA,
+        )
+
+        response = await self._post_from_proposal_with_goal(
+            mock_rfi_service, mock_proposal_service, goal, project_id
+        )
+
+        assert response.status_code == 409
+        assert "achieved" in response.json()["detail"]
+        mock_rfi_service.create.assert_not_called()
+
+    async def test_from_proposal_rejects_missing_goal(
+        self, mock_rfi_service, mock_proposal_service
+    ):
+        """409: цели уже нет — предложение устарело, RFI не создаётся."""
+        response = await self._post_from_proposal_with_goal(
+            mock_rfi_service, mock_proposal_service, None, uuid4()
+        )
+
+        assert response.status_code == 409
+        assert "не найдена" in response.json()["detail"]
+        mock_rfi_service.create.assert_not_called()
 
     async def test_from_proposal_rejects_both_causes(
         self, client, mock_rfi_service

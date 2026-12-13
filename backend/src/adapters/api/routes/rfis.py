@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
 from backend.src.adapters.api.dependencies import (
+    GoalRepoDep,
     RfiProposalServiceDep,
     RfiServiceDep,
 )
@@ -26,6 +27,9 @@ from backend.src.application.dto.rfi import (
     RfiProposalApprove,
     RfiRead,
     RfiUpdate,
+)
+from backend.src.domain.services.rfi_proposal_service import (
+    goal_rfi_blocked_reason,
 )
 from backend.src.domain.value_objects.enums import RfiState
 
@@ -61,9 +65,32 @@ async def create_rfi_from_proposal(
     project_id: UUID,
     payload: RfiProposalApprove,
     service: RfiServiceDep,
+    goal_repo: GoalRepoDep,
 ) -> RfiRead:
     # formulation → title, rationale → description; причина — ровно одна
     # (XOR проверен в DTO `RfiProposalApprove`, домен проверит ещё раз).
+    #
+    # Перепроверка основания по причине-цели: предложение эфемерно и живёт
+    # в клиенте до refetch, а вердикт валидатора и состояние цели могли
+    # измениться между показом и кликом. Создавать RFI по цели, у которой
+    # вердикт уже не `no_data` или которая закрыта, нельзя — 409 и ничего
+    # не создаётся.
+    if payload.rfi_cause_goal_id is not None:
+        goal = await goal_repo.get_by_id(payload.rfi_cause_goal_id)
+        if goal is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Цель {payload.rfi_cause_goal_id} не найдена:"
+                    " предложение устарело — обновите список предложений"
+                ),
+            )
+        blocked_reason = goal_rfi_blocked_reason(goal)
+        if blocked_reason is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=blocked_reason,
+            )
     try:
         task = await service.create(
             project_id=project_id,
@@ -79,8 +106,15 @@ async def create_rfi_from_proposal(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)
         ) from err
     except IntegrityError as err:
+        # Защита от дубля параллельным подтверждением: частичный уникальный
+        # индекс `uq_tasks_rfi_open_cause_goal` / `..._decision` (открытый RFI
+        # по одной причине — один) либо иное нарушение целостности.
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="conflict"
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "По этой причине уже есть открытый RFI —"
+                " обновите список предложений"
+            ),
         ) from err
     return RfiRead.model_validate(task, from_attributes=True)
 

@@ -15,9 +15,11 @@ from backend.src.domain.entities.decision import Decision
 from backend.src.domain.entities.goal import Goal
 from backend.src.domain.entities.task import Task
 from backend.src.domain.services.rfi_proposal_service import (
+    ACTIVE_GOAL_STATES,
     DECISION_AGE_DAYS,
     RFI_DUE_DATE_DELTA_DAYS,
     RfiProposalService,
+    goal_rfi_blocked_reason,
 )
 from backend.src.domain.value_objects.enums import (
     GoalState,
@@ -425,6 +427,38 @@ async def test_goal_no_data_cancelled_not_proposed():
 
 
 @pytest.mark.asyncio
+async def test_goal_no_data_achieved_not_proposed():
+    """Достигнутая цель с устаревшим no_data → предложения нет (И-3).
+
+    Белый список активных состояний: `achieved` — терминальное состояние,
+    RFI по достигнутой цели — ложный сигнал.
+    """
+    project_id = uuid4()
+    goal = _goal(project_id, state=GoalState.ACHIEVED)
+    decision_repo, rfi_repo, goal_repo = _repos(goals=[goal])
+
+    service = _service(decision_repo, rfi_repo, goal_repo)
+    proposals = await service.propose_rfis(project_id)
+
+    assert proposals == []
+
+
+@pytest.mark.asyncio
+async def test_goal_no_data_in_progress_proposed():
+    """Активная цель in_progress с no_data → предложение есть (белый список)."""
+    project_id = uuid4()
+    goal = _goal(project_id, state=GoalState.IN_PROGRESS)
+    decision_repo, rfi_repo, goal_repo = _repos(goals=[goal])
+
+    service = _service(decision_repo, rfi_repo, goal_repo)
+    proposals = await service.propose_rfis(project_id)
+
+    assert len(proposals) == 1
+    assert proposals[0].reason_goal_id == goal.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.asyncio
 async def test_goal_no_data_suppressed_when_open_rfi_for_goal_exists():
     """Дедупликация: открытый RFI по той же цели → предложения нет."""
     project_id = uuid4()
@@ -459,4 +493,44 @@ async def test_goal_no_data_proposed_again_when_rfi_closed():
 
     assert len(proposals) == 1
     assert proposals[0].reason_goal_id == goal_id
+
+
+# ---------- И-1 аудита: перепроверка основания на подтверждении ----------
+
+
+def test_active_goal_states_whitelist():
+    """Белый список активных состояний — ровно plan/in_progress (И-3)."""
+    assert {s for s in ACTIVE_GOAL_STATES} == {
+        GoalState.PLAN,
+        GoalState.IN_PROGRESS,
+    }
+
+
+def test_goal_blocked_reason_none_for_fresh_no_data_goal():
+    """Активная цель с последним вердиктом no_data — основание в силе."""
+    goal = _goal(uuid4())
+
+    assert goal_rfi_blocked_reason(goal) is None
+
+
+def test_goal_blocked_reason_names_new_verdict():
+    """Вердикт перестал быть no_data — причина отказа называет вердикт."""
+    goal = _goal(uuid4(), verification_status=VerificationStatus.CONFIRMED)
+
+    reason = goal_rfi_blocked_reason(goal)
+
+    assert reason is not None
+    assert "confirmed" in reason
+    assert "no_data" in reason
+
+
+def test_goal_blocked_reason_names_closed_state():
+    """Цель закрыта — причина отказа называет состояние и активные."""
+    goal = _goal(uuid4(), state=GoalState.CANCELLED)
+
+    reason = goal_rfi_blocked_reason(goal)
+
+    assert reason is not None
+    assert "cancelled" in reason
+    assert "plan" in reason and "in_progress" in reason
 

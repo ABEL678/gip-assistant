@@ -43,6 +43,28 @@ class Task(Base, TimestampMixin):
             "idx_tasks_rfi_cause_goal", "rfi_cause_goal_id", postgresql_where=text("is_rfi = true")
         ),
         Index("idx_tasks_is_rfi", "is_rfi", postgresql_where=text("is_rfi = true")),
+        # «Один открытый RFI на причину» — гарантия уровня БД (И-4 аудита):
+        # два параллельных подтверждения предложения не создадут дубль.
+        # Открытый = `rfi_state` не в терминальных (closed/registered);
+        # при `is_rfi=true` колонка NOT NULL (ck_tasks_rfi_state).
+        Index(
+            "uq_tasks_rfi_open_cause_goal",
+            "rfi_cause_goal_id",
+            unique=True,
+            postgresql_where=text(
+                "is_rfi = true AND rfi_cause_goal_id IS NOT NULL"
+                " AND rfi_state NOT IN ('closed', 'registered')"
+            ),
+        ),
+        Index(
+            "uq_tasks_rfi_open_cause_decision",
+            "rfi_cause_decision_id",
+            unique=True,
+            postgresql_where=text(
+                "is_rfi = true AND rfi_cause_decision_id IS NOT NULL"
+                " AND rfi_state NOT IN ('closed', 'registered')"
+            ),
+        ),
         CheckConstraint(
             "(is_rfi = false) OR (rfi_cause_decision_id IS NOT NULL OR rfi_cause_goal_id IS NOT NULL)",
             name="ck_tasks_rfi_cause",

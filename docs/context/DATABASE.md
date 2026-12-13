@@ -68,6 +68,13 @@ enum'ов не добавлялось);
 шаг 6.1 — `revoked_tokens` (48 → 49); R1.3 — `project_sections`,
 `project_member_sections` (49 → 51); R1.5 — журнал `alembic_seed_sections`
 (51 → 52 прикладные).
+17.12.2026 — `premises.notified` (колонка, ревизия `b8d2f0a1c3e7`), состав
+таблиц и число индексов не изменились. Признак «изменение доказательства
+доведено до исполнителя» (DOMAIN.md §4.4.1): `boolean NOT NULL DEFAULT true`,
+`upgrade` — `ALTER TABLE premises ADD COLUMN notified BOOLEAN DEFAULT true NOT NULL`,
+`downgrade` — `DROP COLUMN notified` (обратимо, доказательства не затрагиваются).
+`true` — непокрытых изменений нет; ведёт приложение: правка `data` ставит
+`false`, `POST /api/premises/{id}/acknowledge` — `true`.
 
 | Группа | Таблицы |
 |--------|---------|

@@ -25,6 +25,11 @@ class Premise:
         date: Когда вступила в силу.
         actual: Актуальна (по умолчанию True).
         mandatory: Обязательна (по умолчанию True).
+        notified: Последнее изменение доказательства доведено до исполнителя
+            (по умолчанию True — пока изменение не вносилось, непокрытого
+            изменения нет). Правка `data` ставит False (`changed_silently`,
+            DOMAIN.md §4.4.1), ознакомление `PremiseService.acknowledge_change`
+            возвращает True.
         link: Ссылка на документ-источник.
         valid_until: Срок действия.
         data: Типизированные поля по категории.
@@ -44,6 +49,7 @@ class Premise:
     date: date | None = None
     actual: bool = True
     mandatory: bool = True
+    notified: bool = True
     link: str | None = None
     valid_until: date | None = None
     data: dict[str, Any] = field(default_factory=dict)

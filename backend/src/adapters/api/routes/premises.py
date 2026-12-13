@@ -4,6 +4,7 @@ POST   /api/projects/{id}/premises                — создать вводн�
 GET    /api/projects/{id}/premises                — список вводных проекта
 GET    /api/premises/{id}                         — вводная по ID
 PATCH  /api/premises/{id}                         — обновить вводную
+POST   /api/premises/{id}/acknowledge             — ознакомление с изменением
 DELETE /api/premises/{id}                         — удалить вводную
 """
 
@@ -152,6 +153,30 @@ async def update_premise(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Premise {premise_id} not found",
         )
+    return PremiseRead.model_validate(updated, from_attributes=True)
+
+
+@router.post(
+    "/premises/{premise_id}/acknowledge",
+    response_model=PremiseRead,
+    summary="Отметить изменение вводной как доведённое до исполнителя",
+)
+async def acknowledge_premise_change(
+    premise_id: UUID,
+    service: PremiseServiceDep,
+) -> PremiseRead:
+    """Ознакомление с изменением доказательства (DOMAIN.md §4.4.1).
+
+    Ставит `Premise.notified = true` и снимает сигнал «изменено молча» с
+    вердиктов зависимых целей: `changed_silently` → `requires_check`.
+    Идемпотентно.
+    """
+    try:
+        updated = await service.acknowledge_change(premise_id)
+    except ValueError as err:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)
+        ) from err
     return PremiseRead.model_validate(updated, from_attributes=True)
 
 

@@ -87,5 +87,8 @@ class PremiseRead(PremiseSchema):
     id: uuid.UUID
     project_id: uuid.UUID
     source_goal_id: uuid.UUID | None = None
+    # Изменение доказательства доведено до исполнителя (DOMAIN.md §4.4.1):
+    # False — после правки `data`, до ознакомления (`POST /premises/{id}/acknowledge`).
+    notified: bool = True
     created_at: datetime
     updated_at: datetime

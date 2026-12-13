@@ -1165,6 +1165,41 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 17.12.2026 — Признак `notified` у `Premise`: `requires_check` достижим в живом потоке
+
+Ветка `feat/premise-notified` от `main` `cc7d497`. Закрывает **последний остаток**
+пакета агента-валидатора: ветка `requires_check` в `verdict_after_evidence_change`
+не была мёртвым кодом, но в живом потоке оставалась недостижимой для ранее
+подтверждённой цели — не хватало признака «изменение доведено до исполнителя».
+
+- ✅ **Разведка:** конвенция уже есть — `Revision.notified` («Уведомил»,
+  `DOMAIN.md` §4.4.1: «если у `Revision` нет `notified` — это `changed_silently`»).
+  Дублирующих сущностей уведомлений в `backend/src` нет, новая механика не заводилась:
+  признак скопирован по смыслу с `Revision`.
+- ✅ **Модель:** `Premise.notified: bool = True` (домен), `premises.notified`
+  (`boolean NOT NULL DEFAULT true`) — миграция `b8d2f0a1c3e7`, аддитивная и
+  обратимая (`DROP COLUMN` в downgrade), одна голова, без дрейфа.
+  `true` = непокрытых изменений нет.
+- ✅ **Правило:** `PremiseService.update` при правке `data` ставит `notified=false`
+  → подтверждённая цель уходит в `changed_silently` (M-2 сохранён: повторная
+  правка сигнал не понижает). `verdict_after_acknowledgement`: `changed_silently`
+  → `requires_check`. Ветка `notified=True` внутри `verdict_after_evidence_change`
+  **не добавлялась** — при любой правке признак сбрасывается, она была бы мёртвой.
+- ✅ **Поток:** `POST /api/premises/{id}/acknowledge` (идемпотентно) возвращает
+  `notified=true` и переводит зависимые цели в `requires_check`; UI — бейдж
+  «Изменено без уведомления» и кнопка «Ознакомлен» на `PremiseCard`.
+- ✅ **Тесты:** `backend/tests/test_premise_notified_flow.py` (12) — сквозной путь
+  HTTP → роут → сервис → правило → репозиторий целей: правка → `notified=false` →
+  `changed_silently` → ознакомление → **`requires_check`**; идемпотентность;
+  отсутствие побочных эффектов у несвязанной цели; 404 неизвестной вводной.
+  `test_auth_coverage` — 117 → 118 route-операций.
+- ⏳ **m-1 (не решался, остаётся владельцу):** переход `not_confirmed →
+  requires_check` при изменении доказательства. Этим шагом не затронут.
+- ⚠️ **Локальная БД:** миграция `b8d2f0a1c3e7` на dev-базу **не накатывалась**
+  (условие задачи). До `alembic upgrade head` 9 тестов, читающих таблицу
+  `premises` из БД, падают с `UndefinedColumnError: column "notified" ... does not
+  exist`; на мигрированной базе (и в CI) они проходят.
+
 ### 16.12.2026 — Правки по вердикту аудита `feat/validator-agent` (M-1, M-2, m-4, s-1)
 
 Вердикт — `docs/audit/2026-12-15-gip-validator-agent.md` (CHANGES REQUIRED, блокеров

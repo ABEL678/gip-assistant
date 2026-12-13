@@ -12,6 +12,9 @@
 - Правило «**изменено молча** ≠ **принято**».
 - Правило «**нет данных** ≠ **не соответствует**»: отсутствие/изменение
   данных нельзя молча превращать в `not_confirmed`.
+- Признак `Premise.notified` («изменение доведено до исполнителя»): без него
+  `changed_silently` — единственный исход изменения доказательства, а
+  `requires_check` в живом потоке недостижим. См. `verdict_after_acknowledgement`.
 
 Модуль чистый: работает только с доменными сущностями и перечислениями,
 без БД, FastAPI, SQLAlchemy и Pydantic. Никаких LLM-вызовов — «агент»
@@ -94,12 +97,19 @@ def verdict_after_evidence_change(
         остановиться и выяснить (DOMAIN.md §4.4.1). Сигнал **устойчив**:
         повторное изменение доказательства его не понижает — иначе ГИП
         потерял бы признак, что смежник менял данные молча (аудит ветки
-        `feat/validator-agent`, M-2). Снимает сигнал не это правило, а
-        перепроверка вердикта (`POST /goals/{id}/validate`) или действие
-        ГИПа.
+        `feat/validator-agent`, M-2). Снимает сигнал не это правило и не
+        очередная правка вводной, а ознакомление с изменением
+        (`verdict_after_acknowledgement`) либо перепроверка вердикта
+        (`POST /goals/{id}/validate`).
         `REQUIRES_CHECK` — вердикт и без того не «подтверждено»; изменение
         данных не делает его «не соответствует» (правило «нет данных ≠
         не соответствует»), но требует перепроверки.
+
+    Note:
+        Правило описывает изменение **до** ознакомления: правка `data` всегда
+        ставит `Premise.notified` в False (`PremiseService.update`), поэтому
+        здесь нет ветки для «известного» изменения — она нужна не тут, а в
+        `verdict_after_acknowledgement`.
     """
     if not set(changed_fields) & set(evidence_fields):
         return None
@@ -108,6 +118,27 @@ def verdict_after_evidence_change(
     if current is VerificationStatus.CHANGED_SILENTLY:
         return VerificationStatus.CHANGED_SILENTLY
     return VerificationStatus.REQUIRES_CHECK
+
+
+def verdict_after_acknowledgement(
+    current: VerificationStatus,
+) -> VerificationStatus | None:
+    """Вердикт после ознакомления исполнителя с изменением доказательства.
+
+    Ознакомление (`Premise.notified` → True) снимает сигнал «изменено молча»:
+    изменение больше не молчаливое, но и не проверенное — цель переходит в
+    `REQUIRES_CHECK` («требует проверки»). Это и делает `REQUIRES_CHECK`
+    достижимым в живом потоке для ранее подтверждённой цели: до ознакомления
+    такая цель уходит в `changed_silently` и остаётся там (M-2).
+
+    Returns:
+        `REQUIRES_CHECK` — если действующий вердикт `CHANGED_SILENTLY`.
+        `None` — во всех прочих случаях (ознакомление вердикт не меняет).
+    """
+    if current is VerificationStatus.CHANGED_SILENTLY:
+        return VerificationStatus.REQUIRES_CHECK
+    return None
+
 
 
 def _as_field(raw: object) -> PremiseDataField | None:

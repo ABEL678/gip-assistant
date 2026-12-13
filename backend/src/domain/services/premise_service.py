@@ -9,6 +9,7 @@ from backend.src.domain.services.verdict_staleness import (
     changed_data_fields,
     evidence_fields,
     evidence_fields_for_goal,
+    verdict_after_acknowledgement,
     verdict_after_evidence_change,
 )
 from backend.src.domain.value_objects.enums import PremiseCategory
@@ -82,6 +83,11 @@ class PremiseService:
     ) -> Premise:
         """Обновить вводную.
 
+        Если правка затронула доказательство (`data`), признак `notified`
+        сбрасывается: изменение внесено, но исполнителю о нём не сообщали
+        (DOMAIN.md §4.4.1, «изменено молча ≠ принято»). Возвращает признак в
+        True только ознакомление — `acknowledge_change`.
+
         Args:
             premise_id: UUID вводной.
 
@@ -97,12 +103,40 @@ class PremiseService:
             if value is not None and hasattr(premise, key):
                 setattr(premise, key, value)
 
+        changed_fields = changed_data_fields(old_data, premise.data)
+        if changed_fields:
+            premise.notified = False
+
         saved = await self._repo.save(premise)
         await self._sync_dependent_goals(
             saved,
-            changed_data_fields(old_data, saved.data),
+            changed_fields,
             previous_data=old_data,
         )
+        return saved
+
+    async def acknowledge_change(self, premise_id: UUID) -> Premise:
+        """Отметить изменение вводной как доведённое до исполнителя (ознакомление).
+
+        Ставит `notified=True` и снимает сигнал «изменено молча» с вердиктов
+        зависимых целей: изменение перестаёт быть молчаливым и становится
+        «требует проверки» (`REQUIRES_CHECK`) — `verdict_after_acknowledgement`.
+        Идемпотентно: повторный вызов по уже ознакомленной вводной состояние
+        не меняет (вердикты целей в этом случае не пересматриваются — сигнал
+        мог прийти от другой вводной той же цели).
+
+        Raises:
+            ValueError: если вводная не найдена.
+        """
+        premise = await self._repo.get_by_id(premise_id)
+        if premise is None:
+            raise ValueError(f"Вводная {premise_id} не найдена")
+        if premise.notified:
+            return premise
+
+        premise.notified = True
+        saved = await self._repo.save(premise)
+        await self._sync_dependent_goals_after_acknowledgement(saved)
         return saved
 
     async def delete(self, premise_id: UUID) -> None:
@@ -155,6 +189,38 @@ class PremiseService:
             await self._goal_repo.save(goal)
             logger.info(
                 "Вердикт цели %s изменён после правки вводной %s: %s -> %s",
+                goal.id,
+                premise.id,
+                previous,
+                new_status,
+            )
+
+    async def _sync_dependent_goals_after_acknowledgement(
+        self,
+        premise: Premise,
+    ) -> None:
+        """Снять сигнал «изменено молча» после ознакомления с изменением.
+
+        Правило — `verdict_staleness.verdict_after_acknowledgement`:
+        `changed_silently` → `requires_check`. Так `requires_check` становится
+        достижимым в живом потоке для ранее подтверждённой цели, а признак
+        `notified` — его входом. Без `goal_repo` шаг пропускается.
+        """
+        if self._goal_repo is None:
+            return
+
+        goals = await self._goal_repo.list_by_project(premise.project_id)
+        for goal in goals:
+            if premise.id not in goal.premise_ids:
+                continue
+            new_status = verdict_after_acknowledgement(goal.verification_status)
+            if new_status is None:
+                continue
+            previous = goal.verification_status
+            goal.verification_status = new_status
+            await self._goal_repo.save(goal)
+            logger.info(
+                "Цель %s: ознакомление с изменением вводной %s: %s -> %s",
                 goal.id,
                 premise.id,
                 previous,

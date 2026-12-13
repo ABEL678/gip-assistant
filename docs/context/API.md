@@ -13,7 +13,7 @@
 
 ## 1. Обзор
 
-**Всего эндпоинтов:** 159 — 156 route-операций в роутерах `backend/src/adapters/api/routes/` + 3 системных (сверено с кодом 11.12.2026; шаг R2.5 добавил 5 — состав проекта и владелец). В этом документе описана основная часть; Actions, Results, ProjectStandards, Revisions и отдельные эндпоинты Goals/Premises — отдельный документационный проход (HANDOFF §5).
+**Всего эндпоинтов:** 160 — 157 route-операций в роутерах `backend/src/adapters/api/routes/` + 3 системных (сверено с кодом 17.12.2026; шаг «признак `notified` у `Premise`» добавил 1 — `POST /api/premises/{id}/acknowledge`). В этом документе описана основная часть; Actions, Results, ProjectStandards, Revisions и отдельные эндпоинты Goals/Premises — отдельный документационный проход (HANDOFF §5).
 
 **Группы:**
 
@@ -31,7 +31,7 @@
 | Documents | 6 | `/api/projects/{id}/documents`, `/api/documents` |
 | DocumentVersions | 6 | `/api/documents/{id}/versions`, `/api/document-versions` |
 | DocumentLinks | 4 | `/api/documents/{id}/links`, `/api/document-links` |
-| Premises | 5 | `/api/projects/{id}/premises`, `/api/premises` |
+| Premises | 6 | `/api/projects/{id}/premises`, `/api/premises` |
 | Goals | 7 | `/api/projects/{id}/goals`, `/api/goals`, `/api/projects/{id}/goals/proposals` |
 | Decisions | 7 | `/api/projects/{id}/decisions`, `/api/decisions`, `/api/projects/{id}/decisions/proposals` |
 | Norms | 5 | `/api/projects/{id}/norms`, `/api/norms` |
@@ -108,6 +108,41 @@ RFI и действий, а также на изменение состава п
 (`POST /api/projects/{id}/import-excel` — разбор файла без записи) считается
 чтением. Изоляция проекта отвечает **404 `Объект не найден`** (было 403 — см.
 breaking change выше), в том числе на чужие проекты, этапы и решения.
+
+---
+
+## 1.2 Premises — ознакомление с изменением доказательства (`notified`)
+
+### POST /api/premises/{premise_id}/acknowledge
+
+Ознакомление исполнителя с изменением доказательства (DOMAIN.md §4.4.1,
+«изменено молча ≠ принято»). Ставит `Premise.notified = true` и снимает сигнал
+`changed_silently` с вердиктов целей, которые опираются на эту вводную:
+**`changed_silently` → `requires_check`** (`verdict_after_acknowledgement`).
+Это единственный вход в `requires_check` для ранее подтверждённой цели —
+правка доказательства всегда даёт `changed_silently`, и до ознакомления цель
+из него не выходит (аудит `feat/validator-agent`, M-2).
+
+**Запрос:** без тела.
+
+**Ответ 200** — вводная по форме `PremiseRead`; значимое поле:
+
+| Поле | Тип | Смысл |
+|------|-----|-------|
+| `notified` | boolean | Изменение доведено до исполнителя. `false` — после правки `data` (PATCH), `true` — после ознакомления или если правок ещё не было |
+
+**Ошибки:** `404 Объект не найден` — вводная отсутствует или в чужом проекте
+(гвард владения отвечает раньше сервиса); `403` — роли без права записи.
+
+**Идемпотентность:** повторный вызов по уже ознакомленной вводной не меняет
+состояние и не пересматривает вердикты целей (сигнал мог прийти от другой
+вводной той же цели).
+
+**Связка с изменением доказательства:** `PATCH /api/premises/{id}` с правкой
+`data` ставит `notified=false` и переводит подтверждённую цель в
+`changed_silently`; `POST .../acknowledge` возвращает `notified=true` и переводит
+её в `requires_check`. Переход `not_confirmed → requires_check` этим шагом
+**не** затронут (открытый вопрос m-1 аудита, решает владелец).
 
 ---
 

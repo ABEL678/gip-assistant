@@ -47,6 +47,9 @@ class PremiseModel(Base, TimestampMixin):
     date: Mapped[date_type | None] = mapped_column(Date, nullable=True)
     actual: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     mandatory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Изменение доведено до исполнителя (DOMAIN.md §4.4.1): правка `data`
+    # ставит False, ознакомление — True. Колонка аддитивная, default true.
+    notified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     link: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     valid_until: Mapped[date_type | None] = mapped_column(Date, nullable=True)
     data: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)

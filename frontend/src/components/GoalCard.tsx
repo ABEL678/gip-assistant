@@ -43,9 +43,18 @@ interface GoalCardProps {
   onEdit: (goal: Goal) => void
   onDelete: (id: string) => void
   onValidate?: (goalId: string) => void
+  /** Цель пришла по ссылке «Проверить вердикт цели» (?goal=<id>). */
+  highlighted?: boolean
 }
 
-export function GoalCard({ goal, premiseNames = [], onEdit, onDelete, onValidate }: GoalCardProps) {
+export function GoalCard({
+  goal,
+  premiseNames = [],
+  onEdit,
+  onDelete,
+  onValidate,
+  highlighted = false,
+}: GoalCardProps) {
   const { id, formulation, deadline, priority, state, premise_ids, verification_status } = goal
   const [evidence, setEvidence] = useState<ValidationResult | null>(null)
   const [showEvidence, setShowEvidence] = useState(false)
@@ -67,7 +76,12 @@ export function GoalCard({ goal, premiseNames = [], onEdit, onDelete, onValidate
   }
 
   return (
-    <Card className="hover:shadow-md transition-shadow">
+    <Card
+      id={`goal-${id}`}
+      className={`hover:shadow-md transition-shadow${
+        highlighted ? " ring-2 ring-primary ring-offset-2" : ""
+      }`}
+    >
       <CardHeader className="flex flex-row items-start justify-between gap-3">
         <CardTitle className="text-base flex-1">{formulation}</CardTitle>
         <div className="flex gap-1">

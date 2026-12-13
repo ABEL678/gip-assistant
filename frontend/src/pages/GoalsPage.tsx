@@ -1,5 +1,5 @@
-import { useState } from "react"
-import { useParams, Link } from "react-router-dom"
+import { useState, useEffect } from "react"
+import { useParams, Link, useSearchParams } from "react-router-dom"
 import { ArrowLeft, Plus } from "lucide-react"
 import { useQuery } from "@tanstack/react-query"
 import { projectsApi } from "@/api/projectsApi"
@@ -31,6 +31,10 @@ import { goalApi } from "@/api/goalApi"
 
 export function GoalsPage() {
   const { id: projectId } = useParams<{ id: string }>()
+  // Ссылка «Проверить вердикт цели» ведёт прямо к конкретной цели:
+  // /projects/:id/goals?goal=<id> — скролл к карточке и подсветка.
+  const [searchParams] = useSearchParams()
+  const focusedGoalId = searchParams.get("goal")
 
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -48,6 +52,13 @@ export function GoalsPage() {
   const deleteMutation = useDeleteGoal(projectId!)
   const approveMutation = useApproveProposal(projectId!)
   const validateMutation = useValidateGoal()
+
+  // Скролл к цели, на которую ведёт ссылка из предложения RFI
+  useEffect(() => {
+    if (!focusedGoalId || !goals?.length) return
+    const card = document.getElementById(`goal-${focusedGoalId}`)
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "center" })
+  }, [focusedGoalId, goals])
 
   // Build premise name map from all project premises
   const premiseNameMap = new Map<string, string>()
@@ -178,6 +189,7 @@ export function GoalsPage() {
               }}
               onDelete={handleDelete}
               onValidate={handleValidate}
+              highlighted={goal.id === focusedGoalId}
             />
           ))}
         </div>

@@ -75,10 +75,11 @@ export function RfiProposalList({
                   <p className="text-sm text-muted-foreground">{proposal.rationale}</p>
                 )}
 
-                {/* «Когда данных нет»: причина — цель; ссылка на вердикт валидатора */}
+                {/* «Когда данных нет»: причина — цель; ссылка на вердикт валидатора.
+                    Ведёт прямо к карточке цели (?goal=<id>): GoalsPage скроллит и подсвечивает её. */}
                 {proposal.reason_goal_id && (
                   <Link
-                    to={`/projects/${projectId}/goals`}
+                    to={`/projects/${projectId}/goals?goal=${proposal.reason_goal_id}`}
                     className="inline-flex items-center gap-1 text-sm text-primary underline-offset-4 hover:underline"
                   >
                     <ExternalLink className="h-4 w-4" /> Проверить вердикт цели

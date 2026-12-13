@@ -158,8 +158,13 @@ export function RfiPage() {
     }
     setError(null)
     createFromProposalMutation.mutate(payload, {
-      onError: (err: Error) =>
-        setError(`Не удалось создать RFI из предложения: ${err.message}`),
+      onError: (err: Error) => {
+        // 409 = основание отпало (вердикт цели изменился / цель закрыта)
+        // либо по причине уже есть открытый RFI: сервер RFI не создал,
+        // а список предложений в кэше уже неактуален — обновляем его.
+        setError(`Не удалось создать RFI из предложения: ${err.message}`)
+        refetchProposals()
+      },
       onSuccess: () => {
         setError(null)
         setHandledProposals((prev) => new Set(prev).add(proposalKey(proposal)))

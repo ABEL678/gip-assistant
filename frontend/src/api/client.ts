@@ -2,7 +2,6 @@ import axios, { type InternalAxiosRequestConfig } from "axios"
 import {
   clearSessionStorage,
   getAccessToken,
-  getRefreshToken,
   refreshSession,
 } from "@/auth/session"
 
@@ -10,7 +9,9 @@ import {
  * HTTP-клиент приложения (план 6.1 §6.3).
  *
  * - request: Bearer access-токен из памяти (не из localStorage);
- * - response 401: single-flight refresh и один повтор исходного запроса;
+ * - `withCredentials: true`: refresh-токен живёт в httpOnly-cookie, без этого
+ *   флага браузер её не отправит и не сохранит;
+ * - response 401: single-flight refresh и **один** повтор исходного запроса;
  *   если refresh не удался — очистка сессии и переход на /login.
  * - 403 не редиректит: страницы показывают «Нет доступа».
  */
@@ -41,6 +42,8 @@ function handleSessionExpired(): void {
 export const apiClient = axios.create({
   baseURL: "/api",
   timeout: 30000,
+  // Refresh-токен — httpOnly-cookie: без credentials браузер её не приложит.
+  withCredentials: true,
   // ⚠️ НЕ задаём Content-Type здесь!
   // Axios сам подставит:
   //   - application/json для обычных объектов
@@ -76,7 +79,10 @@ apiClient.interceptors.response.use(
       return Promise.reject(error)
     }
 
-    if (!config._retry && getRefreshToken()) {
+    // Один повтор на запрос (`_retry`): рекурсии «401 → refresh → 401» нет.
+    // Наличие refresh-токена из JS не проверить (httpOnly-cookie) — попытка
+    // обновления делается всегда и один раз; не вышло — сессия истекла.
+    if (!config._retry) {
       config._retry = true
       try {
         const data = await refreshSession()

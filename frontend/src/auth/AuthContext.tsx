@@ -14,9 +14,8 @@ import {
   type AuthUser,
 } from "@/api/authApi"
 import {
-  applyTokenRead,
+  applyAccessToken,
   clearSessionStorage,
-  getRefreshToken,
   refreshSession,
 } from "@/auth/session"
 import { queryClient } from "@/lib/queryClient"
@@ -24,7 +23,9 @@ import { queryClient } from "@/lib/queryClient"
 /**
  * Глобальная сессия пользователя (план 6.1 §6.2).
  *
- * access — в памяти (session.ts), refresh — в localStorage.
+ * access — в памяти (session.ts), refresh — в httpOnly-cookie: из JS его
+ * наличие не видно, поэтому при загрузке страницы делается один пробный
+ * refresh (single-flight, он же гасит StrictMode-двойной эффект).
  * `queryClient.clear()` при login/logout: данные предыдущего пользователя
  * не должны оставаться в кэше TanStack Query.
  */
@@ -43,14 +44,13 @@ const AuthContext = createContext<AuthContextValue | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null)
-  // Если refresh-токена нет — проверять нечего, формы не мигают.
-  const [isBootstrapping, setIsBootstrapping] = useState(() =>
-    Boolean(getRefreshToken()),
-  )
+  // Признак сессии живёт в httpOnly-cookie: пока не попробовали refresh,
+  // неизвестно, восстановится сессия или нет — формы не мигают.
+  const [isBootstrapping, setIsBootstrapping] = useState(true)
 
   const login = useCallback(async (email: string, password: string) => {
     const data = await loginRequest(email, password)
-    applyTokenRead(data)
+    applyAccessToken(data)
     queryClient.clear()
     setUser(data.user)
   }, [])
@@ -65,37 +65,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const logout = useCallback(async () => {
-    const refreshToken = getRefreshToken()
     // Локальную сессию чистим сразу, чтобы UI не зависел от сети.
     clearSessionStorage()
     setUser(null)
     queryClient.clear()
 
-    if (!refreshToken) return
     try {
-      await logoutRequest(refreshToken)
+      // Сервер гасит cookie и запись refresh — JS cookie не видит и не чистит.
+      await logoutRequest()
     } catch {
-      // Сервер недоступен — локального выхода достаточно; токен истечёт по TTL.
+      // Сервер недоступен — локального выхода достаточно; cookie истечёт по TTL.
     }
   }, [])
 
-  // Bootstrap: восстановление сессии после F5 (refresh-токен ротируется).
+  // Bootstrap: восстановление сессии после F5 по refresh-cookie (ротация).
   // single-flight в session.ts обязателен: StrictMode запускает эффект дважды.
   useEffect(() => {
     let cancelled = false
 
-    // Нет refresh-токена — восстанавливать нечего; isBootstrapping уже false
-    // (начальное состояние вычислено из наличия токена).
-    if (!getRefreshToken()) return
-
     refreshSession()
       .then((data) => {
         if (cancelled) return
-        applyTokenRead(data)
+        applyAccessToken(data)
         setUser(data.user)
       })
       .catch(() => {
         if (cancelled) return
+        // Cookie нет или она недействительна — обычное состояние «гость».
         clearSessionStorage()
         setUser(null)
       })

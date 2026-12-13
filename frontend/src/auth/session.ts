@@ -1,23 +1,27 @@
 import axios from "axios"
-import { type TokenRead } from "@/api/authApi"
+import { type AccessTokenRead } from "@/api/authApi"
 
 /**
- * Хранение сессии (план 6.1 §6.2–6.3).
+ * Хранение сессии (задача «Refresh в httpOnly-cookie»).
  *
  * - access-токен живёт только в памяти модуля (не в localStorage);
- * - refresh-токен — в localStorage `gip_refresh_token`;
- * - старый ключ `gip_token` удаляется при старте (миграция клиента);
+ * - refresh-токен JS не видит вообще: он в httpOnly-cookie, поэтому запросы
+ *   идут с `withCredentials: true`, а «есть ли сессия» из JS определить
+ *   нельзя — при загрузке страницы делается один пробный refresh;
+ * - старые ключи `gip_refresh_token` / `gip_token` вычищаются при старте:
+ *   после обновления клиента в localStorage остаётся мёртвый токен;
  * - `refreshSession()` — single-flight: один запрос на все параллельные 401
  *   и на StrictMode-двойной bootstrap.
  */
 
-export const REFRESH_STORAGE_KEY = "gip_refresh_token"
+export const LEGACY_REFRESH_STORAGE_KEY = "gip_refresh_token"
 export const LEGACY_TOKEN_STORAGE_KEY = "gip_token"
 
 let accessToken: string | null = null
 
-// Миграция клиента: старый access-токен из localStorage больше не используется.
+// Миграция клиента: refresh больше не хранится в JS-доступном месте.
 if (typeof localStorage !== "undefined") {
+  localStorage.removeItem(LEGACY_REFRESH_STORAGE_KEY)
   localStorage.removeItem(LEGACY_TOKEN_STORAGE_KEY)
 }
 
@@ -29,59 +33,42 @@ export function setAccessToken(token: string | null): void {
   accessToken = token
 }
 
-export function getRefreshToken(): string | null {
-  return localStorage.getItem(REFRESH_STORAGE_KEY)
-}
-
-export function setRefreshToken(token: string | null): void {
-  if (token) {
-    localStorage.setItem(REFRESH_STORAGE_KEY, token)
-  } else {
-    localStorage.removeItem(REFRESH_STORAGE_KEY)
-  }
-}
-
-/** Полная локальная очистка сессии (access + refresh + legacy-ключ). */
+/** Полная локальная очистка сессии (access в памяти + старые ключи). */
 export function clearSessionStorage(): void {
   accessToken = null
-  localStorage.removeItem(REFRESH_STORAGE_KEY)
+  if (typeof localStorage === "undefined") return
+  localStorage.removeItem(LEGACY_REFRESH_STORAGE_KEY)
   localStorage.removeItem(LEGACY_TOKEN_STORAGE_KEY)
 }
 
-/** Сохранить сессию из ответа login/refresh/register. */
-export function applyTokenRead(data: TokenRead): void {
+/** Применить ответ login/refresh: access остаётся в памяти. */
+export function applyAccessToken(data: AccessTokenRead): void {
   accessToken = data.access_token
-  // Ответ без refresh_token не должен стирать уже сохранённый.
-  if (data.refresh_token) {
-    setRefreshToken(data.refresh_token)
-  }
 }
 
 // Отдельный «голый» axios без интерсепторов client.ts — иначе цикл
 // refresh → 401 → refresh. baseURL тот же: "/api".
+// `withCredentials` обязателен: без него браузер не отправит refresh-cookie.
 const refreshClient = axios.create({
   baseURL: "/api",
   timeout: 30000,
+  withCredentials: true,
 })
 
-let refreshPromise: Promise<TokenRead> | null = null
+let refreshPromise: Promise<AccessTokenRead> | null = null
 
 /**
- * Обновить access по refresh-токену (single-flight).
+ * Обновить access по refresh-cookie (single-flight).
  * Промис общий для всех вызывающих; сбрасывается после завершения.
+ * Cookie браузер подставляет сам — тела у запроса нет.
  */
-export function refreshSession(): Promise<TokenRead> {
+export function refreshSession(): Promise<AccessTokenRead> {
   if (refreshPromise) return refreshPromise
 
-  const refreshToken = getRefreshToken()
-  if (!refreshToken) {
-    return Promise.reject(new Error("Нет refresh-токена: сессия отсутствует"))
-  }
-
   refreshPromise = refreshClient
-    .post<TokenRead>("/auth/refresh", { refresh_token: refreshToken })
+    .post<AccessTokenRead>("/auth/refresh")
     .then(({ data }) => {
-      applyTokenRead(data)
+      applyAccessToken(data)
       return data
     })
     .finally(() => {

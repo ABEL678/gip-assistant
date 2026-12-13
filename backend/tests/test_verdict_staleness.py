@@ -69,7 +69,8 @@ def test_not_confirmed_evidence_changed_becomes_requires_check(current):
 
 
 def test_not_confirmed_evidence_change_requires_check_by_owner_decision():
-    """Решение владельца 17.12.2026: изменение данных → «требует проверки».
+    """Решение владельца (дата — по журналу проекта, `docs/context/TASKS.md`):
+    изменение данных → «требует проверки».
 
     Цитата решения: «при изменении данных статус проверки переводится в
     "требует проверки"». Аудит `docs/audit/2026-12-15-gip-validator-agent.md`
@@ -314,7 +315,8 @@ async def test_not_confirmed_goal_becomes_requires_check_on_evidence_change(
 ):
     """Точка применения: «не подтверждена» + правка данных → «требует проверки».
 
-    Решение владельца 17.12.2026 («при изменении данных статус проверки
+    Решение владельца (дата — по журналу проекта, `docs/context/TASKS.md`;
+    «при изменении данных статус проверки
     переводится в "требует проверки"») на живом пути: `PATCH` вводной
     переписывает `goals.verification_status` из `not_confirmed` в
     `requires_check`, а не оставляет записанное противоречие молча.
@@ -337,13 +339,16 @@ async def test_not_confirmed_goal_keeps_verdict_when_evidence_untouched(
     goal: Goal,
     goal_repo: AsyncMock,
 ):
-    """Поведение не меняется: правка вне доказательства не трогает «не подтверждена»."""
+    """Поведение не меняется: правка вне доказательства не трогает «не подтверждена».
+
+    `data` в правке **не передаётся вовсе**, поэтому тест не зависит от значения
+    поля в фикстуре: смена значения в фикстуре его не развернёт.
+    """
     goal.verification_status = NOT_CONFIRMED
     service = PremiseService(repo=premise_repo, goal_repo=goal_repo)
 
     await service.update(
         premise.id,
-        data={"deadline": PremiseDataField(value="2026-12-01", owner="contract")},
         name="Договор на разработку (ред. 2)",
     )
 

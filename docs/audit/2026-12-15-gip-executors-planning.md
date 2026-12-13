@@ -421,3 +421,27 @@ e4b7c1a9d2f6` — эта ревизия была головой `main` (`git gre
 
 Код и контракт СОД в ходе аудита **не изменялись**; базы не пересоздавались;
 чужие untracked-файлы не тронуты; в `main` ничего не пушилось.
+
+---
+
+## 15. Закрытие находок (правки по вердикту)
+
+**Дата:** 16.12.2026. Все находки §2–§3 закрыты кодом и тестом, который без
+правки падал. Прогоны после правки: `pytest backend/tests/ -q` — **2184
+passed** (было 2158), `ruff check backend/` — **23** (базовая линия),
+`alembic heads` — одна голова `c7d3e5f9a1b2`, `alembic check` — «No new upgrade
+operations detected». Фронт не менялся (планирование в UI ещё не подключено).
+
+| Находка | Как закрыта | Тесты |
+|---|---|---|
+| B-1 `hours_per_day` | схема `ge=1, le=24` → 422; домен `HoursPerDayOutOfRangeError`; роль — только ГИП/ORG_HEAD/админ (`403`); предел `MAX_REQUIRED_EXECUTORS=999` → 422 вместо 500 на `smallint` | `test_executor_demand_bounds.py` (границы), `test_executor_plan_routes.py` (PUT 422/403/200), `test_section_executor_plan_service.py` (роль) |
+| I-1 ГИП проекта | `_visible_sections` учитывает `role_in_project = gip` (как `project_service.py:301`) | `test_project_gip_by_membership_sees_all_sections`, `..._can_decide_foreign_section` |
+| I-2 `explanation` | точное частное и округление раздельно; кламп остатка — отдельной формулировкой | `test_explanation_prints_exact_quotient_and_rounding_separately`, `test_explanation_is_truthful_when_accepted_above_total`, `test_explanation_of_zero_remaining_says_work_is_done` |
+| I-4 отрицательные часы | `NegativeHoursError` → `409` с причиной, совпадающей с фактом | `test_negative_hours_reason_matches_the_fact`, `test_negative_hours_are_rejected_even_when_volume_unknown` |
+| I-3 `deadline_expired` | число остаётся оценкой по исходному окну + `contract_working_days`/`overdue_working_days` и пометка о просрочке в тексте | `test_demand_expired_deadline_keeps_estimate_not_none`, `test_expired_deadline_*` |
+| I-5 CHECK в БД | интеграционный тест на реальной БД; формулировка DATABASE §2.46 уточнена | `test_section_executor_plan_check.py` |
+
+Контракт `required_executors` при `deadline_expired` изменён осознанно
+(раньше `None`) и описан в `docs/context/API.md` §25. Dev-база обновлена
+штатной миграцией ветки (`e4b7c1a9d2f6 → c7d3e5f9a1b2`), без пересоздания.
+Предложения S-1…S-6 и вопросы Q-1…Q-3 — по-прежнему за владельцем.

@@ -837,7 +837,12 @@
 
 ### Веха 1 — агенты
 
-- ⏳ Агент-валидатор (проверка на доказанность) — часть Вехи 1.
+- ✅ **Агент-валидатор (проверка на доказанность)** — ядро закрыто в 6.8a–6.8d
+  (правила 1–9 спеки §6.1.1, `POST /api/goals/{goal_id}/validate`,
+  `evidence`/`missing`/`contradictions`, UI). 16.12.2026 ветка
+  `feat/validator-agent` закрыла недостающее звено: пятый статус
+  `changed_silently` и пересмотр вердикта при изменении доказательства
+  в вводной. См. §5, запись 16.12.2026.
 - ⏳ RFI-предложение (когда данных нет) — часть Вехи 1.
 
 ### Веха 1 (6.8) — по подсессиям
@@ -1159,6 +1164,49 @@ DecisionLink), не смешиваются с 6.11a–e.
   содержит (проверяется тестом `test_sod_only_sections.py`).
 
 ## 5. Журнал (Changelog)
+
+### 16.12.2026 — Веха 1: агент-валидатор, недостающее звено «изменено молча» (ветка `feat/validator-agent`)
+
+Ветка `feat/validator-agent` от `main` `604bcc8`. Записка — `_analysis/gip_validator_agent.md`
+(каталог оркестратора `C:\Users\abelo\Stream Harness`).
+
+- ✅ **Разведка: ядро агента-валидатора уже реализовано** — 6.8a (модель:
+  `verification_status`, `PremiseDataField`), 6.8b (`RuleBasedGoalValidator`,
+  правила 1–9 спеки §6.1.1), 6.8c (`POST /api/goals/{goal_id}/validate` +
+  `POST /api/projects/{id}/goals/proposals/run-3-times`), 6.8d (UI: карточка
+  цели, статус, evidence). 13 тестов в `test_rule_based_goal_validator.py`.
+  Запись «⏳ Агент-валидатор» в §3 была **устаревшей** — снята.
+- 📌 **Найденный разрыв (доказан `grep`):** `DOMAIN.md` §4.4.1 объявляет у
+  `Goal` **пять** статусов проверки, а `VerificationStatus` знал четыре —
+  пятого `changed_silently` («изменено молча») в коде не было нигде.
+  Следствие: `PremiseService.update()` менял `Premise.data` (это и есть
+  доказательство — `owner` + `value`), но `goals.verification_status`
+  не трогал, и `confirmed` **залипал** — доказательство изменили, а у ГИПа
+  по-прежнему «подтверждено» (нарушение правила «изменено молча ≠ принято»).
+- ✅ **Правило реализовано как чистая функция** `verdict_after_evidence_change`
+  (`backend/src/domain/services/verdict_staleness.py`) — без БД, FastAPI,
+  SQLAlchemy, Pydantic и без LLM-вызовов («агент» здесь = детерминированное
+  правило, `spec_week_1.md` §6.1.4, уровень 1). Три исхода: `None` (доказательство
+  не затронуто — вердикт прежний), `changed_silently` (было `confirmed`),
+  `requires_check` (любой другой статус — «нет данных ≠ не соответствует»).
+- ✅ **Точка применения — видно человеку:** `PremiseService.update()`/`.delete()`
+  пересматривает вердикты целей, где вводная в `premise_ids`, и сохраняет их
+  через `GoalRepository.save()` → новый статус в `GET /api/goals/{id}` и на
+  карточке цели (бейдж «Изменено молча»). Доказательства считаются по снимкам
+  «до» и «после»: снятие `owner` у поля тоже меняет вердикт.
+  `goal_repo` — необязательный параметр (backward compatible); DI передаёт его.
+- ✅ **Модель:** `VerificationStatus.CHANGED_SILENTLY` + миграция
+  `a7c1e9d4b2f8` (`ALTER TYPE verification_status ADD VALUE IF NOT EXISTS`
+  в autocommit-блоке, идемпотентно; откат — no-op, PostgreSQL не удаляет
+  значения enum). Backfill не нужен.
+- ✅ **Тесты:** `backend/tests/test_verdict_staleness.py` — 17 (три исхода
+  правила, `changed_data_fields` по значению и по владельцу, `evidence_fields`
+  с `deadline`-фолбэком; на уровне сервиса: правка доказательства меняет
+  вердикт, правка не-доказательства не меняет, чужая цель не трогается,
+  удаление вводной инвалидирует, работа без `goal_repo`).
+- ✅ Прогоны: `pytest backend/tests/ -q` — **2017 passed** (было 2000, +17);
+  `ruff check backend/` — 23 (база 23, новых 0); `npx tsc --noEmit` — чисто;
+  `npm run build` — успешно.
 
 ### 13.12.2026 — «Ось времени» (план-график): эндпоинт + страница (ветка `feat/timeline`)
 

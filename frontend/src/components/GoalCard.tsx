@@ -26,6 +26,7 @@ const VERIFICATION_LABELS: Record<VerificationStatus, string> = {
   requires_check: "Требуется проверка",
   no_data: "Нет данных",
   not_confirmed: "Не подтверждена",
+  changed_silently: "Изменено молча",
 }
 
 const VERIFICATION_BADGE: Record<VerificationStatus, "default" | "secondary" | "destructive" | "outline"> = {
@@ -33,6 +34,7 @@ const VERIFICATION_BADGE: Record<VerificationStatus, "default" | "secondary" | "
   requires_check: "secondary",
   no_data: "outline",
   not_confirmed: "destructive",
+  changed_silently: "destructive",
 }
 
 interface GoalCardProps {

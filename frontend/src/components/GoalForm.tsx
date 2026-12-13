@@ -30,6 +30,7 @@ const VERIFICATION_LABELS: Record<VerificationStatus, string> = {
   requires_check: "Требуется проверка",
   no_data: "Нет данных",
   not_confirmed: "Не подтверждена",
+  changed_silently: "Изменено молча",
 }
 
 interface GoalFormProps {

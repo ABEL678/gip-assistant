@@ -75,7 +75,12 @@ export interface GoalProposalApprove {
   premise_ids: string[]
 }
 
-export type VerificationStatus = "confirmed" | "requires_check" | "no_data" | "not_confirmed"
+export type VerificationStatus =
+  | "confirmed"
+  | "requires_check"
+  | "no_data"
+  | "not_confirmed"
+  | "changed_silently"
 
 export interface ValidationEvidence {
   premise_id: string

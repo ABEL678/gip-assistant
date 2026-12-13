@@ -1165,6 +1165,36 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 16.12.2026 — Правки по вердикту аудита `feat/validator-agent` (M-1, M-2, m-4, s-1)
+
+Вердикт — `docs/audit/2026-12-15-gip-validator-agent.md` (CHANGES REQUIRED, блокеров
+нет, 2 MAJOR). Ветка `feat/validator-agent`, `main` `604bcc8` не тронут.
+
+- ✅ **M-1 (MAJOR): залипание `confirmed` при добавлении поля без `owner` снято.**
+  `evidence_fields()` теперь считает доказательством **любое** поле `Premise.data`
+  (правило 2 валидатора даёт `no_data` при любом поле без владельца), поэтому
+  появление/исчезновение/правка любого поля пересматривает вердикт; снимки «до»/«после»
+  объединяются. Специальный случай `deadline` (`DEADLINE_FIELD`, параметр `goal`) убран —
+  `deadline` входит в набор как обычное поле. Тест `test_adding_ownerless_field_invalidates_confirmed`
+  воспроизводит прогон аудитора и **падает без правки** (проверено: 6 новых тестов
+  падают на коде `18aade4`).
+- ✅ **M-2 (MAJOR): сигнал `changed_silently` устойчив.** Второе изменение доказательства
+  больше не понижает его до `requires_check`: сигнал снимает перепроверка вердикта
+  (`POST /goals/{id}/validate`), а не очередная правка вводной. Тест
+  `test_changed_silently_is_idempotent` (утверждал обратное тому, что заявлял) переименован
+  в `test_changed_silently_survives_further_change` и приведён в соответствие с утверждением.
+- ✅ **m-4: откат миграции `a7c1e9d4b2f8` приведён к данным.** `downgrade()` выполняет
+  `UPDATE goals SET verification_status = 'requires_check' WHERE ... 'changed_silently'`
+  (удалить значение enum PostgreSQL не умеет; прежний код после отката не падает на
+  `LookupError`). Отражено в `DATABASE.md` §2.45 и таблице ревизий.
+- ✅ **s-1: `ProtocolSummaryPanel` показывает `changed_silently`** («Изменено молча», бейдж
+  `destructive`); карты типизированы `Record<VerificationStatus, …>`, чтобы пропуск статуса
+  ловил `tsc`.
+- ⏳ **m-1 (не решался):** переход `not_confirmed → requires_check` при изменении
+  доказательства оставлен как есть — вопрос владельцу (записка §4.6).
+- Прогоны: `pytest backend/tests/ -q` — **2019 passed**; `ruff check backend/` — 23 (база);
+  `npx tsc --noEmit` — 0; `npm run build` — ok.
+
 ### 16.12.2026 — Веха 1: агент-валидатор, недостающее звено «изменено молча» (ветка `feat/validator-agent`)
 
 Ветка `feat/validator-agent` от `main` `604bcc8`. Записка — `_analysis/gip_validator_agent.md`
@@ -1187,8 +1217,9 @@ DecisionLink), не смешиваются с 6.11a–e.
   (`backend/src/domain/services/verdict_staleness.py`) — без БД, FastAPI,
   SQLAlchemy, Pydantic и без LLM-вызовов («агент» здесь = детерминированное
   правило, `spec_week_1.md` §6.1.4, уровень 1). Три исхода: `None` (доказательство
-  не затронуто — вердикт прежний), `changed_silently` (было `confirmed`),
-  `requires_check` (любой другой статус — «нет данных ≠ не соответствует»).
+  не затронуто — вердикт прежний), `changed_silently` (было `confirmed`; устойчив —
+  повторное изменение его не понижает, см. правки по аудиту выше),
+  `requires_check` (прочие статусы — «нет данных ≠ не соответствует»).
 - ✅ **Точка применения — видно человеку:** `PremiseService.update()`/`.delete()`
   пересматривает вердикты целей, где вводная в `premise_ids`, и сохраняет их
   через `GoalRepository.save()` → новый статус в `GET /api/goals/{id}` и на

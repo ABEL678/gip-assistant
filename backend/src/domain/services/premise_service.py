@@ -142,7 +142,7 @@ class PremiseService:
                 continue
             evidence = evidence_fields_for_goal(goal, premise)
             if previous_data:
-                evidence |= evidence_fields(goal, previous_data)
+                evidence |= evidence_fields(previous_data)
             new_status = verdict_after_evidence_change(
                 goal.verification_status,
                 changed_fields,

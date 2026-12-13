@@ -68,13 +68,19 @@ def test_not_confirmed_evidence_changed_becomes_requires_check(current):
     )
 
 
-def test_changed_silently_is_idempotent():
-    """Повторное изменение не «повышает» и не «понижает» статус."""
+def test_changed_silently_survives_further_change():
+    """Сигнал «изменено молча» устойчив: второе изменение его не понижает.
+
+    M-2 аудита `feat/validator-agent`: раньше повторное изменение доказательства
+    уводило `CHANGED_SILENTLY` в `REQUIRES_CHECK`, и ГИП терял признак, что
+    смежник менял данные молча (DOMAIN.md §4.4.1 — «сигнал к остановке и
+    выяснению»). Снимает сигнал перепроверка вердикта, а не очередная правка.
+    """
     assert (
         verdict_after_evidence_change(
             CHANGED_SILENTLY, {"deadline"}, {"deadline"}
         )
-        is REQUIRES_CHECK
+        is CHANGED_SILENTLY
     )
 
 
@@ -98,8 +104,13 @@ def test_changed_data_fields_ignores_identical_and_detects_added():
     assert changed_data_fields(same, {}) == {"deadline"}
 
 
-def test_evidence_fields_are_fields_with_owner_plus_deadline():
-    """Доказательство — поле с владельцем; срок цели опирается на `deadline`."""
+def test_evidence_fields_are_all_premise_data_fields():
+    """Доказательство — любое поле `data`, не только поле с владельцем.
+
+    Правило 2 валидатора даёт `no_data` при **любом** поле без `owner`
+    (`rule_based_goal_validator.py`, Rule 2), поэтому owner-less поле тоже
+    основание вердикта (M-1 аудита `feat/validator-agent`).
+    """
     premise = _premise(
         data={
             "deadline": PremiseDataField(value="2026-12-01", owner="contract"),
@@ -107,35 +118,22 @@ def test_evidence_fields_are_fields_with_owner_plus_deadline():
             "note": "без владельца",
         }
     )
-    goal = _goal(deadline=date(2026, 12, 1))
-    assert evidence_fields_for_goal(goal, premise) == {"deadline", "scope"}
-
-    # Срок цели не задан — поле `deadline` остаётся доказательством
-    # по владельцу, а не по связи со сроком.
-    goal_without_deadline = _goal(deadline=None)
-    assert evidence_fields_for_goal(goal_without_deadline, premise) == {
-        "deadline",
-        "scope",
-    }
+    expected = {"deadline", "scope", "note"}
+    assert evidence_fields_for_goal(_goal(deadline=date(2026, 12, 1)), premise) == expected
+    assert evidence_fields_for_goal(_goal(deadline=None), premise) == expected
 
 
-def test_deadline_without_owner_is_evidence_only_for_goal_with_deadline():
-    """Поле `deadline` без владельца — источник срока, если у цели есть срок."""
+def test_ownerless_field_is_evidence_for_any_goal():
+    """Поле без владельца — основание вердикта независимо от `deadline` цели."""
     premise = _premise(
         data={"deadline": PremiseDataField(value="2026-12-01", owner=None)}
     )
-    assert evidence_fields_for_goal(_goal(deadline=None), premise) == set()
+    assert evidence_fields_for_goal(_goal(deadline=None), premise) == {"deadline"}
     assert evidence_fields_for_goal(
         _goal(deadline=date(2026, 12, 1)), premise
     ) == {"deadline"}
-
-
-def test_evidence_fields_without_owner_are_not_deadline_evidence():
-    """Без `deadline` у цели поле вводной — не доказательство без владельца."""
-    premise = _premise(
-        data={"deadline": PremiseDataField(value="2026-12-01", owner=None)}
-    )
-    assert evidence_fields_for_goal(_goal(deadline=None), premise) == set()
+    # Пустая вводная доказательств не несёт (правило 1: нет данных).
+    assert evidence_fields_for_goal(_goal(deadline=None), _premise(data={})) == set()
 
 
 # ---------- Точка применения: изменение данных меняет вердикт ----------
@@ -190,13 +188,37 @@ async def test_update_changes_verdict_of_dependent_goal(
     goal_repo.save.assert_awaited_once_with(goal)
 
 
-async def test_update_of_unrelated_field_keeps_verdict(
+async def test_update_without_changes_keeps_verdict(
     premise: Premise,
     premise_repo: AsyncMock,
     goal: Goal,
     goal_repo: AsyncMock,
 ):
-    """Правка поля, не входящего в доказательства, вердикт не трогает."""
+    """Правка без фактического изменения данных вердикт не трогает."""
+    service = PremiseService(repo=premise_repo, goal_repo=goal_repo)
+
+    await service.update(
+        premise.id,
+        data={"deadline": PremiseDataField(value="2026-12-01", owner="contract")},
+    )
+
+    assert goal.verification_status is CONFIRMED
+    goal_repo.save.assert_not_awaited()
+
+
+async def test_adding_ownerless_field_invalidates_confirmed(
+    premise: Premise,
+    premise_repo: AsyncMock,
+    goal: Goal,
+    goal_repo: AsyncMock,
+):
+    """M-1: добавление поля **без владельца** тоже снимает «подтверждено».
+
+    Валидатор правилом 2 объявляет `no_data` при любом поле `data` без
+    `owner`, поэтому появление такого поля меняет основание вердикта:
+    `confirmed` не имеет права залипнуть (воспроизведение аудитора:
+    `changed={'note'}` → `verdict_after_evidence_change` возвращал `None`).
+    """
     service = PremiseService(repo=premise_repo, goal_repo=goal_repo)
 
     await service.update(
@@ -205,12 +227,56 @@ async def test_update_of_unrelated_field_keeps_verdict(
             "deadline": PremiseDataField(
                 value="2026-12-01", owner="contract"
             ),
-            "note": PremiseDataField(value="комментарий", owner=None),
+            "note": PremiseDataField(value="уточнение", owner=None),
         },
     )
 
-    assert goal.verification_status is CONFIRMED
-    goal_repo.save.assert_not_awaited()
+    assert goal.verification_status is CHANGED_SILENTLY
+    goal_repo.save.assert_awaited_once_with(goal)
+
+
+async def test_removing_ownerless_field_invalidates_confirmed(
+    premise: Premise,
+    premise_repo: AsyncMock,
+    goal: Goal,
+    goal_repo: AsyncMock,
+):
+    """M-1: удаление поля без владельца — тоже изменение основания вердикта.
+
+    Поле без `owner` давало `no_data`; его удаление меняет то, что увидит
+    валидатор, поэтому вердикт пересматривается (снимок «до» обязателен).
+    """
+    premise.data["note"] = PremiseDataField(value="уточнение", owner=None)
+    service = PremiseService(repo=premise_repo, goal_repo=goal_repo)
+
+    await service.update(
+        premise.id,
+        data={"deadline": PremiseDataField(value="2026-12-01", owner="contract")},
+    )
+
+    assert goal.verification_status is CHANGED_SILENTLY
+
+
+async def test_repeated_evidence_change_keeps_changed_silently(
+    premise: Premise,
+    premise_repo: AsyncMock,
+    goal: Goal,
+    goal_repo: AsyncMock,
+):
+    """M-2: второе изменение доказательства не стирает сигнал «изменено молча»."""
+    service = PremiseService(repo=premise_repo, goal_repo=goal_repo)
+
+    await service.update(
+        premise.id,
+        data={"deadline": PremiseDataField(value="2027-01-15", owner="contract")},
+    )
+    assert goal.verification_status is CHANGED_SILENTLY
+
+    await service.update(
+        premise.id,
+        data={"deadline": PremiseDataField(value="2027-02-20", owner="contract")},
+    )
+    assert goal.verification_status is CHANGED_SILENTLY
 
 
 async def test_removing_owner_counts_as_evidence_change(

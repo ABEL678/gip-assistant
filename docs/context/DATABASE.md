@@ -1272,7 +1272,7 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `f3c4d5e6a7b8` | enum `spine_contract` += `K6` (пакет Г11, §3.7): журнал вызовов и очередь учатся «заданию сверху». Откат пересоздаёт тип без `K6` и **отказывает**, если строки с `K6` уже есть | 2026-12-14 |
 | `7c1d9e3a5b02` | `spine_assignment` (пакет Г11, правки по аудиту): новая таблица замороженного факта задания + PG-типы `assignment_kind`/`assignment_outcome` | 2026-12-14 |
 | `8d4b2f7c1a90` | признаки задания (зеркало К0, §3.1/§3.2): PG-типы `object_type_source` (`sod`/`gip`), `section_origin` (`preset`/`manual`/`assigned`) + nullable `projects.object_type_source`, `project_sections.origin`/`assigned_by_label`/`assigned_at`. Данные не заполняются (СОД пришлёт pull'ом). Откат снимает колонки и типы | 2026-12-15 |
-| `a7c1e9d4b2f8` | enum `verification_status` += `changed_silently` (агент-валидатор, DOMAIN.md §4.4.1, §2.45): пятый статус проверки — «изменено молча». `ALTER TYPE ... ADD VALUE IF NOT EXISTS` в autocommit-блоке, идемпотентно. Откат no-op: PostgreSQL не умеет удалять значение enum | 2026-12-16 |
+| `a7c1e9d4b2f8` | enum `verification_status` += `changed_silently` (агент-валидатор, DOMAIN.md §4.4.1, §2.45): пятый статус проверки — «изменено молча». `ALTER TYPE ... ADD VALUE IF NOT EXISTS` в autocommit-блоке, идемпотентно. Откат переводит данные в `requires_check` (значение enum PostgreSQL удалить не умеет, тип остаётся пятизначным) | 2026-12-16 |
 
 **Голова:** `a7c1e9d4b2f8` (агент-валидатор, 16.12.2026: `verification_status`
 += `changed_silently`). До неё — `e2f3a4b5c6d7` (`k4_data_state_in_stage_progress`),
@@ -1855,8 +1855,12 @@ EMAIL_VERIFICATION_TOKEN_RETENTION_DAYS` (по умолчанию 30 суток)
 (`backend/src/domain/services/verdict_staleness.py`), которое вызывается из
 `PremiseService.update()` / `.delete()`.
 
-**Откат — no-op.** PostgreSQL не поддерживает удаление значения enum; возврат к
-четырём значениям возможен только пересозданием типа, и строки с
-`changed_silently` пришлось бы переводить вручную. Это осознанное решение:
-шаг additive.
+**Откат.** `downgrade()` переводит данные в старый набор статусов:
+`UPDATE goals SET verification_status = 'requires_check' WHERE verification_status =
+'changed_silently'` (правка по m-4 аудита `2026-12-15-gip-validator-agent.md`).
+Значение PG-типа при этом не удаляется — PostgreSQL не поддерживает удаление
+значения enum, возврат типа к четырём значениям возможен только пересозданием
+типа (вне рамок шага, шаг additive). Но прежний код после отката не падает:
+строк со статусом, которого он не знает, не остаётся (`LookupError` исключён).
+
 

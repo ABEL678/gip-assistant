@@ -25,9 +25,6 @@ from backend.src.domain.entities.premise import Premise
 from backend.src.domain.value_objects.enums import VerificationStatus
 from backend.src.domain.value_objects.premise_data import PremiseDataField
 
-# Поле вводной, из которого строки 4/5 валидатора берут срок цели.
-DEADLINE_FIELD = "deadline"
-
 
 def changed_data_fields(
     old_data: dict[str, object],
@@ -54,29 +51,29 @@ def changed_data_fields(
 def evidence_fields_for_goal(goal: Goal, premise: Premise) -> set[str]:
     """Поля вводной, на которых держится вердикт цели.
 
-    Доказательство — поле `data` с указанным `owner` (spec_week_1.md §6.1.1,
-    правила 2–3). Дополнительно: если у цели задан `deadline`, то поле
-    `deadline` вводной — источник срока (правила 4–5), даже если владелец
-    у него не проставлен: его изменение меняет основание вердикта.
+    Доказательство — **любое** поле `data`, а не только поле с `owner`:
+    правило 2 валидатора (`rule_based_goal_validator.py`, Rule 2) объявляет
+    `no_data` при **любом** поле `data` без владельца, а правила 4–5 берут
+    срок из поля `deadline`. Значит появление/исчезновение/правка любого
+    поля меняет основание вердикта, и вердикт обязан пересмотреться:
+    переинвалидация здесь безопаснее залипания `confirmed` (аудит ветки
+    `feat/validator-agent`, M-1).
+
+    `goal` сохранён в подписи как контекст правила; набор полей от него
+    не зависит (см. `evidence_fields`).
     """
-    return evidence_fields(goal, premise.data)
+    return evidence_fields(premise.data)
 
 
-def evidence_fields(goal: Goal, data: dict[str, object]) -> set[str]:
+def evidence_fields(data: dict[str, object]) -> set[str]:
     """То же по снимку `Premise.data` (нужно для снимка «до» изменения).
 
-    Правка может **снять** владельца у поля: тогда в новом снимке поле уже
+    Правка может **снять владельца** у поля или **добавить** поле без
+    владельца: в одном снимке поле уже не доказательство, в другом — ещё
     не доказательство, а вердикт всё равно обязан пересмотреться. Поэтому
     вызывающая сторона объединяет снимки «до» и «после».
     """
-    fields: set[str] = set()
-    for name in data:
-        field = _as_field(data.get(name))
-        if field is not None and field.owner is not None:
-            fields.add(name)
-    if goal.deadline is not None and DEADLINE_FIELD in data:
-        fields.add(DEADLINE_FIELD)
-    return fields
+    return set(data)
 
 
 def verdict_after_evidence_change(
@@ -94,7 +91,12 @@ def verdict_after_evidence_change(
     Returns:
         `None` — доказательство не затронуто, вердикт остаётся прежним.
         `CHANGED_SILENTLY` — было доказано, а доказательство изменили:
-        остановиться и выяснить (DOMAIN.md §4.4.1).
+        остановиться и выяснить (DOMAIN.md §4.4.1). Сигнал **устойчив**:
+        повторное изменение доказательства его не понижает — иначе ГИП
+        потерял бы признак, что смежник менял данные молча (аудит ветки
+        `feat/validator-agent`, M-2). Снимает сигнал не это правило, а
+        перепроверка вердикта (`POST /goals/{id}/validate`) или действие
+        ГИПа.
         `REQUIRES_CHECK` — вердикт и без того не «подтверждено»; изменение
         данных не делает его «не соответствует» (правило «нет данных ≠
         не соответствует»), но требует перепроверки.
@@ -102,6 +104,8 @@ def verdict_after_evidence_change(
     if not set(changed_fields) & set(evidence_fields):
         return None
     if current is VerificationStatus.CONFIRMED:
+        return VerificationStatus.CHANGED_SILENTLY
+    if current is VerificationStatus.CHANGED_SILENTLY:
         return VerificationStatus.CHANGED_SILENTLY
     return VerificationStatus.REQUIRES_CHECK
 

@@ -40,6 +40,12 @@ async def session():
 async def _seed(session, *, deadline: date | None = None):
     """Проект с 2 RFI (у каждого Document + Premise) и 1 обычной задачей.
 
+    У каждого RFI своя причина-цель: частичный уникальный индекс
+    `uq_tasks_rfi_open_cause_goal` (миграция `e4b7c1a9d2f6`) допускает
+    только один **открытый** RFI на цель. Предмет проверки — батч-загрузка
+    `premise_ids` по строкам RFI, а не общая причина, поэтому причина
+    разводится по строкам без ослабления утверждений.
+
     Returns:
         (project_id, rfi1_id, rfi2_id, normal_id, premise_ids_by_rfi)
     """
@@ -63,17 +69,19 @@ async def _seed(session, *, deadline: date | None = None):
     )
     await session.flush()
 
-    goal_id = uuid4()
-    session.add(
-        GoalModel(
-            id=goal_id, project_id=project_id, formulation="Test goal"
-        )
-    )
-    await session.flush()
-
     premise_ids_by_rfi: dict = {}
     rfi_ids = []
     for index in (1, 2):
+        goal_id = uuid4()
+        session.add(
+            GoalModel(
+                id=goal_id,
+                project_id=project_id,
+                formulation=f"Test goal {index}",
+            )
+        )
+        await session.flush()
+
         rfi_id = uuid4()
         session.add(
             TaskModel(

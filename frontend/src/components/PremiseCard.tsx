@@ -2,7 +2,7 @@ import { type Premise } from "@/api/premiseApi"
 import { Card, CardHeader, CardContent, CardFooter, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Pencil, Trash2 } from "lucide-react"
+import { Check, Pencil, Trash2 } from "lucide-react"
 
 const CATEGORY_LABELS: Record<string, string> = {
   contract: "Договор",
@@ -30,10 +30,11 @@ interface PremiseCardProps {
   premise: Premise
   onEdit: (premise: Premise) => void
   onDelete: (id: string) => void
+  onAcknowledge?: (id: string) => void
 }
 
-export function PremiseCard({ premise, onEdit, onDelete }: PremiseCardProps) {
-  const { id, name, category, source, date, link, valid_until, actual, mandatory } = premise
+export function PremiseCard({ premise, onEdit, onDelete, onAcknowledge }: PremiseCardProps) {
+  const { id, name, category, source, date, link, valid_until, actual, mandatory, notified } = premise
 
   return (
     <Card className="hover:shadow-md transition-shadow">
@@ -64,9 +65,12 @@ export function PremiseCard({ premise, onEdit, onDelete }: PremiseCardProps) {
             Ссылка на документ
           </a>
         )}
-        <div className="flex gap-2 pt-1">
+        <div className="flex gap-2 pt-1 flex-wrap">
           {!actual && <Badge variant="destructive">Не актуальна</Badge>}
           {!mandatory && <Badge variant="outline">Не обязательна</Badge>}
+          {!notified && (
+            <Badge variant="destructive">Изменено без уведомления</Badge>
+          )}
         </div>
       </CardContent>
 
@@ -98,6 +102,19 @@ export function PremiseCard({ premise, onEdit, onDelete }: PremiseCardProps) {
       )}
 
       <CardFooter className="gap-2">
+        {!notified && onAcknowledge && (
+          <Button
+            variant="default"
+            size="sm"
+            title="Изменение доведено до исполнителя: снять «изменено молча» с целей"
+            onClick={(e) => {
+              e.stopPropagation()
+              onAcknowledge(id)
+            }}
+          >
+            <Check className="h-4 w-4 mr-1" /> Ознакомлен
+          </Button>
+        )}
         <Button
           variant="outline"
           size="sm"

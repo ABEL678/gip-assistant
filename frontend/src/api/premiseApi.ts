@@ -21,6 +21,8 @@ export interface Premise {
   date: string | null
   actual: boolean
   mandatory: boolean
+  /** Изменение доказательства доведено до исполнителя (DOMAIN.md §4.4.1). */
+  notified: boolean
   link: string | null
   valid_until: string | null
   data: Record<string, unknown>
@@ -94,6 +96,17 @@ export const premiseApi = {
 
   async deletePremise(premiseId: string): Promise<void> {
     await apiClient.delete(`/premises/${premiseId}`)
+  },
+
+  /**
+   * Ознакомление с изменением вводной: `notified=true` и снятие сигнала
+   * «изменено молча» с зависимых целей (`changed_silently` → `requires_check`).
+   */
+  async acknowledgePremiseChange(premiseId: string): Promise<Premise> {
+    const { data } = await apiClient.post<Premise>(
+      `/premises/${premiseId}/acknowledge`,
+    )
+    return data
   },
 
   async uploadPremiseFile(

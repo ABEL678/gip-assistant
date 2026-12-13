@@ -49,6 +49,21 @@ export function useUpdatePremise() {
   })
 }
 
+export function useAcknowledgePremise(projectId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (premiseId: string) =>
+      premiseApi.acknowledgePremiseChange(premiseId),
+    onSuccess: (_, premiseId) => {
+      queryClient.invalidateQueries({ queryKey: ["premise", premiseId] })
+      queryClient.invalidateQueries({ queryKey: ["premises", projectId] })
+      // Вердикты целей меняются на сервере: changed_silently → requires_check.
+      queryClient.invalidateQueries({ queryKey: ["goals", projectId] })
+      queryClient.invalidateQueries({ queryKey: ["goal"] })
+    },
+  })
+}
+
 export function useDeletePremise(projectId: string) {
   const queryClient = useQueryClient()
   return useMutation({

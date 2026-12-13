@@ -11,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { usePremises, useCreatePremise, useDeletePremise } from "@/hooks/usePremises"
+import { usePremises, useCreatePremise, useDeletePremise, useAcknowledgePremise } from "@/hooks/usePremises"
 import { PremiseCard } from "@/components/PremiseCard"
 import { PremiseForm } from "@/components/PremiseForm"
 import { type PremiseCreate, type PremiseUpdate } from "@/api/premiseApi"
@@ -32,6 +32,7 @@ export function PremisesPage() {
   })
   const createMutation = useCreatePremise(projectId!)
   const deleteMutation = useDeletePremise(projectId!)
+  const acknowledgeMutation = useAcknowledgePremise(projectId!)
 
   const handleCreate = (data: PremiseCreate | PremiseUpdate) => {
     if (editingId) {
@@ -52,6 +53,13 @@ export function PremisesPage() {
     if (window.confirm("Удалить эту вводную?")) {
       deleteMutation.mutate(id)
     }
+  }
+
+  // Ознакомление с изменением: notified=true, цели выходят из «изменено молча».
+  const handleAcknowledge = (id: string) => {
+    acknowledgeMutation.mutate(id, {
+      onError: (err: Error) => setError(err.message),
+    })
   }
 
   if (isLoading) {
@@ -113,6 +121,7 @@ export function PremisesPage() {
                 setShowForm(true)
               }}
               onDelete={handleDelete}
+              onAcknowledge={handleAcknowledge}
             />
           ))}
         </div>

@@ -276,6 +276,8 @@ rfis, actions/cross-tasks, projects, import (Excel), agents, matrix, tasks
 | refresh-токен | httpOnly-cookie `gip_refresh` | JS его не читает: XSS не уносит долгоживущий токен |
 | атрибуты cookie | `backend/src/adapters/api/auth_cookies.py` (единственная точка) + `Settings` | login/refresh/logout не могут задать их по-разному |
 | проверка конфигурации | `validate_auth_cookie_config` в `main.py` (fail-fast) | SameSite=None без Secure и `CORS_ORIGINS=*` браузер ломает молча |
+| CORS-проводка | `backend/src/adapters/api/cors.py` (`configure_cors`) | политика одна для прода и для тестов cross-origin, а не копия в тесте |
+| CSRF при `SameSite=None` | `backend/src/adapters/api/origin_guard.py` (`ensure_trusted_origin`) | cookie без SameSite уходит на любой сайт: источник проверяется по `Origin`/`Sec-Fetch-Site` |
 
 Слой: `adapters/api` (FastAPI `Response`/`Request`), домен о cookie не знает —
 `AuthService` по-прежнему принимает строку refresh-токена и ротирует её в
@@ -283,6 +285,18 @@ rfis, actions/cross-tasks, projects, import (Excel), agents, matrix, tasks
 `Max-Age` = срок жизни refresh-токена. В JSON-ответах (`AccessTokenRead`)
 refresh-токена нет — инвариант держит `backend/tests/test_auth_refresh_routes.py`.
 Следствие для клиента: `withCredentials: true` и явный CORS-origin (не `*`).
+
+**Кросс-origin (решение владельца 16.12.2026).** Фронт и API на разных сайтах —
+рабочий режим, а не только повод для отказа на старте:
+`AUTH_REFRESH_COOKIE_SAMESITE=none` + `AUTH_REFRESH_COOKIE_SECURE=true`. Там, где
+SameSite не защищает (при `none` cookie уходит с любого сайта), защита перенесена
+на проверку источника запроса в `refresh`/`logout`: `Origin` сверяется с
+`CORS_ORIGINS` (нормализация `scheme://host[:port]`), при его отсутствии
+принимается только доверенный `Sec-Fetch-Site`; иначе — 403 **до** ревокации
+(чужой сайт не может разлогинить пользователя). При `SameSite=Lax/Strict`
+проверка не выполняется — поведение прежнее. Разные сайты при `SameSite != none`
+по-прежнему валят старт (F-1: защита от тихой поломки refresh).
+Тесты: `backend/tests/test_auth_cross_origin.py`.
 
 ---
 

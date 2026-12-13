@@ -771,6 +771,19 @@
 
 ## 3. Дальше (Next)
 
+- ✅ **Кросс-origin refresh** — ветка `feat/auth-hardening` (от `e492ce6`,
+  решение владельца 16.12.2026): `SameSite=none` + `Secure` — рабочий режим,
+  а не только отказ на старте; `refresh`/`logout` проверяют `Origin` против
+  `CORS_ORIGINS` (403 на чужой, fail-closed без заголовков); CORS-проводка —
+  `adapters/api/cors.py` (credentials, явные origin'ы); разные сайты при
+  `SameSite != none` по-прежнему валят старт. Тесты —
+  `test_auth_cross_origin.py`.
+- ✅ **Вход по коду вместо токена в URL** — та же ветка: письмо несёт код из
+  6 цифр, `POST /api/auth/verify-email` принимает `{email, code}` телом,
+  старый путь по ссылке удалён; в БД HMAC-хеш кода, лимит попыток
+  `EMAIL_VERIFICATION_MAX_ATTEMPTS` (миграция `d1e2f3a4b5c6`), экран
+  `/verify-email` во фронте. Записка — `_analysis/gip_auth_hardening.md`.
+
 - ✅ **Email-подтверждение** (6.1a) — ветка `feat/email-confirmation`: поля
   `users.email_verified_at` + таблица `email_verification_tokens` (миграция
   `b8d1c6a4e2f7`), письмо через новый порт `EmailPort` (SMTP-адаптер),
@@ -1134,6 +1147,68 @@ DecisionLink), не смешиваются с 6.11a–e.
   содержит (проверяется тестом `test_sod_only_sections.py`).
 
 ## 5. Журнал (Changelog)
+
+### 16.12.2026 — два решения владельца: кросс-origin refresh и вход по коду (ветка `feat/auth-hardening`)
+
+Ветка `feat/auth-hardening` от `main` `e492ce6`. Записка —
+`_analysis/gip_auth_hardening.md`. Оба решения приняты владельцем 15.12.2026
+(«делай правильно» и «меняй UX»).
+
+**1. Кросс-origin поддержан по-настоящему (был только отказ старта, F-1).**
+
+- ✅ `SameSite` настраивается (`lax` | `none` | `strict`); `none` без `Secure`
+  по-прежнему валит старт (`validate_auth_cookie_config`).
+- ✅ Новый `adapters/api/origin_guard.py` (`ensure_trusted_origin`): при
+  `SameSite=None` `refresh`/`logout` проверяют источник — `Origin` против
+  `CORS_ORIGINS` (нормализованно) либо доверенный `Sec-Fetch-Site`; чужой
+  `Origin` и запрос без обоих заголовков → 403 **до** ревокации. При
+  `Lax/Strict` проверка не выполняется (поведение прежнее).
+- ✅ CORS-проводка вынесена в `adapters/api/cors.py` (`configure_cors`):
+  `allow_credentials=True`, только явные origin'ы; тесты поднимают ту же
+  функцию, а не копию политики.
+- ✅ Стартовая проверка добавлена: `SameSite=None` без непустых абсолютных
+  `CORS_ORIGINS` не стартует (иначе CSRF-проверять нечем). Разные сайты при
+  `SameSite != none` — громкий отказ, как и раньше (защита от тихой поломки).
+- ✅ Тесты: `test_auth_cross_origin.py` — cookie `Secure; SameSite=None`,
+  ротация при разрешённом `Origin`, 403 на чужой `Origin` (refresh и logout),
+  fail-closed без заголовков, preflight с credentials, падение старта без
+  `Secure`/без origin'ов, неизменность режима одного сайта.
+
+**2. Вход по коду вместо токена в query-URL письма.**
+
+- ✅ Письмо содержит код из 6 цифр и адрес `/verify-email`; ссылки с токеном
+  больше нет. Старый путь **удалён** (переходного периода нет: страницы
+  `/verify-email?token=` во фронте не существовало, e2e-путь был нерабочим, а
+  сканеры почты гасили одноразовый токен до пользователя).
+- ✅ `POST /api/auth/verify-email` принимает `{email, code}` телом; пара нужна
+  потому, что короткий код не уникален глобально (поиск среди выдач
+  пользователя). Ответ по-прежнему не содержит ни кода, ни токена.
+- ✅ В БД — HMAC-SHA256 от `user_id:code` с ключом
+  `EMAIL_VERIFICATION_CODE_SECRET` (пусто = `JWT_SECRET`): 6 цифр — 10^6
+  вариантов, «голый» sha256 восстанавливается офлайн. Привязка к `user_id`
+  снимает коллизии кодов разных пользователей.
+- ✅ Лимит попыток `EMAIL_VERIFICATION_MAX_ATTEMPTS` (5): атомарный инкремент
+  `attempts` (миграция `d1e2f3a4b5c6`, `email_verification_tokens.attempts`),
+  на лимите код гасится; счётчик в БД — перезапуск лимит не обнуляет.
+- ✅ Одноразовость и TTL сохранены (тот же предикат `used_at IS NULL AND
+  expires_at > now`); кулдаун перевыпуска и анти-оракул `resend` не менялись.
+- ✅ Фронт: экран `frontend/src/pages/VerifyEmailPage.tsx` (маршрут
+  `/verify-email`, публичный) — адрес + код (ввод только цифр), повторная
+  отправка, разбор 400/410/422/сети; ссылка на экран с `/login`. `tsc` и
+  `npm run build` зелёные.
+- ✅ Тесты: `test_auth_email_verification.py` переписан на код (верный/неверный/
+  протухший/повторный/чужой код, лимит попыток и блокировка, новый код после
+  блокировки, отсутствие кода и хеша в логах, отсутствие URL в письме),
+  `test_email_verification_repository.py` — попытки на реальном SQL.
+- ✅ Доки: API.md (схема входа по коду + кросс-origin поведение),
+  ARCHITECTURE.md §2.4.1, CONTEXT.md §4, TASKS.md (этот журнал), `.env.example`
+  (`EMAIL_VERIFICATION_MAX_ATTEMPTS`, `EMAIL_VERIFICATION_CODE_SECRET`).
+- ⚠️ Миграция `d1e2f3a4b5c6` применена на dev-базе (`alembic upgrade head`
+  b8d1c6a4e2f7 → d1e2f3a4b5c6, добавление колонки); база не пересоздавалась.
+- ⏳ На стенде: при реальном разделении сайтов выставить
+  `AUTH_REFRESH_COOKIE_SAMESITE=none` + `AUTH_REFRESH_COOKIE_SECURE=true` и
+  явный `CORS_ORIGINS`; письмо теперь требует `APP_PUBLIC_BASE_URL` (адрес
+  страницы ввода кода).
 
 ### 15.12.2026 — правки по вердикту аудита refresh-httponly (F-1/F-3/F-4)
 

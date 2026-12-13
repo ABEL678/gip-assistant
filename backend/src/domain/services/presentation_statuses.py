@@ -32,6 +32,12 @@
 - отсутствие статусов в протоколе — не ошибка: это «СОД ещё не присылает
   статусы», и выдумывать «А» нельзя. Молчание источника видно в интерфейсе
   как «статус не сообщён», а не как согласование.
+- статусом документа считается **только** значение поля статуса: `outcome`
+  (исход протокола) и `title` (наименование) в статус не превращаются, даже
+  если их текст читается как «согласовано» (правка по аудиту 15.12.2026);
+- статус комплекта/тома принимается **только готовым** и не зависит от порядка
+  полей в ответе СОД: распознанное состояние из поля комплекта/тома
+  приоритетно, нераспознанное значение не подменяет готовое.
 """
 
 from __future__ import annotations
@@ -233,9 +239,7 @@ def normalize_presentation_status(value: Any) -> str | None:
         or "pending" in text
     ):
         return SET_STATE_UNDER_REVIEW
-    approved = (
-        "согласован" in text or "approv" in text or "accept" in text
-    )
+    approved = "согласован" in text or "approv" in text or "accept" in text
     # «без замечаний» — прямое отрицание замечаний, проверяется раньше
     # положительной формы «с замечаниями».
     if approved and (
@@ -357,10 +361,15 @@ def _scalar_text(value: Any) -> str | None:
     return None
 
 
-def _read_entry(
-    entry: dict[str, Any]
-) -> tuple[str | None, str | None]:
+def _read_entry(entry: dict[str, Any]) -> tuple[str | None, str | None]:
     """Вытащить сырое значение статуса и имя поля из объекта документа.
+
+    Статусом считается **только** значение поля, имя которого говорит о
+    статусе. Подстановки «по смыслу» здесь нет и быть не должно: `outcome`
+    (исход предъявления) и `title` (наименование) — другие измерения, и их
+    текст, случайно похожий на «согласовано», не становится статусом
+    документа. Молчание источника обязано остаться молчанием, а не
+    превращаться в «А — согласовано без замечаний».
 
     Returns:
         Пару «сырое значение + имя поля» (оба `None` — статуса в объекте нет).
@@ -370,14 +379,6 @@ def _read_entry(
             continue
         text = _scalar_text(value)
         if text is not None:
-            return text, str(key)
-    # Имя поля не опознано — берём первое скалярное значение, которое имеет
-    # смысл статуса (терпимость к чужим именам, как у контейнера К5).
-    for key, value in entry.items():
-        text = _scalar_text(value)
-        if text is None:
-            continue
-        if normalize_presentation_status(text) is not None:
             return text, str(key)
     return None, None
 
@@ -408,8 +409,7 @@ def _document_status(
     status = normalize_presentation_status(raw)
     if status not in DOC_STATUSES:
         result.diagnostics.append(
-            f"{protocol}: статус документа {raw!r} не распознан как А/В/С — "
-            "показан как есть"
+            f"{protocol}: статус документа {raw!r} не распознан как А/В/С — показан как есть"
         )
         status = None
     return PresentationDocumentStatus(
@@ -422,16 +422,17 @@ def _document_status(
 
 
 def _looks_like_document_entry(entry: dict[str, Any]) -> bool:
-    """Похож ли объект на строку документа со статусом."""
+    """Похож ли объект на строку документа со статусом.
+
+    Признаки: явное поле статуса (по подсказке имени) и поле идентификатора.
+    Значение статуса не угадывается: объект без поля статуса документом не
+    считается, даже если какое-то его скалярное значение читается как А/В/С.
+    """
     if not isinstance(entry, dict):
         return False
     if not any(
         _scalar_text(value) is not None and _hinted(key, _STATUS_KEY_HINTS)
         for key, value in entry.items()
-    ) and not any(
-        normalize_presentation_status(_scalar_text(value)) is not None
-        for value in entry.values()
-        if _scalar_text(value) is not None
     ):
         return False
     return any(
@@ -449,9 +450,7 @@ def _collect_documents(
         if key in _EXCLUDED_ROW_KEYS:
             continue
         doc_container = _hinted(key, _DOC_KEY_HINTS)
-        if isinstance(value, list) and value and all(
-            isinstance(item, dict) for item in value
-        ):
+        if isinstance(value, list) and value and all(isinstance(item, dict) for item in value):
             entries = [item for item in value if _looks_like_document_entry(item)]
             if doc_container or len(entries) == len(value):
                 if not entries:
@@ -467,10 +466,17 @@ def _collect_documents(
                 continue
         if isinstance(value, dict):
             if doc_container:
+                # Одиночный объект документа под ключом-контейнером — это один
+                # документ, а не словарь «шифр → статус»: сначала проверяем, что
+                # объект похож на строку документа, и только иначе читаем его
+                # как mapping.
+                if _looks_like_document_entry(value):
+                    doc = _document_status(value, protocol, result)
+                    if doc is not None:
+                        result.documents.append(doc)
+                    continue
                 scalars = {
-                    k: _scalar_text(v)
-                    for k, v in value.items()
-                    if _scalar_text(v) is not None
+                    k: _scalar_text(v) for k, v in value.items() if _scalar_text(v) is not None
                 }
                 if scalars:
                     # Форма «документы: {"Д-01": "А", "Д-02": "С"}».
@@ -490,11 +496,6 @@ def _collect_documents(
                                 field=str(key),
                             )
                         )
-                    continue
-                if _looks_like_document_entry(value):
-                    doc = _document_status(value, protocol, result)
-                    if doc is not None:
-                        result.documents.append(doc)
                     continue
             if depth < MAX_NESTING and (
                 key in _WRAPPER_KEYS or doc_container or not _hinted(key, _SET_KEY_HINTS)
@@ -528,47 +529,87 @@ def _strict_set_state(value: str) -> str | None:
     return None
 
 
-def _collect_set_status(
-    node: dict[str, Any], protocol: str, result: PresentationStatuses, depth: int = 1
+def _scan_set_candidates(
+    node: dict[str, Any],
+    depth: int,
+    ready: list[tuple[int, str, str, str]],
+    unrecognized: list[tuple[str, str]],
 ) -> None:
-    """Найти статус комплекта/тома как прислал СОД (без пересчёта)."""
-    if result.set_status is not None:
-        return
+    """Собрать поля-кандидаты состояния комплекта/тома в порядке ключей.
+
+    Args:
+        node: Объект строки протокола (или конверта) на текущей глубине.
+        depth: Текущая глубина обхода.
+        ready: Список готовых фактов: `(приоритет, поле, текст, код)`, где
+            приоритет `0` — поле именно комплекта/тома, `1` — общее имя поля.
+        unrecognized: Список `(поле, текст)` со значениями, которые не
+            распознаны как известное состояние.
+    """
     for key, value in node.items():
         if key in _EXCLUDED_ROW_KEYS:
             continue
         field_of_set = _hinted(key, _SET_KEY_HINTS)
         generic = _compact(str(key).lower()) in _GENERIC_SET_KEYS
         if isinstance(value, dict):
-            if (
-                (field_of_set or generic or key in _WRAPPER_KEYS)
-                and depth < MAX_NESTING
-            ):
-                _collect_set_status(value, protocol, result, depth + 1)
-            if result.set_status is not None:
-                return
+            if (field_of_set or generic or key in _WRAPPER_KEYS) and depth < MAX_NESTING:
+                _scan_set_candidates(value, depth + 1, ready, unrecognized)
             continue
         if not (field_of_set or generic):
             continue
         text = _scalar_text(value)
         if text is None:
             continue
-        state = normalize_presentation_status(text)
         if generic and not field_of_set:
             state = _strict_set_state(text)
             if state is None:
                 # Поле с общим именем и неоднозначным значением — не наш факт.
                 continue
-        if state not in KNOWN_SET_STATES:
-            result.diagnostics.append(
-                f"{protocol}: состояние комплекта/тома в поле {key!r} "
-                f"{text!r} не распознано — показано как есть"
-            )
-            state = None
+            ready.append((1, str(key), text, state))
+            continue
+        state = normalize_presentation_status(text)
+        if state in KNOWN_SET_STATES:
+            ready.append((0, str(key), text, state))
+        else:
+            unrecognized.append((str(key), text))
+
+
+def _collect_set_status(
+    node: dict[str, Any], protocol: str, result: PresentationStatuses, depth: int = 1
+) -> None:
+    """Принять статус комплекта/тома **как его прислал СОД** (без пересчёта).
+
+    Принимается только готовое значение: то, которое распознаётся как известное
+    состояние комплекта/тома. Порядок полей в ответе СОД на результат не
+    влияет: сначала ищется готовый факт в поле именно комплекта/тома
+    (`increment`/`комплект`/`том`/`volume`/`package`), затем — в поле с общим
+    именем (`status`/`state`) при однозначном значении. Нераспознанное
+    значение показывается с диагностикой только если готового статуса в строке
+    нет вовсе, и никогда не подменяет готовый.
+
+    «Выбора кандидатов» и вычисления наихудшего здесь нет: наихудший статус
+    комплекта считает СОД и присылает готовым — приёмник его не пересчитывает.
+    """
+    if result.set_status is not None:
+        return
+    ready: list[tuple[int, str, str, str]] = []
+    unrecognized: list[tuple[str, str]] = []
+    _scan_set_candidates(node, depth, ready, unrecognized)
+    if ready:
+        _, key, text, state = min(ready, key=lambda item: item[0])
         result.set_status = PresentationSetStatus(
-            raw_state=text, state=state, field=str(key), scope=_set_scope(key)
+            raw_state=text, state=state, field=key, scope=_set_scope(key)
         )
         return
+    if not unrecognized:
+        return
+    key, text = unrecognized[0]
+    result.diagnostics.append(
+        f"{protocol}: состояние комплекта/тома в поле {key!r} "
+        f"{text!r} не распознано — показано как есть"
+    )
+    result.set_status = PresentationSetStatus(
+        raw_state=text, state=None, field=key, scope=_set_scope(key)
+    )
 
 
 def parse_presentation_statuses(row: dict[str, Any]) -> PresentationStatuses:
@@ -587,9 +628,7 @@ def parse_presentation_statuses(row: dict[str, Any]) -> PresentationStatuses:
     """
     result = PresentationStatuses()
     if not isinstance(row, dict):
-        result.diagnostics.append(
-            "строка предъявления не является объектом: статусы не прочитаны"
-        )
+        result.diagnostics.append("строка предъявления не является объектом: статусы не прочитаны")
         return result
     protocol = _protocol_label(row)
     _collect_documents(row, protocol, result)

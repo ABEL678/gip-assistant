@@ -10,8 +10,10 @@
 Здесь закреплено: (а) три финальных статуса документа распознаются, в том числе
 кириллицей и словесными формами; (б) два промежуточных состояния комплекта
 распознаются; (в) неопознанное значение — диагностика, а не падение и не
-подмена; (г) отсутствие статусов не превращается в «А»; (д) статус комплекта
-из СОД не пересчитывается по документам.
+подмена; (г) отсутствие статусов не превращается в «А»; (д) `outcome` и `title`
+статусом не становятся, одиночный документ читается как один, а готовый статус
+комплекта из СОД не теряется из-за порядка полей; (е) статус комплекта из СОД
+не пересчитывается по документам.
 """
 
 from __future__ import annotations
@@ -210,7 +212,80 @@ def test_outcome_field_is_not_taken_as_set_status():
 
 
 # ----------------------------------------------------------------------
-# (д) связка с разбором конверта К5 и выдачей в интерфейс
+# (д) чужие поля статусом не становятся (правка по аудиту: C-1, B-1, B-2)
+# ----------------------------------------------------------------------
+
+
+def test_outcome_in_document_entry_is_not_a_status():
+    """`outcome` записи документа — другое измерение: «А» из него не выводится."""
+    row = _row(
+        outcome="accepted",
+        documents=[{"external_id": "DOC-1", "outcome": "accepted"}],
+    )
+    statuses = parse_presentation_statuses(row)
+    assert statuses.documents == []
+    assert statuses.has_any is False
+    assert any("без распознаваемых статусов" in note for note in statuses.diagnostics)
+
+
+def test_title_in_document_entry_is_not_a_status():
+    """Наименование документа («Согласование АР») статусом не становится."""
+    row = _row(documents=[{"external_id": "DOC-1", "title": "Согласование АР"}])
+    statuses = parse_presentation_statuses(row)
+    assert statuses.documents == []
+    assert any("без распознаваемых статусов" in note for note in statuses.diagnostics)
+
+
+def test_document_status_field_wins_over_title_text():
+    """При наличии явного поля статуса берётся оно, а не текст наименования."""
+    row = _row(documents=[{"external_id": "DOC-1", "status": "С", "title": "Согласование АР"}])
+    statuses = parse_presentation_statuses(row)
+    assert len(statuses.documents) == 1
+    doc = statuses.documents[0]
+    assert doc.status == DOC_STATUS_NOT_APPROVED
+    assert doc.field == "status"
+    assert doc.title == "Согласование АР"
+    assert statuses.diagnostics == []
+
+
+def test_single_document_object_under_document_key_is_one_document():
+    """Одиночный объект под ключом `document` — один документ, не «шифр→статус»."""
+    row = _row(document={"external_id": "DOC-1", "status": "A", "title": "АР"})
+    statuses = parse_presentation_statuses(row)
+    assert len(statuses.documents) == 1
+    doc = statuses.documents[0]
+    assert doc.external_id == "DOC-1"
+    assert doc.status == DOC_STATUS_APPROVED
+    assert doc.title == "АР"
+    assert statuses.diagnostics == []
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"increment_status": "в работе", "комплект_статус": "C"},
+        {"комплект_статус": "C", "increment_status": "в работе"},
+    ],
+)
+def test_ready_set_status_wins_regardless_of_field_order(overrides):
+    """Готовый статус комплекта из СОД не теряется из-за порядка полей."""
+    statuses = parse_presentation_statuses(_row(**overrides))
+    assert statuses.set_status is not None
+    assert statuses.set_status.state == DOC_STATUS_NOT_APPROVED
+    assert statuses.set_status.field == "комплект_статус"
+    assert statuses.set_status.recognized is True
+
+
+def test_generic_status_field_does_not_beat_ready_set_status():
+    """Общее имя `status` не перебивает готовое состояние комплекта."""
+    statuses = parse_presentation_statuses(_row(status="accepted", комплект_статус="C"))
+    assert statuses.set_status is not None
+    assert statuses.set_status.state == DOC_STATUS_NOT_APPROVED
+    assert statuses.set_status.field == "комплект_статус"
+
+
+# ----------------------------------------------------------------------
+# (е) связка с разбором конверта К5 и выдачей в интерфейс
 # ----------------------------------------------------------------------
 
 

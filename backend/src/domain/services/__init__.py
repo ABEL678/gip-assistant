@@ -65,6 +65,11 @@ from backend.src.domain.services.spine_outbox_service import SpineOutboxService
 from backend.src.domain.services.spine_sync_service import SpineSyncService
 from backend.src.domain.services.stop_flag_service import StopFlagService
 from backend.src.domain.services.task_service import TaskService
+from backend.src.domain.services.verdict_staleness import (
+    changed_data_fields,
+    evidence_fields_for_goal,
+    verdict_after_evidence_change,
+)
 
 __all__ = [
     "ActionService",
@@ -115,5 +120,8 @@ __all__ = [
     "SpineSyncService",
     "StopFlagService",
     "TaskService",
+    "changed_data_fields",
     "ensure_project_sections",
+    "evidence_fields_for_goal",
+    "verdict_after_evidence_change",
 ]

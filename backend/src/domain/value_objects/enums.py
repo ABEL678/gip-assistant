@@ -436,6 +436,9 @@ class VerificationStatus(StrEnum):
     NOT_CONFIRMED = "not_confirmed"  # Не соответствует (есть доказательство обратного)
     REQUIRES_CHECK = "requires_check"  # Требует проверки (данных достаточно, вывод не авто)
     NO_DATA = "no_data"  # Нет данных (сигнал к RFI, не ошибка)
+    # Изменено молча: доказательство изменилось без уведомления (DOMAIN.md §4.4.1).
+    # «Не "нет данных" и не "не соответствует" — сигнал к остановке и выяснению».
+    CHANGED_SILENTLY = "changed_silently"
 
 
 class ChangeStatus(StrEnum):

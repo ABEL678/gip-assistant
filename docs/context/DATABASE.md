@@ -1157,7 +1157,7 @@ UPDATE tasks SET status = NULL WHERE id = '<id из шага 1>';
 | DecisionLinkType | sequential, parallel, nested | decision_links.link_type |
 | ProjectStandardType | deadline, composition, format | project_standards.type |
 | RevisionDecisionType | accepted, accepted_with_frame, remark, rejected, moved, deadline | revision_decisions.decision |
-| VerificationStatus | confirmed, not_confirmed, requires_check, no_data | goals.verification_status |
+| VerificationStatus | confirmed, not_confirmed, requires_check, no_data, **changed_silently** | goals.verification_status |
 | XMLDocumentStatus | DRAFT, GENERATED, VALIDATED, INVALID, EXPORTED | xml_documents (план) |
 | DocumentKind | ПД, РД | домен (value_objects/document.py) |
 | DocPartType | ТЧ, ГЧ | домен (value_objects/document.py) |
@@ -1272,8 +1272,11 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `f3c4d5e6a7b8` | enum `spine_contract` += `K6` (пакет Г11, §3.7): журнал вызовов и очередь учатся «заданию сверху». Откат пересоздаёт тип без `K6` и **отказывает**, если строки с `K6` уже есть | 2026-12-14 |
 | `7c1d9e3a5b02` | `spine_assignment` (пакет Г11, правки по аудиту): новая таблица замороженного факта задания + PG-типы `assignment_kind`/`assignment_outcome` | 2026-12-14 |
 | `8d4b2f7c1a90` | признаки задания (зеркало К0, §3.1/§3.2): PG-типы `object_type_source` (`sod`/`gip`), `section_origin` (`preset`/`manual`/`assigned`) + nullable `projects.object_type_source`, `project_sections.origin`/`assigned_by_label`/`assigned_at`. Данные не заполняются (СОД пришлёт pull'ом). Откат снимает колонки и типы | 2026-12-15 |
+| `a7c1e9d4b2f8` | enum `verification_status` += `changed_silently` (агент-валидатор, DOMAIN.md §4.4.1, §2.45): пятый статус проверки — «изменено молча». `ALTER TYPE ... ADD VALUE IF NOT EXISTS` в autocommit-блоке, идемпотентно. Откат no-op: PostgreSQL не умеет удалять значение enum | 2026-12-16 |
 
-**Голова:** `b8d1c6a4e2f7` (задача 6.1a; до неё `a4d5e6f7b8c9`, `03c835e43eef`,
+**Голова:** `a7c1e9d4b2f8` (агент-валидатор, 16.12.2026: `verification_status`
++= `changed_silently`). До неё — `e2f3a4b5c6d7` (`k4_data_state_in_stage_progress`),
+далее `b8d1c6a4e2f7` (задача 6.1a; до неё `a4d5e6f7b8c9`, `03c835e43eef`,
 `848492512dbf` — в таблицу выше не внесены). Ревизия переноса старых кодов `c4e6a8b0d2f4`
 **удалена** (15.12.2026): по решению владельца от 14.12.2026 старые данные ГИП не
 переносятся, база пересоздаётся, архивов нет, СОД — единственный источник
@@ -1829,3 +1832,31 @@ used_at IS NULL AND expires_at > now RETURNING user_id`; повтор и про�
 **Уборка:** при каждой выдаче удаляются строки с `expires_at < now -
 EMAIL_VERIFICATION_TOKEN_RETENTION_DAYS` (по умолчанию 30 суток) — живые
 токены предикат не задевает.
+
+## 2.45. verification_status += changed_silently (агент-валидатор, миграция `a7c1e9d4b2f8`)
+
+**Что.** PG-тип `verification_status` (`goals.verification_status`) получает
+пятое значение `changed_silently` — «изменено молча» (`DOMAIN.md` §4.4.1:
+«есть изменение, но смежник **не** уведомил; это не "нет данных" и не
+"не соответствует" — сигнал к остановке и выяснению»).
+
+**Зачем.** До шага в перечислении было четыре значения, поэтому документированное
+правило «изменено молча ≠ принято» было **невыразимо**: правка вводной меняла
+`Premise.data` (доказательство), а `goals.verification_status` оставался
+`confirmed` — вердикт залипал.
+
+**Как.** `ALTER TYPE verification_status ADD VALUE IF NOT EXISTS 'changed_silently'`
+в `autocommit_block()` (PostgreSQL не разрешает `ADD VALUE` в транзакции на части
+версий). Шаг идемпотентен, существующие строки не меняются, индекс
+`idx_goals_verification_status` не пересоздаётся.
+
+**Данные.** Backfill не нужен: новые значения появляются только при пересмотре
+вердикта правилом `verdict_staleness.verdict_after_evidence_change`
+(`backend/src/domain/services/verdict_staleness.py`), которое вызывается из
+`PremiseService.update()` / `.delete()`.
+
+**Откат — no-op.** PostgreSQL не поддерживает удаление значения enum; возврат к
+четырём значениям возможен только пересозданием типа, и строки с
+`changed_silently` пришлось бы переводить вручную. Это осознанное решение:
+шаг additive.
+

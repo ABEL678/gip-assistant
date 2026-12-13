@@ -55,19 +55,18 @@ class AuthUserProfileRead(AuthUserRead):
     telegram_id: int | None = None
 
 
-class TokenRead(BaseModel):
-    """Ответ логина/refresh: access + refresh + пользователь."""
+class AccessTokenRead(BaseModel):
+    """Ответ login/refresh: только access + пользователь.
+
+    Refresh-токена здесь нет и не будет: он уходит исключительно в
+    httpOnly-cookie (`Set-Cookie`). Тело ответа читается JS, поэтому
+    появление `refresh_token` в JSON — регресс (проверяется тестом
+    `test_auth_refresh_cookie.py`).
+    """
 
     access_token: str
-    refresh_token: str
     token_type: str = "bearer"
     user: AuthUserRead
-
-
-class RefreshRequest(BaseModel):
-    """Тело POST /api/auth/refresh и /api/auth/logout."""
-
-    refresh_token: str
 
 
 class VerifyEmailRequest(BaseModel):

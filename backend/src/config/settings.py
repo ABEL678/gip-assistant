@@ -44,6 +44,25 @@ class Settings(BaseSettings):
         default=30, gt=0
     )  # refresh TTL, ротация при каждом refresh
 
+    # --- Refresh в httpOnly-cookie ---
+    # Раньше refresh-токен отдавался телом ответа и хранился фронтом в
+    # localStorage (XSS читает его скриптом). Теперь он живёт только в
+    # httpOnly-cookie, а в JSON ответов его нет.
+    AUTH_REFRESH_COOKIE_NAME: str = "gip_refresh"
+    # Secure — по окружению, а не жёстко: None = авто (True при APP_ENV=prod).
+    # Явное значение в .env стенда переопределяет авто (стенд без TLS).
+    AUTH_REFRESH_COOKIE_SECURE: bool | None = None
+    # SameSite по фактической топологии: фронт и API отдаются с одного хоста
+    # (Vite-прокси в dev, Nginx в prod) → "lax". "none" допустим только
+    # вместе с Secure=True (иначе браузер cookie отбрасывает) и нужен лишь
+    # при реальном разделении origin'ов — см. записку в _analysis.
+    AUTH_REFRESH_COOKIE_SAMESITE: str = "lax"
+    # Path ограничен auth-роутером: cookie уходит только на refresh/logout
+    # (и login, который её выдаёт), а не на весь API.
+    AUTH_REFRESH_COOKIE_PATH: str = "/api/auth"
+    # Домен: пусто = host-only (без поддоменов).
+    AUTH_REFRESH_COOKIE_DOMAIN: str = ""
+
     # --- Auth / Gateway (шаг 4.3) ---
     # HS256-секрет сервисного токена gateway→backend.
     # Пусто = сервисная поверхность /api/agent-gateway выключена (все вызовы → 401).
@@ -139,6 +158,23 @@ class Settings(BaseSettings):
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
+    @property
+    def refresh_cookie_secure(self) -> bool:
+        """Secure для refresh-cookie: явное значение или авто по окружению."""
+        if self.AUTH_REFRESH_COOKIE_SECURE is not None:
+            return self.AUTH_REFRESH_COOKIE_SECURE
+        return self.APP_ENV == "prod"
+
+    @property
+    def refresh_cookie_samesite(self) -> str:
+        """SameSite в нижнем регистре (значение проверяется на старте)."""
+        return self.AUTH_REFRESH_COOKIE_SAMESITE.strip().lower() or "lax"
+
+    @property
+    def refresh_cookie_max_age(self) -> int:
+        """Max-Age cookie = срок жизни refresh-токена."""
+        return int(self.JWT_REFRESH_EXPIRE_DAYS * 24 * 60 * 60)
+
 
 WEAK_JWT_SECRETS = {"", "change_me", "CHANGE_ME_RANDOM_64_CHARS"}
 
@@ -184,6 +220,46 @@ def validate_email_config(
         "нерабочей вне машины разработчика",
         base or "<пусто>",
     )
+
+
+_KNOWN_SAMESITE = {"lax", "strict", "none"}
+
+
+def validate_auth_cookie_config(
+    cookie_name: str,
+    samesite: str,
+    secure: bool,
+    cors_origins: list[str],
+) -> None:
+    """Fail-fast: refresh-cookie должна доехать до браузера и не течь.
+
+    Проверяются три условия, каждое из которых браузер трактует молча:
+    - имя cookie непустое (иначе исключение на первом же ответе login);
+    - `SameSite=None` без `Secure` браузер отбрасывает — cookie просто не
+      появится, а вход будет «мигать» без единой ошибки в логах;
+    - `CORS_ORIGINS=*` несовместим с `allow_credentials=True` (браузер
+      отвергает ответ с `Access-Control-Allow-Origin: *` при учётных данных),
+      поэтому origin'ы фронта перечисляются явно.
+    """
+    if not cookie_name.strip():
+        raise RuntimeError(
+            "AUTH_REFRESH_COOKIE_NAME пуст: refresh-cookie не будет выставляться"
+        )
+    if samesite not in _KNOWN_SAMESITE:
+        raise RuntimeError(
+            f"AUTH_REFRESH_COOKIE_SAMESITE={samesite!r}: допустимо "
+            f"{sorted(_KNOWN_SAMESITE)}"
+        )
+    if samesite == "none" and not secure:
+        raise RuntimeError(
+            "SameSite=None требует AUTH_REFRESH_COOKIE_SECURE=true: иначе "
+            "браузер отбросит refresh-cookie"
+        )
+    if "*" in cors_origins:
+        raise RuntimeError(
+            "CORS_ORIGINS не может быть '*': refresh-cookie отправляется с "
+            "credentials, браузер требует явный origin фронта"
+        )
 
 
 @lru_cache

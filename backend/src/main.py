@@ -40,7 +40,11 @@ from backend.src.adapters.api.routes import (
     tasks_router,
 )
 from backend.src.bootstrap import get_container
-from backend.src.config import validate_email_config, validate_jwt_secret
+from backend.src.config import (
+    validate_auth_cookie_config,
+    validate_email_config,
+    validate_jwt_secret,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -57,6 +61,13 @@ validate_jwt_secret(settings.APP_ENV, settings.JWT_SECRET)
 validate_email_config(
     settings.APP_ENV, settings.APP_PUBLIC_BASE_URL, settings.SMTP_HOST
 )
+# Refresh-cookie (httpOnly) должна доехать до браузера: SameSite/Secure/CORS.
+validate_auth_cookie_config(
+    settings.AUTH_REFRESH_COOKIE_NAME,
+    settings.refresh_cookie_samesite,
+    settings.refresh_cookie_secure,
+    settings.cors_origins_list,
+)
 
 app = FastAPIOffline(
     title=settings.APP_NAME,
@@ -70,6 +81,9 @@ app = FastAPIOffline(
 
 app.add_middleware(
     CORSMiddleware,
+    # Явный список origin'ов фронта (не "*"): allow_credentials=True нужен
+    # для refresh-cookie, а с credentials браузер отвергает "*".
+    # Проверка на старте — `validate_auth_cookie_config` в config.
     allow_origins=settings.cors_origins_list,
     allow_credentials=True,
     allow_methods=["*"],

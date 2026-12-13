@@ -1304,16 +1304,35 @@ SMTP **не отменяет** регистрацию: ответ всё рав�
 
 ### POST /api/auth/login
 
-**Описание:** вход по email и паролю, выдаёт пару access + refresh.
+**Описание:** вход по email и паролю. Access-токен — в теле, **refresh — только
+в httpOnly-cookie** (`Set-Cookie`).
 
 **Тело:**
     {"email": "ivan@example.com", "password": "secret123"}
 
 **Ответ 200:**
-    {"access_token": "<jwt>", "refresh_token": "<jwt>", "token_type": "bearer", "user": {"id": "...", "name": "Иван", "email": "ivan@example.com", "role": "OBSERVER", "is_admin": false}}
+    {"access_token": "<jwt>", "token_type": "bearer", "user": {"id": "...", "name": "Иван", "email": "ivan@example.com", "role": "OBSERVER", "is_admin": false}}
+
+**Заголовок `Set-Cookie`** (единственный носитель refresh-токена):
+
+    gip_refresh=<jwt>; HttpOnly; Secure; SameSite=Lax; Path=/api/auth; Max-Age=2592000
+
+Атрибуты задаются настройками, а не кодом: `AUTH_REFRESH_COOKIE_NAME` (имя),
+`AUTH_REFRESH_COOKIE_SECURE` (`null` = авто: `true` при `APP_ENV=prod`),
+`AUTH_REFRESH_COOKIE_SAMESITE` (`lax` — фактическая топология «один origin»:
+Vite-прокси в dev, Nginx в prod), `AUTH_REFRESH_COOKIE_PATH` (`/api/auth` —
+cookie уходит только на auth-роуты), `AUTH_REFRESH_COOKIE_DOMAIN` (пусто =
+host-only), `Max-Age` = `JWT_REFRESH_EXPIRE_DAYS × 86400`. Согласованность
+(SameSite=None без Secure, `CORS_ORIGINS=*`) проверяется на старте —
+`validate_auth_cookie_config`, приложение не поднимется.
+
+**Со стороны клиента:** запросы к API идут с `credentials: 'include'` (фронт —
+`withCredentials: true` в `frontend/src/api/client.ts`); CORS обязан отдавать
+явный `Access-Control-Allow-Origin` фронта, а не `*`.
 
 **Ошибки:** 401 — неверный email/пароль, пустой хэш пароля (telegram-пользователь)
-или неактивный пользователь; detail всегда одинаковый.
+или неактивный пользователь; detail всегда одинаковый. При ошибке cookie не
+выставляется.
 
 ### GET /api/auth/me
 
@@ -1328,23 +1347,35 @@ SMTP **не отменяет** регистрацию: ответ всё рав�
 
 **Модель токена:** access — `{"sub": "<user_id>", "jti": ..., "iat": ..., "exp": ..., "type": "access"}`,
 TTL **15 минут** (`JWT_EXPIRE_MINUTES`); refresh — `type=refresh`,
-TTL **30 дней** (`JWT_REFRESH_EXPIRE_DAYS`), одноразовый (ротация).
-Алгоритм — `JWT_ALG` (HS256), секрет — `JWT_SECRET`. В prod при пустом
+TTL **30 дней** (`JWT_REFRESH_EXPIRE_DAYS`), одноразовый (ротация), передаётся
+**только cookie**. Алгоритм — `JWT_ALG` (HS256), секрет — `JWT_SECRET`. В prod при пустом
 секрете, плейсхолдере (`change_me`/`CHANGE_ME_RANDOM_64_CHARS`) или длине
 < 32 символов приложение не стартует (fail-fast в `main.py`).
 
 ### POST /api/auth/refresh
 
-**Описание:** обмен refresh-токена на новую пару; старый refresh одноразовый
-(атомарная ротация). Тело: `{"refresh_token": "..."}`. Ответ 200 — как у
-login, с новым `refresh_token`. 401 — битый/просроченный/использованный токен
-(detail «Требуется повторный вход»).
+**Описание:** обмен refresh-cookie на новый access; cookie ротируется
+(атомарная ротация, старый jti гасится в `revoked_tokens`).
+
+**Тела у запроса нет** — единственный источник токена — cookie `gip_refresh`
+(Path `/api/auth`). Токен из JSON игнорируется: запрос с валидным
+`{"refresh_token": ...}` и без cookie даёт 401.
+
+**Ответ 200:** `{"access_token": "<jwt>", "token_type": "bearer", "user": {...}}`
++ `Set-Cookie` с новым refresh. `refresh_token` в теле **отсутствует** —
+это инвариант (тест `backend/tests/test_auth_refresh_routes.py`).
+
+**Ошибки:** 401 — cookie нет, токен битый/просроченный/использованный
+(detail «Требуется повторный вход», одинаковый для всех случаев).
 
 ### POST /api/auth/logout
 
-**Описание:** ревокация refresh-токена. Тело: `{"refresh_token": "..."}`.
-Ответ всегда 204 (идемпотентно), в т.ч. для невалидного/просроченного токена —
-без oracle.
+**Описание:** гасит refresh-cookie (`Max-Age=0`, те же Path/Domain) и
+серверную запись токена (`revoked_tokens`). Тела нет.
+
+**Ответ всегда 204** (идемпотентно), в т.ч. без cookie и для
+невалидного/просроченного токена — без oracle. Cookie гасится в любом случае:
+клиент не остаётся с «вечной» нерабочей cookie.
 
 **Не входит в 6.1:** сброс пароля (см. `TASKS.md` §3). Подтверждение email —
 шаг 6.1a, см. ниже.

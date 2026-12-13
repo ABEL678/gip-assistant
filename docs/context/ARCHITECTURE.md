@@ -268,6 +268,22 @@ rfis, actions/cross-tasks, projects, import (Excel), agents, matrix, tasks
 (изоляция переедет на членство в проекте отдельным шагом). Матрица — ролевой
 слой поверх существующей изоляции.
 
+### 2.4.1. Где живёт refresh-токен (httpOnly-cookie)
+
+| Что | Где | Почему |
+|---|---|---|
+| access-токен | память модуля `frontend/src/auth/session.ts` | не переживает F5 — украсть из хранилища нельзя |
+| refresh-токен | httpOnly-cookie `gip_refresh` | JS его не читает: XSS не уносит долгоживущий токен |
+| атрибуты cookie | `backend/src/adapters/api/auth_cookies.py` (единственная точка) + `Settings` | login/refresh/logout не могут задать их по-разному |
+| проверка конфигурации | `validate_auth_cookie_config` в `main.py` (fail-fast) | SameSite=None без Secure и `CORS_ORIGINS=*` браузер ломает молча |
+
+Слой: `adapters/api` (FastAPI `Response`/`Request`), домен о cookie не знает —
+`AuthService` по-прежнему принимает строку refresh-токена и ротирует её в
+`revoked_tokens`. `Path=/api/auth` ограничивает отправку cookie auth-роутами;
+`Max-Age` = срок жизни refresh-токена. В JSON-ответах (`AccessTokenRead`)
+refresh-токена нет — инвариант держит `backend/tests/test_auth_refresh_routes.py`.
+Следствие для клиента: `withCredentials: true` и явный CORS-origin (не `*`).
+
 ---
 
 ## 3. DI (Dependency Injection)

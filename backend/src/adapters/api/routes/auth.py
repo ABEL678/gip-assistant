@@ -1,36 +1,46 @@
 """Роуты аутентификации (каркас Auth, веха 6).
 
 POST /api/auth/register            — регистрация по email и паролю
-POST /api/auth/login               — вход, выдаёт JWT access-токен
+POST /api/auth/login               — вход: access в теле, refresh в httpOnly-cookie
+POST /api/auth/refresh             — ротация refresh из cookie, access в теле
+POST /api/auth/logout              — гашение cookie и записи refresh
 GET  /api/auth/me                  — текущий пользователь (Bearer-токен)
 POST /api/auth/verify-email        — подтверждение email по токену (6.1a)
 POST /api/auth/resend-verification — повторная отправка письма (6.1a)
+
+Refresh-токен в JSON не попадает никогда: только `Set-Cookie` (httpOnly),
+см. `adapters/api/auth_cookies.py`.
 
 Каркас: остальные эндпоинты публичны до вехи 6.
 """
 
 import logging
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy.exc import IntegrityError
 
+from backend.src.adapters.api.auth_cookies import (
+    clear_refresh_cookie,
+    read_refresh_cookie,
+    set_refresh_cookie,
+)
 from backend.src.adapters.api.dependencies import (
     AuthServiceDep,
     CurrentUserDep,
     EmailVerificationServiceDep,
     PasswordHasherDep,
+    SettingsDep,
     TokenServiceDep,
     UserRepoDep,
 )
 from backend.src.application.dto.auth import (
+    AccessTokenRead,
     AuthUserProfileRead,
     AuthUserRead,
     EmailVerificationRead,
     LoginRequest,
-    RefreshRequest,
     RegisterRequest,
     ResendVerificationRequest,
-    TokenRead,
     VerifyEmailRequest,
 )
 from backend.src.domain.entities.user import User
@@ -51,6 +61,9 @@ _INVALID_CREDENTIALS = "Неверный email или пароль"
 _EMAIL_TAKEN = "Пользователь с таким email уже зарегистрирован"
 _INVALID_VERIFICATION = "Ссылка недействительна или уже использована"
 _EXPIRED_VERIFICATION = "Срок действия ссылки истёк"
+# Единый detail для «нет cookie» и «cookie недействительна»: не раскрывает,
+# был ли токен вообще (тот же принцип, что у логина).
+_REFRESH_REQUIRED = "Требуется повторный вход"
 
 
 @router.post(
@@ -102,7 +115,7 @@ async def register(
 
 @router.post(
     "/login",
-    response_model=TokenRead,
+    response_model=AccessTokenRead,
     summary="Вход по email и паролю",
 )
 async def login(
@@ -110,7 +123,15 @@ async def login(
     user_repo: UserRepoDep,
     password_hasher: PasswordHasherDep,
     token_service: TokenServiceDep,
-) -> TokenRead:
+    response: Response,
+    app_settings: SettingsDep,
+) -> AccessTokenRead:
+    """Вход: access-токен — в теле, refresh — в httpOnly-cookie.
+
+    Повторный вход выставляет новую cookie (старая запись refresh в БД
+    остаётся живой до TTL — она одноразовая и будет погашена при первом
+    использовании/ротации).
+    """
     user = await user_repo.get_by_email(str(payload.email))
     if (
         user is None
@@ -124,9 +145,11 @@ async def login(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    return TokenRead(
+    set_refresh_cookie(
+        response, token_service.create_refresh_token(user.id), app_settings
+    )
+    return AccessTokenRead(
         access_token=token_service.create_access_token(user.id),
-        refresh_token=token_service.create_refresh_token(user.id),
         token_type="bearer",
         user=AuthUserRead.model_validate(user, from_attributes=True),
     )
@@ -134,24 +157,39 @@ async def login(
 
 @router.post(
     "/refresh",
-    response_model=TokenRead,
-    summary="Обновить пару токенов (ротация refresh)",
+    response_model=AccessTokenRead,
+    summary="Обновить access по refresh-cookie (ротация)",
 )
 async def refresh(
-    payload: RefreshRequest,
+    request: Request,
+    response: Response,
     auth_service: AuthServiceDep,
-) -> TokenRead:
+    app_settings: SettingsDep,
+) -> AccessTokenRead:
+    """Обменять refresh-cookie на новый access; cookie ротируется.
+
+    Тела у запроса нет: единственный источник refresh-токена — cookie
+    (Path ограничен auth-роутером). Старый токен гасится атомарно
+    (`revoke_if_absent`), повторное использование даёт 401.
+    """
+    token = read_refresh_cookie(request, app_settings)
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=_REFRESH_REQUIRED,
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     try:
-        issued = await auth_service.refresh(payload.refresh_token)
+        issued = await auth_service.refresh(token)
     except InvalidTokenError as err:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Требуется повторный вход",
+            detail=_REFRESH_REQUIRED,
             headers={"WWW-Authenticate": "Bearer"},
         ) from err
-    return TokenRead(
+    set_refresh_cookie(response, issued.refresh_token, app_settings)
+    return AccessTokenRead(
         access_token=issued.access_token,
-        refresh_token=issued.refresh_token,
         token_type="bearer",
         user=AuthUserRead.model_validate(issued.user, from_attributes=True),
     )
@@ -160,13 +198,23 @@ async def refresh(
 @router.post(
     "/logout",
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="Выход с ревокацией refresh",
+    summary="Выход: гашение refresh-cookie и записи в БД",
 )
 async def logout(
-    payload: RefreshRequest,
+    request: Request,
+    response: Response,
     auth_service: AuthServiceDep,
+    app_settings: SettingsDep,
 ) -> None:
-    await auth_service.logout(payload.refresh_token)
+    """Погасить cookie и серверную запись refresh. Ответ всегда 204.
+
+    Cookie гасится даже при отсутствии/невалидности токена: клиент не должен
+    остаться с «вечной» нерабочей cookie, а 204 не даёт oracle «был ли токен».
+    """
+    token = read_refresh_cookie(request, app_settings)
+    if token:
+        await auth_service.logout(token)
+    clear_refresh_cookie(response, app_settings)
 
 
 @router.get(

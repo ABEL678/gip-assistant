@@ -1,7 +1,8 @@
 """RfiProposalService — правила вывода RFI (spec_week_4.md §6).
 
 Система предлагает — ГИП утверждает (DOMAIN.md §2).
-2 правила: decision_без_ид, rfi_просрочен.
+3 правила: decision_без_ид, rfi_просрочен, goal_без_данных
+(«когда данных нет»: вердикт валидатора `NO_DATA`, Веха 1).
 Поверх правил — серверная дедупликация уже обработанных источников.
 """
 
@@ -11,12 +12,19 @@ from uuid import NAMESPACE_DNS, UUID, uuid5
 
 from backend.src.application.dto.rfi import RfiProposal
 from backend.src.domain.entities.decision import Decision
+from backend.src.domain.entities.goal import Goal
 from backend.src.domain.entities.task import Task
 from backend.src.domain.ports.repositories import (
     DecisionRepository,
+    GoalRepository,
     RfiRepository,
 )
-from backend.src.domain.value_objects.enums import DecisionState, RfiState
+from backend.src.domain.value_objects.enums import (
+    DecisionState,
+    GoalState,
+    RfiState,
+    VerificationStatus,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -30,19 +38,25 @@ TERMINAL_RFI_STATES = frozenset({RfiState.CLOSED, RfiState.REGISTERED})
 class RfiProposalService:
     """Сервис предложений RFI.
 
-    Прогоняет решения и RFI проекта через правила и агрегирует результаты.
+    Прогоняет решения, цели и RFI проекта через правила и агрегирует результаты.
     Не сохраняет в БД — возвращает эфемерный список предложений.
     Дедупликация: источник с открытым RFI и уже эскалированный RFI
     повторно не предлагаются (без поля processed_at).
+
+    Правило «когда данных нет» не прогоняет валидатор повторно: оно читает
+    уже сохранённый вердикт `Goal.verification_status` (DOMAIN.md §4.4.1,
+    `RuleBasedGoalValidator`), поэтому второго валидатора нет.
     """
 
     def __init__(
         self,
         decision_repo: DecisionRepository,
         rfi_repo: RfiRepository,
+        goal_repo: GoalRepository,
     ) -> None:
         self._decision_repo = decision_repo
         self._rfi_repo = rfi_repo
+        self._goal_repo = goal_repo
 
     async def propose_rfis(self, project_id: UUID) -> list[RfiProposal]:
         """Предложить RFI для проекта.
@@ -52,6 +66,8 @@ class RfiProposalService:
            нет связанных Premise, created_at > N дней назад.
         2. rfi_просрочен — Task is_rfi=true, rfi_due_date < today,
            rfi_state NOT IN (closed, registered).
+        3. goal_без_данных — Goal.verification_status == no_data
+           (вердикт агента-валидатора) и Goal не отменена.
 
         Args:
             project_id: UUID проекта.
@@ -63,11 +79,13 @@ class RfiProposalService:
         overdue_rfis = await self._rfi_repo.list_overdue(
             date.today(), project_id
         )
+        goals = await self._goal_repo.list_by_project(project_id)
 
         logger.info(
-            "Proposing rfis for project %s: %d decisions, %d overdue",
+            "Proposing rfis for project %s: %d decisions, %d goals, %d overdue",
             project_id,
             len(decisions),
+            len(goals),
             len(overdue_rfis),
         )
 
@@ -78,13 +96,19 @@ class RfiProposalService:
         for task in overdue_rfis:
             proposals.extend(self._rule_rfi_overdue(task))
 
+        for goal in goals:
+            proposals.extend(self._rule_goal_without_data(goal))
+
         proposals = await self._deduplicate(project_id, proposals)
 
         # Детерминированные id для UI-ключей
         ns = uuid5(NAMESPACE_DNS, "gip-assistant-rfi-proposals")
         for p in proposals:
             if p.id is None:
-                seed = f"{p.rule}:{p.formulation}:{p.existing_rfi_id}"
+                seed = (
+                    f"{p.rule}:{p.formulation}:{p.existing_rfi_id}"
+                    f":{p.reason_decision_id}:{p.reason_goal_id}"
+                )
                 p.id = uuid5(ns, seed)
 
         logger.info(
@@ -101,8 +125,9 @@ class RfiProposalService:
     ) -> list[RfiProposal]:
         """Убрать предложения, которые уже обработаны.
 
-        - create — если по тому же источнику (Decision) уже есть открытый RFI
-          (rfi_state не в TERMINAL_RFI_STATES; None считается открытым);
+        - create — если по тому же источнику (Decision или Goal) уже есть
+          открытый RFI (rfi_state не в TERMINAL_RFI_STATES; None считается
+          открытым);
         - escalate — если RFI уже эскалирован (предложение обработано).
         """
         project_rfis = await self._rfi_repo.list_rfis_by_project(project_id)
@@ -111,6 +136,15 @@ class RfiProposalService:
             rfi.rfi_cause_decision_id
             for rfi in project_rfis
             if rfi.rfi_cause_decision_id is not None
+            and (
+                rfi.rfi_state is None
+                or rfi.rfi_state not in TERMINAL_RFI_STATES
+            )
+        }
+        open_cause_goal_ids = {
+            rfi.rfi_cause_goal_id
+            for rfi in project_rfis
+            if rfi.rfi_cause_goal_id is not None
             and (
                 rfi.rfi_state is None
                 or rfi.rfi_state not in TERMINAL_RFI_STATES
@@ -127,6 +161,11 @@ class RfiProposalService:
             if (
                 proposal.action == "create"
                 and proposal.reason_decision_id in open_cause_decision_ids
+            ):
+                continue
+            if (
+                proposal.action == "create"
+                and proposal.reason_goal_id in open_cause_goal_ids
             ):
                 continue
             if (
@@ -207,5 +246,40 @@ class RfiProposalService:
                 reason_decision_id=None,
                 existing_rfi_id=task.id,
                 rfi_due_date=None,
+            )
+        ]
+
+    def _rule_goal_without_data(self, goal: Goal) -> list[RfiProposal]:
+        """Правило 3 — goal_без_данных («RFI-предложение, когда данных нет»).
+
+        Признак «данных нет» не вычисляется заново: берётся сохранённый
+        вердикт агента-валидатора `Goal.verification_status == no_data`
+        (`RuleBasedGoalValidator`, DOMAIN.md §4.4.1: «нет данных — сигнал
+        к RFI»). Отменённая цель RFI не порождает.
+        """
+        if goal.verification_status != VerificationStatus.NO_DATA:
+            return []
+        if goal.state == GoalState.CANCELLED:
+            return []
+
+        return [
+            RfiProposal(
+                id=None,
+                action="create",
+                rule="goal_без_данных",
+                formulation=f"Запросить ИД для цели: {goal.formulation}",
+                rationale=(
+                    "Валидатор: по цели нет доказанных данных (статус"
+                    " «нет данных», no_data) — не хватает вводных с"
+                    " владельцем. RFI запросит недостающие ИД."
+                    " Вердикт виден в проверке цели; RFI создаётся"
+                    " подтверждением этого предложения (кнопка «Создать»)"
+                    " либо вручную на странице RFI проекта."
+                ),
+                reason_decision_id=None,
+                reason_goal_id=goal.id,
+                existing_rfi_id=None,
+                rfi_due_date=date.today()
+                + timedelta(days=RFI_DUE_DATE_DELTA_DAYS),
             )
         ]

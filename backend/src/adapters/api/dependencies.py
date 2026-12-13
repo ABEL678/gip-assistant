@@ -909,10 +909,12 @@ def get_rfi_service(
 def get_rfi_proposal_service(
     decision_repo: DecisionRepoDep,
     rfi_repo: RfiRepoDep,
+    goal_repo: GoalRepoDep,
 ) -> RfiProposalService:
     return RfiProposalService(
         decision_repo=decision_repo,
         rfi_repo=rfi_repo,
+        goal_repo=goal_repo,
     )
 
 

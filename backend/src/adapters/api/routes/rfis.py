@@ -62,12 +62,14 @@ async def create_rfi_from_proposal(
     payload: RfiProposalApprove,
     service: RfiServiceDep,
 ) -> RfiRead:
-    # formulation → title, rationale → description
+    # formulation → title, rationale → description; причина — ровно одна
+    # (XOR проверен в DTO `RfiProposalApprove`, домен проверит ещё раз).
     try:
         task = await service.create(
             project_id=project_id,
             title=payload.formulation,
             rfi_cause_decision_id=payload.rfi_cause_decision_id,
+            rfi_cause_goal_id=payload.rfi_cause_goal_id,
             rfi_due_date=payload.rfi_due_date,
             rfi_state=payload.rfi_state,
             description=payload.rationale,

@@ -1,4 +1,8 @@
-"""RfiProposalService — 2 правила (spec_week_4.md §6) + дедупликация."""
+"""RfiProposalService — 3 правила (spec_week_4.md §6) + дедупликация.
+
+Правило «goal_без_данных» («когда данных нет», Веха 1) читает сохранённый
+вердикт валидатора `Goal.verification_status`; второго валидатора нет.
+"""
 
 from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock
@@ -8,19 +12,51 @@ import pytest
 
 from backend.src.application.dto.rfi import RfiProposal
 from backend.src.domain.entities.decision import Decision
+from backend.src.domain.entities.goal import Goal
 from backend.src.domain.entities.task import Task
 from backend.src.domain.services.rfi_proposal_service import (
     DECISION_AGE_DAYS,
+    RFI_DUE_DATE_DELTA_DAYS,
     RfiProposalService,
+)
+from backend.src.domain.value_objects.enums import (
+    GoalState,
+    VerificationStatus,
 )
 
 
-def _service(decision_repo=None, rfi_repo=None) -> RfiProposalService:
-    """Собрать сервис; по умолчанию репозитории пустые."""
+def _service(decision_repo=None, rfi_repo=None, goal_repo=None) -> RfiProposalService:
+    """Собрать сервис; незаданные списки в репозиториях — пустые."""
     decision_repo = decision_repo or AsyncMock()
     rfi_repo = rfi_repo or AsyncMock()
-    rfi_repo.list_rfis_by_project.return_value = []
-    return RfiProposalService(decision_repo=decision_repo, rfi_repo=rfi_repo)
+    goal_repo = goal_repo or AsyncMock()
+    if not isinstance(rfi_repo.list_rfis_by_project.return_value, list):
+        rfi_repo.list_rfis_by_project.return_value = []
+    if not isinstance(goal_repo.list_by_project.return_value, list):
+        goal_repo.list_by_project.return_value = []
+    return RfiProposalService(
+        decision_repo=decision_repo,
+        rfi_repo=rfi_repo,
+        goal_repo=goal_repo,
+    )
+
+
+def _goal(
+    project_id,
+    *,
+    goal_id=None,
+    verification_status=VerificationStatus.NO_DATA,
+    state=GoalState.PLAN,
+    formulation="Разработать раздел ВК",
+) -> Goal:
+    """Цель с заданным вердиктом валидатора."""
+    return Goal(
+        project_id=project_id,
+        formulation=formulation,
+        state=state,
+        verification_status=verification_status,
+        id=goal_id or uuid4(),
+    )
 
 
 def _old_decision(project_id, decision_id=None, **kwargs) -> Decision:
@@ -67,7 +103,7 @@ async def test_decision_without_ids_old_no_premises():
     rfi_repo.list_overdue.return_value = []
     rfi_repo.list_rfis_by_project.return_value = []
 
-    service = RfiProposalService(decision_repo=decision_repo, rfi_repo=rfi_repo)
+    service = _service(decision_repo, rfi_repo)
     proposals = await service.propose_rfis(project_id)
     create_proposals = [p for p in proposals if isinstance(p, RfiProposal) and p.action == "create"]
     assert len(create_proposals) == 1
@@ -134,7 +170,7 @@ async def test_rfi_overdue():
     decision_repo = AsyncMock()
     decision_repo.list_by_project.return_value = []
 
-    service = RfiProposalService(decision_repo=decision_repo, rfi_repo=rfi_repo)
+    service = _service(decision_repo, rfi_repo)
     proposals = await service.propose_rfis(project_id)
     escalate_proposals = [p for p in proposals if isinstance(p, RfiProposal) and p.action == "escalate"]
     assert len(escalate_proposals) == 1
@@ -158,7 +194,7 @@ async def test_rfi_closed_not_overdue():
     decision_repo = AsyncMock()
     decision_repo.list_by_project.return_value = []
 
-    service = RfiProposalService(decision_repo=decision_repo, rfi_repo=rfi_repo)
+    service = _service(decision_repo, rfi_repo)
     proposals = await service.propose_rfis(project_id)
     # Правило 2 должно отфильтровать closed RFI
     assert len(proposals) == 0
@@ -180,7 +216,7 @@ async def test_rfi_not_overdue():
     decision_repo = AsyncMock()
     decision_repo.list_by_project.return_value = []
 
-    service = RfiProposalService(decision_repo=decision_repo, rfi_repo=rfi_repo)
+    service = _service(decision_repo, rfi_repo)
     proposals = await service.propose_rfis(project_id)
     # future_rfi в списке overdue → guard _rule_rfi_overdue отфильтрует
     assert len(proposals) == 0
@@ -197,7 +233,7 @@ async def test_cross_project_rfi_not_in_proposals():
     decision_repo = AsyncMock()
     decision_repo.list_by_project.return_value = []
 
-    service = RfiProposalService(decision_repo=decision_repo, rfi_repo=rfi_repo)
+    service = _service(decision_repo, rfi_repo)
     proposals = await service.propose_rfis(project_id)
 
     # list_overdue должен был вызван с project_id
@@ -224,7 +260,7 @@ async def test_create_suppressed_when_open_rfi_for_decision_exists():
     rfi_repo.list_overdue.return_value = []
     rfi_repo.list_rfis_by_project.return_value = [existing]
 
-    service = RfiProposalService(decision_repo=decision_repo, rfi_repo=rfi_repo)
+    service = _service(decision_repo, rfi_repo)
     proposals = await service.propose_rfis(project_id)
 
     assert proposals == []
@@ -247,7 +283,7 @@ async def test_create_proposed_again_when_rfi_closed():
     rfi_repo.list_overdue.return_value = []
     rfi_repo.list_rfis_by_project.return_value = [closed]
 
-    service = RfiProposalService(decision_repo=decision_repo, rfi_repo=rfi_repo)
+    service = _service(decision_repo, rfi_repo)
     proposals = await service.propose_rfis(project_id)
 
     assert len(proposals) == 1
@@ -269,7 +305,7 @@ async def test_escalate_suppressed_when_rfi_already_escalated():
     decision_repo = AsyncMock()
     decision_repo.list_by_project.return_value = []
 
-    service = RfiProposalService(decision_repo=decision_repo, rfi_repo=rfi_repo)
+    service = _service(decision_repo, rfi_repo)
     proposals = await service.propose_rfis(project_id)
 
     assert proposals == []
@@ -293,8 +329,134 @@ async def test_dedup_ignores_closed_cause_for_other_decision():
     rfi_repo.list_overdue.return_value = []
     rfi_repo.list_rfis_by_project.return_value = [other_closed]
 
-    service = RfiProposalService(decision_repo=decision_repo, rfi_repo=rfi_repo)
+    service = _service(decision_repo, rfi_repo)
     proposals = await service.propose_rfis(project_id)
 
     assert len(proposals) == 1
     assert proposals[0].reason_decision_id == decision_id
+
+
+# ---------- Правило 3: «когда данных нет» (Веха 1) ----------
+
+
+def _repos(goals=(), rfis=()):
+    """Пустые решения + заданные цели и RFI."""
+    decision_repo = AsyncMock()
+    decision_repo.list_by_project.return_value = []
+    rfi_repo = AsyncMock()
+    rfi_repo.list_overdue.return_value = []
+    rfi_repo.list_rfis_by_project.return_value = list(rfis)
+    goal_repo = AsyncMock()
+    goal_repo.list_by_project.return_value = list(goals)
+    return decision_repo, rfi_repo, goal_repo
+
+
+@pytest.mark.asyncio
+async def test_goal_no_data_proposes_create():
+    """Цель с вердиктом валидатора no_data → create с причиной-целью."""
+    project_id = uuid4()
+    goal_id = uuid4()
+    decision_repo, rfi_repo, goal_repo = _repos(
+        goals=[_goal(project_id, goal_id=goal_id)]
+    )
+
+    service = _service(decision_repo, rfi_repo, goal_repo)
+    proposals = await service.propose_rfis(project_id)
+
+    assert len(proposals) == 1
+    proposal = proposals[0]
+    assert proposal.action == "create"
+    assert proposal.rule == "goal_без_данных"
+    assert proposal.reason_goal_id == goal_id
+    assert proposal.reason_decision_id is None
+    assert proposal.existing_rfi_id is None
+    assert proposal.rfi_due_date == date.today() + timedelta(
+        days=RFI_DUE_DATE_DELTA_DAYS
+    )
+    # Причина в тексте: вердикт «нет данных» и где создаётся RFI
+    assert "no_data" in (proposal.rationale or "")
+    assert "RFI" in (proposal.rationale or "")
+    # Эфемерное предложение: в БД ничего не пишется
+    assert proposal.id is not None
+    goal_repo.save.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_goal_with_data_not_proposed():
+    """Цель с доказанными данными (confirmed) → предложения нет."""
+    project_id = uuid4()
+    goal = _goal(
+        project_id, verification_status=VerificationStatus.CONFIRMED
+    )
+    decision_repo, rfi_repo, goal_repo = _repos(goals=[goal])
+
+    service = _service(decision_repo, rfi_repo, goal_repo)
+    proposals = await service.propose_rfis(project_id)
+
+    assert proposals == []
+
+
+@pytest.mark.asyncio
+async def test_goal_requires_check_not_proposed():
+    """Вердикт требует проверки (не no_data) → предложения нет."""
+    project_id = uuid4()
+    goal = _goal(
+        project_id, verification_status=VerificationStatus.REQUIRES_CHECK
+    )
+    decision_repo, rfi_repo, goal_repo = _repos(goals=[goal])
+
+    service = _service(decision_repo, rfi_repo, goal_repo)
+    proposals = await service.propose_rfis(project_id)
+
+    assert proposals == []
+
+
+@pytest.mark.asyncio
+async def test_goal_no_data_cancelled_not_proposed():
+    """Отменённая цель с no_data → предложения нет."""
+    project_id = uuid4()
+    goal = _goal(project_id, state=GoalState.CANCELLED)
+    decision_repo, rfi_repo, goal_repo = _repos(goals=[goal])
+
+    service = _service(decision_repo, rfi_repo, goal_repo)
+    proposals = await service.propose_rfis(project_id)
+
+    assert proposals == []
+
+
+@pytest.mark.asyncio
+async def test_goal_no_data_suppressed_when_open_rfi_for_goal_exists():
+    """Дедупликация: открытый RFI по той же цели → предложения нет."""
+    project_id = uuid4()
+    goal_id = uuid4()
+    goal = _goal(project_id, goal_id=goal_id)
+    open_rfi = _rfi(project_id, rfi_state="open")
+    open_rfi.rfi_cause_goal_id = goal_id
+    decision_repo, rfi_repo, goal_repo = _repos(
+        goals=[goal], rfis=[open_rfi]
+    )
+
+    service = _service(decision_repo, rfi_repo, goal_repo)
+    proposals = await service.propose_rfis(project_id)
+
+    assert proposals == []
+
+
+@pytest.mark.asyncio
+async def test_goal_no_data_proposed_again_when_rfi_closed():
+    """Дедупликация: RFI по причине-цели закрыт → предложение возвращается."""
+    project_id = uuid4()
+    goal_id = uuid4()
+    goal = _goal(project_id, goal_id=goal_id)
+    closed_rfi = _rfi(project_id, rfi_state="closed")
+    closed_rfi.rfi_cause_goal_id = goal_id
+    decision_repo, rfi_repo, goal_repo = _repos(
+        goals=[goal], rfis=[closed_rfi]
+    )
+
+    service = _service(decision_repo, rfi_repo, goal_repo)
+    proposals = await service.propose_rfis(project_id)
+
+    assert len(proposals) == 1
+    assert proposals[0].reason_goal_id == goal_id
+

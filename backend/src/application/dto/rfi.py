@@ -62,10 +62,13 @@ class RfiProposal(BaseModel):
 
     id: UUID | None = None  # uuid5 для UI-ключей (устанавливается в сервисе)
     action: Literal["create", "escalate"]
-    rule: str  # "decision_без_ид" | "rfi_просрочен"
+    #: "decision_без_ид" | "rfi_просрочен" | "goal_без_данных"
+    rule: str
     formulation: str
     rationale: str | None = None
     reason_decision_id: UUID | None = None
+    #: Причина-цель («данных нет»: `Goal.verification_status == no_data`).
+    reason_goal_id: UUID | None = None
     existing_rfi_id: UUID | None = None
     rfi_due_date: date | None = None
 
@@ -75,14 +78,38 @@ class RfiProposal(BaseModel):
             raise ValueError("existing_rfi_id only for escalate")
         if self.action == "escalate" and self.existing_rfi_id is None:
             raise ValueError("existing_rfi_id required for escalate")
+        if (
+            self.reason_decision_id is not None
+            and self.reason_goal_id is not None
+        ):
+            raise ValueError(
+                "ровно одна причина: reason_decision_id XOR reason_goal_id"
+            )
         return self
 
 
 class RfiProposalApprove(BaseModel):
-    """Утверждение предложения RFI (action=create)."""
+    """Утверждение предложения RFI (action=create).
+
+    Причина ровно одна: `rfi_cause_decision_id` XOR `rfi_cause_goal_id`
+    (как в `RfiService.create`). Поле решения перестало быть обязательным
+    аддитивно: старые запросы (только решение) валидны по-прежнему.
+    """
 
     formulation: str
     rationale: str | None = None
-    rfi_cause_decision_id: UUID
+    rfi_cause_decision_id: UUID | None = None
+    rfi_cause_goal_id: UUID | None = None
     rfi_due_date: date
     rfi_state: RfiState = RfiState.OPEN
+
+    @model_validator(mode="after")
+    def _check_single_cause(self):
+        if (self.rfi_cause_decision_id is None) == (
+            self.rfi_cause_goal_id is None
+        ):
+            raise ValueError(
+                "ровно одна причина обязательна: "
+                "rfi_cause_decision_id XOR rfi_cause_goal_id"
+            )
+        return self

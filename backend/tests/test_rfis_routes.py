@@ -39,9 +39,14 @@ from backend.src.adapters.api.dependencies import (
 )
 from backend.src.adapters.api.routes.rfis import router as rfis_router
 from backend.src.application.dto.rfi import RfiProposal
+from backend.src.domain.entities.goal import Goal
 from backend.src.domain.entities.task import Task
 from backend.src.domain.entities.user import User
-from backend.src.domain.value_objects.enums import RfiState, TaskStatus
+from backend.src.domain.value_objects.enums import (
+    RfiState,
+    TaskStatus,
+    VerificationStatus,
+)
 from backend.tests.auth_test_utils import (
     PERMISSIVE_MEMBERSHIP,
     TEST_USER,
@@ -102,6 +107,7 @@ def _make_proposal(
     formulation: str = "Test formulation",
     rationale: str = None,
     reason_decision_id: UUID = None,
+    reason_goal_id: UUID = None,
     existing_rfi_id: UUID = None,
     rfi_due_date: date = None,
 ):
@@ -113,6 +119,7 @@ def _make_proposal(
         formulation=formulation,
         rationale=rationale,
         reason_decision_id=reason_decision_id,
+        reason_goal_id=reason_goal_id,
         existing_rfi_id=existing_rfi_id,
         rfi_due_date=rfi_due_date,
     )
@@ -255,6 +262,71 @@ class TestRfisRoutes:
         call_kwargs = mock_rfi_service.create.call_args
         assert call_kwargs.kwargs["title"] == "Запросить ИД для решения X"
         assert call_kwargs.kwargs["description"] == "Не хватает исходных данных"
+
+    async def test_from_proposal_create_with_goal_cause(
+        self, client, mock_rfi_service
+    ):
+        """POST /from-proposal — причина-цель («когда данных нет») доходит до сервиса."""
+        project_id = uuid4()
+        goal_id = uuid4()
+        mock_rfi_service.create.return_value = _make_task(
+            id=uuid4(),
+            project_id=project_id,
+            title="Запросить ИД для цели X",
+            rfi_cause_goal_id=goal_id,
+        )
+
+        response = await client.post(
+            f"/api/projects/{project_id}/rfis/from-proposal",
+            json={
+                "formulation": "Запросить ИД для цели X",
+                "rationale": "Валидатор: no_data",
+                "rfi_cause_goal_id": str(goal_id),
+                "rfi_due_date": "2026-11-07",
+            },
+        )
+
+        assert response.status_code == 201
+        call_kwargs = mock_rfi_service.create.call_args.kwargs
+        assert call_kwargs["rfi_cause_goal_id"] == goal_id
+        assert call_kwargs["rfi_cause_decision_id"] is None
+        assert call_kwargs["description"] == "Валидатор: no_data"
+
+    async def test_from_proposal_rejects_both_causes(
+        self, client, mock_rfi_service
+    ):
+        """POST /from-proposal — 422, обе причины сразу (домен: ровно одна)."""
+        project_id = uuid4()
+
+        response = await client.post(
+            f"/api/projects/{project_id}/rfis/from-proposal",
+            json={
+                "formulation": "Двойная причина",
+                "rfi_cause_decision_id": str(uuid4()),
+                "rfi_cause_goal_id": str(uuid4()),
+                "rfi_due_date": "2026-11-07",
+            },
+        )
+
+        assert response.status_code == 422
+        mock_rfi_service.create.assert_not_called()
+
+    async def test_from_proposal_rejects_no_cause(
+        self, client, mock_rfi_service
+    ):
+        """POST /from-proposal — 422, ни одной причины."""
+        project_id = uuid4()
+
+        response = await client.post(
+            f"/api/projects/{project_id}/rfis/from-proposal",
+            json={
+                "formulation": "Без причины",
+                "rfi_due_date": "2026-11-07",
+            },
+        )
+
+        assert response.status_code == 422
+        mock_rfi_service.create.assert_not_called()
 
     # --- #3 GET /projects/{id}/rfis ---
 
@@ -672,7 +744,20 @@ class _FakeRfiRepo:
         return list(self.rfis)
 
 
-def _dedup_client(decision_repo, rfi_repo):
+class _FakeGoalRepo:
+    """Заглушка GoalRepository для правила «когда данных нет»."""
+
+    def __init__(self, goals):
+        self._goals = goals
+
+    async def list_by_project(self, project_id):
+        return list(self._goals)
+
+    async def get_by_id(self, goal_id):
+        return None
+
+
+def _dedup_client(decision_repo, rfi_repo, goal_repo=None):
     """App с реальным RfiProposalService поверх фейковых репозиториев.
 
     Гвард живой (долг №1, батч 6): актор — администратор `TEST_USER`, поэтому
@@ -684,7 +769,9 @@ def _dedup_client(decision_repo, rfi_repo):
     )
 
     service = RfiProposalService(
-        decision_repo=decision_repo, rfi_repo=rfi_repo
+        decision_repo=decision_repo,
+        rfi_repo=rfi_repo,
+        goal_repo=goal_repo or _FakeGoalRepo([]),
     )
     return _app(service, service)
 
@@ -775,3 +862,71 @@ class TestRfiProposalDedup:
 
         assert second.status_code == 200
         assert second.json() == []
+
+
+class TestRfiProposalNoData:
+    """«Когда данных нет»: предложение RFI по вердикту валидатора `no_data`."""
+
+    async def test_no_data_goal_proposal_appears_without_creating_rfi(self):
+        """Цель с no_data → предложение есть; просмотр ничего не создаёт."""
+        project_id = uuid4()
+        goal = Goal(
+            project_id=project_id,
+            formulation="Разработать раздел ВК",
+            verification_status=VerificationStatus.NO_DATA,
+        )
+        rfi_repo = _FakeRfiRepo()
+        app = _dedup_client(
+            _FakeDecisionRepo([]), rfi_repo, _FakeGoalRepo([goal])
+        )
+
+        async with _client(app) as client:
+            first = await client.get(
+                f"/api/projects/{project_id}/rfis/proposals"
+            )
+            assert first.status_code == 200
+            proposals = first.json()
+            assert len(proposals) == 1
+            proposal = proposals[0]
+            assert proposal["action"] == "create"
+            assert proposal["rule"] == "goal_без_данных"
+            assert proposal["reason_goal_id"] == str(goal.id)
+            assert proposal["reason_decision_id"] is None
+            assert proposal["rfi_due_date"] is not None
+            # Отказ = не подтвердили: RFI в БД не появился
+            assert rfi_repo.rfis == []
+
+            # Подтверждение человеком: RFI с причиной-целью
+            rfi_repo.rfis.append(
+                _make_task(
+                    project_id=project_id,
+                    rfi_state=RfiState.OPEN,
+                    rfi_cause_goal_id=goal.id,
+                )
+            )
+            second = await client.get(
+                f"/api/projects/{project_id}/rfis/proposals"
+            )
+
+        assert second.status_code == 200
+        assert second.json() == []
+
+    async def test_goal_with_data_no_proposal(self):
+        """Цель с данными (confirmed) → предложения нет."""
+        project_id = uuid4()
+        goal = Goal(
+            project_id=project_id,
+            formulation="Разработать раздел ВК",
+            verification_status=VerificationStatus.CONFIRMED,
+        )
+        app = _dedup_client(
+            _FakeDecisionRepo([]), _FakeRfiRepo(), _FakeGoalRepo([goal])
+        )
+
+        async with _client(app) as client:
+            response = await client.get(
+                f"/api/projects/{project_id}/rfis/proposals"
+            )
+
+        assert response.status_code == 200
+        assert response.json() == []

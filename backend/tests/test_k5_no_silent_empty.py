@@ -275,3 +275,134 @@ def test_parse_k5_reads_unknown_container_and_marker_forms():
     state_snapshot = parse_k5_snapshot(as_state)
     assert state_snapshot.completeness is not None
     assert state_snapshot.completeness.not_implemented is True
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_k5_facts_saved_when_container_renamed(spine_session):
+    """B1: запись факта берёт строки из того же терпимого источника, что и разбор.
+
+    Перечень под именем `protocols` (ровно сценарий, ради которого разбор стал
+    терпимым) обязан дать настоящий факт: замечания на месте, исходник сохранён,
+    а изменённое содержимое под тем же `external_id` — не дубль.
+    """
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    body = k5_body(project.code, "stage-ext-1", presentations=[_presentation()])
+    body["protocols"] = body.pop("presentations")
+    sod.bodies[PRESENTATIONS_PATH] = body
+
+    result = await bundle.sync.pull_k5(stage.id)
+
+    assert result.status == PULL_STATUS_OK
+    assert result.accepted == 1
+    stored = await bundle.outcome_repo.list_by_stage(stage.id)
+    assert len(stored) == 1
+    # Замечания не пусты и исходник есть: факт не «испорченный» (raw={}).
+    assert [remark["external_id"] for remark in stored[0].remarks] == ["RM-1"]
+    assert stored[0].raw.get("outcome") == "accepted_with_remarks"
+    assert stored[0].payload_hash
+
+    # Содержимое изменилось — это новое состояние факта, а не дубль.
+    updated = k5_body(
+        project.code,
+        "stage-ext-1",
+        presentations=[
+            _presentation(
+                remarks=[
+                    {
+                        "external_id": "RM-2",
+                        "formulation": "Уточнить узел Б",
+                        "severity": "major",
+                        "section_code": "АР",
+                        "due_date": "2026-05-25",
+                    }
+                ]
+            )
+        ],
+    )
+    updated["protocols"] = updated.pop("presentations")
+    sod.bodies[PRESENTATIONS_PATH] = updated
+
+    second = await bundle.sync.pull_k5(stage.id)
+
+    assert second.status == PULL_STATUS_OK
+    assert second.accepted == 1
+    assert second.duplicates == 0
+    facts = await bundle.outcome_repo.list_by_stage(stage.id)
+    assert len(facts) == 2
+    latest = max(facts, key=lambda fact: fact.received_at)
+    assert [remark["external_id"] for remark in latest.remarks] == ["RM-2"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_k5_nested_envelope_is_read(spine_session):
+    """I1: конверт-обёртка `{"data": {"presentations": [...]}}` читается, не отказ."""
+    base = k5_body("PRJ-1", "stage-ext-1", presentations=[_presentation()])
+    nested = {
+        key: value for key, value in base.items() if key != "presentations"
+    }
+    nested["data"] = {"presentations": base["presentations"]}
+
+    snapshot = parse_k5_snapshot(nested)
+
+    assert [item.external_id for item in snapshot.presentations] == ["PR-1"]
+    assert snapshot.completeness is not None
+    assert snapshot.completeness.state == K5_STATE_COMPLETE
+    assert any("data.presentations" in line for line in snapshot.diagnostics)
+
+    # Та же вложенность через pull: данные не теряются и не дают `rejected`.
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    pull_body = k5_body(
+        project.code, "stage-ext-1", presentations=[_presentation()]
+    )
+    pull_nested = {
+        key: value for key, value in pull_body.items() if key != "presentations"
+    }
+    pull_nested["data"] = {"presentations": pull_body["presentations"]}
+    sod.bodies[PRESENTATIONS_PATH] = pull_nested
+
+    result = await bundle.sync.pull_k5(stage.id)
+
+    assert result.status == PULL_STATUS_OK
+    assert result.accepted == 1
+    assert len(await bundle.outcome_repo.list_by_stage(stage.id)) == 1
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_k5_generic_list_is_not_taken_for_facts(spine_session):
+    """I2: общий список (`items`) без признаков строки — не перечень предъявлений."""
+    # Элементы состава: ни `external_id`, ни `outcome` — это чужой перечень.
+    composition = [{"code": "АР", "name": "Архитектурные решения"}]
+    base = k5_body("PRJ-1", "stage-ext-1", presentations=[])
+    body = {key: value for key, value in base.items() if key != "presentations"}
+    body["items"] = composition
+    body["results"] = composition
+
+    snapshot = parse_k5_snapshot(body)
+
+    assert snapshot.presentations == []
+    assert snapshot.completeness is not None
+    assert snapshot.completeness.state == K5_STATE_EMPTY
+    # Причина названа: перечня предъявлений в конверте нет.
+    assert snapshot.completeness.reason
+
+    # На уровне pull это «данных нет» с причиной, а не отказ и не «ok».
+    sod = SodMock()
+    bundle = make_pull_bundle(spine_session, sod)
+    project, stage = await _setup(bundle)
+    pull_base = k5_body(project.code, "stage-ext-1", presentations=[])
+    pull_body = {
+        key: value for key, value in pull_base.items() if key != "presentations"
+    }
+    pull_body["items"] = composition
+    sod.bodies[PRESENTATIONS_PATH] = pull_body
+
+    result = await bundle.sync.pull_k5(stage.id)
+
+    assert result.status == PULL_STATUS_NOT_READY
+    assert result.completeness is not None
+    assert result.completeness.state == K5_STATE_EMPTY
+    assert await bundle.outcome_repo.list_by_stage(stage.id) == []

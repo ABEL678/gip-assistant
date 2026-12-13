@@ -719,15 +719,78 @@ K5_CONTAINER_KEYS = (
     "presentations",
     "protocols",
     "presentation_outcomes",
-    "items",
-    "results",
-    "data",
 )
+#: Общие имена (`items`, `results`) сюда намеренно **не** входят: `items` —
+#: это чаще состав, а не исходы предъявлений, и приём такого списка за факты
+#: выдумывал бы предъявления из чужого перечня (аудит 2026-12-15, I2).
+#: Перечень под общим именем читается только эвристикой по признакам строки.
+K5_WRAPPER_KEYS = ("data", "payload", "result")
 #: Признаки строки предъявления: по ним перечень распознаётся и под незнакомым
-#: именем ключа (схема К5 ещё не зафиксирована).
+#: именем ключа (схема К5 ещё не зафиксирована). Нужны оба: контракт требует и
+#: `external_id`, и `outcome`, поэтому список без них — чужой список, а не
+#: «перечень под другим именем».
 K5_ROW_HINTS = ("external_id", "outcome")
+#: Предел вложенности обёрток вида `{"data": {"presentations": [...]}}`.
+K5_MAX_NESTING = 2
 #: Группа данных К5 в отчёте о неполноте (для причины и для UI).
 K5_DATA_GROUP = "presentations"
+
+
+def _is_k5_row(value: Any) -> bool:
+    """Похож ли объект на строку предъявления (оба признака строки)."""
+    return isinstance(value, dict) and all(
+        hint in value for hint in K5_ROW_HINTS
+    )
+
+
+def _k5_nested_rows(
+    value: dict[str, Any], path: str, depth: int = 1
+) -> tuple[list[Any], str] | None:
+    """Найти перечень предъявлений внутри объекта-обёртки.
+
+    Конверт вида `{"data": {"presentations": [...]}}` — та же терпимость, что и
+    к имени ключа: вложенность не должна превращать данные в отказ (аудит
+    2026-12-15, I1). Порядок обхода: сначала известные имена контейнеров, затем
+    обёртки, затем любой список, все элементы которого похожи на строку.
+
+    Args:
+        value: Объект-обёртка, внутри которого ищется перечень.
+        path: Путь до объекта (для имени контейнера в диагностике).
+        depth: Текущая глубина вложенности.
+
+    Returns:
+        Пару «строки + путь контейнера» либо `None`, если перечня нет.
+    """
+    keys = (*K5_CONTAINER_KEYS, *K5_WRAPPER_KEYS)
+    remainder = [key for key in value if key not in keys]
+    for key in (*keys, *remainder):
+        if key not in value:
+            continue
+        item = value[key]
+        here = f"{path}.{key}"
+        if key in K5_CONTAINER_KEYS:
+            if item is None:
+                return [], here
+            if isinstance(item, list):
+                return item, here
+            if isinstance(item, dict):
+                if _is_k5_row(item):
+                    return [item], here
+                if depth < K5_MAX_NESTING:
+                    found = _k5_nested_rows(item, here, depth + 1)
+                    if found is not None:
+                        return found
+            continue
+        # Обёртка (`data`/`payload`/`result`) сама строкой быть не может.
+        if isinstance(item, list):
+            if item and all(_is_k5_row(row) for row in item):
+                return item, here
+            continue
+        if isinstance(item, dict) and depth < K5_MAX_NESTING:
+            found = _k5_nested_rows(item, here, depth + 1)
+            if found is not None:
+                return found
+    return None
 
 
 def _k5_rows(body: dict[str, Any]) -> tuple[list[Any], str | None]:
@@ -739,11 +802,15 @@ def _k5_rows(body: dict[str, Any]) -> tuple[list[Any], str | None]:
 
     - известные имена — из `K5_CONTAINER_KEYS` (значение `null` — «перечня
       нет», это пусто, а не ошибка);
-    - одиночный объект вместо списка читается как перечень из одной строки;
-    - иначе ищется любой список объектов со строкой предъявления (`external_id`
-      или `outcome`) — имя ключа уходит в диагностику, а не в отказ;
+    - одиночный объект вместо списка читается как строка только при признаках
+      строки (`K5_ROW_HINTS`); иначе это обёртка, и перечень ищется внутри её
+      значений (`data`/`payload`/`result` и просто вложенный объект);
+    - иначе ищется любой список объектов, каждый из которых несёт `external_id`
+      и `outcome`, — имя ключа уходит в диагностику, а не в отказ;
     - значение известного ключа неверного типа (`presentations: "нет"`) —
-      по-прежнему отказ: это уже испорченный конверт, а не чужое имя поля.
+      по-прежнему отказ: это уже испорченный конверт, а не чужое имя поля;
+    - перечня нет вовсе — `([], None)`: пустой снимок с причиной, а не отказ
+      (иначе данные из вложенного конверта теряются целиком).
 
     Returns:
         Пару «строки ответа» и «имя контейнера либо None, если перечня нет».
@@ -760,15 +827,33 @@ def _k5_rows(body: dict[str, Any]) -> tuple[list[Any], str | None]:
         if isinstance(value, list):
             return value, key
         if isinstance(value, dict):
-            return [value], key
+            if _is_k5_row(value):
+                return [value], key
+            found = _k5_nested_rows(value, key)
+            return found if found is not None else ([], key)
         raise PullValidationError(f"{key}: ожидался список")
-    for key, value in body.items():
-        if not isinstance(value, list):
+    for key in K5_WRAPPER_KEYS:
+        if key not in body:
             continue
-        rows = [item for item in value if isinstance(item, dict)]
-        if rows and all(
-            any(hint in item for hint in K5_ROW_HINTS) for item in rows
+        value = body[key]
+        if isinstance(value, dict):
+            found = _k5_nested_rows(value, key)
+            if found is not None:
+                return found
+        elif (
+            isinstance(value, list)
+            and value
+            and all(_is_k5_row(item) for item in value)
         ):
+            return value, key
+    for key, value in body.items():
+        if key in K5_CONTAINER_KEYS or key in K5_WRAPPER_KEYS:
+            continue
+        if not isinstance(value, list) or not value:
+            continue
+        # Общий список (`items`, `results`, чужое имя) — только при полном
+        # совпадении с признаками строки: иначе это чужой перечень, а не факты.
+        if all(_is_k5_row(item) for item in value):
             return value, key
     return [], None
 
@@ -844,6 +929,11 @@ class K5Snapshot:
     diagnostics: list[str] = field(default_factory=list)
     #: Полнота конверта: пустой ответ не выдаётся за успешный факт.
     completeness: K4Completeness | None = None
+    #: Сырые строки, из которых собраны `presentations` (индекс в индекс).
+    #: Запись факта обязана брать источник отсюда, а не искать контейнер по
+    #: имени повторно: иначе перечень под чужим именем распознаётся парсером,
+    #: но пишется пустым фактом с неизменным хешем (аудит 2026-12-15, B1).
+    rows: list[dict[str, Any]] = field(default_factory=list)
 
 
 def parse_k5_snapshot(body: dict[str, Any]) -> K5Snapshot:
@@ -884,11 +974,13 @@ def parse_k5_snapshot(body: dict[str, Any]) -> K5Snapshot:
             "ключом: конверт прочитан как пустой"
         )
     presentations: list[K5Presentation] = []
+    raw_rows: list[dict[str, Any]] = []
     for index, raw in enumerate(rows):
         if not isinstance(raw, dict):
             raise PullValidationError(
                 f"presentations[{index}]: ожидался объект"
             )
+        raw_rows.append(raw)
         external_id = _require_str(
             raw.get("external_id"), f"presentations[{index}].external_id"
         )
@@ -958,6 +1050,7 @@ def parse_k5_snapshot(body: dict[str, Any]) -> K5Snapshot:
             )
         )
     snapshot.presentations = presentations
+    snapshot.rows = raw_rows
     # Маркеры читаются всегда: полный конверт тоже может нести `approximation`
     # или `basis`, а пустой обязан получить причину, а не тихий «ok».
     snapshot.completeness = k5_completeness(

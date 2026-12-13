@@ -80,9 +80,12 @@ function emptyPanelNotice(
 function CompletenessNotes({
   state,
   completeness,
+  hasRows,
 }: {
   state?: PullDataState | null
   completeness?: PullCompleteness | null
+  /** Есть ли строки в панели: при пустом списке причину даёт `emptyPanelNotice`. */
+  hasRows: boolean
 }) {
   if (!completeness) return null
   const notes: string[] = []
@@ -91,6 +94,12 @@ function CompletenessNotes({
   }
   if (state === "partial" && completeness.missing.length > 0) {
     notes.push(`Нет групп данных: ${completeness.missing.join(", ")}.`)
+  }
+  // Снимок неполный, а строки есть: это остатки прошлых pull, и панель обязана
+  // сказать, что свежий ответ пуст/неполон, — иначе расхождение «пустой снимок
+  // + непустой список» читается как свежие данные (аудит 2026-12-15, I3).
+  if (hasRows && state && state !== "complete" && completeness.reason) {
+    notes.push(completeness.reason)
   }
   if (completeness.approximation) {
     notes.push(`Оговорка СОД: ${completeness.approximation}`)
@@ -142,7 +151,11 @@ export function PresentationOutcomesPanel({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
-        <CompletenessNotes state={dataState} completeness={completeness} />
+        <CompletenessNotes
+          state={dataState}
+          completeness={completeness}
+          hasRows={presentations.length > 0}
+        />
         {presentations.length === 0 ? (
           <div className="py-4 text-center text-sm">
             <p className="font-medium">{emptyNotice.title}</p>

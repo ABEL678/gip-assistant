@@ -1263,10 +1263,12 @@ class SpineSyncService:
 
         payload_version = start.payload_version or start.schema
         received_at = datetime.now(UTC)
+        # Источник сырых строк — снимок разбора, а не повторный поиск контейнера
+        # по имени: одна логика на разбор и на запись факта. Иначе перечень под
+        # чужим именем (`protocols`) распознаётся парсером, но пишется пустым
+        # фактом с неизменным хешем и обновление молча теряется (аудит, B1).
         raw_by_id = {
-            str(item.get("external_id")): item
-            for item in start.body.get("presentations") or []
-            if isinstance(item, dict)
+            str(item.get("external_id")): item for item in snapshot_k5.rows
         }
         accepted = 0
         duplicates = 0

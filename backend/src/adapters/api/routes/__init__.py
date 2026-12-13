@@ -25,6 +25,9 @@ from backend.src.adapters.api.routes.document_versions import (
 )
 from backend.src.adapters.api.routes.documents import router as documents_router
 from backend.src.adapters.api.routes.entity_types import router as entity_types_router
+from backend.src.adapters.api.routes.executor_plans import (
+    router as executor_plans_router,
+)
 from backend.src.adapters.api.routes.goals import router as goals_router
 from backend.src.adapters.api.routes.import_excel import (
     router as import_excel_router,
@@ -63,6 +66,7 @@ __all__ = [
     "document_versions_router",
     "documents_router",
     "entity_types_router",
+    "executor_plans_router",
     "goals_router",
     "import_excel_router",
     "matrix_router",

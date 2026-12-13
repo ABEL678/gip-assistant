@@ -46,6 +46,10 @@ from backend.src.domain.entities.release_stage_milestone import ReleaseStageMile
 from backend.src.domain.entities.result import Result
 from backend.src.domain.entities.revision import Revision
 from backend.src.domain.entities.revision_decision import RevisionDecision
+from backend.src.domain.entities.section_executor_plan import (
+    SectionExecutorPlan,
+    SectionExecutorPlanHistory,
+)
 from backend.src.domain.entities.spine_assignment import AssignmentFact
 from backend.src.domain.entities.spine_call_log import SpineCallLog
 from backend.src.domain.entities.spine_outbox import SpineOutboxEntry
@@ -1473,3 +1477,46 @@ class BacklogItemRfiLinkRepository(ABC):
         self, backlog_item_id: UUID, rfi_task_id: UUID
     ) -> BacklogItemRfiLink | None:
         """Связь по паре (идемпотентность привязки)."""
+
+
+class SectionExecutorPlanRepository(ABC):
+    """Порт решений руководителей разделов (`section_executor_plans`).
+
+    Решение адресуется **парой** «этап договора + раздел»: объём и срок заданы
+    этапом, а раздел — единица ответственности руководителя. История решений —
+    append-only (`section_executor_plan_history`), править её нельзя.
+    """
+
+    @abstractmethod
+    async def get(
+        self,
+        release_stage_id: UUID,
+        project_section_id: UUID,
+    ) -> SectionExecutorPlan | None:
+        """Решение по паре «этап + раздел» (`None` — решения ещё нет)."""
+
+    @abstractmethod
+    async def list_by_stage(
+        self, release_stage_id: UUID
+    ) -> list[SectionExecutorPlan]:
+        """Все решения этапа (по коду раздела)."""
+
+    @abstractmethod
+    async def save(self, plan: SectionExecutorPlan) -> SectionExecutorPlan:
+        """Создать или обновить решение (`merge` по id).
+
+        Идемпотентность пары «этап + раздел» держит БД
+        (`uq_section_executor_plans_stage_section`): вызывающий слой обязан
+        сначала прочитать существующее решение (`get`), иначе вставка второй
+        строки упрётся в уникальность.
+        """
+
+    @abstractmethod
+    async def add_history(self, entry: SectionExecutorPlanHistory) -> None:
+        """Дописать строку истории решения (append-only)."""
+
+    @abstractmethod
+    async def list_history(
+        self, plan_id: UUID
+    ) -> list[SectionExecutorPlanHistory]:
+        """История решения в порядке `changed_at` (от старого к новому)."""

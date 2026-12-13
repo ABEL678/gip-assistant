@@ -196,3 +196,41 @@ def ensure_split_within_volume(
             subcontract_hours=subcontract_hours,
             section_code=section_code,
         )
+
+
+def explain_demand(
+    demand: ExecutorDemand, *, section_code: str | None = None
+) -> str:
+    """Объяснение расчёта для человека — однострочник с подстановкой чисел.
+
+    Формула прозрачна только тогда, когда рядом с результатом видно, из чего он
+    собран: UI показывает эту строку под карточкой, и ГИП с руководителем
+    раздела спорят о данных, а не о «магии системы». При `not_available` строка
+    называет причину и **не** содержит нуля-результата.
+    """
+    prefix = f"Раздел {section_code}: " if section_code else ""
+    if not demand.is_available:
+        return prefix + (demand.reason_text or "расчёт недоступен")
+
+    total = _fmt(demand.norm_hours_total)
+    accepted = _fmt(demand.norm_hours_accepted)
+    remaining = _fmt(demand.norm_hours_remaining)
+    available = _fmt(demand.available_hours)
+    days = demand.working_days
+    per_day = _fmt(demand.hours_per_day)
+    result = demand.required_executors
+    return (
+        f"{prefix}объём {total} ч − принято {accepted} ч = {remaining} ч; "
+        f"рабочих дней {days} × {per_day} ч = {available} ч на исполнителя; "
+        f"{remaining} / {available} = {result} (округление вверх) "
+        f"→ требуется исполнителей: {result}"
+    )
+
+
+def _fmt(value: Decimal | None) -> str:
+    """Число для текста: без хвостовых нулей, `None` — прочерк."""
+    if value is None:
+        return "—"
+    normalized = value.normalize()
+    text = format(normalized, "f")
+    return text

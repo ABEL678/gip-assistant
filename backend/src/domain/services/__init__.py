@@ -55,6 +55,9 @@ from backend.src.domain.services.rfi_agent_service import (
 from backend.src.domain.services.rfi_proposal_service import RfiProposalService
 from backend.src.domain.services.rfi_service import RfiService
 from backend.src.domain.services.rule_based_goal_validator import RuleBasedGoalValidator
+from backend.src.domain.services.section_executor_plan_service import (
+    SectionExecutorPlanService,
+)
 from backend.src.domain.services.similarity_matrix_service import SimilarityMatrixService
 from backend.src.domain.services.spine_artifact_service import SpineArtifactService
 from backend.src.domain.services.spine_assignment_service import (
@@ -112,6 +115,7 @@ __all__ = [
     "RevisionDecisionService",
     "RevisionService",
     "RuleBasedGoalValidator",
+    "SectionExecutorPlanService",
     "SectionSeedResult",
     "SimilarityMatrixService",
     "SpineArtifactService",

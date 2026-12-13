@@ -54,6 +54,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyRevisionRepository,
     SqlAlchemyRevokedTokenRepository,
     SqlAlchemyRfiRepository,
+    SqlAlchemySectionExecutorPlanRepository,
     SqlAlchemySpineAssignmentRepository,
     SqlAlchemySpineCallLogRepository,
     SqlAlchemySpineOutboxRepository,
@@ -122,6 +123,7 @@ from backend.src.domain.ports.repositories import (
     RevisionRepository,
     RevokedTokenRepository,
     RfiRepository,
+    SectionExecutorPlanRepository,
     SpineAssignmentRepository,
     SpineCallLogRepository,
     SpineOutboxRepository,
@@ -176,6 +178,7 @@ from backend.src.domain.services import (
     RfiProposalService,
     RfiService,
     RuleBasedGoalValidator,
+    SectionExecutorPlanService,
     SimilarityMatrixService,
     SpineArtifactService,
     SpineAssignmentService,
@@ -1379,4 +1382,40 @@ ReleaseStageViewServiceDep = Annotated[
 ]
 BacklogItemRfiLinkServiceDep = Annotated[
     BacklogItemRfiLinkService, Depends(get_backlog_item_rfi_link_service)
+]
+
+
+def get_section_executor_plan_repo(
+    session: DbSession,
+) -> SectionExecutorPlanRepository:
+    """Решения руководителей разделов по исполнителям (план-факт разделов)."""
+    return SqlAlchemySectionExecutorPlanRepository(session)
+
+
+SectionExecutorPlanRepoDep = Annotated[
+    SectionExecutorPlanRepository, Depends(get_section_executor_plan_repo)
+]
+
+
+def get_section_executor_plan_service(
+    stage_repo: ReleaseStageRepoDep,
+    progress_repo: StageProgressRepoDep,
+    section_repo: ProjectSectionRepoDep,
+    member_repo: ProjectMemberRepoDep,
+    member_section_repo: ProjectMemberSectionRepoDep,
+    plan_repo: SectionExecutorPlanRepoDep,
+) -> SectionExecutorPlanService:
+    """Планирование исполнителей: К4 (объём) + К2 (срок) + решение раздела."""
+    return SectionExecutorPlanService(
+        stage_repo=stage_repo,
+        progress_repo=progress_repo,
+        section_repo=section_repo,
+        member_repo=member_repo,
+        member_section_repo=member_section_repo,
+        plan_repo=plan_repo,
+    )
+
+
+SectionExecutorPlanServiceDep = Annotated[
+    SectionExecutorPlanService, Depends(get_section_executor_plan_service)
 ]

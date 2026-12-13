@@ -87,8 +87,11 @@ ROUTERS_WITHOUT_ROLE_GUARD = {
 #: `ROLE_GUARD` и собственной операцией `MEMBERS`, поэтому оба счётчика +1.
 #: Ось времени (`timeline`, ветка `feat/timeline`) — 25-й роутер, сразу с
 #: `ROLE_GUARD`: чтение графика идёт по матрице прав, поэтому оба счётчика +1.
-GUARDED_ROUTERS_COUNT = 25
-GATED_ROUTERS_COUNT = 22
+#: Планирование исполнителей (`executor_plans`, ветка `feat/executors-planning`)
+#: — 26-й роутер, сразу с `ROLE_GUARD`: чтение и решение по разделу идут по
+#: матрице прав, а «свой раздел» дополнительно режет домен.
+GUARDED_ROUTERS_COUNT = 26
+GATED_ROUTERS_COUNT = 23
 
 
 def _iter_calls(dependant):
@@ -470,6 +473,8 @@ def test_routers_counts_are_pinned():
         "tasks_router",
         # шаг R2.5: состав проекта — своя операция MEMBERS, гейт на роутере
         "project_members_router",
+        # планирование исполнителей: гейт на роутере, «свой раздел» — домен
+        "executor_plans_router",
     ],
 )
 def test_domains_closed_by_r31(name: str):

@@ -24,6 +24,7 @@ from backend.src.adapters.api.routes import (
     document_versions_router,
     documents_router,
     entity_types_router,
+    executor_plans_router,
     goals_router,
     import_excel_router,
     matrix_router,
@@ -102,6 +103,7 @@ app.include_router(tasks_router)
 app.include_router(timeline_router)
 app.include_router(matrix_router)
 app.include_router(entity_types_router)
+app.include_router(executor_plans_router)
 app.include_router(document_types_router)
 app.include_router(documents_router)
 app.include_router(document_versions_router)

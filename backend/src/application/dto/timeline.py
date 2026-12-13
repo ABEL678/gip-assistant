@@ -66,6 +66,8 @@ class TimelineRead(BaseModel):
         range_end: Конец шкалы по данным (`None` — задач в выборке нет).
         rows: Строки графика.
         critical_path: Состояние критического пути.
+        truncated: В окне строк больше, чем помещается в `limit`: показана
+            только часть, и страница это подписывает.
     """
 
     project_id: uuid.UUID
@@ -73,3 +75,4 @@ class TimelineRead(BaseModel):
     range_end: date | None
     rows: list[TimelineRowRead]
     critical_path: CriticalPathRead
+    truncated: bool = False

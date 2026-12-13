@@ -22,6 +22,7 @@ from uuid import UUID
 
 from backend.src.domain.entities.task import Task
 from backend.src.domain.value_objects.enums import TaskStatus
+from backend.src.domain.value_objects.timeline_window import local_day
 
 #: Статусы, при которых истёкший срок просрочкой не считается: задача закрыта.
 CLOSED_STATUSES: frozenset[TaskStatus] = frozenset(
@@ -93,12 +94,15 @@ class TimelinePlan:
         range_start: Начало шкалы по данным (`None` — данных нет).
         range_end: Конец шкалы по данным (`None` — данных нет).
         critical_path: Состояние критического пути.
+        truncated: Строк в окне больше, чем помещается в `limit`; шкала и
+            границы посчитаны по показанным строкам.
     """
 
     rows: tuple[TimelineBar, ...]
     range_start: date | None
     range_end: date | None
     critical_path: CriticalPath
+    truncated: bool = False
 
 
 def build_timeline(
@@ -107,6 +111,7 @@ def build_timeline(
     today: date,
     date_from: date | None = None,
     date_to: date | None = None,
+    limit: int | None = None,
 ) -> TimelinePlan:
     """Собрать строки плана-графика из задач проекта.
 
@@ -114,11 +119,17 @@ def build_timeline(
     `[date_from, date_to]`: задача, начавшаяся раньше окна и не законченная в
     нём, остаётся в выборке. Задача без срока попадает в окно по дате начала.
 
+    Предел `limit` применяется **после** фильтра окна: сначала отбираются
+    задачи, попавшие в окно, и только потом список усекается. Усечение видно
+    вызывающему (`truncated`), поэтому «в окне задач нет» и «в окне их больше,
+    чем помещается» — разные ответы и разные сообщения в UI.
+
     Args:
         tasks: Задачи проекта (уже ограниченные выборкой репозитория).
         today: Опорная дата для признака просрочки.
         date_from: Начало окна (включительно); `None` — без нижней границы.
         date_to: Конец окна (включительно); `None` — без верхней границы.
+        limit: Предел числа строк после фильтра окна; `None` — без предела.
 
     Returns:
         План-график выборки. Пустой список задач даёт пустые `rows` и `None`
@@ -149,6 +160,9 @@ def build_timeline(
         )
 
     rows.sort(key=lambda bar: (bar.start_date, bar.end_date or bar.start_date))
+    truncated = limit is not None and len(rows) > limit
+    if truncated and limit is not None:
+        rows = rows[:limit]
     return TimelinePlan(
         rows=tuple(rows),
         range_start=min((bar.start_date for bar in rows), default=None),
@@ -157,6 +171,7 @@ def build_timeline(
             available=False,
             reason=CRITICAL_PATH_UNAVAILABLE_REASON,
         ),
+        truncated=truncated,
     )
 
 
@@ -165,9 +180,11 @@ def _start_date(task: Task, today: date) -> date:
 
     Плановой даты начала в модели нет — это осознанное допущение, а не
     «примерная» дата: у импортированной строки `created_at` есть всегда.
+    День берётся в зоне плана-графика (`local_day`), а не в UTC: иначе
+    задача, созданная в 01:00 по Москве, уезжает на день назад.
     """
     if task.created_at is not None:
-        return task.created_at.date()
+        return local_day(task.created_at)
     return task.deadline or today
 
 

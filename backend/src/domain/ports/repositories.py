@@ -136,6 +136,8 @@ class TaskRepository(ABC):
         limit: int = 500,
         offset: int = 0,
         status: TaskStatus | None = None,
+        date_from: date | None = None,
+        date_to: date | None = None,
     ) -> list[Task]:
         """Задачи проекта; список — терпимое чтение статуса (M-3).
 
@@ -144,6 +146,13 @@ class TaskRepository(ABC):
         конкретному статусу (`status=<член TaskStatus>`) такие строки **не**
         показывает — они не относятся ни к одному статусу перечня; общий
         список (без фильтра) показывает их всегда.
+
+        Окно дат (`date_from`/`date_to`) — пересечение полосы задачи
+        `[created_at.date(), deadline]` с окном. Фильтр применяется **до**
+        `limit`: иначе задачи окна, стоящие в порядке `sort_order, created_at`
+        после предела выборки, теряются молча (MAJOR-1 аудита 15.12.2026).
+        День начала полосы считается в той же зоне, что и `start_date`
+        домена (`TIMELINE_TZ`).
         """
         ...
 

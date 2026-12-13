@@ -5,6 +5,10 @@ GET /api/projects/{id}/timeline — плоский список строк гр�
 диапазон дат (`date_from`/`date_to`), плюс жёсткий предел `limit`, чтобы один
 ответ не тянул весь проект целиком.
 
+Порядок операций важен: окно дат фильтруется в SQL **до** `limit`, поэтому
+задача окна не отсекается пределом выборки (MAJOR-1 аудита 15.12.2026);
+признак `truncated` говорит, что строк в окне больше, чем помещается в ответ.
+
 Критический путь в модели не считается: у `Task` нет связей
 «предшественник → последователь». Ответ говорит это явно
 (`critical_path.available=false` + `reason`), а не выдаёт подсветку по
@@ -24,6 +28,7 @@ from backend.src.application.dto.timeline import (
     TimelineRowRead,
 )
 from backend.src.domain.services.timeline_service import build_timeline
+from backend.src.domain.value_objects.timeline_window import timeline_today
 
 router = APIRouter(
     prefix="/api",
@@ -55,7 +60,9 @@ async def get_timeline(
         default=500,
         ge=1,
         le=MAX_TIMELINE_ROWS,
-        description="Предел числа задач в выборке",
+        description=(
+            "Предел числа задач в выборке; применяется после фильтра по окну"
+        ),
     ),
 ) -> TimelineRead:
     """Плоские строки графика; пустой проект — пустой список, не ошибка.
@@ -64,6 +71,11 @@ async def get_timeline(
     `CANCELLED`. Строка с нераспознанным статусом приходит с `status=null` и
     кодом в `status_raw` (терпимое чтение, решение M-3) и просроченной
     считается — закрытой её назвать нельзя.
+
+    Окно дат фильтруется в SQL **до** `limit` (MAJOR-1 аудита 15.12.2026):
+    задача, попавшая в окно, не теряется из-за порядка в БД. Если строк в
+    окне больше, чем помещается в `limit`, ответ помечен `truncated=true` —
+    страница подписывает усечение и не выдаёт его за «задач нет».
     """
     if date_from is not None and date_to is not None and date_from > date_to:
         raise HTTPException(
@@ -71,12 +83,19 @@ async def get_timeline(
             detail="date_from не может быть позже date_to",
         )
 
-    tasks = await repo.get_by_project(project_id, limit=limit)
-    plan = build_timeline(
-        tasks,
-        today=date.today(),
+    # Одна лишняя строка: позволяет отличить полную выдачу от усечённой.
+    tasks = await repo.get_by_project(
+        project_id,
+        limit=limit + 1,
         date_from=date_from,
         date_to=date_to,
+    )
+    plan = build_timeline(
+        tasks,
+        today=timeline_today(),
+        date_from=date_from,
+        date_to=date_to,
+        limit=limit,
     )
     return TimelineRead(
         project_id=project_id,
@@ -103,4 +122,5 @@ async def get_timeline(
             reason=plan.critical_path.reason,
             task_ids=list(plan.critical_path.task_ids),
         ),
+        truncated=plan.truncated,
     )

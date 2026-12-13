@@ -38,6 +38,7 @@ from backend.src.adapters.api.routes import (
     rfis_router,
     spine_router,
     tasks_router,
+    timeline_router,
 )
 from backend.src.bootstrap import get_container
 from backend.src.config import (
@@ -98,6 +99,7 @@ app.include_router(agent_gateway_router)
 app.include_router(actions_router)
 app.include_router(import_excel_router)
 app.include_router(tasks_router)
+app.include_router(timeline_router)
 app.include_router(matrix_router)
 app.include_router(entity_types_router)
 app.include_router(document_types_router)

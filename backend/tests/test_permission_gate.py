@@ -85,8 +85,10 @@ ROUTERS_WITHOUT_ROLE_GUARD = {
 #: matrix, tasks); остаток — три роутера со своими гейтами (реестр выше).
 #: Шаг R2.5 добавил 24-й роутер — `project_members` (состав проекта) — сразу с
 #: `ROLE_GUARD` и собственной операцией `MEMBERS`, поэтому оба счётчика +1.
-GUARDED_ROUTERS_COUNT = 24
-GATED_ROUTERS_COUNT = 21
+#: Ось времени (`timeline`, ветка `feat/timeline`) — 25-й роутер, сразу с
+#: `ROLE_GUARD`: чтение графика идёт по матрице прав, поэтому оба счётчика +1.
+GUARDED_ROUTERS_COUNT = 25
+GATED_ROUTERS_COUNT = 22
 
 
 def _iter_calls(dependant):

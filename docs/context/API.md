@@ -2465,4 +2465,117 @@ Query-параметры:
 Правило: приёмник не достраивает отсутствующее (§4.3 п. 5) — burn-up, прогноз и
 отклонение из `cycles[]` не выводятся.
 
+## 25. Планирование исполнителей по разделам (ветка `feat/executors-planning`)
+
+Решение владельца (дословно): «скорость считается на основании объема работ,
+далее в ГИП она должна сопоставляться с договорными сроками и вычисляется
+количество исполнителей, оно спускается Руководителям разделов и они
+определяют, какая часть работ будет выполнена собственными силами, а какая
+должна быть отдана на субподряд».
+
+Модуль: `backend/src/adapters/api/routes/executor_plans.py`; сервис —
+`domain/services/section_executor_plan_service.py`; формула —
+`domain/services/executor_demand_service.py` (домен без I/O).
+
+### Формула расчёта (прозрачная и объяснённая)
+
+```
+V_remaining = max(0, V_total − V_accepted)     # остаток объёма, чел.-ч
+D           = рабочих дней (Пн–Пт) в [max(начало_этапа, сегодня), окончание]
+H_avail     = D × H_day                        # часы одного исполнителя, H_day = 8
+N_req       = ceil(V_remaining / H_avail)
+```
+
+- `V_total`/`V_accepted` — факт К4: `stage_progress.burnup[].total_norm_hours` /
+  `accepted_norm_hours` (последний снимок К4 по `received_at`), ключ — `section_code`;
+- делитель — **договорный срок** релиз-этапа К2
+  (`release_stages.planned_start_date`/`planned_end_date`), а не историческая
+  скорость СОД: в К4 нет нормо-часов в день, а требуемая средняя скорость и есть
+  «объём / срок»; `forecast_acceptance_date` К4 отдаётся **справкой** для сверки
+  с договорным сроком и в расчёте не участвует;
+- остаток, а не полный объём (принятое уже не требует людей), округление вверх
+  (дробного исполнителя не бывает, «хватит 2.1 человека» — планирование
+  заведомой просрочки);
+- производственного календаря (праздники, переносы) в проекте нет — исключаются
+  только выходные: это ограничение модели, а не недосмотр;
+- `N_req = 0` означает «работ не осталось» (`V_remaining = 0`), это **не**
+  «нет данных».
+
+Нехватка данных — состояние `not_available` с причиной, а не ноль:
+
+| `reason` | Когда | Что всё же отдаётся |
+|---|---|---|
+| `no_contract_dates` | у этапа не заполнены `planned_start_date`/`planned_end_date` | объём, если он есть |
+| `no_volume` | в снимке К4 нет строки burn-up раздела (или К4 не принимался) | срок: `working_days`, `planned_end_date` |
+| `deadline_expired` | рабочих дней в сроке не осталось (`D = 0`) | объём, `working_days = 0` |
+
+### GET /api/projects/{project_id}/executor-plans?release_stage_id=
+
+Карточки разделов: объём, срок, расчёт людей, принятое решение и **объяснение
+формулы подстановкой** (`explanation` — строка вида «объём 800 ч − принято 0 ч
+= 800 ч; рабочих дней 5 × 8 ч = 40 ч на исполнителя; 800 / 40 = 20 (округление
+вверх) → требуется исполнителей: 20»).
+
+`200`:
+
+```json
+[{
+  "release_stage_id": "…", "project_section_id": "…", "section_code": "АР",
+  "section_name": "Архитектурные решения", "section_order": 1,
+  "demand": {
+    "state": "available", "reason": null, "reason_text": null,
+    "norm_hours_total": "800.00", "norm_hours_accepted": "0.00",
+    "norm_hours_remaining": "800.00", "working_days": 5,
+    "hours_per_day": "8.00", "available_hours": "40.00",
+    "required_executors": 20,
+    "planned_start_date": "2027-03-01", "planned_end_date": "2027-03-05",
+    "counted_from": "2027-03-01"
+  },
+  "decision": {
+    "id": "…", "own_hours": "100.00", "subcontract_hours": "40.00",
+    "norm_hours_volume": "800.00", "unassigned_hours": "660.00",
+    "required_executors": 20, "decided_by": "…", "decided_at": "…"
+  },
+  "own_executors": 3, "subcontract_executors": 1,
+  "forecast_acceptance_date": "2027-03-09",
+  "can_edit": true,
+  "explanation": "Раздел АР: объём 800 ч − принято 0 ч = 800 ч; …"
+}]
+```
+
+`decision = null` — решения ещё не было. `own_executors`/
+`subcontract_executors` — те же часы в людях (та же арифметика `ceil`), чтобы
+руководитель видел свои числа в шкале требования ГИПа.
+
+**Кто что видит.** ГИП / руководитель организации / администратор — все разделы
+проекта; участник проекта с ролью `group_lead` — только свои дисциплины
+(`project_member_sections`); остальные — `403`. Новых ролей не вводится:
+«руководитель раздела» — это участник проекта с дисциплиной.
+
+Отказы: `401` без токена; `404` — этап не найден в этом проекте (чужой
+неотличим от «нет»); `403` — актор не ГИП и не руководитель раздела.
+
+### PUT /api/projects/{project_id}/executor-plans
+
+Тело: `release_stage_id`, `project_section_id`, `own_hours` (≥ 0),
+`subcontract_hours` (≥ 0), необязательный `hours_per_day` (> 0).
+
+Правило: `own_hours + subcontract_hours ≤ norm_hours_volume` — по **полному**
+объёму раздела, а не по остатку: свои силы и субподряд — части одного объёма,
+который руководитель распределяет целиком. Проверка доменная
+(`ensure_split_within_volume`) и в БД (`ck_section_executor_plans_within_volume`).
+Повторная запись по паре «этап + раздел» — обновление, а не вторая строка
+(`uq_section_executor_plans_stage_section`).
+
+`200` — карточка (как в GET). Отказы: `403` — раздел не его; `409` — сумма
+больше объёма либо объём неизвестен (нет К4 по разделу: тело корректно,
+проверять нечем); `422` — отрицательные часы.
+
+### GET /api/projects/{project_id}/executor-plans/history?release_stage_id=&project_section_id=
+
+История решений append-only, по образцу `task_status_history`: `action`
+(`created`/`updated`), `old_*`/`new_*` часы, снимок `norm_hours_volume`,
+`changed_by`, `changed_at` — от старого к новому. Отказы: `404` — этап/раздел
+не найдены или решения ещё не было; `403` — раздел актору не виден.
+
 **Конец API.md.**

@@ -6,8 +6,8 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.22
-**Обновлено:** 15.12.2026
+**Версия:** 2.23
+**Обновлено:** 16.12.2026
 **Автор:** ГИП, руководитель разработки
 
 ---
@@ -4360,3 +4360,27 @@ API не проверялся нигде, кроме трёх точечных �
 
 Записка: `C:\Users\abelo\Stream Harness\_analysis\gip_new_contract.md`.
 Миграций нет (`summary`/`cycles` — в существующей JSONB `stage_progress.raw`).
+
+### Планирование исполнителей по разделам — 16.12.2026 (ветка `feat/executors-planning`)
+
+Решение владельца (дословно): «скорость считается на основании объема работ,
+далее в ГИП она должна сопоставляться с договорными сроками и вычисляется
+количество исполнителей, оно спускается Руководителям разделов и они
+определяют, какая часть работ будет выполнена собственными силами, а какая
+должна быть отдана на субподряд».
+
+| ✅ | Сделано | Где |
+|---|---|---|
+| ✅ | Расчёт количества исполнителей: `ceil((V_total − V_accepted) / (рабочие дни К2 × 8 ч))`; нехватка данных — `not_available` с причиной (`no_contract_dates`/`no_volume`/`deadline_expired`), а не ноль | `domain/services/executor_demand_service.py`, `domain/value_objects/executor_demand.py` |
+| ✅ | Объяснение формулы подстановкой (`explanation`) в карточке и в ответе API | там же, `explain_demand` |
+| ✅ | Руководитель раздела видит **свой** раздел (дисциплины `project_member_sections`), ГИП — все; остальные — `403` | `domain/services/section_executor_plan_service.py` |
+| ✅ | Решение «свои силы / субподряд» с валидацией `sum ≤ объём` (домен → `409`, БД → CHECK) | `routes/executor_plans.py` (`PUT`) |
+| ✅ | История решений с автором и временем, append-only, по образцу `task_status_history` | `section_executor_plan_history` |
+| ✅ | Тесты: формула (19 кейсов), сервис (12), роуты (9) — включая отказы `403/404/409/422` и «ничего не записано при отказе» | `backend/tests/test_executor_demand_calc.py`, `test_section_executor_plan_service.py`, `test_executor_plan_routes.py` |
+| ✅ | Доки: API §25 (формула и контракт), DATABASE §2.46 (таблицы и ограничения) | `docs/context/API.md`, `docs/context/DATABASE.md` |
+
+Миграция — только файлом: `backend/alembic/versions/c7d3e5f9a1b2_section_executor_plans.py`
+(revision `c7d3e5f9a1b2`, revises `e4b7c1a9d2f6`); базы не пересоздавались,
+накат — отдельным шагом (`alembic upgrade head` из `backend/`).
+
+Записка: `C:\Users\abelo\Stream Harness\_analysis\gip_executors_planning.md`.

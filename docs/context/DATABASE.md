@@ -1870,4 +1870,77 @@ EMAIL_VERIFICATION_TOKEN_RETENTION_DAYS` (по умолчанию 30 суток)
 типа (вне рамок шага, шаг additive). Но прежний код после отката не падает:
 строк со статусом, которого он не знает, не остаётся (`LookupError` исключён).
 
+## 2.46. section_executor_plans, section_executor_plan_history (ветка `feat/executors-planning`)
+
+Решение владельца (дословно): «скорость считается на основании объема работ,
+далее в ГИП она должна сопоставляться с договорными сроками и вычисляется
+количество исполнителей, оно спускается Руководителям разделов и они
+определяют, какая часть работ будет выполнена собственными силами, а какая
+должна быть отдана на субподряд».
+
+Миграция: `backend/alembic/versions/c7d3e5f9a1b2_section_executor_plans.py`
+(revision `c7d3e5f9a1b2`, revises `e4b7c1a9d2f6`). Файл только в репозитории:
+на dev базах накат отдельным шагом владельца (`alembic upgrade head` из
+`backend/`), базы не пересоздаются.
+
+### section_executor_plans
+
+Распределение объёма работ раздела между своими силами и субподрядом.
+Адресуется **парой** «этап договора + раздел»: у одного раздела в разных
+этапах разные сроки и разный объём.
+
+| Колонка | Тип | Смысл |
+|---|---|---|
+| `id` | uuid PK | — |
+| `project_id` | uuid → `projects.id` ON DELETE CASCADE | проект-владелец |
+| `release_stage_id` | uuid → `release_stages.id` ON DELETE CASCADE | этап договора (К2), задаёт срок |
+| `project_section_id` | uuid → `project_sections.id` ON DELETE CASCADE | раздел |
+| `section_code` | varchar(50) | копия кода раздела: ключ стыковки со СНО/СОД (П-4), переживает переименование строки |
+| `norm_hours_volume` | numeric(10,2) | **снимок** объёма на момент решения (К4 `burnup[].total_norm_hours`) |
+| `required_executors` | smallint NULL | **снимок** расчёта ГИПа на момент решения (аудит «почему спустили столько людей»); NULL — объём был, расчёт недоступен |
+| `own_hours` | numeric(10,2), default 0 | часы своими силами |
+| `subcontract_hours` | numeric(10,2), default 0 | часы на субподряд |
+| `decided_by` | uuid → `users.id` NULL | автор решения |
+| `decided_at` | timestamptz, default `now()` | время решения |
+| `created_at`/`updated_at` | timestamptz | `TimestampMixin` |
+
+Ограничения:
+
+- `uq_section_executor_plans_stage_section` — одно решение на пару
+  «этап + раздел» (повторная запись — обновление, а не вторая строка);
+- `ck_section_executor_plans_within_volume` —
+  `own_hours + subcontract_hours <= norm_hours_volume`: домен проверяет то же
+  самое до записи (`409`), БД — последний рубеж, как у остальных инвариантов;
+- `ck_section_executor_plans_hours_not_negative` — отрицательных часов не бывает;
+- `ix_section_executor_plans_project_stage` — `(project_id, release_stage_id)`.
+
+**Почему объём снимком.** Объём приходит из К4 и меняется от снимка к снимку, а
+решение проверялось по конкретному объёму: без снимка история переставала бы
+объяснять собственные числа.
+
+### section_executor_plan_history
+
+Append-only история решений — по образцу `task_status_history` (строка на
+изменение; правка и удаление не предусмотрены).
+
+| Колонка | Тип | Смысл |
+|---|---|---|
+| `id` | uuid PK | — |
+| `plan_id` | uuid → `section_executor_plans.id` ON DELETE CASCADE | решение |
+| `action` | varchar(20) + CHECK `IN ('created','updated')` | тип записи (строка, не PG-enum: перечень короткий и живёт в коде, как `project_members.role_in_project`) |
+| `old_own_hours`/`old_subcontract_hours` | numeric(10,2) NULL | «было»; NULL у первой записи |
+| `new_own_hours`/`new_subcontract_hours` | numeric(10,2) | «стало» |
+| `norm_hours_volume` | numeric(10,2) | снимок объёма, по которому проверялось решение |
+| `changed_by` | uuid → `users.id` NULL | кто |
+| `changed_at` | timestamptz, default `now()` | когда |
+
+Индекс: `ix_section_executor_plan_history_plan` — `(plan_id, changed_at)`.
+
+### Связь с расчётом количества исполнителей
+
+Таблицы хранят **результат** решения; сама формула
+(`ceil(остаток объёма / (рабочие дни × 8 ч))`) считается на лету из К4 + К2 и
+нигде не кешируется — см. `docs/context/API.md` §25. `required_executors` и
+`norm_hours_volume` — снимки на момент решения, а не текущий расчёт.
+
 

@@ -68,6 +68,55 @@ def test_not_confirmed_evidence_changed_becomes_requires_check(current):
     )
 
 
+def test_not_confirmed_evidence_change_requires_check_by_owner_decision():
+    """Решение владельца 17.12.2026: изменение данных → «требует проверки».
+
+    Цитата решения: «при изменении данных статус проверки переводится в
+    "требует проверки"». Аудит `docs/audit/2026-12-15-gip-validator-agent.md`
+    (m-1) вынес вопрос владельцу: оставлять ли `not_confirmed` при изменении
+    доказательства или переводить в `requires_check`. Ответ — **переводить**:
+    основание записанного противоречия изменилось, вывод «не соответствует»
+    больше не опирается на актуальные данные, поэтому вердикт возвращается
+    в проверку, а не сохраняется молча.
+    """
+    assert (
+        verdict_after_evidence_change(NOT_CONFIRMED, {"deadline"}, {"deadline"})
+        is REQUIRES_CHECK
+    )
+
+
+def test_owner_decision_keeps_other_statuses_as_before():
+    """Правка не меняет поведение прочих статусов (регрессия решения владельца).
+
+    `confirmed` по-прежнему даёт «изменено молча» (`changed_silently`),
+    «изменено молча» устойчиво, `no_data`/`requires_check` — перепроверка,
+    а незатронутое доказательство вердикт не меняет вовсе.
+    """
+    assert (
+        verdict_after_evidence_change(CONFIRMED, {"deadline"}, {"deadline"})
+        is CHANGED_SILENTLY
+    )
+    assert (
+        verdict_after_evidence_change(
+            CHANGED_SILENTLY, {"deadline"}, {"deadline"}
+        )
+        is CHANGED_SILENTLY
+    )
+    assert (
+        verdict_after_evidence_change(NO_DATA, {"deadline"}, {"deadline"})
+        is REQUIRES_CHECK
+    )
+    assert (
+        verdict_after_evidence_change(REQUIRES_CHECK, {"deadline"}, {"deadline"})
+        is REQUIRES_CHECK
+    )
+    # Доказательство не затронуто — вердикт остаётся, в том числе «не подтверждена».
+    assert (
+        verdict_after_evidence_change(NOT_CONFIRMED, {"note"}, {"deadline"})
+        is None
+    )
+
+
 def test_changed_silently_survives_further_change():
     """Сигнал «изменено молча» устойчив: второе изменение его не понижает.
 
@@ -255,6 +304,51 @@ async def test_removing_ownerless_field_invalidates_confirmed(
     )
 
     assert goal.verification_status is CHANGED_SILENTLY
+
+
+async def test_not_confirmed_goal_becomes_requires_check_on_evidence_change(
+    premise: Premise,
+    premise_repo: AsyncMock,
+    goal: Goal,
+    goal_repo: AsyncMock,
+):
+    """Точка применения: «не подтверждена» + правка данных → «требует проверки».
+
+    Решение владельца 17.12.2026 («при изменении данных статус проверки
+    переводится в "требует проверки"») на живом пути: `PATCH` вводной
+    переписывает `goals.verification_status` из `not_confirmed` в
+    `requires_check`, а не оставляет записанное противоречие молча.
+    """
+    goal.verification_status = NOT_CONFIRMED
+    service = PremiseService(repo=premise_repo, goal_repo=goal_repo)
+
+    await service.update(
+        premise.id,
+        data={"deadline": PremiseDataField(value="2027-01-15", owner="contract")},
+    )
+
+    assert goal.verification_status is REQUIRES_CHECK
+    goal_repo.save.assert_awaited_once_with(goal)
+
+
+async def test_not_confirmed_goal_keeps_verdict_when_evidence_untouched(
+    premise: Premise,
+    premise_repo: AsyncMock,
+    goal: Goal,
+    goal_repo: AsyncMock,
+):
+    """Поведение не меняется: правка вне доказательства не трогает «не подтверждена»."""
+    goal.verification_status = NOT_CONFIRMED
+    service = PremiseService(repo=premise_repo, goal_repo=goal_repo)
+
+    await service.update(
+        premise.id,
+        data={"deadline": PremiseDataField(value="2026-12-01", owner="contract")},
+        name="Договор на разработку (ред. 2)",
+    )
+
+    assert goal.verification_status is NOT_CONFIRMED
+    goal_repo.save.assert_not_awaited()
 
 
 async def test_repeated_evidence_change_keeps_changed_silently(

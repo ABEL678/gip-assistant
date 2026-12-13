@@ -105,6 +105,17 @@ def verdict_after_evidence_change(
         данных не делает его «не соответствует» (правило «нет данных ≠
         не соответствует»), но требует перепроверки.
 
+    Решение владельца (17.12.2026): «при изменении данных статус проверки
+    переводится в "требует проверки"». Для цели в «не подтверждена»
+    (`NOT_CONFIRMED`) это означает **именно** `REQUIRES_CHECK`, а не
+    сохранение прежнего вердикта: основание записанного противоречия
+    изменилось, поэтому вывод «не соответствует» больше не опирается на
+    актуальные данные — его нужно подтвердить заново. Этим закрыт открытый
+    вопрос **m-1** аудита `docs/audit/2026-12-15-gip-validator-agent.md`
+    («`not_confirmed` молча повышается до `requires_check`»): поведение
+    признано верным и зафиксировано явной веткой, текстом правила
+    (DOMAIN.md §4.4.1, API.md §1.2) и тестом.
+
     Note:
         Правило описывает изменение **до** ознакомления: правка `data` всегда
         ставит `Premise.notified` в False (`PremiseService.update`), поэтому
@@ -117,6 +128,13 @@ def verdict_after_evidence_change(
         return VerificationStatus.CHANGED_SILENTLY
     if current is VerificationStatus.CHANGED_SILENTLY:
         return VerificationStatus.CHANGED_SILENTLY
+    # Решение владельца 17.12.2026: «при изменении данных статус проверки
+    # переводится в "требует проверки"» — в том числе из «не подтверждена».
+    # Ветка явная (а не следствие общего `return` ниже), чтобы решение было
+    # видно в коде и охранялось тестом.
+    if current is VerificationStatus.NOT_CONFIRMED:
+        return VerificationStatus.REQUIRES_CHECK
+    # `NO_DATA`, `REQUIRES_CHECK` и любой будущий статус: перепроверка.
     return VerificationStatus.REQUIRES_CHECK
 
 

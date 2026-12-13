@@ -210,11 +210,26 @@ async def logout(
 
     Cookie гасится даже при отсутствии/невалидности токена: клиент не должен
     остаться с «вечной» нерабочей cookie, а 204 не даёт oracle «был ли токен».
+
+    Cookie гасится и при сбое серверной ревокации (F-3): недоступная БД не
+    должна оставлять пользователя с живой refresh-cookie, которую он уже не
+    может погасить (фронт локальную сессию к этому моменту почистил). Цена
+    такого решения — запись в `revoked_tokens` может остаться живой до TTL;
+    это фиксируется в логе warning'ом без значения токена.
     """
     token = read_refresh_cookie(request, app_settings)
-    if token:
-        await auth_service.logout(token)
-    clear_refresh_cookie(response, app_settings)
+    try:
+        if token:
+            await auth_service.logout(token)
+    except Exception:  # F-3: logout обязан вернуть 204 в любом случае
+        logger.warning(
+            "logout: серверная ревокация refresh не выполнена (СУБД) — "
+            "запись в revoked_tokens могла остаться живой до истечения TTL; "
+            "cookie клиенту погашена",
+            exc_info=True,
+        )
+    finally:
+        clear_refresh_cookie(response, app_settings)
 
 
 @router.get(

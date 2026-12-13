@@ -47,10 +47,14 @@ class _RevokedRepo:
 
     def __init__(self) -> None:
         self.jtis: set[UUID] = set()
+        #: Тест F-3: имитация недоступной СУБД при ревокации.
+        self.fail = False
 
     async def revoke_if_absent(
         self, jti, user_id, token_type, expires_at, reason=None
     ) -> bool:
+        if self.fail:
+            raise RuntimeError("СУБД недоступна")
         if jti in self.jtis:
             return False
         self.jtis.add(jti)
@@ -287,3 +291,58 @@ async def test_logout_without_cookie_still_204(make_client):
 
     assert response.status_code == 204
     assert "max-age=0" in _set_cookie_header(response).lower()
+
+
+@pytest.mark.asyncio
+async def test_logout_clears_cookie_when_revoke_fails(
+    make_client, tokens, user, revoked, caplog
+):
+    """F-3: сбой СУБД при ревокации не оставляет клиента с живой cookie.
+
+    Cookie гасится в `finally`; ответ остаётся 204 (фронт локальную сессию к
+    этому моменту уже почистил). Возможная живая запись `revoked_tokens`
+    фиксируется warning'ом в логе — без значения токена и без jti.
+    """
+    token = tokens.create_refresh_token(user.id)
+    revoked.fail = True
+
+    with caplog.at_level("WARNING"):
+        async with make_client() as client:
+            response = await client.post(
+                "/api/auth/logout", headers=_with_cookie(token)
+            )
+
+    assert response.status_code == 204
+    assert "max-age=0" in _set_cookie_header(response).lower()
+    assert "серверная ревокация refresh не выполнена" in caplog.text
+    assert token not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_refresh_token_never_logged(make_client, caplog):
+    """F-8: значение refresh-токена не попадает в лог ни на одном шаге."""
+    from backend.src.config import get_settings
+
+    name = cookie_name(get_settings())
+
+    with caplog.at_level("DEBUG"):
+        async with make_client() as client:
+            login = await client.post(
+                "/api/auth/login",
+                json={"email": "t@example.com", "password": PASSWORD},
+            )
+            issued = _cookie_value(_set_cookie_header(login))
+
+            refreshed = await client.post(
+                "/api/auth/refresh", headers={"cookie": f"{name}={issued}"}
+            )
+            rotated = _cookie_value(_set_cookie_header(refreshed))
+
+            await client.post(
+                "/api/auth/logout", headers={"cookie": f"{name}={rotated}"}
+            )
+
+    assert issued and rotated and issued != rotated
+    assert issued not in caplog.text
+    assert rotated not in caplog.text
+

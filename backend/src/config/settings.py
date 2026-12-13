@@ -1,8 +1,10 @@
 """Настройки приложения. Загружаются из .env в корне репо."""
 
+import ipaddress
 import logging
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -62,6 +64,13 @@ class Settings(BaseSettings):
     AUTH_REFRESH_COOKIE_PATH: str = "/api/auth"
     # Домен: пусто = host-only (без поддоменов).
     AUTH_REFRESH_COOKIE_DOMAIN: str = ""
+    # Публичный адрес API — только для проверки топологии на старте (F-1).
+    # Пусто = API отдаётся с того же origin, что и фронт (относительный `/api`
+    # через прокси). Если задан и его «site» (схема + регистрируемый домен)
+    # отличается от сайтов `CORS_ORIGINS`, то при SameSite != None приложение
+    # не стартует: cookie не поедет с кросс-сайтового XHR, и refresh будет
+    # молча возвращать 401.
+    AUTH_API_PUBLIC_BASE_URL: str = ""
 
     # --- Auth / Gateway (шаг 4.3) ---
     # HS256-секрет сервисного токена gateway→backend.
@@ -224,22 +233,141 @@ def validate_email_config(
 
 _KNOWN_SAMESITE = {"lax", "strict", "none"}
 
+#: Двухуровневые публичные суффиксы, которые нужно знать, чтобы верно
+#: определить «site» (см. `site_of`). Набор неполный осознанно: внешнюю
+#: зависимость (publicsuffix2/tldextract) не добавляем.
+_MULTI_PART_SUFFIXES = frozenset(
+    {
+        "co.uk",
+        "org.uk",
+        "com.ru",
+        "msk.ru",
+        "spb.ru",
+        "org.ru",
+        "net.ru",
+        "com.au",
+        "co.jp",
+        "com.br",
+        "com.tr",
+        "co.kr",
+        "com.cn",
+    }
+)
+
+
+def site_of(url: str) -> tuple[str, str] | None:
+    """«Site» в терминах cookie: `(схема, регистрируемый домен)`.
+
+    Браузер считает запрос same-site по схеме + регистрируемому домену:
+    порт и поддомены не важны (`app.example.ru` и `api.example.ru` — один
+    site), а разные регистрируемые домены (`app.example.ru` и `api.other.ru`)
+    — уже кросс-сайт, и cookie с `SameSite=Lax/Strict` не отправляется.
+
+    Для IP-адресов, `localhost` и хостов из одной метки site — сам хост.
+    Публичный суффикс определяется эвристикой: последние две метки, а для
+    известных двухуровневых зон (`_MULTI_PART_SUFFIXES`) — три. Редкая
+    многоуровневая зона может быть распознана неверно — осознанное упрощение.
+
+    Возвращает `None`, если URL не задан или в нём нет хоста со схемой
+    (`http://…`): проверять топологию тогда нечем.
+    """
+    raw = url.strip()
+    if not raw:
+        return None
+    parts = urlsplit(raw)
+    host = (parts.hostname or "").rstrip(".").lower()
+    scheme = (parts.scheme or "").lower()
+    if not host or not scheme or "://" not in raw:
+        return None
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return (scheme, host)  # IP-адрес: site — сам адрес
+    labels = host.split(".")
+    if len(labels) == 1:  # localhost и подобные односоставные хосты
+        return (scheme, host)
+    suffix = ".".join(labels[-2:])
+    if suffix in _MULTI_PART_SUFFIXES and len(labels) >= 3:
+        suffix = ".".join(labels[-3:])
+    return (scheme, suffix)
+
+
+def _validate_cookie_topology(
+    samesite: str,
+    secure: bool,
+    cors_origins: list[str],
+    api_base_url: str,
+) -> None:
+    """Fail-fast (F-1): фронт и API на разных site при `SameSite != None`.
+
+    `SameSite=Lax/Strict` означает «cookie уходит только на same-site
+    запросы». Если фронт и API живут на разных сайтах (например,
+    `app.example.ru` и `api.other.ru`), браузер сохранит cookie (её ставит
+    сам API), но не приложит её к кросс-сайтовому XHR → каждый `refresh`
+    вернёт 401, пользователь после каждой перезагрузки окажется «гостем»,
+    и в логах не будет ни одной ошибки. Это и есть тихая неработоспособность,
+    поэтому при известной топологии она превращается в отказ старта.
+
+    Топология известна только когда оператор указал
+    `AUTH_API_PUBLIC_BASE_URL`; пустое значение означает «API на том же
+    origin, что и фронт» (относительный `/api` через прокси) — тогда
+    проверять нечего.
+    """
+    api_site = site_of(api_base_url)
+    if not api_base_url.strip():
+        return
+    if api_site is None:
+        raise RuntimeError(
+            f"AUTH_API_PUBLIC_BASE_URL={api_base_url!r}: нужен абсолютный URL "
+            "со схемой (https://api.example.ru), иначе топология не "
+            "проверяется и refresh-cookie может молча не работать"
+        )
+    # SameSite=None + Secure — единственный режим, в котором cookie
+    # допустима на кросс-сайтовых запросах.
+    if samesite == "none" and secure:
+        return
+    mismatched = [
+        origin for origin in cors_origins if site_of(origin) not in (None, api_site)
+    ]
+    if not mismatched:
+        return
+    details = []
+    for origin in mismatched:
+        origin_site = site_of(origin)
+        details.append(f"{origin} (site {origin_site})")
+    raise RuntimeError(
+        "Фронт и API на разных сайтах: CORS_ORIGINS "
+        + ", ".join(details)
+        + f" не совпадает по site с AUTH_API_PUBLIC_BASE_URL={api_base_url!r} "
+        f"(site {api_site}), а AUTH_REFRESH_COOKIE_SAMESITE={samesite!r}. "
+        "Браузер не отправит refresh-cookie с кросс-сайтового запроса, и "
+        "refresh будет молча возвращать 401 после каждой перезагрузки. "
+        "Решение: AUTH_REFRESH_COOKIE_SAMESITE=none + "
+        "AUTH_REFRESH_COOKIE_SECURE=true (и HTTPS), либо один site для "
+        "фронта и API"
+    )
+
 
 def validate_auth_cookie_config(
     cookie_name: str,
     samesite: str,
     secure: bool,
     cors_origins: list[str],
+    api_base_url: str = "",
 ) -> None:
     """Fail-fast: refresh-cookie должна доехать до браузера и не течь.
 
-    Проверяются три условия, каждое из которых браузер трактует молча:
+    Проверяются четыре условия, каждое из которых браузер трактует молча:
     - имя cookie непустое (иначе исключение на первом же ответе login);
     - `SameSite=None` без `Secure` браузер отбрасывает — cookie просто не
       появится, а вход будет «мигать» без единой ошибки в логах;
     - `CORS_ORIGINS=*` несовместим с `allow_credentials=True` (браузер
       отвергает ответ с `Access-Control-Allow-Origin: *` при учётных данных),
-      поэтому origin'ы фронта перечисляются явно.
+      поэтому origin'ы фронта перечисляются явно;
+    - фронт и API на разных сайтах при `SameSite != None` — cookie не поедет
+      с кросс-сайтового XHR и refresh молча перестанет работать (F-1).
     """
     if not cookie_name.strip():
         raise RuntimeError(
@@ -260,6 +388,7 @@ def validate_auth_cookie_config(
             "CORS_ORIGINS не может быть '*': refresh-cookie отправляется с "
             "credentials, браузер требует явный origin фронта"
         )
+    _validate_cookie_topology(samesite, secure, cors_origins, api_base_url)
 
 
 @lru_cache

@@ -61,12 +61,14 @@ validate_jwt_secret(settings.APP_ENV, settings.JWT_SECRET)
 validate_email_config(
     settings.APP_ENV, settings.APP_PUBLIC_BASE_URL, settings.SMTP_HOST
 )
-# Refresh-cookie (httpOnly) должна доехать до браузера: SameSite/Secure/CORS.
+# Refresh-cookie (httpOnly) должна доехать до браузера: SameSite/Secure/CORS
+# и согласованность топологии «фронт ↔ API» (иначе refresh молча не работает).
 validate_auth_cookie_config(
     settings.AUTH_REFRESH_COOKIE_NAME,
     settings.refresh_cookie_samesite,
     settings.refresh_cookie_secure,
     settings.cors_origins_list,
+    settings.AUTH_API_PUBLIC_BASE_URL,
 )
 
 app = FastAPIOffline(

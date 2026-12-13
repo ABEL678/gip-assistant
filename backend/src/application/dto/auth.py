@@ -61,7 +61,7 @@ class AccessTokenRead(BaseModel):
     Refresh-токена здесь нет и не будет: он уходит исключительно в
     httpOnly-cookie (`Set-Cookie`). Тело ответа читается JS, поэтому
     появление `refresh_token` в JSON — регресс (проверяется тестом
-    `test_auth_refresh_cookie.py`).
+    `test_auth_refresh_routes.py`).
     """
 
     access_token: str

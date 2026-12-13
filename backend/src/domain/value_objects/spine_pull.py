@@ -244,6 +244,12 @@ class K4Completeness:
         }
 
 
+#: Полнота снимка К5 по тому же стандарту, что у К4: набор полей, правила
+#: чтения маркеров и представление для JSONB не зависят от контракта, поэтому
+#: класс общий — второе имя нужно только ради читаемости типов К5.
+K5Completeness = K4Completeness
+
+
 @dataclass
 class K5Remark:
     """Замечание предъявления (факт СОД, без правок).
@@ -311,9 +317,28 @@ class K4PullResult:
     completeness: K4Completeness | None = None
 
 
+#: Состояния полноты снимка К5 — тот же словарь, что у К4: перечень полей
+#: конверта К5 контрактом не enumerated (ред. 2.7 не ратифицирована), поэтому
+#: состояние описывает **наблюдение** («есть факт / часть / пусто / не
+#: реализовано»), а не конкретный набор ключей ответа.
+K5_STATE_COMPLETE = K4_STATE_COMPLETE
+K5_STATE_PARTIAL = K4_STATE_PARTIAL
+K5_STATE_EMPTY = K4_STATE_EMPTY
+K5_STATE_NOT_IMPLEMENTED = K4_STATE_NOT_IMPLEMENTED
+
+#: Pull-статус по состоянию К5: неполный/пустой конверт не отвечает `ok`
+#: (то же правило, что у К4, — пустота не выдаётся за успешный факт).
+K5_PULL_STATUS_BY_STATE: dict[str, str] = dict(K4_PULL_STATUS_BY_STATE)
+
+
 @dataclass
 class K5PullResult:
-    """Результат pull К5 (исходы предъявлений)."""
+    """Результат pull К5 (исходы предъявлений).
+
+    Как и у К4, `status` различает `ok` (полный факт), `partial` (часть
+    факта/оговорка СОД) и `not_ready` (данных нет): пустой конверт К5 больше
+    не выглядит успехом, а `completeness` объясняет причину человеку.
+    """
 
     status: str
     contract: SpineContract = SpineContract.K5
@@ -323,3 +348,5 @@ class K5PullResult:
     diagnostics: list[str] = field(default_factory=list)
     payload_version: str | None = None
     fetched_at: datetime | None = None
+    #: Полнота снимка (состояние, причина, маркеры СОД).
+    completeness: K5Completeness | None = None

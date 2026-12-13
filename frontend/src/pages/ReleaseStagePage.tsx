@@ -98,8 +98,16 @@ function pullNotice(result: SpinePullResult): string {
   const base =
     `Обновление ${result.contract}: принято ${result.accepted}, ` +
     `дублей ${result.duplicates}`
-  if (result.diagnostics.length === 0) return base
-  return `${base}. Диагностика: ${result.diagnostics.join("; ")}`
+  // `not_ready`/`partial` — не успех: причина называется первой, иначе пустой
+  // конверт читается как «всё хорошо, просто ноль» (аудит 2026-12-15).
+  const notReady =
+    result.status === "not_ready"
+      ? `Данных ${result.contract} в ответе СОД нет. `
+      : result.status === "partial"
+        ? `Данные ${result.contract} неполные. `
+        : ""
+  if (result.diagnostics.length === 0) return `${notReady}${base}`
+  return `${notReady}${base}. Диагностика: ${result.diagnostics.join("; ")}`
 }
 
 /**
@@ -271,6 +279,14 @@ export function ReleaseStagePage() {
     (latestK4
       ? null
       : "Запросите К4 у СОД кнопкой выше — до этого показывать нечего.")
+
+  // Снимок К5: состояние полноты конверта (пусто/частично/не реализовано).
+  // Панель предъявлений без него показывала бы молчаливую пустоту.
+  const latestK5 = progress
+    .filter((item) => item.contract === "K5")
+    .sort((a, b) => b.received_at.localeCompare(a.received_at))[0]
+  const k5DataState = latestK5?.data_state ?? null
+  const k5Completeness = latestK5?.completeness ?? null
 
   // Снимок покрытия разделов (§5.8): у него заполнен `coverage_applied`,
   // в отличие от строк комплектов К3 и снимка К4.
@@ -707,7 +723,11 @@ export function ReleaseStagePage() {
         </CardContent>
       </Card>
 
-      <PresentationOutcomesPanel presentations={presentations} />
+      <PresentationOutcomesPanel
+        presentations={presentations}
+        dataState={k5DataState}
+        completeness={k5Completeness}
+      />
 
       <ManagementDecisionPanel stageId={stageId!} />
 

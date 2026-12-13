@@ -84,12 +84,13 @@ from backend.src.domain.services.spine_outbox_service import SpineOutboxService
 from backend.src.domain.services.spine_pull_validation import (
     PullValidationError,
     k4_completeness,
+    k5_completeness,
     parse_k0_preset,
     parse_k0_sections,
     parse_k3,
     parse_k3_coverage,
     parse_k4,
-    parse_k5,
+    parse_k5_snapshot,
 )
 from backend.src.domain.value_objects.enums import (
     DecisionState,
@@ -139,6 +140,9 @@ from backend.src.domain.value_objects.spine_pull import (
     K4_PULL_STATUS_BY_STATE,
     K4_STATE_EMPTY,
     K4_STATE_NOT_IMPLEMENTED,
+    K5_PULL_STATUS_BY_STATE,
+    K5_STATE_EMPTY,
+    K5_STATE_NOT_IMPLEMENTED,
     PULL_STATUS_DUPLICATE,
     PULL_STATUS_NOT_FOUND,
     PULL_STATUS_OK,
@@ -1221,9 +1225,23 @@ class SpineSyncService:
                 fetched_at=datetime.now(UTC),
             )
         try:
-            presentations, diagnostics = parse_k5(start.body)
+            snapshot_k5 = parse_k5_snapshot(start.body)
         except PullValidationError as err:
             return await self._rejected_k5(start, str(err))
+        presentations = snapshot_k5.presentations
+        diagnostics = snapshot_k5.diagnostics
+
+        # Полнота конверта: пустой/частичный ответ не должен выглядеть как
+        # успешный факт (дефект «молча пустая панель», аудит 2026-12-15).
+        # Перечень полей К5 контрактом не enumerated, поэтому правило — по
+        # наличию предъявлений и маркерам СОД, а не по конкретным ключам.
+        completeness = snapshot_k5.completeness or k5_completeness(presentations)
+        data_ready = completeness.state not in (
+            K5_STATE_EMPTY,
+            K5_STATE_NOT_IMPLEMENTED,
+        )
+        if not completeness.is_complete and completeness.reason:
+            diagnostics.append(completeness.reason)
 
         for presentation in presentations:
             reason = await self._version_rejection(
@@ -1317,6 +1335,25 @@ class SpineSyncService:
             existing_actions.extend(actions)
             accepted += 1
 
+        # Снимок состояния К5 на **этап** (`external_id` = id этапа, как у К4):
+        # причина «предъявлений пока нет» хранится рядом с фактом, иначе панель
+        # снова показывала бы молчаливую пустоту. Факты протоколов остаются в
+        # `presentation_outcomes` — здесь только полнота конверта.
+        await self._progress_repo.add_if_absent(
+            StageProgress(
+                release_stage_id=release_stage_id,
+                contract=contract,
+                external_id=start.stage_external_id,
+                payload_version=payload_version,
+                data_state=completeness.state,
+                completeness=completeness.as_dict(),
+                source=ExternalIdSource.SOD,
+                payload_hash=start.payload_hash,
+                raw=dict(start.body),
+                received_at=received_at,
+            )
+        )
+
         await self._call_service.record_inbound(
             contract=contract,
             external_ids=[
@@ -1324,19 +1361,29 @@ class SpineSyncService:
                 *[item.external_id for item in presentations],
             ],
             payload_version=payload_version,
-            status=SpineCallStatus.SKIPPED
-            if not presentations
-            else SpineCallStatus.OK,
+            # Пустой конверт — состоявшийся вызов без факта: успех не рапортуем.
+            status=(
+                SpineCallStatus.OK if data_ready else SpineCallStatus.SKIPPED
+            ),
             request_id=start.request_id,
         )
         return K5PullResult(
-            status=self._pull_status(accepted, duplicates),
+            # `ok` зарезервирован за полным фактом: иначе пустой конверт снова
+            # читался бы как «всё хорошо, просто предъявлений нет».
+            status=(
+                self._pull_status(accepted, duplicates)
+                if completeness.is_complete
+                else K5_PULL_STATUS_BY_STATE.get(
+                    completeness.state, PULL_STATUS_OK
+                )
+            ),
             presentations=presentations,
             accepted=accepted,
             duplicates=duplicates,
             diagnostics=diagnostics,
             payload_version=payload_version,
             fetched_at=received_at,
+            completeness=completeness,
         )
 
     # ------------------------------------------------------------------
@@ -1953,7 +2000,9 @@ class SpineSyncService:
         if start.stage is None:
             return None
         if start.contract == SpineContract.K5:
-            # К5 хранится в presentation_outcomes, а не в stage_progress.
+            # Версия факта К5 — версия протокола в `presentation_outcomes`
+            # (строка полноты на этап в `stage_progress` — диагностика, а не
+            # факт, и правила версий по ней не считаются).
             stored = await self._outcome_repo.latest_version(
                 start.stage.id, external_id
             )

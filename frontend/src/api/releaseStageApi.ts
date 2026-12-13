@@ -69,7 +69,17 @@ export type SpineDirection = "to_sod" | "from_sod"
 
 export type SpineCallStatus = "ok" | "failed" | "timeout" | "skipped"
 
-export type SpinePullStatus = "ok" | "duplicate" | "rejected"
+/**
+ * Статус pull. `partial` — СОД сам пометил данные неполными/приблизительными,
+ * `not_ready` — конверт пришёл, но факта в нём нет (К4/К5): пустота не
+ * выдаётся за успех.
+ */
+export type SpinePullStatus =
+  | "ok"
+  | "duplicate"
+  | "rejected"
+  | "partial"
+  | "not_ready"
 
 export type SlaType = "response" | "delivery" | "escalation"
 
@@ -174,6 +184,14 @@ export interface K4Completeness {
   missing: string[]
 }
 
+/**
+ * Полнота pull-снимка (К4/К5): состояния общие — у обоих контрактов пустой
+ * конверт не является фактом. Отдельные имена нужны только ради читаемости
+ * типов К5; форма полей та же, что у `K4Completeness`.
+ */
+export type PullDataState = K4DataState
+export type PullCompleteness = K4Completeness
+
 /** Снимок факта К3 (статус комплекта) или К4 (скорость/прогноз). */
 export interface StageProgress {
   id: string
@@ -197,10 +215,10 @@ export interface StageProgress {
   section_coverage: SectionCoverageRow[] | null
   uncovered_sections: string[]
   out_of_scope_waves: number | null
-  /** Полнота снимка К4: null — ответ признаков неполноты не содержал. */
-  data_state: K4DataState | null
-  /** Причина/оговорки ответа К4 (not_implemented, approximation, basis). */
-  completeness: K4Completeness | null
+  /** Полнота снимка К4/К5: null — ответ признаков неполноты не содержал. */
+  data_state: PullDataState | null
+  /** Причина/оговорки ответа (not_implemented, approximation, basis). */
+  completeness: PullCompleteness | null
   source: string
   payload_version: string
   received_at: string

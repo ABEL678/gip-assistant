@@ -35,6 +35,10 @@ from backend.src.domain.value_objects.spine_pull import (
     K4_STATE_EMPTY,
     K4_STATE_NOT_IMPLEMENTED,
     K4_STATE_PARTIAL,
+    K5_STATE_COMPLETE,
+    K5_STATE_EMPTY,
+    K5_STATE_NOT_IMPLEMENTED,
+    K5_STATE_PARTIAL,
     KNOWN_K3_SECTION_STATES,
     K3Coverage,
     K3IncrementFact,
@@ -530,12 +534,14 @@ def _marker_text(value: Any) -> str | None:
     return str(value).strip()
 
 
-def _read_k4_markers(body: dict[str, Any]) -> dict[str, str]:
-    """Собрать маркеры неполноты К4 из конверта.
+def _read_pull_markers(body: dict[str, Any]) -> dict[str, str]:
+    """Собрать маркеры неполноты pull-конверта (К4/К5).
 
     Читаются ключи верхнего уровня и одноимённые во вложенных блоках
     `K4_MARKER_CONTAINERS`; `status`/`state` = `not_implemented` тоже
     считается маркером (СОД может сообщить о нереализованности так).
+    Общая функция для К4 и К5: схема ред. 2.7 не ратифицирована у обоих,
+    поэтому форма маркера не зашивается, а контейнеры совпадают.
     """
     scopes: list[dict[str, Any]] = [body]
     for container in K4_MARKER_CONTAINERS:
@@ -700,21 +706,185 @@ def parse_k4(body: dict[str, Any]) -> K4Snapshot:
     )
     # Маркеры неполноты читаются всегда: даже полный конверт может нести
     # `approximation`/`basis`, а пустой обязан получить причину, а не «ok».
-    snapshot.completeness = k4_completeness(snapshot, _read_k4_markers(body))
+    snapshot.completeness = k4_completeness(snapshot, _read_pull_markers(body))
     return snapshot
 
 
-def parse_k5(
-    body: dict[str, Any],
-) -> tuple[list[K5Presentation], list[str]]:
-    """Разобрать `presentations` ответа К5.
+#: Имена контейнеров, под которыми СОД может прислать перечень предъявлений
+#: К5. Перечень полей конверта К5 контрактом **не** enumerated (ред. 2.7 не
+#: ратифицирована), поэтому имя ключа с перечнем не зашивается: сначала
+#: пробуются известные имена, затем любой список объектов, похожих на строку
+#: предъявления (`K5_ROW_HINTS`). Порядок — от наиболее вероятного к общему.
+K5_CONTAINER_KEYS = (
+    "presentations",
+    "protocols",
+    "presentation_outcomes",
+    "items",
+    "results",
+    "data",
+)
+#: Признаки строки предъявления: по ним перечень распознаётся и под незнакомым
+#: именем ключа (схема К5 ещё не зафиксирована).
+K5_ROW_HINTS = ("external_id", "outcome")
+#: Группа данных К5 в отчёте о неполноте (для причины и для UI).
+K5_DATA_GROUP = "presentations"
 
-    Неизвестная `severity` **не** отклоняет факт: трактуется как `minor`
-    плюс диагностика (факты СОД не теряем). Неизвестный `outcome` — отказ.
+
+def _k5_rows(body: dict[str, Any]) -> tuple[list[Any], str | None]:
+    """Перечень предъявлений конверта К5 и имя контейнера (терпимый разбор).
+
+    Терпимость здесь не «прощает мусор», а следует правилу контракта: пока
+    перечень полей К5 не enumerated, приёмник не вправе отвергать конверт из-за
+    имени ключа. Поэтому:
+
+    - известные имена — из `K5_CONTAINER_KEYS` (значение `null` — «перечня
+      нет», это пусто, а не ошибка);
+    - одиночный объект вместо списка читается как перечень из одной строки;
+    - иначе ищется любой список объектов со строкой предъявления (`external_id`
+      или `outcome`) — имя ключа уходит в диагностику, а не в отказ;
+    - значение известного ключа неверного типа (`presentations: "нет"`) —
+      по-прежнему отказ: это уже испорченный конверт, а не чужое имя поля.
+
+    Returns:
+        Пару «строки ответа» и «имя контейнера либо None, если перечня нет».
+
+    Raises:
+        PullValidationError: значение известного контейнера не список/объект.
     """
-    diagnostics: list[str] = []
+    for key in K5_CONTAINER_KEYS:
+        if key not in body:
+            continue
+        value = body[key]
+        if value is None:
+            return [], key
+        if isinstance(value, list):
+            return value, key
+        if isinstance(value, dict):
+            return [value], key
+        raise PullValidationError(f"{key}: ожидался список")
+    for key, value in body.items():
+        if not isinstance(value, list):
+            continue
+        rows = [item for item in value if isinstance(item, dict)]
+        if rows and all(
+            any(hint in item for hint in K5_ROW_HINTS) for item in rows
+        ):
+            return value, key
+    return [], None
+
+
+def k5_completeness(
+    presentations: list[K5Presentation],
+    markers: dict[str, str] | None = None,
+) -> K4Completeness:
+    """Состояние полноты снимка К5 и причина для человека.
+
+    Правило не опирается на конкретный набор ключей конверта (его в контракте
+    нет): «пусто» — перечень предъявлений пуст, «не реализовано» — СОД сам
+    объявил это маркером `not_implemented`, «частично» — СОД пометил данные
+    (`not_implemented`/`approximation`), остальное — «полно». `basis`
+    сохраняется и в полном конверте: это пояснение источника, а не оговорка.
+    """
+    markers = dict(markers or {})
+    not_implemented = "not_implemented" in markers
+    approximation = markers.get("approximation")
+    marker_text = (markers.get("not_implemented") or "").strip()
+    missing = () if presentations else (K5_DATA_GROUP,)
+
+    if not presentations:
+        if not_implemented:
+            reason = marker_text or (
+                "СОД сообщил, что К5 у него ещё не реализован "
+                "(not_implemented): предъявлений пока нет"
+            )
+            state = K5_STATE_NOT_IMPLEMENTED
+        else:
+            reason = (
+                "СОД вернул конверт К5 без предъявлений: это отсутствие данных, "
+                "а не факт «предъявлений не было»"
+            )
+            state = K5_STATE_EMPTY
+        return K4Completeness(
+            state=state, reason=reason, markers=markers, missing=missing
+        )
+
+    if not_implemented or approximation is not None:
+        if marker_text:
+            reason = marker_text
+        elif approximation is not None:
+            reason = (
+                "СОД помечает данные К5 как приблизительные"
+                + (f": {approximation}" if approximation else "")
+            )
+        else:
+            reason = "СОД сообщил, что К5 реализован частично (not_implemented)"
+        return K4Completeness(
+            state=K5_STATE_PARTIAL, reason=reason, markers=markers, missing=missing
+        )
+
+    basis = markers.get("basis")
+    return K4Completeness(
+        state=K5_STATE_COMPLETE,
+        reason=f"основание по сообщению СОД: {basis}" if basis else None,
+        markers=markers,
+        missing=missing,
+    )
+
+
+@dataclass
+class K5Snapshot:
+    """Разобранный снимок К5 (предъявления + полнота конверта).
+
+    Отдельный объект, а не второй элемент кортежа: вызовы `parse_k5` уже
+    используются как `(presentations, diagnostics)`, а полноту обязан видеть
+    и вызывающий сервис, и снимок pull (дефект «молча пустая панель»).
+    """
+
+    presentations: list[K5Presentation] = field(default_factory=list)
+    diagnostics: list[str] = field(default_factory=list)
+    #: Полнота конверта: пустой ответ не выдаётся за успешный факт.
+    completeness: K4Completeness | None = None
+
+
+def parse_k5_snapshot(body: dict[str, Any]) -> K5Snapshot:
+    """Разобрать конверт К5 целиком: предъявления, диагностика, полнота.
+
+    Разбор терпимый в двух направлениях, потому что перечень полей К5 ещё не
+    зафиксирован контрактом:
+
+    - имя контейнера перечня не зашито (`_k5_rows`) — незнакомое имя даёт
+      диагностику, а не отказ;
+    - неизвестная `severity` замечания трактуется как `minor` плюс диагностика
+      (факты СОД не теряем). Неизвестный `outcome` — отказ: это не «чужое имя
+      поля», а чужая правда о факте.
+
+    Пустой конверт не является успехом: `completeness` получает состояние
+    `empty`/`not_implemented` и причину для человека.
+
+    Args:
+        body: Тело ответа К5.
+
+    Returns:
+        Разобранный снимок с полнотой.
+
+    Raises:
+        PullValidationError: строка предъявления противоречит контракту.
+    """
+    snapshot = K5Snapshot()
+    rows, container = _k5_rows(body)
+    if container is not None and container != "presentations":
+        snapshot.diagnostics.append(
+            f"перечень предъявлений пришёл под ключом {container!r} вместо "
+            "'presentations': прочитан как есть (перечень полей К5 не "
+            "зафиксирован контрактом)"
+        )
+    if container is None:
+        snapshot.diagnostics.append(
+            "перечня предъявлений в конверте К5 нет ни под одним известным "
+            "ключом: конверт прочитан как пустой"
+        )
     presentations: list[K5Presentation] = []
-    for index, raw in enumerate(_require_list(body, "presentations")):
+    for index, raw in enumerate(rows):
         if not isinstance(raw, dict):
             raise PullValidationError(
                 f"presentations[{index}]: ожидался объект"
@@ -745,7 +915,7 @@ def parse_k5(
                 str(remark.get("severity") or "").strip().lower()
             )
             if severity not in {"blocking", "major", "minor"}:
-                diagnostics.append(
+                snapshot.diagnostics.append(
                     f"протокол {external_id}: неизвестная severity "
                     f"{severity!r} → трактуется как minor"
                 )
@@ -787,7 +957,26 @@ def parse_k5(
                 ),
             )
         )
-    return presentations, diagnostics
+    snapshot.presentations = presentations
+    # Маркеры читаются всегда: полный конверт тоже может нести `approximation`
+    # или `basis`, а пустой обязан получить причину, а не тихий «ok».
+    snapshot.completeness = k5_completeness(
+        presentations, _read_pull_markers(body)
+    )
+    return snapshot
+
+
+def parse_k5(
+    body: dict[str, Any],
+) -> tuple[list[K5Presentation], list[str]]:
+    """Разобрать `presentations` ответа К5 (совместимый вход прежних вызовов).
+
+    Полнота конверта здесь не возвращается — её берут через
+    `parse_k5_snapshot`; обёртка сохранена, чтобы не ломать существующих
+    потребителей пары `(presentations, diagnostics)`.
+    """
+    snapshot = parse_k5_snapshot(body)
+    return snapshot.presentations, snapshot.diagnostics
 
 
 def new_request_id() -> str:

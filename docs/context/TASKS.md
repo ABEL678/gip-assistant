@@ -1011,7 +1011,7 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 - ⚠️ **6.1: последовательный прогон** — `pytest-xdist` нет, `--parallel 4` невыполним; прогон `pytest backend/tests -q` (как в 5.2).
 - ⚠️ **6.1: access-токен не проверяется по `revoked_tokens`** — logout ревокирует только refresh; остаточное окно access TTL 15 мин.
-- ⚠️ **6.1: multi-tab refresh** — single-flight только в пределах вкладки; межвкладочная синхронизация (BroadcastChannel) — `TASKS.md` §3.
+- ⚠️ **6.1: multi-tab refresh — известное ограничение (уточнено аудитом 15.12.2026, F-2).** Single-flight только в пределах вкладки; межвкладочной синхронизации (BroadcastChannel) нет — `TASKS.md` §3. Следствие после перехода refresh в httpOnly-cookie: два одновременных bootstrap-refresh (вторая вкладка после F5) гоняются за **одну** cookie — выигравший ротирует её, проигравший получает 401 и **молча показывает «гость»**, хотя сессия жива в соседней вкладке; получить новый refresh проигравшая вкладка не может (JS его не видит) — только перелогин. Серверный фикс: окно идемпотентности на `rotated_to` (повтор погашенного `jti` в течение 30–60 с возвращает тот же результат ротации вместо 401) — требует схемы БД, поэтому не входит в объём до мержа.
 - ⚠️ **6.1: массовый `ruff --fix`** включён в коммит 6.1 (127 файлов, формат/импорты/аннотации); логика не менялась, регресс `application/dto/revision.py` найден и откачен. Вынос в отдельный `chore(ruff)` — после приёмки.
 
 **На 22.10.2026 — блокеров нет.**
@@ -1134,6 +1134,46 @@ DecisionLink), не смешиваются с 6.11a–e.
   содержит (проверяется тестом `test_sod_only_sections.py`).
 
 ## 5. Журнал (Changelog)
+
+### 15.12.2026 — правки по вердикту аудита refresh-httponly (F-1/F-3/F-4)
+
+Ветка `feat/refresh-httponly` от `b618072`; отчёт —
+`docs/audit/2026-12-15-gip-refresh-httponly.md` (§9, «Важное»), записка —
+`_analysis/gip_refresh_httponly.md` (§6).
+
+- ✅ **F-1 — fail-fast на топологию «фронт и API на разных site».** Новая
+  настройка `AUTH_API_PUBLIC_BASE_URL` (пусто = API на том же origin, что и
+  фронт: относительный `/api` через прокси) + `site_of()` (схема +
+  регистрируемый домен; порт и поддомены не важны, IP/`localhost` — сам хост).
+  `validate_auth_cookie_config` при `SameSite != none` и несовпадении site
+  `CORS_ORIGINS` с адресом API **не даёт стартовать** (`RuntimeError`),
+  адрес API без схемы — тоже отказ (иначе проверка отключилась бы молча).
+  Тесты — `test_auth_cookie_config.py` (6 новых).
+- ✅ **F-3 — cookie гасится и при сбое серверной ревокации.** `POST
+  /api/auth/logout`: `auth_service.logout` в `try`, `clear_refresh_cookie` в
+  `finally`; при ошибке СУБД — 204 + `warning` в лог («запись в
+  `revoked_tokens` могла остаться живой до TTL»), без значения токена. Тест
+  `test_logout_clears_cookie_when_revoke_fails`.
+- ✅ **F-4 — `.env.example` знает о новых ключах.** Блок
+  `AUTH_REFRESH_COOKIE_*` + `AUTH_API_PUBLIC_BASE_URL` с комментариями
+  (без секретов), включая предупреждение «`AUTH_REFRESH_COOKIE_SECURE=false`
+  только для стенда без TLS».
+- ✅ **F-8 (дешёвое) — регрессионный тест «refresh-токен не в логах»:**
+  `test_refresh_token_never_logged` (login → refresh → logout при
+  `caplog` на DEBUG).
+- ✅ **F-11 (дешёвое)** — docstring `AccessTokenRead` ссылался на
+  несуществующий `test_auth_refresh_cookie.py` → исправлено на
+  `test_auth_refresh_routes.py`.
+- ⚠️ **F-2 — записан как известное ограничение** (см. §4): «вторая вкладка
+  теряет сессию» — следствие одноразовой ротации, серверный фикс требует
+  схемы `rotated_to` + окна идемпотентности, вне объёма до мержа.
+- ⏳ **F-5, F-6, F-7, F-9, F-10 — не взяты** (по усмотрению владельца):
+  F-5 (гасить протухшую cookie на 401 в `refresh`), F-6 (шапки исторических
+  планов), F-7 (мёртвый `refresh()` в `authApi.ts`), F-9 (`Origin`/
+  `Sec-Fetch-Site` при `SameSite=None`), F-10 (`allow_methods` в CORS).
+- ✅ **Проверки:** `pytest backend/tests/ -q` — **1931 passed** (1922 + 9), 0
+  failed, 2:07; `ruff check backend/` — 23 (baseline 23, в изменённых файлах 0);
+  frontend не менялся (`tsc`/`build` не запускались — править нечего).
 
 ### 15.12.2026 — refresh-токен переведён в httpOnly-cookie (ветка `feat/refresh-httponly`)
 
@@ -3778,7 +3818,7 @@ API не проверялся нигде, кроме трёх точечных �
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 1922 passed + 0 xfailed (15.12.2026, прогон после перевода refresh в httpOnly-cookie: 1910 → 1922 = +5 в `test_auth_refresh_routes.py` (cookie-поток) + 7 в `test_auth_cookie_config.py`; 0 failed, 0 errors, 3:10) | — |
+| Тесты pytest (backend) | 1931 passed + 0 xfailed (15.12.2026, правки по вердикту аудита refresh-httponly: 1922 → 1931 = +7 в `test_auth_cookie_config.py` (F-1, топология) + 2 в `test_auth_refresh_routes.py` (F-3 сбой СУБД, F-8 лог); 0 failed, 0 errors, 2:07. Ранее: 1910 → 1922 = +5 в `test_auth_refresh_routes.py` (cookie-поток) + 7 в `test_auth_cookie_config.py`) | — |
 | `ruff check backend/` | 23 (baseline 23; в изменённых файлах чистого старта — 0) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
 | Таблиц в БД | 55 = 53 прикладных + `alembic_version` + `alembic_seed_sections` (15.12.2026, сверено с живой базой; правки по аудиту Г11: +1 — `spine_assignment`) | — |

@@ -1326,6 +1326,15 @@ host-only), `Max-Age` = `JWT_REFRESH_EXPIRE_DAYS × 86400`. Согласован
 (SameSite=None без Secure, `CORS_ORIGINS=*`) проверяется на старте —
 `validate_auth_cookie_config`, приложение не поднимется.
 
+**Топология (fail-fast, аудит 15.12.2026 F-1):** `AUTH_API_PUBLIC_BASE_URL` —
+публичный адрес API. Пусто = API на том же origin, что и фронт (относительный
+`/api`). Если адрес задан и его **site** (схема + регистрируемый домен:
+порт и поддомены не важны, `app.example.ru` и `api.example.ru` — один site)
+не совпадает с site любого из `CORS_ORIGINS`, а `SameSite != none`, приложение
+**не стартует**: кросс-сайтовый XHR не получит cookie и refresh молча
+возвращал бы 401. Разные сайты фронта и API допустимы только при
+`AUTH_REFRESH_COOKIE_SAMESITE=none` + `AUTH_REFRESH_COOKIE_SECURE=true` (HTTPS).
+
 **Со стороны клиента:** запросы к API идут с `credentials: 'include'` (фронт —
 `withCredentials: true` в `frontend/src/api/client.ts`); CORS обязан отдавать
 явный `Access-Control-Allow-Origin` фронта, а не `*`.
@@ -1375,7 +1384,10 @@ TTL **30 дней** (`JWT_REFRESH_EXPIRE_DAYS`), одноразовый (рот�
 
 **Ответ всегда 204** (идемпотентно), в т.ч. без cookie и для
 невалидного/просроченного токена — без oracle. Cookie гасится в любом случае:
-клиент не остаётся с «вечной» нерабочей cookie.
+клиент не остаётся с «вечной» нерабочей cookie. Сбой СУБД при серверной
+ревокации тоже даёт 204 и погашенную cookie (аудит 15.12.2026 F-3); в лог при
+этом уходит `warning`, что запись в `revoked_tokens` могла остаться живой до
+истечения TTL — значение токена в лог не попадает.
 
 **Не входит в 6.1:** сброс пароля (см. `TASKS.md` §3). Подтверждение email —
 шаг 6.1a, см. ниже.

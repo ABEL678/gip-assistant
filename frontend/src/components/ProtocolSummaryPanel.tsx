@@ -1,4 +1,5 @@
 import { useRun3Times } from "@/hooks/useGoals"
+import { type VerificationStatus } from "@/api/goalApi"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -11,18 +12,20 @@ interface ProtocolSummaryPanelProps {
 export function ProtocolSummaryPanel({ projectId }: ProtocolSummaryPanelProps) {
   const { data: protocol, isPending, mutate: run3Times } = useRun3Times(projectId)
 
-  const VERIFICATION_LABELS: Record<string, string> = {
+  const VERIFICATION_LABELS: Record<VerificationStatus, string> = {
     confirmed: "Подтверждена",
     requires_check: "Требуется проверка",
     no_data: "Нет данных",
     not_confirmed: "Не подтверждена",
+    changed_silently: "Изменено молча",
   }
 
-  const VERIFICATION_BADGE: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
+  const VERIFICATION_BADGE: Record<VerificationStatus, "default" | "secondary" | "destructive" | "outline"> = {
     confirmed: "default",
     requires_check: "secondary",
     no_data: "outline",
     not_confirmed: "destructive",
+    changed_silently: "destructive",
   }
 
   return (

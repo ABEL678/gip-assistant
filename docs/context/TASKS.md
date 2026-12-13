@@ -4348,3 +4348,15 @@ API не проверялся нигде, кроме трёх точечных �
 ---
 
 **Конец TASKS.md v2.10.**
+
+### Приём конверта К4/К5 ред. 2.7 — 13.12.2026 (ветка `feat/spine-k4-k5-new-contract`)
+
+| ✅ | Сделано | Ветка / коммиты |
+|---|---|---|
+| ✅ | Приёмник ГИП читает схемы К4/К5 ред. 2.7: `summary`, `cycles[]`, `not_implemented[]` (Г-1, Г-2, Г-3, Г-4); сводка и строки циклов сохранены в снимке и отдаются в `StageProgressRead` (Г-5) | `feat/spine-k4-k5-new-contract` |
+| ✅ | К5: объявленные `number`/`set_status`/`increments[]`, `remarks[].is_open` (Г-6, Г-7); счётчик «на согласовании» в панели (Г-8) | там же |
+| ✅ | К4: приближение (`approximation: true`) показано рядом с числом, таблица циклов в панели (Г-9) | там же |
+| ✅ | Тесты: `backend/tests/test_new_contract_k4_k5.py` (полный / частичный / пустой конверт, старые и неизвестные поля) | там же |
+
+Записка: `C:\Users\abelo\Stream Harness\_analysis\gip_new_contract.md`.
+Миграций нет (`summary`/`cycles` — в существующей JSONB `stage_progress.raw`).

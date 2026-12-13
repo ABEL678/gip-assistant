@@ -2424,3 +2424,30 @@ Query-параметры:
 ---
 
 **Конец API.md.**
+## 24. Приём конверта К4/К5 ред. 2.7 (ветка `feat/spine-k4-k5-new-contract`)
+
+Ветка `feat/spine-k4-k5-new-contract`; СОД отдаёт оба обмена по схемам §4.1/§4.2
+контракта ред. 2.7 — приёмник читает новый конверт целиком.
+
+`StageProgressRead` (снимок факта К3/К4/К5) получил три поля-проекции принятого
+ответа (`raw`): `summary` — `summary` конверта (К4: сводка скорости
+`cycles_total`/`cycles_accepted`/`increments_count`/`accepted_increments_count`/
+`unassigned_cycles`/`norm_hours_cycles_with_acceptance`/
+`norm_hours_per_accepted_cycle`/`approximation`/`basis`; К5: счётчики
+`presentations_*` и `increments_*`), `cycles` — строки `cycles[]` К4,
+`not_implemented_fields` — имена величин из `not_implemented[]`.
+
+Семантика состояний (`data_state`, он же `completeness.state`):
+
+- `complete` — `not_implemented[]` пуст: весь объявленный предмет отдаётся;
+  `summary.approximation: true` **не** делает снимок частичным (это база
+  расчёта, §4.3 п. 2) — оговорка видна в `completeness.approximation`/`reason`;
+- `partial` — есть `not_implemented[]`; причина собирается из `field`+`reason`
+  (`completeness.not_implemented_fields`), объявленное не считается
+  отсутствующим;
+- `empty` — данных по этапу нет (нет циклов/предъявлений, счётчики нули):
+  «данных ещё нет», а не «нулевая скорость»;
+- `not_implemented` — состояние конверта старой формы (без `summary`).
+
+Правило: приёмник не достраивает отсутствующее (§4.3 п. 5) — burn-up, прогноз и
+отклонение из `cycles[]` не выводятся.

@@ -2429,6 +2429,10 @@ Query-параметры:
 Ветка `feat/spine-k4-k5-new-contract`; СОД отдаёт оба обмена по схемам §4.1/§4.2
 контракта ред. 2.7 — приёмник читает новый конверт целиком.
 
+Признак новой формы **один** для обоих контрактов (`is_revision_27_form`):
+в конверте есть `summary` **или** строки факта (`cycles[]` у К4,
+`presentations[]` у К5). Конверт прежней формы — без `summary` и без строк.
+
 `StageProgressRead` (снимок факта К3/К4/К5) получил три поля-проекции принятого
 ответа (`raw`): `summary` — `summary` конверта (К4: сводка скорости
 `cycles_total`/`cycles_accepted`/`increments_count`/`accepted_increments_count`/
@@ -2439,15 +2443,26 @@ Query-параметры:
 
 Семантика состояний (`data_state`, он же `completeness.state`):
 
-- `complete` — `not_implemented[]` пуст: весь объявленный предмет отдаётся;
-  `summary.approximation: true` **не** делает снимок частичным (это база
-  расчёта, §4.3 п. 2) — оговорка видна в `completeness.approximation`/`reason`;
+- `complete` — `not_implemented[]` пуст **и** ядро данных на месте (`cycles[]`
+  и/или `summary` у К4; `presentations[]` у К5): весь объявленный предмет
+  отдаётся; `summary.approximation: true` **не** делает снимок частичным (это
+  база расчёта, §4.3 п. 2) — оговорка видна в `completeness.approximation`/
+  `reason`. Необъявленные не-ядерные группы (burn-up, прогноз, отклонение)
+  перечисляются в `reason` и в `completeness.missing`, а не молчат;
 - `partial` — есть `not_implemented[]`; причина собирается из `field`+`reason`
   (`completeness.not_implemented_fields`), объявленное не считается
-  отсутствующим;
+  отсутствующим. Сюда же попадает конверт без ядра данных (`cycles[]`/
+  `summary` нет и в `not_implemented[]` это не объявлено) — неполный набор не
+  выдаётся за `complete`;
 - `empty` — данных по этапу нет (нет циклов/предъявлений, счётчики нули):
   «данных ещё нет», а не «нулевая скорость»;
-- `not_implemented` — состояние конверта старой формы (без `summary`).
+- `not_implemented` — состояние конверта прежней формы (без `summary` и без
+  строк) с объявленным `not_implemented`.
+
+Пустой `not_implemented: []` — контрактное «весь предмет отдаётся»: маркером
+не считается, `completeness.not_implemented` = `false` (§4.3 п. 2).
 
 Правило: приёмник не достраивает отсутствующее (§4.3 п. 5) — burn-up, прогноз и
 отклонение из `cycles[]` не выводятся.
+
+**Конец API.md.**

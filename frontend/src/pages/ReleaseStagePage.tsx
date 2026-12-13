@@ -300,7 +300,11 @@ export function ReleaseStagePage() {
   const k4Summary = (latestK4?.summary ?? null) as K4SpeedSummary | null
   const k4Cycles: K4CycleRow[] = latestK4?.cycles ?? []
   const k4Declared = latestK4?.not_implemented_fields ?? []
-  const k4Approximate = k4Summary?.approximation === true
+  // Пометка приближения опирается на нормализованный бэкендом признак, а не на
+  // строгое `=== true`: СОД мог прислать `"true"` строкой, и тогда бейдж
+  // «приближение» скрывался — число выглядело точным (§4.5, аудит S-1).
+  const k4Approximate =
+    Boolean(k4Summary?.approximation) || Boolean(k4Completeness?.approximation)
   const k4SpeedHours = toNumber(
     k4Summary?.norm_hours_cycles_with_acceptance ?? null,
   )
@@ -498,6 +502,20 @@ export function ReleaseStagePage() {
             {k4Declared.length ? (
               <p className="text-xs text-muted-foreground">
                 СОД не отдаёт: {k4Declared.join(", ")}
+              </p>
+            ) : null}
+            {/* База расчёта обязана быть видна и у полного снимка: блок оговорки
+                рисуется только при `partial`/`empty` (§4.3 п. 4, аудит S-2). */}
+            {k4Completeness?.basis ? (
+              <p className="text-xs text-muted-foreground">
+                Основание чисел: {k4Completeness.basis}
+              </p>
+            ) : null}
+            {/* Нет не-ядерных групп данных без строки `not_implemented[]` —
+                это не «всё хорошо»: пробел назван текстом причины (аудит I-2). */}
+            {k4DataState === "complete" && k4Completeness?.missing?.length ? (
+              <p className="text-xs text-muted-foreground">
+                Нет групп данных: {k4Completeness.missing.join(", ")}
               </p>
             ) : null}
             {k4Cycles.length ? (

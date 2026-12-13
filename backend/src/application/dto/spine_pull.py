@@ -189,6 +189,35 @@ class StageProgressRead(BaseModel):
     received_at: datetime | None = None
 
 
+class PresentationDocumentStatusRead(BaseModel):
+    """Статус отдельного документа предъявления (А/В/С).
+
+    `status` — канонический код `A`/`B`/`C` либо `None`, если значение СОД не
+    распознано: тогда человек видит `raw_status` как есть (`recognized=False`).
+    """
+
+    status: str | None = None
+    raw_status: str = ""
+    external_id: str | None = None
+    title: str | None = None
+    field: str | None = None
+    recognized: bool = False
+
+
+class PresentationSetStatusRead(BaseModel):
+    """Состояние комплекта/тома **как его прислал СОД** (без пересчёта).
+
+    `state` — `A`/`B`/`C` (финальные) либо `under_review`/`annulled`
+    (промежуточные); `None` — значение не распознано, смотри `raw_state`.
+    """
+
+    state: str | None = None
+    raw_state: str = ""
+    field: str | None = None
+    scope: str | None = None
+    recognized: bool = False
+
+
 class PresentationOutcomeRead(BaseModel):
     """Протокол предъявления К5 для чтения (замечания — как есть)."""
 
@@ -207,6 +236,12 @@ class PresentationOutcomeRead(BaseModel):
     received_at: datetime | None = None
     decision: DecisionRead | None = None
     created_tasks: int = 0
+    #: Статусы документов А/В/С и состояние комплекта/тома из строки протокола.
+    #: Пустой перечень — СОД статусов не прислал (не «согласовано»).
+    document_statuses: list[PresentationDocumentStatusRead] = Field(
+        default_factory=list
+    )
+    set_status: PresentationSetStatusRead | None = None
 
 
 class BacklogItemRfiLinkRead(BaseModel):

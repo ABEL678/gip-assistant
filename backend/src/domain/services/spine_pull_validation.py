@@ -14,6 +14,9 @@ from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from backend.src.domain.services.presentation_statuses import (
+    parse_presentation_statuses,
+)
 from backend.src.domain.value_objects.enums import (
     IncrementStatus,
     ObjectType,
@@ -934,6 +937,10 @@ class K5Snapshot:
     #: имени повторно: иначе перечень под чужим именем распознаётся парсером,
     #: но пишется пустым фактом с неизменным хешем (аудит 2026-12-15, B1).
     rows: list[dict[str, Any]] = field(default_factory=list)
+    #: Статусы предъявления по строкам (А/В/С документов и состояние
+    #: комплекта/тома): наихудший статус комплекта считает СОД, приёмник его
+    #: только принимает. Индекс в индекс с `rows`.
+    statuses: list[Any] = field(default_factory=list)
 
 
 def parse_k5_snapshot(body: dict[str, Any]) -> K5Snapshot:
@@ -981,6 +988,13 @@ def parse_k5_snapshot(body: dict[str, Any]) -> K5Snapshot:
                 f"presentations[{index}]: ожидался объект"
             )
         raw_rows.append(raw)
+        # Статусы А/В/С и промежуточные состояния комплекта/тома: разбор
+        # терпимый (перечень полей контракта не ратифицирован), неопознанное
+        # значение — диагностика, а не отказ. Отсутствие статусов не
+        # превращается в «А»: это молчание источника, и оно видно в интерфейсе.
+        statuses = parse_presentation_statuses(raw)
+        snapshot.statuses.append(statuses)
+        snapshot.diagnostics.extend(statuses.diagnostics)
         external_id = _require_str(
             raw.get("external_id"), f"presentations[{index}].external_id"
         )

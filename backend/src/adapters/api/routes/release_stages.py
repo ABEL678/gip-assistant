@@ -34,10 +34,15 @@ from backend.src.application.dto.spine import ReleaseStageRead
 from backend.src.application.dto.spine_pull import (
     BacklogItemRfiLinkCreate,
     BacklogItemRfiLinkRead,
+    PresentationDocumentStatusRead,
     PresentationOutcomeRead,
+    PresentationSetStatusRead,
     StageProgressRead,
 )
 from backend.src.domain.entities.presentation_outcome import PresentationOutcome
+from backend.src.domain.services.presentation_statuses import (
+    parse_presentation_statuses,
+)
 from backend.src.domain.value_objects.enums import UnknownStageError
 from backend.src.domain.value_objects.release_stage_overview import (
     BacklogItemOverview,
@@ -103,6 +108,43 @@ def _decision_ref(action: dict[str, Any]) -> UUID | None:
         return None
 
 
+def _presentation_statuses(
+    outcome: PresentationOutcome,
+) -> tuple[list[PresentationDocumentStatusRead], PresentationSetStatusRead | None]:
+    """Статусы А/В/С и состояние комплекта/тома из сохранённой строки протокола.
+
+    Источник — `raw` (тело протокола как пришло от СОД): разбор тот же, что на
+    приёме, поэтому интерфейс и приём не расходятся. Статус комплекта **не
+    пересчитывается**: наихудший считает СОД и присылает готовым. Статусов нет —
+    пустой перечень, а не «А»: молчание источника не выдаётся за согласование.
+    """
+    raw = outcome.raw if isinstance(outcome.raw, dict) else {}
+    statuses = parse_presentation_statuses(raw)
+    documents = [
+        PresentationDocumentStatusRead(
+            status=doc.status,
+            raw_status=doc.raw_status,
+            external_id=doc.external_id,
+            title=doc.title,
+            field=doc.field,
+            recognized=doc.recognized,
+        )
+        for doc in statuses.documents
+    ]
+    set_status = (
+        None
+        if statuses.set_status is None
+        else PresentationSetStatusRead(
+            state=statuses.set_status.state,
+            raw_state=statuses.set_status.raw_state,
+            field=statuses.set_status.field,
+            scope=statuses.set_status.scope,
+            recognized=statuses.set_status.recognized,
+        )
+    )
+    return documents, set_status
+
+
 def _outcome_read(
     outcome: PresentationOutcome,
     protocol_decisions: dict[str, Any],
@@ -113,6 +155,7 @@ def _outcome_read(
     # строки): новая версия протокола действий не хранит.
     decision = protocol_decisions.get(outcome.external_id)
     tasks = protocol_task_counts.get(outcome.external_id, 0)
+    document_statuses, set_status = _presentation_statuses(outcome)
     return dto.model_copy(
         update={
             "decision": (
@@ -121,6 +164,8 @@ def _outcome_read(
                 else None
             ),
             "created_tasks": tasks,
+            "document_statuses": document_statuses,
+            "set_status": set_status,
         }
     )
 

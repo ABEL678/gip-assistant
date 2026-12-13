@@ -3,6 +3,7 @@ import { AdminRoute } from "@/auth/AdminRoute"
 import { ProtectedRoute } from "@/auth/ProtectedRoute"
 import { Layout } from "@/components/Layout"
 import { LoginPage } from "@/pages/LoginPage"
+import { VerifyEmailPage } from "@/pages/VerifyEmailPage"
 import { ProjectsPage } from "@/pages/ProjectsPage"
 import { ProjectPage } from "@/pages/ProjectPage"
 import { ImportExcelPage } from "@/pages/ImportExcelPage"
@@ -40,6 +41,9 @@ function App() {
       <Routes>
         {/* Вход/регистрация — вне Layout и вне защиты. */}
         <Route path="login" element={<LoginPage />} />
+        {/* Подтверждение почты кодом из письма — публичный экран: код
+            вводят до входа, письмо может прийти на любой адрес. */}
+        <Route path="verify-email" element={<VerifyEmailPage />} />
 
         {/* Защищённые маршруты: ProtectedRoute → Layout. */}
         <Route element={<ProtectedRoute />}>

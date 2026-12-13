@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react"
-import { Navigate, useLocation, useNavigate } from "react-router-dom"
+import { Navigate, Link, useLocation, useNavigate } from "react-router-dom"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -175,6 +175,13 @@ export function LoginPage() {
                   ? AUTH_LABELS.loginButton
                   : AUTH_LABELS.registerButton}
             </Button>
+
+            {/* Код из письма вводят тут: ссылки с токеном в письме больше нет. */}
+            <p className="text-center text-sm text-muted-foreground">
+              <Link to="/verify-email" className="underline">
+                {AUTH_LABELS.verifyLink}
+              </Link>
+            </p>
           </form>
         </CardContent>
       </Card>

@@ -8,6 +8,8 @@ export interface AuthUser {
   email: string | null
   role: string
   is_admin: boolean
+  /** Подтверждён ли email (задача 6.1a). */
+  email_verified?: boolean
 }
 
 /**
@@ -24,6 +26,18 @@ export interface RegisterPayload {
   name: string
   email: string
   password: string
+}
+
+/** Тело подтверждения email: код из письма + адрес, на который он выдан. */
+export interface VerifyEmailCodePayload {
+  email: string
+  code: string
+}
+
+/** Ответ подтверждения: код и токен наружу не возвращаются. */
+export interface EmailVerificationRead {
+  email: string | null
+  email_verified: boolean
 }
 
 // ====== API-клиент ======
@@ -59,4 +73,31 @@ export async function refresh(): Promise<AccessTokenRead> {
 /** Logout: сервер гасит refresh-cookie и запись токена (204). */
 export async function logout(): Promise<void> {
   await apiClient.post("/auth/logout")
+}
+
+/**
+ * Подтверждение email кодом из письма.
+ *
+ * Код уходит телом POST (не в query и не в ссылке): URL оседает в логах
+ * прокси и в истории браузера, а код одноразовый. Ответ не содержит ни кода,
+ * ни токена — только факт подтверждения.
+ */
+export async function verifyEmailCode(
+  payload: VerifyEmailCodePayload,
+): Promise<EmailVerificationRead> {
+  const { data } = await apiClient.post<EmailVerificationRead>(
+    "/auth/verify-email",
+    payload,
+  )
+  return data
+}
+
+/**
+ * Повторная отправка письма с кодом (202 всегда).
+ *
+ * Ответ не различает «адрес неизвестен», «уже подтверждён» и «письмо не
+ * ушло» — это анти-оракул сервера, а не ошибка клиента.
+ */
+export async function resendVerification(email: string): Promise<void> {
+  await apiClient.post("/auth/resend-verification", { email })
 }

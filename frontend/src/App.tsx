@@ -26,6 +26,7 @@ import { ProjectStandardsPage } from "@/pages/ProjectStandardsPage"
 import { UploadSourcesPage } from "@/pages/UploadSourcesPage"
 import { ProjectCanvasPage } from "@/pages/ProjectCanvasPage"
 import { TimelineDemoPage } from "@/pages/TimelineDemoPage"
+import { TimelinePage } from "@/pages/TimelinePage"
 import { GoalGraph } from "@/pages/CanvasDemoPage"
 import { SkeletonDemoPage } from "@/pages/SkeletonDemoPage"
 import { DecisionsPage } from "@/pages/DecisionsPage"
@@ -76,6 +77,7 @@ function App() {
             <Route path="projects/:id/standards" element={<ProjectStandardsPage />} />
             <Route path="projects/:id/upload" element={<UploadSourcesPage />} />
             <Route path="projects/:id/canvas" element={<ProjectCanvasPage />} />
+            <Route path="projects/:id/timeline" element={<TimelinePage />} />
             <Route path="projects/:id/timeline-demo" element={<TimelineDemoPage />} />
             <Route path="projects/:id/canvas-demo" element={<GoalGraph />} />
             <Route path="projects/:id/skeleton-demo" element={<SkeletonDemoPage />} />

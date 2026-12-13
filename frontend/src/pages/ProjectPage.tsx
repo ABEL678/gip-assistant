@@ -6,7 +6,7 @@ import { goalApi } from "@/api/goalApi"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { ArrowLeft, Upload, Grid3x3, Plus, FileUp, Network } from "lucide-react"
+import { ArrowLeft, Upload, Grid3x3, Plus, FileUp, Network, CalendarRange } from "lucide-react"
 import { TaskList } from "@/components/TaskList"
 import { useDocumentsByProject } from "@/hooks/useDocuments"
 import { resultApi } from "@/api/resultApi"
@@ -161,6 +161,23 @@ export function ProjectPage() {
                 <Button>
                   <Network className="h-4 w-4 mr-2" />
                   Открыть канвас
+                </Button>
+              </Link>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Ось времени</CardTitle>
+          </CardHeader>
+          <CardContent className="text-sm text-muted-foreground">
+            План-график задач: сроки, просрочки и критический путь.
+            <div className="mt-4">
+              <Link to={`/projects/${id}/timeline`}>
+                <Button>
+                  <CalendarRange className="h-4 w-4 mr-2" />
+                  Открыть график
                 </Button>
               </Link>
             </div>

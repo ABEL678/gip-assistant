@@ -49,7 +49,11 @@ ROUTES = [
 
 
 def _collect_operations() -> list[tuple[str, str]]:
-    """Все route-операции 20 роутеров (117): method + шаблон пути."""
+    """Все route-операции 20 роутеров (118): method + шаблон пути.
+
+    118 — после `POST /api/premises/{id}/acknowledge` (признак
+    `Premise.notified`, DOMAIN.md §4.4.1); было 117.
+    """
     from backend.src.adapters.api import routes as routes_ns
 
     operations = []
@@ -95,8 +99,8 @@ def _app_no_auth() -> FastAPI:
     return app
 
 
-def test_collected_117_operations() -> None:
-    assert len(ROUTE_OPERATIONS) == 117
+def test_collected_118_operations() -> None:
+    assert len(ROUTE_OPERATIONS) == 118
 
 
 @pytest.mark.parametrize("method,path", ROUTE_OPERATIONS)

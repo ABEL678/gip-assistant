@@ -144,11 +144,15 @@ export function RfiPage() {
   }
 
   const handleCreateFromProposal = (proposal: RfiProposal) => {
-    if (!proposal.reason_decision_id || !proposal.rfi_due_date) return
+    // Причина ровно одна: решение или цель («когда данных нет» — цель)
+    const hasDecision = Boolean(proposal.reason_decision_id)
+    const hasGoal = Boolean(proposal.reason_goal_id)
+    if (hasDecision === hasGoal || !proposal.rfi_due_date) return
     const payload: RfiProposalApprove = {
       formulation: proposal.formulation,
       rationale: proposal.rationale,
       rfi_cause_decision_id: proposal.reason_decision_id,
+      rfi_cause_goal_id: proposal.reason_goal_id,
       rfi_due_date: proposal.rfi_due_date,
       rfi_state: "open",
     }
@@ -228,6 +232,7 @@ export function RfiPage() {
       {/* Proposed RFIs */}
       <div className="border rounded-lg p-4">
         <RfiProposalList
+          projectId={projectId!}
           proposals={visibleProposals}
           onCreateFromProposal={handleCreateFromProposal}
           onEscalate={handleEscalate}

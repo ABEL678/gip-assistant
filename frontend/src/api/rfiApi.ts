@@ -71,12 +71,13 @@ export interface RfiProposal {
   formulation: string
   rationale: string | null
   reason_decision_id: string | null
+  reason_goal_id: string | null // «когда данных нет»: причина — Goal с вердиктом no_data
   existing_rfi_id: string | null
   rfi_due_date: string | null
 }
 
 export function proposalKey(p: RfiProposal): string {
-  return `${p.id ?? "no-id"}:${p.reason_decision_id ?? p.existing_rfi_id ?? ""}`
+  return `${p.id ?? "no-id"}:${p.reason_decision_id ?? p.reason_goal_id ?? p.existing_rfi_id ?? ""}`
 }
 
 /**
@@ -94,7 +95,9 @@ export function formatIsoDate(value: string | null): string {
 export interface RfiProposalApprove {
   formulation: string
   rationale?: string | null
-  rfi_cause_decision_id: string
+  // Причина ровно одна: решение XOR цель (проверяет DTO на сервере)
+  rfi_cause_decision_id?: string | null
+  rfi_cause_goal_id?: string | null
   rfi_due_date: string
   rfi_state?: RfiState
 }

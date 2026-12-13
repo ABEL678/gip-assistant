@@ -1,4 +1,5 @@
-import { ArrowUp, Plus, RefreshCw } from "lucide-react"
+import { ArrowUp, Plus, RefreshCw, ExternalLink } from "lucide-react"
+import { Link } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { type RfiProposal, proposalKey } from "@/api/rfiApi"
@@ -6,9 +7,11 @@ import { type RfiProposal, proposalKey } from "@/api/rfiApi"
 const RULE_LABELS: Record<string, string> = {
   decision_без_ид: "Решение без ИД",
   rfi_просрочен: "RFI просрочен",
+  goal_без_данных: "Цель без данных",
 }
 
 interface RfiProposalListProps {
+  projectId: string
   proposals: RfiProposal[]
   onCreateFromProposal: (proposal: RfiProposal) => void
   onEscalate: (proposal: RfiProposal) => void
@@ -17,6 +20,7 @@ interface RfiProposalListProps {
 }
 
 export function RfiProposalList({
+  projectId,
   proposals,
   onCreateFromProposal,
   onEscalate,
@@ -42,7 +46,10 @@ export function RfiProposalList({
       ) : (
         <div className="space-y-3">
           {proposals.map((proposal) => {
-            const cannotCreate = !proposal.reason_decision_id || !proposal.rfi_due_date
+            const hasCause = Boolean(
+              proposal.reason_decision_id || proposal.reason_goal_id,
+            )
+            const cannotCreate = !hasCause || !proposal.rfi_due_date
             const cannotEscalate = !proposal.existing_rfi_id
 
             return (
@@ -66,6 +73,16 @@ export function RfiProposalList({
 
                 {proposal.rationale && (
                   <p className="text-sm text-muted-foreground">{proposal.rationale}</p>
+                )}
+
+                {/* «Когда данных нет»: причина — цель; ссылка на вердикт валидатора */}
+                {proposal.reason_goal_id && (
+                  <Link
+                    to={`/projects/${projectId}/goals`}
+                    className="inline-flex items-center gap-1 text-sm text-primary underline-offset-4 hover:underline"
+                  >
+                    <ExternalLink className="h-4 w-4" /> Проверить вердикт цели
+                  </Link>
                 )}
 
                 {/* approving — общий флаг страницы: дизейблим блок целиком, чтобы исключить двойное создание */}

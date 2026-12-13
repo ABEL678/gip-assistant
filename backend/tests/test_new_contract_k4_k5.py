@@ -227,8 +227,13 @@ async def test_k4_rev27_full_envelope_is_complete_and_visible(spine_session):
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_k4_rev27_approximation_alone_is_not_partial(spine_session):
-    """`approximation: true` — пометка базы расчёта, а не неполнота (§4.3 п. 2)."""
+async def test_k4_rev27_empty_not_implemented_is_not_a_marker(spine_session):
+    """`not_implemented: []` — «всё отдаётся», а не «реализовано частично» (I-1).
+
+    Сценарий отличается от полного конверта выше: проверяется не видимость
+    данных, а отсутствие маркера-призрака у пустого перечня, при сохранённой
+    оговорке о приближении (§4.3 п. 2 и п. 4 одновременно).
+    """
     sod = SodMock()
     bundle = make_pull_bundle(spine_session, sod)
     project, stage = await _setup(bundle)
@@ -241,6 +246,10 @@ async def test_k4_rev27_approximation_alone_is_not_partial(spine_session):
     assert result.completeness is not None
     assert result.completeness.state == K4_STATE_COMPLETE
     assert result.status == PULL_STATUS_OK
+    # Пустой перечень = контрактное «весь предмет отдаётся» (§4.3 п. 2).
+    assert result.completeness.not_implemented is False
+    assert result.completeness.as_dict()["not_implemented"] is False
+    assert result.completeness.markers.get("approximation")
     # Оговорка при этом сохранена и видна человеку — молчания нет.
     assert result.completeness.approximation
     assert "циклов с приёмкой" in (result.completeness.approximation or "")
@@ -419,6 +428,9 @@ def test_k5_rev27_full_envelope_is_complete():
     assert snapshot.completeness is not None
     assert snapshot.completeness.state == K5_STATE_COMPLETE
     assert snapshot.completeness.is_complete is True
+    # Пустой `not_implemented: []` не делает полный конверт «частичным» (I-1).
+    assert snapshot.completeness.not_implemented is False
+    assert snapshot.completeness.as_dict()["not_implemented"] is False
     assert snapshot.not_implemented == []
     assert snapshot.completeness.reason is None
 
@@ -463,3 +475,72 @@ async def test_k5_rev27_stage_snapshot_keeps_summary(spine_session):
     assert rows[0].data_state == K5_STATE_EMPTY
     assert rows[0].summary is not None
     assert rows[0].summary["presentations_without_outcome"] == 2
+
+
+# ---------------------------------------------------------------------------
+# (5) Сторожа аудита 2026-12-15: I-1 (пустой перечень), I-2 (неполный `complete`),
+#     I-3 (единый признак новой формы у К4 и К5)
+# ---------------------------------------------------------------------------
+
+
+def test_k5_rev27_presentations_without_summary_is_not_partial():
+    """К5 с `presentations[]` без `summary`: не «частично» (I-1) и новая форма (I-3).
+
+    Раньше признак новой формы у К5 был только `summary`, поэтому такой конверт
+    уходил в логику прежней формы и объявлялся частичным из-за пустого
+    `not_implemented: []`.
+    """
+    body = rev27_k5_body("stage-ext-1", presentations=[_presentation()])
+    body.pop("summary")
+
+    snapshot = parse_k5_snapshot(body)
+
+    assert snapshot.summary is None
+    assert snapshot.is_revision_27 is True
+    assert snapshot.completeness is not None
+    assert snapshot.completeness.state == K5_STATE_COMPLETE
+    assert snapshot.completeness.not_implemented is False
+    assert "частично" not in (snapshot.completeness.reason or "")
+
+
+def test_k4_rev27_missing_core_group_is_not_complete():
+    """`summary` без `cycles[]` и без объявления — не `complete` (I-2)."""
+    body = rev27_k4_body("PRJ-1", "stage-ext-1", cycles=[], declared=[])
+
+    snapshot = parse_k4(body)
+
+    assert snapshot.completeness is not None
+    assert snapshot.completeness.state == K4_STATE_PARTIAL
+    assert snapshot.completeness.is_complete is False
+    assert "cycles" in snapshot.completeness.missing
+    reason = snapshot.completeness.reason or ""
+    assert "cycles" in reason
+    assert "not_implemented" in reason
+
+
+def test_k4_rev27_undeclared_secondary_group_is_named():
+    """Не-ядерная группа без объявления перечислена в причине, а не скрыта (I-2)."""
+    body = rev27_k4_body("PRJ-1", "stage-ext-1", declared=[])
+
+    snapshot = parse_k4(body)
+
+    assert snapshot.completeness is not None
+    assert snapshot.completeness.state == K4_STATE_COMPLETE
+    assert "burnup" in snapshot.completeness.missing
+    reason = snapshot.completeness.reason or ""
+    assert "burnup" in reason
+    assert "нет групп данных" in reason
+
+
+def test_revision_27_form_marker_is_same_for_k4_and_k5():
+    """Признак формы — один предикат: `summary` **или** строки факта (I-3)."""
+    k4_with_rows = parse_k4({"cycles": [_cycle()], "not_implemented": []})
+    k5_with_rows = parse_k5_snapshot(
+        {"presentations": [_presentation()], "not_implemented": []}
+    )
+
+    assert k4_with_rows.is_revision_27 is True
+    assert k5_with_rows.is_revision_27 is True
+    # Ни сводки, ни строк — прежняя форма (§4.3 п. 6).
+    assert parse_k4({"not_implemented": []}).is_revision_27 is False
+    assert parse_k5_snapshot({"not_implemented": []}).is_revision_27 is False

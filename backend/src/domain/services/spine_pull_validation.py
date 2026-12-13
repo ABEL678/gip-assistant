@@ -89,7 +89,26 @@ class K4Snapshot:
     @property
     def is_revision_27(self) -> bool:
         """Конверт новой формы: сводка и/или строки циклов (§4.1)."""
-        return self.summary is not None or bool(self.cycles)
+        return is_revision_27_form(self.summary, len(self.cycles))
+
+
+def is_revision_27_form(summary: Any, rows_count: int) -> bool:
+    """Признак конверта ред. 2.7 — **один** для К4 и К5 (§4.1/§4.2).
+
+    Новая форма — когда в конверте есть `summary` или строки факта
+    (`cycles[]` у К4, `presentations[]` у К5). Один предикат на оба контракта:
+    разное определение признака у К4 и К5 приводило к тому, что конверт К5 с
+    `presentations[]` и без `summary` уходил в логику прежней формы
+    (аудит 2026-12-15, I-3).
+
+    Args:
+        summary: Разобранная сводка этапа (`None` — сводки в конверте нет).
+        rows_count: Число строк факта в конверте.
+
+    Returns:
+        `True` — конверт ред. 2.7; `False` — прежняя форма (§4.3 п. 6).
+    """
+    return summary is not None or rows_count > 0
 
 
 def _require_str(value: Any, field_name: str, *, max_len: int = MAX_ID_LEN) -> str:
@@ -521,6 +540,8 @@ K4_CORE_GROUPS = frozenset({"burnup", "increments", "norm_hours"})
 #: Ядро данных конверта ред. 2.7 (§4.1): строки циклов и/или сводка этапа.
 #: Burn-up, прогноз и отклонение в ядро не входят: их отдача объявлена
 #: остатком Ф2.2 и перечислена в `not_implemented[]`, а не отсутствует молча.
+#: Служит сторожем ветки `complete`: нет ядра — снимок `partial` (аудит
+#: 2026-12-15, I-2), остальные пробелы перечисляются в причине.
 K4_CORE_GROUPS_REV_27 = frozenset({"cycles", "speed_summary"})
 
 
@@ -565,8 +586,14 @@ def _read_pull_markers(body: dict[str, Any]) -> dict[str, str]:
     Читаются ключи верхнего уровня и одноимённые во вложенных блоках
     `K4_MARKER_CONTAINERS`; `status`/`state` = `not_implemented` тоже
     считается маркером (СОД может сообщить о нереализованности так).
-    Общая функция для К4 и К5: схема ред. 2.7 не ратифицирована у обоих,
-    поэтому форма маркера не зашивается, а контейнеры совпадают.
+    Общая функция для К4 и К5: ред. 2.7 — действующая редакция контракта
+    (схемы §4.1/§4.2), но форма маркера всё равно не зашивается — прежняя
+    форма конверта поддерживается по §4.3 п. 6, а контейнеры совпадают.
+
+    **Пустой перечень — не маркер.** `not_implemented: []` — контрактное
+    «весь предмет обмена отдаётся» (§4.3 п. 2), а не «СОД реализовал частично»:
+    пустой список/строка/объект пропускается, и `not_implemented` в
+    `K4Completeness` остаётся `False` у полного конверта (аудит 2026-12-15, I-1).
     """
     scopes: list[dict[str, Any]] = [body]
     for container in K4_MARKER_CONTAINERS:
@@ -578,7 +605,11 @@ def _read_pull_markers(body: dict[str, Any]) -> dict[str, str]:
         for key in K4_MARKER_KEYS:
             if key in found:
                 continue
-            text = _marker_text(scope.get(key))
+            value = scope.get(key)
+            if isinstance(value, list | tuple | dict | str) and not value:
+                # Пустой перечень/строка/объект = «всё отдаётся»: маркера нет.
+                continue
+            text = _marker_text(value)
             if text is not None:
                 found[key] = text
         for key in ("status", "state"):
@@ -754,6 +785,23 @@ def k4_completeness(
     )
 
 
+def _rev_27_declared_incomplete(
+    markers: dict[str, str], summary: Any
+) -> bool:
+    """Объявил ли СОД неполноту вне перечня `not_implemented[]` (§4.3 п. 5, п. 6).
+
+    Штатный признак неполноты ред. 2.7 — непустой `not_implemented[]`; пустой
+    перечень маркером не считается (`_read_pull_markers`). Но объявленное
+    нельзя и терять: булев/строчный `not_implemented` прежней формы и пометка
+    `approximation` верхнего уровня **без** `summary` — тоже сообщение о
+    неполноте, а не шум. `summary.approximation` сюда не входит: по §4.3 п. 2
+    это база расчёта, а не частичность.
+    """
+    if "not_implemented" in markers:
+        return True
+    return summary is None and "approximation" in markers
+
+
 def _k4_completeness_rev_27(
     snapshot: K4Snapshot,
     *,
@@ -794,8 +842,17 @@ def _k4_completeness_rev_27(
             not_implemented_fields=declared_fields,
         )
 
-    if declared:
-        reason = _declared_reason(declared, "К4")
+    if declared or _rev_27_declared_incomplete(markers, summary):
+        if declared:
+            reason = _declared_reason(declared, "К4")
+        else:
+            marker_text = (markers.get("not_implemented") or "").strip()
+            approximation = markers.get("approximation") or ""
+            reason = marker_text or (
+                f"СОД помечает данные К4 как приблизительные: {approximation}"
+                if approximation
+                else "СОД сообщил, что К4 реализован частично (not_implemented)"
+            )
         if note_text:
             reason = f"{reason}; {note_text}"
         if missing:
@@ -807,6 +864,34 @@ def _k4_completeness_rev_27(
             missing=missing,
             not_implemented_fields=declared_fields,
         )
+
+    # Непустой `missing` при пустом `not_implemented[]` — не «всё хорошо»: СОД
+    # не объявил пробел, а данные не пришли (§4.3 п. 5). Ядро конверта
+    # (`K4_CORE_GROUPS_REV_27`) без строк или сводки — это не `complete`;
+    # остальные недостающие группы перечисляются в причине явно.
+    core_missing = sorted(K4_CORE_GROUPS_REV_27.intersection(missing))
+    if core_missing:
+        reason = (
+            "в конверте К4 нет ядра данных: не пришли и не объявлены "
+            f"в not_implemented: {', '.join(core_missing)} — снимок неполный, "
+            "а не «всё хорошо»"
+        )
+        if note_text:
+            reason = f"{reason}; {note_text}"
+        rest = [group for group in missing if group not in core_missing]
+        if rest:
+            reason = f"{reason}; нет групп данных: {', '.join(rest)}"
+        return K4Completeness(
+            state=K4_STATE_PARTIAL,
+            reason=reason,
+            markers=markers,
+            missing=missing,
+            not_implemented_fields=declared_fields,
+        )
+
+    if missing:
+        absent = f"нет групп данных: {', '.join(missing)}"
+        note_text = f"{note_text}; {absent}" if note_text else absent
 
     return K4Completeness(
         state=K4_STATE_COMPLETE,
@@ -1171,6 +1256,7 @@ def k5_completeness(
     *,
     declared: list[SpineNotImplementedItem] | None = None,
     summary: dict[str, int | None] | None = None,
+    revision_27: bool | None = None,
 ) -> K4Completeness:
     """Состояние полноты снимка К5 и причина для человека.
 
@@ -1180,10 +1266,13 @@ def k5_completeness(
     (`not_implemented`/`approximation`), остальное — «полно». `basis`
     сохраняется и в полном конверте: это пояснение источника, а не оговорка.
 
-    Для конверта ред. 2.7 (`summary` присутствует, §4.2): пустой перечень —
-    не «источника нет», а «протоколы ещё без исходов» — так их и считает СОД
+    Для конверта ред. 2.7 (§4.2): пустой перечень — не «источника нет», а
+    «протоколы ещё без исходов» — так их и считает СОД
     (`presentations_without_outcome`); неполнота — **наличие**
-    `not_implemented[]`, а не сам факт маркера.
+    `not_implemented[]`, а не сам факт маркера. Признак новой формы —
+    общий с К4 (`is_revision_27_form`): сводка **или** строки факта, поэтому
+    конверт К5 с `presentations[]` без `summary` не уходит в логику прежней
+    формы (аудит 2026-12-15, I-3).
     """
     markers = dict(markers or {})
     declared = list(declared or [])
@@ -1193,7 +1282,9 @@ def k5_completeness(
     marker_text = (markers.get("not_implemented") or "").strip()
     missing = () if presentations else (K5_DATA_GROUP,)
 
-    if summary is not None:
+    if revision_27 is None:
+        revision_27 = is_revision_27_form(summary, len(presentations))
+    if revision_27:
         return _k5_completeness_rev_27(
             presentations,
             markers=markers,
@@ -1259,12 +1350,18 @@ def _k5_completeness_rev_27(
     missing: tuple[str, ...],
     declared: list[SpineNotImplementedItem],
     declared_fields: tuple[str, ...],
-    summary: dict[str, int | None],
+    summary: dict[str, int | None] | None,
 ) -> K4Completeness:
-    """Полнота конверта К5 ред. 2.7 (§4.2, §4.3)."""
+    """Полнота конверта К5 ред. 2.7 (§4.2, §4.3).
+
+    `summary` может отсутствовать: новая форма определяется и по строкам
+    `presentations[]` (`is_revision_27_form`). Тогда счётчиков нет, и причина
+    говорит об этом прямо, а не выдаёт «—» за число.
+    """
+    counters_summary = summary or {}
     if not presentations:
-        total = summary.get("presentations_total")
-        without = summary.get("presentations_without_outcome")
+        total = counters_summary.get("presentations_total")
+        without = counters_summary.get("presentations_without_outcome")
         counters = (
             f"всего протоколов: {total if total is not None else '—'}, "
             f"без записанных исходов: {without if without is not None else '—'}"
@@ -1281,8 +1378,17 @@ def _k5_completeness_rev_27(
             not_implemented_fields=declared_fields,
         )
 
-    if declared:
-        reason = _declared_reason(declared, "К5")
+    if declared or _rev_27_declared_incomplete(markers, summary):
+        if declared:
+            reason = _declared_reason(declared, "К5")
+        else:
+            marker_text = (markers.get("not_implemented") or "").strip()
+            approximation = markers.get("approximation") or ""
+            reason = marker_text or (
+                f"СОД помечает данные К5 как приблизительные: {approximation}"
+                if approximation
+                else "СОД сообщил, что К5 реализован частично (not_implemented)"
+            )
         basis = markers.get("basis")
         if basis:
             reason = f"{reason}; основание по сообщению СОД: {basis}"
@@ -1331,6 +1437,11 @@ class K5Snapshot:
     summary: dict[str, int | None] | None = None
     #: `not_implemented[]` как есть (§4.2): что СОД объявил неотдаваемым.
     not_implemented: list[SpineNotImplementedItem] = field(default_factory=list)
+
+    @property
+    def is_revision_27(self) -> bool:
+        """Конверт новой формы — тем же признаком, что и у К4 (§4.2)."""
+        return is_revision_27_form(self.summary, len(self.presentations))
 
 
 def parse_k5_snapshot(body: dict[str, Any]) -> K5Snapshot:
@@ -1520,6 +1631,7 @@ def parse_k5_snapshot(body: dict[str, Any]) -> K5Snapshot:
         _read_pull_markers(body),
         declared=snapshot.not_implemented,
         summary=snapshot.summary,
+        revision_27=snapshot.is_revision_27,
     )
     return snapshot
 

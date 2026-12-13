@@ -1169,6 +1169,46 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 17.12.2026 — Решение владельца: изменение данных → «требует проверки» (ветка `feat/status-requires-check`)
+
+Ветка `feat/status-requires-check` от `main` `aa05873`. Закрыт открытый вопрос
+**m-1** аудита `docs/audit/2026-12-15-gip-validator-agent.md`.
+
+**Решение владельца (17.12.2026):** «при изменении данных статус проверки
+переводится в "требует проверки"». Ответ на вопрос m-1: цель в «не подтверждена»
+(`not_confirmed`), у которой изменилось поле-доказательство, **переводится** в
+`requires_check`, а не сохраняет прежний вердикт.
+
+- ✅ **Разведка (важно для честности записи):** поведение `not_confirmed →
+  requires_check` уже существовало — как следствие общего `return REQUIRES_CHECK`
+  в `verdict_after_evidence_change` (проверено прогоном: `NOT_CONFIRMED` +
+  изменение → `requires_check`). Недостающим было не поведение, а **явность**:
+  ветки в коде не было, ни `DOMAIN.md`, ни `API.md` перехода не описывали,
+  аудит видел в этом неоговорённое «молчаливое повышение». Правка поэтому —
+  закрепление решения, а не смена логики.
+- ✅ **Код:** `verdict_staleness.verdict_after_evidence_change` — явная ветка
+  `NOT_CONFIRMED → REQUIRES_CHECK` с цитатой решения в docstring;
+  общий `return` ниже оставлен для `no_data`/`requires_check`. Поведение прочих
+  статусов не изменилось (`confirmed` → `changed_silently`, `changed_silently`
+  устойчиво, незатронутое доказательство → `None`).
+- ✅ **Тесты** (`backend/tests/test_verdict_staleness.py`):
+  `test_not_confirmed_evidence_change_requires_check_by_owner_decision` (чистое
+  правило), `test_not_confirmed_goal_becomes_requires_check_on_evidence_change`
+  (живой путь: `PATCH` вводной переписывает вердикт и сохраняет цель),
+  `test_not_confirmed_goal_keeps_verdict_when_evidence_untouched` (правка вне
+  доказательства вердикт не трогает),
+  `test_owner_decision_keeps_other_statuses_as_before` (регрессия: прочие статусы
+  как было). **Мутационная проверка:** при возврате `None` из ветки `NOT_CONFIRMED`
+  падают 3 теста (оба новых + параметризованный `…[not_confirmed]`) — тесты
+  действительно охраняют переход; после восстановления 23 passed.
+- ✅ **Доки:** `DOMAIN.md §4.4.1` — абзац о переходе с цитатой решения владельца;
+  `API.md §1.2` — снята пометка «открытый вопрос m-1», добавлен явный переход;
+  `API.md §13` (таблица `verification_status`) — `not_confirmed → requires_check`
+  в правило пересмотра вердикта.
+- Прогоны: `pytest backend/tests/ -q` — см. запись ниже (полный suite);
+  `ruff check backend/` — 23 (baseline, дельта 0); фронт не менялся.
+- Миграций нет (enum уже содержит `requires_check`, схема не меняется).
+
 ### 17.12.2026 — Веха 1: RFI-предложение, когда данных нет (`goal_без_данных`)
 
 Ветка `feat/rfi-suggestion` от `main` `4006cf1`. Закрыт последний пункт блока
@@ -1251,8 +1291,10 @@ DecisionLink), не смешиваются с 6.11a–e.
   `changed_silently` → ознакомление → **`requires_check`**; идемпотентность;
   отсутствие побочных эффектов у несвязанной цели; 404 неизвестной вводной.
   `test_auth_coverage` — 117 → 118 route-операций.
-- ⏳ **m-1 (не решался, остаётся владельцу):** переход `not_confirmed →
-  requires_check` при изменении доказательства. Этим шагом не затронут.
+- ✅ **m-1 — закрыт 17.12.2026 решением владельца:** переход `not_confirmed →
+  requires_check` при изменении доказательства («при изменении данных статус
+  проверки переводится в "требует проверки"»). Этим шагом не затрагивался;
+  реализовано явной ветвью и текстами правил в ветке `feat/status-requires-check`.
 - ⚠️ **Локальная БД:** миграция `b8d2f0a1c3e7` на dev-базу **не накатывалась**
   (условие задачи). До `alembic upgrade head` 9 тестов, читающих таблицу
   `premises` из БД, падают с `UndefinedColumnError: column "notified" ... does not
@@ -1283,8 +1325,12 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ✅ **s-1: `ProtocolSummaryPanel` показывает `changed_silently`** («Изменено молча», бейдж
   `destructive`); карты типизированы `Record<VerificationStatus, …>`, чтобы пропуск статуса
   ловил `tsc`.
-- ⏳ **m-1 (не решался):** переход `not_confirmed → requires_check` при изменении
-  доказательства оставлен как есть — вопрос владельцу (записка §4.6).
+- ✅ **m-1 аудита `feat/validator-agent` — ЗАКРЫТ решением владельца 17.12.2026:**
+  переход `not_confirmed → requires_check` при изменении доказательства.
+  Цитата: «при изменении данных статус проверки переводится в "требует
+  проверки"». Ветка `feat/status-requires-check`: явная ветка в
+  `verdict_after_evidence_change`, тесты и тексты правил (`DOMAIN.md §4.4.1`,
+  `API.md §1.2`, §13). Вопрос владельцу снят.
 - Прогоны: `pytest backend/tests/ -q` — **2019 passed**; `ruff check backend/` — 23 (база);
   `npx tsc --noEmit` — 0; `npm run build` — ok.
 

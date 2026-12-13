@@ -1088,16 +1088,17 @@ M-3): список отдаётся целиком, `500`/`409` на чтени�
 **Модель данных:**
 - Причина RFI — `Decision` (`rfi_cause_decision_id`) или `Goal` (`rfi_cause_goal_id`), в одном RFI — одна причина; срок ответа — `rfi_due_date`; состояние — `rfi_state`.
 - Состояния `RfiState` (6 значений): `open` → `sent` → `answered` → `registered` / `closed`; `escalated` — эскалация просрочки.
-- Предложения RFI — эфемерные (`RfiProposal`, в БД не сохраняются), генерируются правилами («решение без ИД», «просроченный RFI» — 6.12b); утверждение предложения создаёт RFI: `formulation` → `title`, `rationale` → `description`.
-- **Серверная дедупликация (шаг 4.1, 08.12.2026):** `GET .../rfis/proposals` не возвращает `create`-предложение, если по той же причине (`rfi_cause_decision_id`) уже есть открытый RFI (`rfi_state` не в `closed`/`registered`; `null` = открытый), и `escalate`-предложение для RFI, уже находящегося в `escalated`. Дедупликация — по фактическому состоянию RFI, без поля `processed_at` и без миграции (отклонение от `spec_week_4.md` §6 «без дедупликации» по заданию шага 4.1).
+- Предложения RFI — эфемерные (`RfiProposal`, в БД не сохраняются), генерируются правилами («решение без ИД», «просроченный RFI» — 6.12b, «цель без данных» — Веха 1, 17.12.2026); утверждение предложения создаёт RFI: `formulation` → `title`, `rationale` → `description`.
+- **Правило «цель без данных» (Веха 1, 17.12.2026):** `create`-предложение с причиной-целью (`reason_goal_id`) появляется, если у цели сохранён вердикт агента-валидатора `verification_status = no_data` (`DOMAIN.md §4.4.1`: «нет данных — сигнал к RFI») и цель не `cancelled`. Второй валидатор не вводился: правило читает уже сохранённый вердикт. Текст причины (`rationale`) называет вердикт и место создания RFI; RFI не создаётся молча — только подтверждением (`POST .../rfis/from-proposal`) или вручную через `POST .../rfis`.
+- **Серверная дедупликация (шаг 4.1, 08.12.2026; расширена на причину-цель 17.12.2026):** `GET .../rfis/proposals` не возвращает `create`-предложение, если по той же причине (`rfi_cause_decision_id` или `rfi_cause_goal_id`) уже есть открытый RFI (`rfi_state` не в `closed`/`registered`; `null` = открытый), и `escalate`-предложение для RFI, уже находящегося в `escalated`. Дедупликация — по фактическому состоянию RFI, без поля `processed_at` и без миграции.
 - `RfiRead` содержит `description` (обоснование RFI; у старых RFI — `null`).
 - Известное расхождение (закрыто 08.12.2026, шаг 4.1): спека §11 приведена к §7 по решению владельца — эскалация переводит только `rfi_state → escalated`, Action не создаётся (см. TASKS.md §4).
 
 ### GET /api/projects/{project_id}/rfis/proposals
-Предложения RFI (из правил), без уже обработанных источников (дедупликация — см. выше). — 200: `RfiProposal[]`.
+Предложения RFI (из правил), без уже обработанных источников (дедупликация — см. выше). — 200: `RfiProposal[]`; поля: `id`, `action` (`create`/`escalate`), `rule` (`decision_без_ид` / `rfi_просрочен` / `goal_без_данных`), `formulation`, `rationale`, `reason_decision_id`, `reason_goal_id`, `existing_rfi_id`, `rfi_due_date`.
 
 ### POST /api/projects/{project_id}/rfis/from-proposal
-Утвердить предложение — создать RFI. Тело: `RfiProposalApprove` (`formulation`, `rationale`, `rfi_cause_decision_id`, `rfi_due_date`, `rfi_state` — опционально). — 201: `RfiRead`; 400 — `ValueError`; 409 — конфликт.
+Утвердить предложение — создать RFI. Тело: `RfiProposalApprove` (`formulation`, `rationale`, `rfi_due_date`, `rfi_state` — опционально; причина ровно одна: `rfi_cause_decision_id` XOR `rfi_cause_goal_id`). — 201: `RfiRead`; 400 — `ValueError`; 409 — конфликт; 422 — ни одной причины или обе сразу. **Обратная совместимость:** старые запросы (только `rfi_cause_decision_id`) валидны; поле `rfi_cause_goal_id` добавлено аддитивно.
 
 ### GET /api/projects/{project_id}/rfis
 Список RFI проекта. — 200: `RfiRead[]`.

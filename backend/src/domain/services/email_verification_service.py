@@ -1,28 +1,41 @@
-"""Подтверждение email (задача 6.1a, правки по аудиту 15.12.2026).
+"""Подтверждение email по короткому коду (задача 6.1a, шаг «вход по коду»).
+
+Решение владельца 15.12.2026: отказываемся от токена в query-URL письма и
+переходим на код. Причины, зафиксированные в записке
+`_analysis/gip_auth_hardening.md`:
+
+- ссылка с токеном уезжает в Referer, историю браузера, логи прокси и в
+  антивирусные сканеры почты (те делают GET по ссылке и «съедают»
+  одноразовый токен до пользователя);
+- страницы `/verify-email?token=…` во фронте вообще не было, т.е. путь был
+  нерабочим end-to-end;
+- код вводится на сайте и уходит телом POST — секрет не попадает в URL.
 
 Правила (основание — ТЗ 8.0 §2.6 «публичный контур только после Auth» и
-`TASKS.md` §3 «Email-подтверждение — до старта пилота»; отдельных правил
-подтверждения ТЗ не задаёт, поэтому выбрано минимально-инвазивное
-поведение, см. записку `gip_email_confirmation.md`):
+`TASKS.md` §3; отдельных правил подтверждения ТЗ не задаёт):
 
-- токен одноразовый (гасится атомарно в репозитории);
+- код одноразовый, гасится атомарно в репозитории (тот же предикат, что был
+  у токена: `used_at IS NULL AND expires_at > now`);
 - срок жизни — `Settings.EMAIL_VERIFICATION_TOKEN_TTL_HOURS` (24 ч);
-- повторная выдача гасит прежние непогашенные токены, но **только после**
-  успешной отправки письма (аудит, M2): отказ SMTP больше не оставляет
-  пользователя без рабочей ссылки;
+- число попыток ввода ограничено `Settings.EMAIL_VERIFICATION_MAX_ATTEMPTS`
+  (5): при исчерпании код гасится, нужен новый запрос письма. Иначе 6 цифр
+  перебираются за 10^6 запросов, а при утечке хеша — офлайн;
+- в БД лежит HMAC-SHA256 от кода (ключ — `verification_code_secret`), не
+  сырой код и не «голый» sha256: 6 цифр — это 10^6 вариантов, такой хеш
+  восстанавливается перебором за секунды, а с ключом нужен ещё и секрет
+  сервера;
+- повторная выдача гасит прежние непогашенные коды, но **только после**
+  успешной отправки письма (аудит, M2);
 - повторная выдача ограничена кулдауном
   `Settings.EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS` на пользователя
-  (аудит, M1): иначе любой, зная адрес, бесконечно гасит живую ссылку
-  владельца и рассылает письма на чужой ящик;
-- подтверждение email **не** меняет правила входа: неподтверждённый
-  пользователь работает как раньше, а факт виден в ответах как
-  `email_verified` (блокировка входа сломала бы учётки, созданные до шага,
-  и была бы расширением правил Auth, которого ТЗ не требует);
-- raw-токен не попадает ни в ответы API, ни в логи: он уходит только в
-  письмо, а сервис пишет в лог лишь факт выдачи/погашения.
+  (аудит, M1);
+- подтверждение email **не** меняет правила входа (см. историю шага);
+- ни код, ни его хеш не попадают ни в ответы API, ни в логи: сервис пишет
+  только факт выдачи/погашения и `user_id`.
 """
 
 import hashlib
+import hmac
 import logging
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -37,8 +50,10 @@ from backend.src.domain.ports.repositories import (
 
 logger = logging.getLogger(__name__)
 
-#: Длина рандомной части токена (32 байта энтропии → 43 символа urlsafe).
-_TOKEN_BYTES = 32
+#: Длина кода в цифрах. 6 — компромисс: вводится с телефона без ошибок,
+#: а перебор ограничен лимитом попыток и TTL, не энтропией.
+CODE_DIGITS = 6
+_CODE_MODULUS = 10**CODE_DIGITS
 
 SUBJECT = "Подтверждение адреса электронной почты — ГИП-Ассистент"
 
@@ -47,41 +62,63 @@ class EmailVerificationError(Exception):
     """Базовая ошибка подтверждения email."""
 
 
-class InvalidVerificationTokenError(EmailVerificationError):
-    """Токен неизвестен, уже использован или погашен перевыпуском."""
+class InvalidVerificationCodeError(EmailVerificationError):
+    """Код неверен, неизвестен, уже использован или погашен перевыпуском."""
 
 
-class ExpiredVerificationTokenError(EmailVerificationError):
-    """Срок действия токена истёк."""
+class VerificationCodeBlockedError(EmailVerificationError):
+    """Исчерпан лимит попыток ввода — код заблокирован."""
 
 
-def hash_token(raw_token: str) -> str:
-    """SHA-256 (hex) от значения, отправленного в письме.
+class ExpiredVerificationCodeError(EmailVerificationError):
+    """Срок действия кода истёк."""
 
-    Быстрый хеш без соли уместен: значение — 32 случайных байта, перебором
-    его не восстановить, а соль на пользователя не нужна (уникальность
-    токена и так даёт индекс).
+
+def generate_code() -> str:
+    """Случайный код из `CODE_DIGITS` цифр (ведущие нули сохраняются)."""
+    return f"{secrets.randbelow(_CODE_MODULUS):0{CODE_DIGITS}d}"
+
+
+def hash_code(user_id: UUID, code: str, secret: str) -> str:
+    """HMAC-SHA256 (hex) от кода, привязанный к пользователю.
+
+    - Ключ (`secret`) делает хеш бесполезным без секрета сервера: 6 цифр
+      перебираются офлайн за секунды, если хешировать без ключа.
+    - `user_id` в сообщении снимает коллизии: два пользователя с одинаковым
+      кодом получают разные хеши, поэтому уникальный индекс по `token_hash`
+      продолжает работать как задумано.
     """
-    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    message = f"{user_id}:{code}".encode()
+    return hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 
-def build_verification_text(raw_token: str, link_base_url: str, ttl_hours: int) -> str:
-    """Минимальный текст письма (plain text, без HTML-шаблонизатора)."""
-    link = f"{link_base_url.rstrip('/')}/verify-email?token={raw_token}"
+def build_verification_text(
+    code: str, base_url: str, ttl_hours: int, max_attempts: int
+) -> str:
+    """Минимальный текст письма (plain text, без HTML-шаблонизатора).
+
+    Ссылки с токеном в письме больше нет: только код и адрес страницы, где
+    его вводят. Ссылка на сайт без секрета безопасна (её открытие сканером
+    почты ничего не гасит).
+    """
+    site = base_url.rstrip("/")
+    where = (
+        f"Откройте {site}/verify-email и введите код." if site else "Введите код на сайте."
+    )
     return (
         "Здравствуйте!\n\n"
-        "Вы зарегистрированы в ГИП-Ассистенте. Подтвердите адрес почты, "
-        f"перейдя по ссылке (действует {ttl_hours} ч):\n\n"
-        f"{link}\n\n"
-        "Ссылка одноразовая и открывается один раз: после подтверждения она "
-        "перестаёт действовать.\n\n"
+        "Вы зарегистрированы в ГИП-Ассистенте. Подтвердите адрес почты кодом "
+        f"из этого письма (действует {ttl_hours} ч):\n\n"
+        f"    {code}\n\n"
+        f"{where}\n"
+        f"Код одноразовый, попыток ввода — не больше {max_attempts}.\n\n"
         "Если регистрация не ваша — письмо можно проигнорировать: без "
         "подтверждения адрес не активируется.\n"
     )
 
 
 class EmailVerificationService:
-    """Выдача и погашение токенов подтверждения email."""
+    """Выдача кодов подтверждения email и их погашение."""
 
     def __init__(
         self,
@@ -92,6 +129,8 @@ class EmailVerificationService:
         link_base_url: str = "",
         resend_cooldown_seconds: int = 60,
         retention_days: int = 30,
+        max_attempts: int = 5,
+        code_secret: str = "",
         now: datetime | None = None,
     ) -> None:
         self._token_repo = token_repo
@@ -102,18 +141,20 @@ class EmailVerificationService:
         self._link_base_url = link_base_url
         self._resend_cooldown = timedelta(seconds=max(resend_cooldown_seconds, 0))
         self._retention = timedelta(days=max(retention_days, 1))
+        self._max_attempts = max(max_attempts, 1)
+        self._code_secret = code_secret
         self._now = now
 
     def _current_time(self) -> datetime:
         return self._now or datetime.now(UTC)
 
     async def send_verification(self, user: User) -> bool:
-        """Выдать токен и отправить письмо. False — отправлять некуда.
+        """Выдать код и отправить письмо. False — отправлять некуда.
 
-        Порядок шагов (аудит M2): создать токен → отправить письмо →
+        Порядок шагов (аудит M2): создать код → отправить письмо →
         погасить прежние. При отказе транспорта письмо не ушло, поэтому
-        гасится только что созданный токен, а прежняя ссылка остаётся
-        рабочей. Ошибки транспорта пробрасываются как `EmailDeliveryError` —
+        гасится только что созданный код, а прежний остаётся рабочим.
+        Ошибки транспорта пробрасываются как `EmailDeliveryError` —
         решение о них принимает вызывающий код (регистрация не должна падать
         из-за почты).
         """
@@ -122,14 +163,14 @@ class EmailVerificationService:
 
         now = self._current_time()
         # Уборка давно протухших строк не влияет на текущую выдачу: предикат
-        # `expires_at < cutoff` не задевает ни один живой токен.
+        # `expires_at < cutoff` не задевает ни один живой код.
         await self._token_repo.purge_expired(now - self._retention)
 
-        raw_token = secrets.token_urlsafe(_TOKEN_BYTES)
-        token_hash = hash_token(raw_token)
+        raw_code = generate_code()
+        code_hash = hash_code(user.id, raw_code, self._code_secret)
         await self._token_repo.create(
             user_id=user.id,
-            token_hash=token_hash,
+            token_hash=code_hash,
             expires_at=now + self._ttl,
         )
         try:
@@ -137,64 +178,100 @@ class EmailVerificationService:
                 to=user.email,
                 subject=SUBJECT,
                 text=build_verification_text(
-                    raw_token, self._link_base_url, self._ttl_hours
+                    raw_code,
+                    self._link_base_url,
+                    self._ttl_hours,
+                    self._max_attempts,
                 ),
             )
         except EmailDeliveryError:
-            # Письмо не ушло: компенсируем выдачу, прежние ссылки не трогаем
+            # Письмо не ушло: компенсируем выдачу, прежние коды не трогаем
             # (они остаются живыми — это и есть правка M2).
-            await self._token_repo.invalidate(token_hash, now)
+            await self._token_repo.invalidate(code_hash, now)
             logger.warning(
                 "Письмо подтверждения не отправлено: user_id=%s", user.id
             )
             raise
 
-        # Письмо ушло — теперь живой остаётся ровно одна ссылка.
+        # Письмо ушло — теперь живым остаётся ровно один код.
         await self._token_repo.invalidate_pending(
-            user.id, now, keep_token_hash=token_hash
+            user.id, now, keep_token_hash=code_hash
         )
-        # Только метаданные: сам токен в лог не попадает.
-        logger.info(
-            "Токен подтверждения email выдан: user_id=%s", user.id
-        )
+        # Только метаданные: сам код в лог не попадает.
+        logger.info("Код подтверждения email выдан: user_id=%s", user.id)
         return True
 
-    async def confirm(self, raw_token: str) -> User:
-        """Подтвердить адрес по токену.
+    async def confirm_by_code(self, email: str, code: str) -> User:
+        """Подтвердить адрес по паре «email + код».
+
+        Код короткий и не уникален глобально, поэтому ищется среди выдач
+        конкретного пользователя: сначала адрес, затем его живая выдача.
 
         Raises:
-            InvalidVerificationTokenError: токен неизвестен/использован.
-            ExpiredVerificationTokenError: срок истёк.
+            InvalidVerificationCodeError: адрес неизвестен/уже подтверждён,
+                живой выдачи нет, код неверен или уже использован.
+            ExpiredVerificationCodeError: срок действия кода истёк.
+            VerificationCodeBlockedError: исчерпан лимит попыток ввода.
         """
         now = self._current_time()
-        token_hash = hash_token(raw_token)
-        candidate = await self._token_repo.get_by_token_hash(token_hash)
-        if candidate is None or candidate.is_used():
-            raise InvalidVerificationTokenError("Ссылка недействительна")
+        user = await self._user_repo.get_by_email(email)
+        if user is None or user.email_verified:
+            # Не различаем «нет такого адреса» и «нет живой выдачи»: иначе
+            # эндпоинт стал бы проверкой «кто зарегистрирован».
+            raise InvalidVerificationCodeError("Код неверен или не действует")
+
+        candidate = await self._token_repo.get_pending_for_user(user.id)
+        if candidate is None:
+            raise InvalidVerificationCodeError("Код неверен или не действует")
 
         if candidate.is_expired(now):
-            raise ExpiredVerificationTokenError("Срок действия ссылки истёк")
+            raise ExpiredVerificationCodeError("Срок действия кода истёк")
+        if candidate.is_blocked(self._max_attempts):
+            logger.warning(
+                "Код подтверждения заблокирован лимитом попыток: user_id=%s",
+                user.id,
+            )
+            raise VerificationCodeBlockedError("Исчерпан лимит попыток ввода")
 
-        user_id = await self._token_repo.consume(token_hash, now)
+        code_hash = hash_code(user.id, code, self._code_secret)
+        if not hmac.compare_digest(code_hash, candidate.token_hash):
+            attempts = await self._token_repo.register_failed_attempt(
+                candidate.token_hash, now, self._max_attempts
+            )
+            if attempts >= self._max_attempts:
+                # Репозиторий уже погасил код: повторный ввод не пройдёт,
+                # нужен новый запрос письма.
+                logger.warning(
+                    "Код подтверждения заблокирован после %s неудачных "
+                    "попыток: user_id=%s",
+                    attempts,
+                    user.id,
+                )
+                raise VerificationCodeBlockedError(
+                    "Исчерпан лимит попыток ввода"
+                )
+            raise InvalidVerificationCodeError("Код неверен или не действует")
+
+        user_id = await self._token_repo.consume(candidate.token_hash, now)
         if user_id is None:
-            # Гонка: токен погасил параллельный запрос или он истёк между
+            # Гонка: код погасил параллельный запрос или он истёк между
             # чтением и UPDATE. Одноразовость решает репозиторий, не этот код.
-            raise InvalidVerificationTokenError("Ссылка недействительна")
+            raise InvalidVerificationCodeError("Код неверен или не действует")
 
-        user = await self._token_repo.mark_user_verified(user_id, now)
-        if user is None:
+        verified = await self._token_repo.mark_user_verified(user_id, now)
+        if verified is None:
             # Пользователя нет или адрес уже подтверждён ранее.
-            user = await self._user_repo.get_by_id(user_id)
-        if user is None:
-            raise InvalidVerificationTokenError("Ссылка недействительна")
-        logger.info("Email подтверждён: user_id=%s", user.id)
-        return user
+            verified = await self._user_repo.get_by_id(user_id)
+        if verified is None:
+            raise InvalidVerificationCodeError("Код неверен или не действует")
+        logger.info("Email подтверждён: user_id=%s", verified.id)
+        return verified
 
     async def _is_cooling_down(self, user_id: UUID) -> bool:
         """Кулдаун повторной выдачи (аудит M1).
 
         Считаются только **живые** выдачи: если прошлое письмо не ушло
-        (токен погашен компенсацией), попытку можно повторить сразу — иначе
+        (код погашен компенсацией), попытку можно повторить сразу — иначе
         пользователь, у которого упал SMTP, ждал бы кулдаун впустую.
         """
         if self._resend_cooldown <= timedelta(0):
@@ -215,7 +292,7 @@ class EmailVerificationService:
         if user is None or user.email_verified or not user.is_active:
             return
         if await self._is_cooling_down(user.id):
-            # Тихий выход: наружу по-прежнему 202, живая ссылка не погашена.
+            # Тихий выход: наружу по-прежнему 202, живой код не погашен.
             logger.info(
                 "Повторная выдача подтверждения подавлена кулдауном: user_id=%s",
                 user.id,

@@ -70,13 +70,19 @@ class AccessTokenRead(BaseModel):
 
 
 class VerifyEmailRequest(BaseModel):
-    """Тело POST /api/auth/verify-email (задача 6.1a).
+    """Тело POST /api/auth/verify-email (задача 6.1a, вход по коду).
 
-    Токен передаётся телом, а не в query: query-строка оседает в логах
-    прокси/веб-сервера, а это одноразовый секрет.
+    Код передаётся телом, а не в query и не в ссылке: query-строка и URL
+    оседают в логах прокси/веб-сервера и в истории браузера, а это
+    одноразовый секрет. Email нужен потому, что код короткий и не уникален
+    глобально — он проверяется среди выдач конкретного пользователя.
+
+    Формат кода — ровно `CODE_DIGITS` цифр: нецифровой ввод отсекается на
+    входе (422), не доходя до сервиса и до БД.
     """
 
-    token: str = Field(..., min_length=8, max_length=512)
+    email: EmailStr
+    code: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
 
 
 class ResendVerificationRequest(BaseModel):

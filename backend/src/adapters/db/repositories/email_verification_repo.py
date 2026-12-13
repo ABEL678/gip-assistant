@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.src.adapters.db.models.email_verification_token import (
@@ -53,7 +53,64 @@ class SqlAlchemyEmailVerificationRepository(EmailVerificationRepository):
             token_hash=model.token_hash,
             expires_at=model.expires_at,
             used_at=model.used_at,
+            attempts=model.attempts,
         )
+
+    async def get_pending_for_user(
+        self, user_id: UUID
+    ) -> EmailVerificationToken | None:
+        """Самая свежая непогашенная выдача (поиск для подтверждения по коду)."""
+        stmt = (
+            select(EmailVerificationTokenModel)
+            .where(
+                EmailVerificationTokenModel.user_id == user_id,
+                EmailVerificationTokenModel.used_at.is_(None),
+            )
+            .order_by(EmailVerificationTokenModel.created_at.desc())
+            .limit(1)
+        )
+        result = await self._session.execute(stmt)
+        model = result.scalar_one_or_none()
+        if model is None:
+            return None
+        return EmailVerificationToken(
+            id=model.id,
+            user_id=model.user_id,
+            token_hash=model.token_hash,
+            expires_at=model.expires_at,
+            used_at=model.used_at,
+            attempts=model.attempts,
+        )
+
+    async def register_failed_attempt(
+        self, token_hash: str, now: datetime, max_attempts: int
+    ) -> int:
+        """Инкремент попыток одним UPDATE; на лимите — гашение кода.
+
+        Проверки и запись идут в одном операторе: два параллельных неверных
+        ввода не могут оба увидеть «осталась одна попытка» и обнулить счётчик,
+        а достижение лимита сразу гасит запись (`used_at`), поэтому
+        исчерпанный код не примет уже никакой ввод.
+        """
+        attempts_col = EmailVerificationTokenModel.attempts
+        stmt = (
+            update(EmailVerificationTokenModel)
+            .where(
+                EmailVerificationTokenModel.token_hash == token_hash,
+                EmailVerificationTokenModel.used_at.is_(None),
+            )
+            .values(
+                attempts=attempts_col + 1,
+                used_at=case(
+                    (attempts_col + 1 >= max_attempts, now),
+                    else_=EmailVerificationTokenModel.used_at,
+                ),
+            )
+            .returning(EmailVerificationTokenModel.attempts)
+        )
+        result = await self._session.execute(stmt)
+        row = result.first()
+        return int(row[0]) if row is not None else max_attempts
 
     async def consume(self, token_hash: str, now: datetime) -> UUID | None:
         """Погасить токен одним UPDATE: проверки идут в предикате `WHERE`."""

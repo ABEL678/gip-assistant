@@ -2,9 +2,9 @@
 
 import logging
 
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi_offline import FastAPIOffline
 
+from backend.src.adapters.api.cors import configure_cors
 from backend.src.adapters.api.dependencies import CurrentUserDep
 from backend.src.adapters.api.errors import (
     register_domain_exception_handlers,
@@ -81,16 +81,10 @@ app = FastAPIOffline(
     openapi_url="/api/openapi.json",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    # Явный список origin'ов фронта (не "*"): allow_credentials=True нужен
-    # для refresh-cookie, а с credentials браузер отвергает "*".
-    # Проверка на старте — `validate_auth_cookie_config` в config.
-    allow_origins=settings.cors_origins_list,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# CORS: явный белый список origin'ов фронта + credentials (refresh-cookie).
+# Проводка — в `adapters/api/cors.py`, чтобы тесты cross-origin поднимали ту же
+# политику, а не её копию; запрет "*" проверен выше, в validate_auth_cookie_config.
+configure_cors(app, settings)
 
 
 # ---------- API routers ----------

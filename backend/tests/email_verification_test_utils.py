@@ -5,6 +5,7 @@
 токенов — in-memory.
 """
 
+import re
 from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID
@@ -33,14 +34,14 @@ class FakeEmailSender(EmailPort):
         """Тело последнего письма (None-безопасно для тестов)."""
         return self.sent[-1][2] if self.sent else ""
 
-    def last_token(self) -> str:
-        """Токен из ссылки последнего письма (`token=<...>`)."""
-        text = self.last_text()
-        marker = "token="
-        start = text.find(marker)
-        if start < 0:
-            return ""
-        return text[start + len(marker) :].split()[0]
+    def last_code(self) -> str:
+        """Код подтверждения из последнего письма (6 цифр).
+
+        Ищем первую группу из 6 цифр: в письме больше нет ссылки с токеном,
+        код — единственное числовое значение.
+        """
+        match = re.search(r"\b(\d{6})\b", self.last_text())
+        return match.group(1) if match else ""
 
 
 class FakeEmailVerificationRepository(EmailVerificationRepository):
@@ -73,6 +74,36 @@ class FakeEmailVerificationRepository(EmailVerificationRepository):
             if token.token_hash == token_hash:
                 return token
         return None
+
+    async def get_pending_for_user(
+        self, user_id: UUID
+    ) -> EmailVerificationToken | None:
+        pending = [
+            token
+            for token in self.tokens
+            if token.user_id == user_id and token.used_at is None
+        ]
+        if not pending:
+            return None
+        return max(
+            pending,
+            key=lambda token: self.created_at.get(token.token_hash, utc_now()),
+        )
+
+    async def register_failed_attempt(
+        self, token_hash: str, now: datetime, max_attempts: int
+    ) -> int:
+        for index, token in enumerate(self.tokens):
+            if token.token_hash != token_hash or token.used_at is not None:
+                continue
+            attempts = token.attempts + 1
+            # Достижение лимита гасит код — как `case(... used_at=now)` в SQL.
+            used_at = now if attempts >= max_attempts else token.used_at
+            self.tokens[index] = replace(
+                token, attempts=attempts, used_at=used_at
+            )
+            return attempts
+        return max_attempts
 
     async def consume(self, token_hash: str, now: datetime) -> UUID | None:
         for index, token in enumerate(self.tokens):

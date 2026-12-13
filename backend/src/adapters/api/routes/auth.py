@@ -33,6 +33,7 @@ from backend.src.adapters.api.dependencies import (
     TokenServiceDep,
     UserRepoDep,
 )
+from backend.src.adapters.api.origin_guard import ensure_trusted_origin
 from backend.src.application.dto.auth import (
     AccessTokenRead,
     AuthUserProfileRead,
@@ -47,8 +48,9 @@ from backend.src.domain.entities.user import User
 from backend.src.domain.ports.email_port import EmailDeliveryError
 from backend.src.domain.ports.token_service_port import InvalidTokenError
 from backend.src.domain.services.email_verification_service import (
-    ExpiredVerificationTokenError,
-    InvalidVerificationTokenError,
+    ExpiredVerificationCodeError,
+    InvalidVerificationCodeError,
+    VerificationCodeBlockedError,
 )
 from backend.src.domain.value_objects.enums import UserRole
 
@@ -59,8 +61,8 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 # Единый detail: не раскрывает, что именно неверно (email / пароль / активность).
 _INVALID_CREDENTIALS = "Неверный email или пароль"
 _EMAIL_TAKEN = "Пользователь с таким email уже зарегистрирован"
-_INVALID_VERIFICATION = "Ссылка недействительна или уже использована"
-_EXPIRED_VERIFICATION = "Срок действия ссылки истёк"
+_INVALID_VERIFICATION = "Код неверен или больше не действует — запросите новое письмо"
+_EXPIRED_VERIFICATION = "Срок действия кода истёк — запросите новое письмо"
 # Единый detail для «нет cookie» и «cookie недействительна»: не раскрывает,
 # был ли токен вообще (тот же принцип, что у логина).
 _REFRESH_REQUIRED = "Требуется повторный вход"
@@ -171,7 +173,12 @@ async def refresh(
     Тела у запроса нет: единственный источник refresh-токена — cookie
     (Path ограничен auth-роутером). Старый токен гасится атомарно
     (`revoke_if_absent`), повторное использование даёт 401.
+
+    При `SameSite=None` (кросс-origin) cookie прикладывается к запросу с
+    любого сайта, поэтому источник проверяется отдельно — `ensure_trusted_origin`
+    (403 на чужой `Origin`). При `Lax/Strict` ведёт себя как раньше.
     """
+    ensure_trusted_origin(request, app_settings)
     token = read_refresh_cookie(request, app_settings)
     if not token:
         raise HTTPException(
@@ -216,7 +223,12 @@ async def logout(
     может погасить (фронт локальную сессию к этому моменту почистил). Цена
     такого решения — запись в `revoked_tokens` может остаться живой до TTL;
     это фиксируется в логе warning'ом без значения токена.
+
+    Источник запроса проверяется **до** ревокации (`ensure_trusted_origin`):
+    иначе чужой сайт мог бы разлогинить пользователя кросс-origin запросом
+    при `SameSite=None`.
     """
+    ensure_trusted_origin(request, app_settings)
     token = read_refresh_cookie(request, app_settings)
     try:
         if token:
@@ -246,27 +258,36 @@ async def read_current_user(current_user: CurrentUserDep) -> AuthUserProfileRead
 @router.post(
     "/verify-email",
     response_model=EmailVerificationRead,
-    summary="Подтвердить email по токену из письма",
+    summary="Подтвердить email по коду из письма",
 )
 async def verify_email(
     payload: VerifyEmailRequest,
     verification: EmailVerificationServiceDep,
 ) -> EmailVerificationRead:
-    """Погасить одноразовый токен и выставить факт подтверждения.
+    """Погасить одноразовый код и выставить факт подтверждения.
 
-    Токен — единственный идентификатор запроса (авторизация не нужна: письмо
-    открывают из клиента почты). Повторное использование даёт 400, просрочка —
-    410: пользователю нужно понять, что письмо надо запросить заново.
-    Ответ не содержит токена и не различает «чужая ссылка» / «мусор».
+    Код приходит **телом** POST, а не в query-строке и не в ссылке: URL
+    оседает в логах прокси/веб-сервера и в истории браузера, а это
+    одноразовый секрет (решение владельца «вход по коду вместо ссылки»).
+
+    Пара «email + код» нужна потому, что код короткий (6 цифр): он не
+    уникален сам по себе, поэтому ищется среди выданных конкретному
+    пользователю. Неизвестный адрес, отсутствие живой выдачи, неверный код и
+    исчерпание попыток неразличимы снаружи (один 400) — иначе эндпоинт стал
+    бы проверкой «кто зарегистрирован»; просрочка отдельно (410), потому что
+    пользователю надо понять, что письмо пора запросить заново.
     """
     try:
-        user = await verification.confirm(payload.token)
-    except ExpiredVerificationTokenError as err:
+        user = await verification.confirm_by_code(str(payload.email), payload.code)
+    except ExpiredVerificationCodeError as err:
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
             detail=_EXPIRED_VERIFICATION,
         ) from err
-    except InvalidVerificationTokenError as err:
+    except (
+        InvalidVerificationCodeError,
+        VerificationCodeBlockedError,
+    ) as err:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=_INVALID_VERIFICATION,

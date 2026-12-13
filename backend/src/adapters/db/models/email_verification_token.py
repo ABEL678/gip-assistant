@@ -9,14 +9,15 @@
 - журнал выдач позволяет отличить «ссылка протухла» от «ссылка уже
   использована» и не оставляет в `users` секретов даже в виде хеша.
 
-Хранится только SHA-256 от токена: сам токен есть лишь в письме и в памяти
-запроса, поэтому утечка дампа БД не даёт подтвердить чужой адрес.
+Хранится только HMAC-SHA256 от кода: сам код есть лишь в письме и в памяти
+запроса, поэтому утечка дампа БД не даёт подтвердить чужой адрес (6 цифр
+перебираются офлайн за секунды, если хешировать без ключа).
 """
 
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -59,6 +60,14 @@ class EmailVerificationTokenModel(Base):
     used_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
+    )
+    #: Неудачные попытки ввода кода. Хранится в БД, а не в памяти процесса:
+    #: перезапуск не должен обнулять лимит перебора 6 цифр.
+    attempts: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

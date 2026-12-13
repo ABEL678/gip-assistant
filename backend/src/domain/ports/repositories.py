@@ -254,6 +254,29 @@ class EmailVerificationRepository(ABC):
         """Токен по хешу (в т.ч. протухший/использованный) — для разбора ошибки."""
 
     @abstractmethod
+    async def get_pending_for_user(
+        self, user_id: UUID
+    ) -> EmailVerificationToken | None:
+        """Последняя живая выдача кода пользователя (None — живой нет).
+
+        Нужна подтверждению по коду: код короткий и не уникален глобально,
+        поэтому поиск идёт по пользователю (email → user_id), а не по хешу
+        кода. Возвращается самая свежая непогашенная запись — перевыпуск
+        гасит прежние, так что живая обычно одна.
+        """
+
+    @abstractmethod
+    async def register_failed_attempt(
+        self, token_hash: str, now: datetime, max_attempts: int
+    ) -> int:
+        """Учесть неверный ввод кода; вернуть новое число неудачных попыток.
+
+        Инкремент атомарный (один UPDATE). При достижении `max_attempts`
+        запись гасится (`used_at = now`) — исчерпанный код больше не
+        принимается, нужен новый запрос письма.
+        """
+
+    @abstractmethod
     async def consume(self, token_hash: str, now: datetime) -> UUID | None:
         """Погасить токен атомарно; вернуть `user_id` или None.
 

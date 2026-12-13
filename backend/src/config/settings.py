@@ -93,6 +93,13 @@ class Settings(BaseSettings):
     EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS: int = Field(default=60, ge=0)
     # Сколько суток хранить протухшие токены (уборка мусора, аудит S6).
     EMAIL_VERIFICATION_TOKEN_RETENTION_DAYS: int = Field(default=30, ge=1)
+    # Лимит попыток ввода кода подтверждения (защита от перебора 6 цифр).
+    # Исчерпание гасит код: нужен новый запрос письма (TASKS.md §3, решение
+    # владельца «вход по коду вместо ссылки»).
+    EMAIL_VERIFICATION_MAX_ATTEMPTS: int = Field(default=5, ge=1)
+    # Ключ HMAC для хеша кода в БД. Пусто = JWT_SECRET: код состоит из 6 цифр,
+    # и от дампа БД его защищает именно секрет, а не энтропия значения.
+    EMAIL_VERIFICATION_CODE_SECRET: str = ""
     # База ссылки в письме (прод — gip-assistant.ru). Дефолта нет осознанно
     # (аудит M4): молча уехавший в прод-письмо `localhost` — сломанная ссылка.
     # Значение проверяется на старте, см. `validate_email_config`.
@@ -184,6 +191,17 @@ class Settings(BaseSettings):
         """Max-Age cookie = срок жизни refresh-токена."""
         return int(self.JWT_REFRESH_EXPIRE_DAYS * 24 * 60 * 60)
 
+    @property
+    def verification_code_secret(self) -> str:
+        """Ключ HMAC для хеша кода подтверждения.
+
+        Отдельная настройка нужна, чтобы ключ можно было ротировать без
+        смены JWT_SECRET; пустое значение = JWT_SECRET (он и так обязателен
+        в prod, см. `validate_jwt_secret`), чтобы не заводить второй секрет
+        на каждом стенде.
+        """
+        return self.EMAIL_VERIFICATION_CODE_SECRET.strip() or self.JWT_SECRET
+
 
 WEAK_JWT_SECRETS = {"", "change_me", "CHANGE_ME_RANDOM_64_CHARS"}
 
@@ -205,13 +223,16 @@ def validate_jwt_secret(app_env: str, secret: str) -> None:
 def validate_email_config(
     app_env: str, base_url: str, smtp_host: str
 ) -> None:
-    """Проверить, что ссылка в письме вообще может открыться (аудит M4).
+    """Проверить, что письмо вообще приведёт пользователя на рабочую страницу.
 
-    Дефолта `http://localhost:5173` больше нет: молча уехавший в письмо
-    localhost — это сломанная ссылка, которую никто не заметит.
+    С подтверждением по коду в письме больше нет ссылки с токеном, но есть
+    указание «откройте сайт и введите код» — значит `APP_PUBLIC_BASE_URL`
+    по-прежнему обязателен в prod (аудит M4). Дефолта
+    `http://localhost:5173` нет: молча уехавший в письмо localhost — это
+    адрес, который никто не откроет.
 
     - prod + настроенный SMTP + пустой/локальный `APP_PUBLIC_BASE_URL` →
-      RuntimeError: почта работает, а ссылки заведомо нерабочие.
+      RuntimeError: почта работает, а адрес в письме заведомо нерабочий.
     - иначе (dev или SMTP выключен) → warning в лог, старт не блокируется:
       письма и так не уходят, а падать на стенде незачем.
     """
@@ -221,12 +242,12 @@ def validate_email_config(
     if app_env == "prod" and smtp_host.strip():
         raise RuntimeError(
             "APP_PUBLIC_BASE_URL не настроен: для APP_ENV=prod укажите "
-            "публичный адрес фронтенда (https://...), иначе ссылка "
-            "подтверждения из письма не откроется"
+            "публичный адрес фронтенда (https://...), иначе из письма "
+            "непонятно, куда вводить код подтверждения"
         )
     logger.warning(
-        "APP_PUBLIC_BASE_URL=%r: ссылка подтверждения в письме будет "
-        "нерабочей вне машины разработчика",
+        "APP_PUBLIC_BASE_URL=%r: адрес страницы ввода кода в письме будет "
+        "нерабочим вне машины разработчика",
         base or "<пусто>",
     )
 
@@ -359,13 +380,15 @@ def validate_auth_cookie_config(
 ) -> None:
     """Fail-fast: refresh-cookie должна доехать до браузера и не течь.
 
-    Проверяются четыре условия, каждое из которых браузер трактует молча:
+    Проверяются условия, каждое из которых браузер трактует молча:
     - имя cookie непустое (иначе исключение на первом же ответе login);
     - `SameSite=None` без `Secure` браузер отбрасывает — cookie просто не
       появится, а вход будет «мигать» без единой ошибки в логах;
     - `CORS_ORIGINS=*` несовместим с `allow_credentials=True` (браузер
       отвергает ответ с `Access-Control-Allow-Origin: *` при учётных данных),
       поэтому origin'ы фронта перечисляются явно;
+    - `SameSite=None` без явных абсолютных origin'ов — нет белого списка для
+      проверки `Origin` на refresh/logout, т.е. CSRF-защиты не остаётся;
     - фронт и API на разных сайтах при `SameSite != None` — cookie не поедет
       с кросс-сайтового XHR и refresh молча перестанет работать (F-1).
     """
@@ -388,6 +411,24 @@ def validate_auth_cookie_config(
             "CORS_ORIGINS не может быть '*': refresh-cookie отправляется с "
             "credentials, браузер требует явный origin фронта"
         )
+    if samesite == "none":
+        # При SameSite=None браузер прикладывает cookie к кросс-origin
+        # запросам, то есть сам cookie уже не защищает refresh/logout от
+        # CSRF. Защита переносится на проверку Origin по белому списку
+        # (`adapters/api/origin_guard.py`) — и белый список обязан быть.
+        if not cors_origins:
+            raise RuntimeError(
+                "AUTH_REFRESH_COOKIE_SAMESITE=none требует непустой "
+                "CORS_ORIGINS: без белого списка origin'ов проверять Origin "
+                "на refresh/logout нечем"
+            )
+        malformed = [o for o in cors_origins if site_of(o) is None]
+        if malformed:
+            raise RuntimeError(
+                "CORS_ORIGINS содержит не абсолютные origin'ы "
+                f"({', '.join(malformed)}): при SameSite=None Origin "
+                "сравнивается с ними дословно, нужен вид scheme://host[:port]"
+            )
     _validate_cookie_topology(samesite, secure, cors_origins, api_base_url)
 
 

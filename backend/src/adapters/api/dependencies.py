@@ -567,10 +567,11 @@ def get_email_verification_service(
     user_repo: UserRepoDep,
     email_port: EmailSenderDep,
 ) -> EmailVerificationService:
-    """Выдача/погашение токенов подтверждения.
+    """Выдача/погашение кодов подтверждения.
 
-    Все правила — из settings: TTL ссылки, кулдаун повторной выдачи (M1),
-    база ссылки в письме (M4), срок хранения протухших токенов (S6).
+    Все правила — из settings: TTL кода, лимит попыток ввода, кулдаун
+    повторной выдачи (M1), адрес страницы ввода кода в письме (M4), срок
+    хранения протухших записей (S6), ключ HMAC для хеша кода.
     """
     return EmailVerificationService(
         token_repo=token_repo,
@@ -582,6 +583,8 @@ def get_email_verification_service(
             settings.EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS
         ),
         retention_days=settings.EMAIL_VERIFICATION_TOKEN_RETENTION_DAYS,
+        max_attempts=settings.EMAIL_VERIFICATION_MAX_ATTEMPTS,
+        code_secret=settings.verification_code_secret,
     )
 
 

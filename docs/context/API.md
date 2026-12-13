@@ -1346,12 +1346,21 @@ host-only), `Max-Age` = `JWT_REFRESH_EXPIRE_DAYS × 86400`. Согласован
 - `AUTH_REFRESH_COOKIE_SAMESITE` принимает `lax` | `none` | `strict`;
   `none` требует `AUTH_REFRESH_COOKIE_SECURE=true`, иначе **старт падает**
   (`validate_auth_cookie_config`) — браузер молча отбросил бы такую cookie;
-- при `SameSite=None` cookie уходит на любой сайт, поэтому `POST /api/auth/refresh`
-  и `POST /api/auth/logout` дополнительно проверяют источник запроса
+- при `SameSite=None` cookie уходит на любой сайт, поэтому `POST /api/auth/refresh`,
+  `POST /api/auth/logout`, а также `POST /api/auth/login` и
+  `POST /api/auth/register` дополнительно проверяют источник запроса
   (`adapters/api/origin_guard.py`): `Origin` должен совпадать с одним из
   `CORS_ORIGINS` (нормализованно, `scheme://host[:port]`), либо
-  `Sec-Fetch-Site` должен быть `same-origin`/`same-site`/`none`. Иначе — **403**.
+  `Sec-Fetch-Site` должен быть `same-origin`/`none`. Иначе — **403**.
   Запрос без обоих заголовков тоже отклоняется (fail-closed);
+  - `same-site` **не** доверяется (правка по аудиту M-2, 15.12.2026):
+    это соседний поддомен, то есть другой origin, которого нет в белом
+    списке, а при `SameSite=None` его cookie тоже уходит; поддомен, которому
+    вход действительно нужен, добавляется в `CORS_ORIGINS` явно и проходит
+    по ветке `Origin`. `same-origin` и `none` остаются;
+  - `login`/`register` проверяют источник ради **login-CSRF** (правка по
+    аудиту M-1): без проверки чужой сайт мог залогинить жертву под своей
+    учётной записью; проверка стоит до анализа тела и до создания учётки;
 - CORS: `allow_credentials=True` и только конкретные origin'ы
   (`configure_cors` в `adapters/api/cors.py`); preflight `OPTIONS` отвечает
   `Access-Control-Allow-Origin: <origin>` + `Allow-Credentials: true`;
@@ -1364,12 +1373,14 @@ host-only), `Max-Age` = `JWT_REFRESH_EXPIRE_DAYS × 86400`. Согласован
   без `Origin`-заголовка, CSRF-проверка не выполняется.
 
 Тесты режима: `backend/tests/test_auth_cross_origin.py` (cookie `Secure; SameSite=None`,
-ротация при разрешённом `Origin`, 403 на чужой `Origin`, preflight с credentials,
+ротация при разрешённом `Origin`, 403 на чужой `Origin`, 403 на `Sec-Fetch-Site:
+same-site`, 403 на чужой `Origin` у `login`/`register`, preflight с credentials,
 падение старта без `Secure`).
 
 **Ошибки:** 401 — неверный email/пароль, пустой хэш пароля (telegram-пользователь)
 или неактивный пользователь; detail всегда одинаковый. При ошибке cookie не
-выставляется.
+выставляется. 403 — источник запроса не подтверждён (только при `SameSite=None`,
+см. выше).
 
 ### GET /api/auth/me
 
@@ -1467,12 +1478,25 @@ TTL **30 дней** (`JWT_REFRESH_EXPIRE_DAYS`), одноразовый (рот�
 - лимит попыток — `EMAIL_VERIFICATION_MAX_ATTEMPTS` (по умолчанию **5**):
   каждая неудача инкрементит `attempts` (один UPDATE), на лимите запись гасится,
   нужен новый запрос письма. Счётчик в БД, а не в памяти процесса — перезапуск
-  лимит не обнуляет;
+  лимит не обнуляет. Инкремент выполняется **отдельной транзакцией**
+  (`register_failed_attempt` в SQL-адаптере): неверный код завершается
+  `HTTPException(400)`, `get_db_session` откатывает транзакцию запроса, и
+  счётчик в ней смывался бы — до правки по аудиту B-1 (15.12.2026) лимит не
+  исполнялся вообще. Регресс-тесты на реальном PostgreSQL:
+  `backend/tests/test_email_verification_repository.py::TestAttemptsSurviveRollback`
+  (5 неверных попыток с откатом транзакции → код заблокирован, счётчик = 5,
+  верный код тоже не принимается);
 - в БД хранится **HMAC-SHA256** от `user_id:code` с ключом
   `EMAIL_VERIFICATION_CODE_SECRET` (пусто = `JWT_SECRET`): 6 цифр — это 10^6
   вариантов, такой хеш без ключа восстанавливается офлайн за секунды, поэтому
   «голый» sha256 не используется; привязка к `user_id` снимает коллизии кодов
   разных пользователей (уникальный индекс по `token_hash` сохраняется);
+- **ограничение (не реализовано):** ротации ключа `EMAIL_VERIFICATION_CODE_SECRET`
+  нет — смена ключа делает невалидными все живые коды (пользователь запрашивает
+  письмо заново), а `key_id` в записи о выдаче не хранится, поэтому
+  «перекрывающихся» ключей (старый + новый одновременно) не поддержать без
+  миграции. Пока ключ живёт без ротации; процедура — при появлении требования
+  (аудит Q-2/S-3);
 - ни код, ни его хеш не логируются.
 
 **UI:** экран `frontend/src/pages/VerifyEmailPage.tsx` (маршрут `/verify-email`,

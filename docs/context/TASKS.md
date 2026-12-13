@@ -1148,6 +1148,35 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 16.12.2026 — правки по вердикту аудита `feat/auth-hardening` (BLOCKER B-1: лимит попыток не исполнялся)
+
+Ветка `feat/auth-hardening`, отчёт — `docs/audit/2026-12-15-gip-auth-hardening.md`
+(вердикт CHANGES REQUIRED). Закрыт блокер и сопутствующие M-1/M-2.
+
+- ✅ **B-1 (блокер).** `attempts` инкрементился в транзакции запроса, а неверный
+  код всегда завершается `HTTPException(400)` → `get_db_session` делал
+  `rollback` → счётчик откатывался, `is_blocked` не срабатывал, 6-значный код
+  перебирался онлайн без ограничения (заявленный `EMAIL_VERIFICATION_MAX_ATTEMPTS`
+  не исполнялся). Правка: `SqlAlchemyEmailVerificationRepository.
+  register_failed_attempt` пишет **своей транзакцией** (`counter_session_factory`,
+  по умолчанию `AsyncSessionLocal`) и коммитит её — атомарный `UPDATE … RETURNING`
+  с гашением на лимите сохранён. Регресс на **реальном PostgreSQL**:
+  `test_email_verification_repository.py::TestAttemptsSurviveRollback`
+  (5 неудач с откатом транзакции → счётчик = 5, код погашен, верный код тоже
+  не принимается; без правки тесты падают — проверено мутацией).
+- ✅ **M-1.** `login`/`register` проверяют источник (`ensure_trusted_origin`) —
+  закрыт login-CSRF при `SameSite=None`; при `Lax/Strict` поведение прежнее.
+- ✅ **M-2.** `Sec-Fetch-Site: same-site` убран из белого списка (соседний
+  поддомен — другой origin, его нет в `CORS_ORIGINS`); остались `same-origin`/`none`.
+- ✅ Мёртвый `get_by_token_hash` удалён из порта, SQL-адаптера и фейка; тесты
+  читают состояние записи прямым `SELECT`.
+- 📌 Ограничение (не реализовано): ротации `EMAIL_VERIFICATION_CODE_SECRET` нет,
+  `key_id` в выдаче не хранится — смена ключа делает невалидными все живые коды
+  (аудит Q-2/S-3). Зафиксировано в `API.md`.
+- 📌 Не взято в этот заход: `M-3` (топология), `M-4` (rate-limit/задержка на
+  `verify-email` — усиление поверх работающего лимита), `S-1` (проверка в
+  зависимости роутера), `S-2`, `S-4`–`S-7`, `Q-1`/`Q-3` — без изменений.
+
 ### 16.12.2026 — два решения владельца: кросс-origin refresh и вход по коду (ветка `feat/auth-hardening`)
 
 Ветка `feat/auth-hardening` от `main` `e492ce6`. Записка —

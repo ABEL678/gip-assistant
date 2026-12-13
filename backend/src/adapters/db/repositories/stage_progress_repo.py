@@ -138,6 +138,12 @@ class SqlAlchemyStageProgressRepository(StageProgressRepository):
             ),
             "uncovered_sections": list(domain.uncovered_sections or []),
             "out_of_scope_waves": domain.out_of_scope_waves,
+            "data_state": domain.data_state,
+            "completeness": (
+                None
+                if domain.completeness is None
+                else dict(domain.completeness)
+            ),
             "source": domain.source,
             "payload_version": domain.payload_version,
             "payload_hash": domain.payload_hash,
@@ -178,6 +184,12 @@ class SqlAlchemyStageProgressRepository(StageProgressRepository):
             ),
             uncovered_sections=list(model.uncovered_sections or []),
             out_of_scope_waves=model.out_of_scope_waves,
+            data_state=model.data_state,
+            completeness=(
+                None
+                if model.completeness is None
+                else dict(model.completeness)
+            ),
             source=model.source,
             payload_version=model.payload_version,
             payload_hash=model.payload_hash,

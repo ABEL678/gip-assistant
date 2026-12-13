@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -30,11 +31,16 @@ from backend.src.domain.value_objects.spine_mirror import (
     K0SectionsSnapshot,
 )
 from backend.src.domain.value_objects.spine_pull import (
+    K4_STATE_COMPLETE,
+    K4_STATE_EMPTY,
+    K4_STATE_NOT_IMPLEMENTED,
+    K4_STATE_PARTIAL,
     KNOWN_K3_SECTION_STATES,
     K3Coverage,
     K3IncrementFact,
     K3SectionCoverage,
     K4BurnupSection,
+    K4Completeness,
     K4IncrementNorm,
     K5Presentation,
     K5Remark,
@@ -59,6 +65,8 @@ class K4Snapshot:
     norm_hours_total: Decimal | None = None
     plan_deviation_norm_hours: Decimal | None = None
     plan_deviation_days: int | None = None
+    #: Полнота конверта: пустой/частичный снимок не выдаётся за полный факт.
+    completeness: K4Completeness | None = None
 
 
 def _require_str(value: Any, field_name: str, *, max_len: int = MAX_ID_LEN) -> str:
@@ -475,6 +483,163 @@ def parse_k3_coverage(
     return coverage, diagnostics
 
 
+#: Маркеры неполноты, которые СОД может положить в конверт К4. Имена —
+#: из аудита 2026-12-15; схема ред. 2.7 не ратифицирована, поэтому чтение
+#: терпимое: маркер ищется в любой разумной форме и в любом из контейнеров.
+K4_MARKER_KEYS = ("not_implemented", "approximation", "basis")
+#: Блоки, куда маркеры кладут вложенно (`{"meta": {"not_implemented": true}}`).
+K4_MARKER_CONTAINERS = ("meta", "markers", "data_state", "completeness")
+#: Группы данных К4 в отчёте о неполноте (порядок = приоритет для UI).
+K4_DATA_GROUPS = ("burnup", "increments", "norm_hours", "plan_deviation", "forecast")
+#: Без любой из этих групп конверт не содержит факта скорости — это не «ok».
+K4_CORE_GROUPS = frozenset({"burnup", "increments", "norm_hours"})
+
+
+def _compact_json(value: Any, *, max_len: int = 300) -> str:
+    """Компактный JSON-текст маркера (для dict/list незнакомой формы)."""
+    try:
+        text = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    except (TypeError, ValueError):  # pragma: no cover - защита от экзотики
+        text = str(value)
+    return text if len(text) <= max_len else text[: max_len - 1] + "…"
+
+
+def _marker_text(value: Any) -> str | None:
+    """Текст маркера из любой разумной формы.
+
+    `None` — маркера нет; `""` — маркер есть, но без пояснения; иначе —
+    человекочитаемый текст (у `dict` берётся `reason`/`note`/`message`,
+    иначе компактный JSON).
+    """
+    if value is None or value is False:
+        return None
+    if value is True:
+        return ""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        for key in ("reason", "note", "message", "detail", "description", "text"):
+            if key in value:
+                text = _marker_text(value[key])
+                if text is not None:
+                    return text
+        return _compact_json(value)
+    if isinstance(value, list | tuple):
+        parts = [text for text in map(_marker_text, value) if text]
+        return "; ".join(parts)
+    return str(value).strip()
+
+
+def _read_k4_markers(body: dict[str, Any]) -> dict[str, str]:
+    """Собрать маркеры неполноты К4 из конверта.
+
+    Читаются ключи верхнего уровня и одноимённые во вложенных блоках
+    `K4_MARKER_CONTAINERS`; `status`/`state` = `not_implemented` тоже
+    считается маркером (СОД может сообщить о нереализованности так).
+    """
+    scopes: list[dict[str, Any]] = [body]
+    for container in K4_MARKER_CONTAINERS:
+        nested = body.get(container)
+        if isinstance(nested, dict):
+            scopes.append(nested)
+    found: dict[str, str] = {}
+    for scope in scopes:
+        for key in K4_MARKER_KEYS:
+            if key in found:
+                continue
+            text = _marker_text(scope.get(key))
+            if text is not None:
+                found[key] = text
+        for key in ("status", "state"):
+            value = scope.get(key)
+            if not isinstance(value, str):
+                continue
+            normalized = value.strip().lower().replace("-", "_").replace(" ", "_")
+            if normalized == "not_implemented":
+                found.setdefault("not_implemented", "")
+    return found
+
+
+def k4_missing_groups(snapshot: K4Snapshot) -> tuple[str, ...]:
+    """Группы данных, которых в снимке К4 не было (для причины и для UI)."""
+    missing: list[str] = []
+    if not snapshot.burnup:
+        missing.append("burnup")
+    if not snapshot.increments:
+        missing.append("increments")
+    if snapshot.norm_hours_accepted is None and snapshot.norm_hours_total is None:
+        missing.append("norm_hours")
+    if (
+        snapshot.plan_deviation_norm_hours is None
+        and snapshot.plan_deviation_days is None
+    ):
+        missing.append("plan_deviation")
+    if (
+        snapshot.forecast_acceptance_date is None
+        and snapshot.forecast_generated_at is None
+    ):
+        missing.append("forecast")
+    return tuple(missing)
+
+
+def k4_completeness(
+    snapshot: K4Snapshot, markers: dict[str, str] | None = None
+) -> K4Completeness:
+    """Состояние полноты снимка К4 и причина для человека.
+
+    Правило не опирается на конкретный набор ключей конверта: «пусто» — когда
+    нет ни одной группы из `K4_CORE_GROUPS`, «частично» — когда СОД сам
+    пометил данные (`not_implemented`/`approximation`), остальное — «полно».
+    """
+    markers = dict(markers or {})
+    missing = k4_missing_groups(snapshot)
+    has_core = not K4_CORE_GROUPS.issubset(missing)
+    not_implemented = "not_implemented" in markers
+    approximation = markers.get("approximation")
+    marker_text = (markers.get("not_implemented") or "").strip()
+
+    if not has_core:
+        if not_implemented:
+            reason = marker_text or (
+                "СОД сообщил, что К4 у него ещё не реализован (not_implemented): "
+                "данных скорости пока нет"
+            )
+            state = K4_STATE_NOT_IMPLEMENTED
+        else:
+            reason = (
+                "СОД вернул конверт К4 без данных: нет ни burn-up, "
+                "ни нормо-часов — это не нулевой факт, а отсутствие данных"
+            )
+            state = K4_STATE_EMPTY
+        return K4Completeness(
+            state=state, reason=reason, markers=markers, missing=missing
+        )
+
+    if not_implemented or approximation is not None:
+        if marker_text:
+            reason = marker_text
+        elif approximation is not None:
+            reason = (
+                "СОД помечает данные К4 как приблизительные"
+                + (f": {approximation}" if approximation else "")
+            )
+        else:
+            reason = "СОД сообщил, что К4 реализован частично (not_implemented)"
+        if missing:
+            reason = f"{reason}; нет групп данных: {', '.join(missing)}"
+        return K4Completeness(
+            state=K4_STATE_PARTIAL, reason=reason, markers=markers, missing=missing
+        )
+
+    basis = markers.get("basis")
+    return K4Completeness(
+        state=K4_STATE_COMPLETE,
+        reason=f"источник чисел по сообщению СОД: {basis}" if basis else None,
+        markers=markers,
+        missing=missing,
+    )
+
+
 def parse_k4(body: dict[str, Any]) -> K4Snapshot:
     """Разобрать снимок К4 (burn-up, нормо-часы, прогноз, отклонение)."""
     snapshot = K4Snapshot()
@@ -533,6 +698,9 @@ def parse_k4(body: dict[str, Any]) -> K4Snapshot:
     snapshot.plan_deviation_days = _parse_int(
         body.get("plan_deviation_days"), "plan_deviation_days"
     )
+    # Маркеры неполноты читаются всегда: даже полный конверт может нести
+    # `approximation`/`basis`, а пустой обязан получить причину, а не «ok».
+    snapshot.completeness = k4_completeness(snapshot, _read_k4_markers(body))
     return snapshot
 
 

@@ -83,6 +83,7 @@ from backend.src.domain.services.spine_call_service import SpineCallService
 from backend.src.domain.services.spine_outbox_service import SpineOutboxService
 from backend.src.domain.services.spine_pull_validation import (
     PullValidationError,
+    k4_completeness,
     parse_k0_preset,
     parse_k0_sections,
     parse_k3,
@@ -135,6 +136,9 @@ from backend.src.domain.value_objects.spine_mirror import (
     K0SectionsPullResult,
 )
 from backend.src.domain.value_objects.spine_pull import (
+    K4_PULL_STATUS_BY_STATE,
+    K4_STATE_EMPTY,
+    K4_STATE_NOT_IMPLEMENTED,
     PULL_STATUS_DUPLICATE,
     PULL_STATUS_NOT_FOUND,
     PULL_STATUS_OK,
@@ -1107,6 +1111,17 @@ class SpineSyncService:
         if reason is not None:
             return await self._rejected_k4(start, reason)
 
+        # Полнота конверта: пустой/частичный ответ не должен выглядеть как
+        # полный факт (дефект «молча пустая панель», аудит 2026-12-15).
+        completeness = snapshot.completeness or k4_completeness(snapshot)
+        data_ready = completeness.state not in (
+            K4_STATE_EMPTY,
+            K4_STATE_NOT_IMPLEMENTED,
+        )
+        diagnostics: list[str] = []
+        if not completeness.is_complete and completeness.reason:
+            diagnostics.append(completeness.reason)
+
         digest = start.payload_hash or payload_digest(fact_payload(start.body))
         received_at = datetime.now(UTC)
         accepted = 0
@@ -1153,6 +1168,10 @@ class SpineSyncService:
                         snapshot.plan_deviation_norm_hours
                     ),
                     plan_deviation_days=snapshot.plan_deviation_days,
+                    # Причина «данных ещё нет» хранится рядом с фактом, чтобы
+                    # UI объяснял пустую панель, а не молчал.
+                    data_state=completeness.state,
+                    completeness=completeness.as_dict(),
                     source=ExternalIdSource.SOD,
                     payload_version=start.payload_version or start.schema,
                     payload_hash=digest,
@@ -1167,15 +1186,28 @@ class SpineSyncService:
             contract=contract,
             external_ids=[start.stage_external_id],
             payload_version=start.payload_version,
-            status=SpineCallStatus.OK,
+            # Пустой конверт — состоявшийся вызов без факта: успех не рапортуем.
+            status=(
+                SpineCallStatus.OK if data_ready else SpineCallStatus.SKIPPED
+            ),
             request_id=start.request_id,
         )
         return K4PullResult(
-            status=self._pull_status(accepted, duplicates),
+            # `ok` зарезервирован за полным фактом: иначе пустой конверт снова
+            # читался бы как «всё хорошо, просто ноль».
+            status=(
+                self._pull_status(accepted, duplicates)
+                if completeness.is_complete
+                else K4_PULL_STATUS_BY_STATE.get(
+                    completeness.state, PULL_STATUS_OK
+                )
+            ),
             accepted=accepted,
             duplicates=duplicates,
+            diagnostics=diagnostics,
             payload_version=start.payload_version,
             fetched_at=received_at,
+            completeness=completeness,
         )
 
     async def pull_k5(self, release_stage_id: uuid.UUID) -> K5PullResult:

@@ -27,6 +27,14 @@ PULL_STATUS_NOT_FOUND = "not_found"
 #: Вызов не состоялся (транспорт, таймаут, недоступность СОД): применение не
 #: начиналось, но строка журнала с причиной пишется как на любой исход.
 PULL_STATUS_UNAVAILABLE = "unavailable"
+#: Конверт содержит **часть** факта: СОД сам пометил данные как неполные или
+#: приблизительные (`not_implemented`, `approximation`). Не «ok»: потребитель
+#: обязан показать оговорку, а не выдать частичное за полный факт.
+PULL_STATUS_PARTIAL = "partial"
+#: Конверт пришёл, но факта в нём нет (ни burn-up, ни чисел) либо СОД прямо
+#: сообщил `not_implemented`. Честное «данных ещё нет» вместо пустого «ok»
+#: (дефект «молча пустая панель», аудит 2026-12-15).
+PULL_STATUS_NOT_READY = "not_ready"
 
 #: Состояние раздела в строке `section_coverage[]` К3 (§5.8.1). Значения —
 #: дословно §5.8.1 ред. 2.6; здесь, а не в `enums.SectionState`: у К0-a
@@ -157,6 +165,85 @@ class K4BurnupSection:
     total_norm_hours: Decimal
 
 
+#: Состояния полноты снимка К4 (ред. 2.7 **не** ратифицирована, поэтому
+#: набор — про наличие/отсутствие данных, а не про конкретные ключи конверта).
+K4_STATE_COMPLETE = "complete"
+K4_STATE_PARTIAL = "partial"
+K4_STATE_EMPTY = "empty"
+K4_STATE_NOT_IMPLEMENTED = "not_implemented"
+
+#: Состояниям без полного факта соответствует pull-статус, отличный от `ok`.
+K4_PULL_STATUS_BY_STATE: dict[str, str] = {
+    K4_STATE_COMPLETE: PULL_STATUS_OK,
+    K4_STATE_PARTIAL: PULL_STATUS_PARTIAL,
+    K4_STATE_EMPTY: PULL_STATUS_NOT_READY,
+    K4_STATE_NOT_IMPLEMENTED: PULL_STATUS_NOT_READY,
+}
+
+
+@dataclass(frozen=True)
+class K4Completeness:
+    """Чего в К4-конверте не хватает и что СОД об этом сказал.
+
+    Схема К4 в редакции 2.7 не ратифицирована, поэтому объект описывает
+    **наблюдение**, а не контракт: `missing` — имена отсутствующих групп
+    данных, `reason` — человекочитаемая причина, `markers` — маркеры ответа
+    как есть (`not_implemented`/`approximation`/`basis` любой формы).
+
+    Args:
+        state: Одно из `K4_STATE_*`.
+        reason: Причина для человека (пустая — причина не сообщалась).
+        markers: Нормализованные маркеры конверта (`{}` — маркеров нет).
+        missing: Группы данных, которых не было в конверте.
+    """
+
+    state: str
+    reason: str | None = None
+    markers: dict[str, Any] = field(default_factory=dict)
+    missing: tuple[str, ...] = ()
+
+    @property
+    def is_complete(self) -> bool:
+        """Полноценный факт: только он имеет право выглядеть как успех."""
+        return self.state == K4_STATE_COMPLETE
+
+    @property
+    def not_implemented(self) -> bool:
+        """СОД сам объявил контракт нереализованным на своей стороне."""
+        return "not_implemented" in self.markers
+
+    @property
+    def approximation(self) -> str | None:
+        """Текст оговорки о приблизительности (`None` — оговорки нет).
+
+        Маркер мог прийти без пояснения (`approximation: true`) — тогда
+        возвращается нейтральный текст: факт оговорки важнее её формулировки.
+        """
+        if "approximation" not in self.markers:
+            return None
+        return self.markers.get("approximation") or (
+            "данные приблизительные (пояснение СОД не передал)"
+        )
+
+    @property
+    def basis(self) -> str | None:
+        """На чём СОД построил числа (`None` — не сообщал)."""
+        if "basis" not in self.markers:
+            return None
+        return self.markers.get("basis") or "основание не указано СОД"
+
+    def as_dict(self) -> dict[str, Any]:
+        """Представление для JSONB-снимка pull (то, что прочтёт UI)."""
+        return {
+            "state": self.state,
+            "reason": self.reason,
+            "not_implemented": self.not_implemented,
+            "approximation": self.approximation,
+            "basis": self.basis,
+            "missing": list(self.missing),
+        }
+
+
 @dataclass
 class K5Remark:
     """Замечание предъявления (факт СОД, без правок).
@@ -206,7 +293,12 @@ class K3PullResult:
 
 @dataclass
 class K4PullResult:
-    """Результат pull К4 (скорость и прогноз)."""
+    """Результат pull К4 (скорость и прогноз).
+
+    `status` различает `ok` (полный факт), `partial` (часть факта/оговорка
+    СОД) и `not_ready` (данных нет). `completeness` объясняет причину —
+    без неё пустая панель снова стала бы «молча пустой».
+    """
 
     status: str
     contract: SpineContract = SpineContract.K4
@@ -215,6 +307,8 @@ class K4PullResult:
     diagnostics: list[str] = field(default_factory=list)
     payload_version: str | None = None
     fetched_at: datetime | None = None
+    #: Полнота снимка (состояние, причина, маркеры СОД).
+    completeness: K4Completeness | None = None
 
 
 @dataclass

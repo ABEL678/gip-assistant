@@ -129,7 +129,9 @@ class SpinePullResult(BaseModel):
     `rejected` (отказ до записи; тело отдаётся с 422).
     """
 
-    status: Literal["ok", "duplicate", "rejected"]
+    status: Literal[
+        "ok", "duplicate", "rejected", "partial", "not_ready"
+    ]
     contract: SpineContract
     accepted: int = 0
     duplicates: int = 0
@@ -176,6 +178,12 @@ class StageProgressRead(BaseModel):
     section_coverage: list[dict[str, Any]] | None = None
     uncovered_sections: list[str] = Field(default_factory=list)
     out_of_scope_waves: int | None = None
+    #: Полнота снимка К4: `complete`/`partial`/`empty`/`not_implemented`.
+    #: `None` — ответ признаков неполноты не содержал (строки К3).
+    data_state: str | None = None
+    #: Что СОД сказал о своих данных: `reason`, `not_implemented`,
+    #: `approximation`, `basis`, `missing`. Пусто — оговорок не было.
+    completeness: dict[str, Any] | None = None
     source: ExternalIdSource = ExternalIdSource.SOD
     payload_version: str
     received_at: datetime | None = None

@@ -131,6 +131,13 @@ class StageProgressModel(Base, TimestampMixin):
     out_of_scope_waves: Mapped[int | None] = mapped_column(
         SmallInteger, nullable=True
     )
+    # Полнота снимка К4: пустой/частичный конверт помечается явно, чтобы UI
+    # объяснил причину вместо пустой панели. `completeness` — метаданные
+    # ответа СОД как есть (причина, `not_implemented`, `approximation`, `basis`).
+    data_state: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    completeness: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB, nullable=True
+    )
     source: Mapped[ExternalIdSource] = mapped_column(
         Enum(
             ExternalIdSource,

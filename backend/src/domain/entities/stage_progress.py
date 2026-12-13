@@ -88,6 +88,13 @@ class StageProgress:
     section_coverage: list[dict[str, Any]] | None = None
     uncovered_sections: list[str] = field(default_factory=list)
     out_of_scope_waves: int | None = None
+    # Полнота снимка К4 (дефект «молча пустая панель», аудит 2026-12-15):
+    # `data_state` — `complete`/`partial`/`empty`/`not_implemented`,
+    # `completeness` — что СОД сказал о своих данных (причина, `not_implemented`,
+    # `approximation`, `basis`, отсутствующие группы). `None` — ответ К4
+    # признаков неполноты не содержал (у строк К3 всегда `None`).
+    data_state: str | None = None
+    completeness: dict[str, Any] | None = None
     source: ExternalIdSource = ExternalIdSource.SOD
     payload_hash: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)

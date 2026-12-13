@@ -8,8 +8,10 @@ import {
 } from "@/components/ui/card"
 import { formatIsoDate } from "@/api/rfiApi"
 import {
+  type PresentationDocumentStatus,
   type PresentationOutcome,
   type PresentationRemark,
+  type PresentationSetStatus,
   type PullCompleteness,
   type PullDataState,
 } from "@/api/releaseStageApi"
@@ -17,10 +19,14 @@ import {
   DECISION_STATE_LABELS,
   DECISION_STATE_TONE,
   DECISION_TYPE_LABELS,
+  DOCUMENT_STATUS_LABELS,
+  DOCUMENT_STATUS_TONE,
   PRESENTATION_OUTCOME_LABELS,
   PRESENTATION_OUTCOME_TONE,
   SEVERITY_LABELS,
   SEVERITY_TONE,
+  SET_STATE_LABELS,
+  SET_STATE_TONE,
   STATUS_TONE,
   dictionaryLabel,
 } from "@/api/spineDictionary"
@@ -119,6 +125,87 @@ function CompletenessNotes({
   )
 }
 
+/** Статус комплекта/тома: пришёл из СОД готовым, приёмник его не пересчитывает. */
+function SetStatusBadge({ setStatus }: { setStatus: PresentationSetStatus }) {
+  const scopeLabel =
+    setStatus.scope === "том"
+      ? "Том"
+      : setStatus.scope === "комплект"
+        ? "Комплект"
+        : "Комплект/том"
+  const state = setStatus.state
+  const label = state
+    ? SET_STATE_LABELS[state]
+    : `состояние не распознано: ${setStatus.raw_state || "—"}`
+  const tone = state ? SET_STATE_TONE[state] : "neutral"
+  return (
+    <div className="flex flex-wrap items-baseline gap-2">
+      <span className="text-xs text-muted-foreground">{scopeLabel}:</span>
+      <Badge className={STATUS_TONE[tone]}>{label}</Badge>
+      <span className="text-xs text-muted-foreground">
+        статус комплекта — по наихудшему документу, расчёт СОД
+      </span>
+    </div>
+  )
+}
+
+/** Статус документа А/В/С; нераспознанное значение показывается как есть. */
+function DocumentStatusRow({ doc }: { doc: PresentationDocumentStatus }) {
+  const label = doc.status
+    ? DOCUMENT_STATUS_LABELS[doc.status]
+    : `статус не распознан: ${doc.raw_status || "—"}`
+  const tone = doc.status ? DOCUMENT_STATUS_TONE[doc.status] : "neutral"
+  return (
+    <li className="flex flex-wrap items-baseline gap-2">
+      <Badge className={STATUS_TONE[tone]}>{label}</Badge>
+      <span className="text-sm">
+        {doc.title ?? doc.external_id ?? "документ без идентификатора"}
+      </span>
+      {doc.title && doc.external_id ? (
+        <span className="text-xs text-muted-foreground">{doc.external_id}</span>
+      ) : null}
+    </li>
+  )
+}
+
+/**
+ * Блок статусов предъявления: документы А/В/С и состояние комплекта/тома.
+ *
+ * Пустой блок — не «всё хорошо»: если СОД статусов не прислал, панель говорит
+ * об этом прямо, а не показывает согласование.
+ */
+function PresentationStatusesBlock({
+  documentStatuses,
+  setStatus,
+}: {
+  documentStatuses: PresentationDocumentStatus[]
+  setStatus: PresentationSetStatus | null
+}) {
+  if (documentStatuses.length === 0 && setStatus === null) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        Статусы А/В/С СОД по этому протоколу не передал — показано то, что
+        есть: исход и замечания.
+      </p>
+    )
+  }
+  return (
+    <div className="space-y-2 rounded-md border border-dashed bg-muted/40 p-2">
+      {setStatus !== null && <SetStatusBadge setStatus={setStatus} />}
+      {documentStatuses.length > 0 && (
+        <ul className="space-y-1">
+          {documentStatuses.map((doc, index) => (
+            <DocumentStatusRow
+              key={`${doc.field ?? "doc"}-${doc.external_id ?? index}`}
+              doc={doc}
+            />
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function RemarkRow({ remark }: { remark: PresentationRemark }) {
   const tone = SEVERITY_TONE[remark.severity] ?? "neutral"
   return (
@@ -192,6 +279,11 @@ export function PresentationOutcomesPanel({
                       presentation.outcome}
                   </Badge>
                 </div>
+
+                <PresentationStatusesBlock
+                  documentStatuses={presentation.document_statuses ?? []}
+                  setStatus={presentation.set_status ?? null}
+                />
 
                 {presentation.remarks.length > 0 && (
                   <div>

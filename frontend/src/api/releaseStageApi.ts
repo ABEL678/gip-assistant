@@ -273,6 +273,37 @@ export interface DecisionRead {
   created_at?: string | null
 }
 
+/** Финальные статусы документа предъявления: А, В, С. */
+export type DocumentStatusCode = "A" | "B" | "C"
+
+/** Состояние комплекта/тома: три финальных + два промежуточных. */
+export type PresentationSetState =
+  | DocumentStatusCode
+  | "under_review"
+  | "annulled"
+
+/** Статус одного документа (А/В/С); `null` — значение СОД не распознано. */
+export interface PresentationDocumentStatus {
+  status: DocumentStatusCode | null
+  raw_status: string
+  external_id: string | null
+  title: string | null
+  field: string | null
+  recognized: boolean
+}
+
+/**
+ * Статус комплекта/тома **как его прислал СОД**: наихудший статус документа
+ * уже вычислен на стороне СОД и здесь не пересчитывается.
+ */
+export interface PresentationSetStatus {
+  state: PresentationSetState | null
+  raw_state: string
+  field: string | null
+  scope: string | null
+  recognized: boolean
+}
+
 export interface PresentationOutcome {
   id: string
   release_stage_id: string
@@ -287,6 +318,10 @@ export interface PresentationOutcome {
   received_at: string
   decision?: DecisionRead | null
   created_tasks?: number
+  /** Статусы документов А/В/С (пусто — СОД статусов не прислал). */
+  document_statuses?: PresentationDocumentStatus[]
+  /** Состояние комплекта/тома от СОД (включая промежуточные). */
+  set_status?: PresentationSetStatus | null
 }
 
 export interface ManagementDecision {

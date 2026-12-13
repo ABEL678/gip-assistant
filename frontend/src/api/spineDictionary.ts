@@ -10,10 +10,12 @@ import type {
   BacklogItemState,
   DecisionState,
   DecisionType,
+  DocumentStatusCode,
   IncrementStatus,
   ManagementDecisionStatus,
   MilestoneType,
   PresentationOutcomeStatus,
+  PresentationSetState,
   ReleaseStageStatus,
   RemarkSeverity,
   SlaType,
@@ -178,6 +180,49 @@ export const PRESENTATION_OUTCOME_TONE: Record<
   accepted: "success",
   accepted_with_remarks: "warning",
   rejected: "danger",
+}
+
+/**
+ * Подписи статусов документа предъявления А/В/С (решение владельца).
+ *
+ * А — согласовано без замечаний; В — согласовано с замечаниями (неблокирующие);
+ * С — не согласовано / на доработку (блокирующие замечания).
+ */
+export const DOCUMENT_STATUS_LABELS: Record<DocumentStatusCode, string> = {
+  A: "А — согласовано без замечаний",
+  B: "В — согласовано с замечаниями",
+  C: "С — не согласовано, на доработку",
+}
+
+/** Палитра статусов документа: А — зелёный, В — жёлтый, С — красный. */
+export const DOCUMENT_STATUS_TONE: Record<DocumentStatusCode, StatusTone> = {
+  A: "success",
+  B: "warning",
+  C: "danger",
+}
+
+/**
+ * Подписи состояния комплекта/тома.
+ *
+ * Финальные статусы (А/В/С) приходят из СОД уже наихудшими по документам —
+ * ГИП их не пересчитывает. `under_review`/`annulled` — промежуточные
+ * состояния, показываются нейтрально.
+ */
+export const SET_STATE_LABELS: Record<PresentationSetState, string> = {
+  A: "А — согласовано без замечаний",
+  B: "В — согласовано с замечаниями",
+  C: "С — не согласовано, на доработку",
+  under_review: "на согласовании",
+  annulled: "аннулирован",
+}
+
+/** Палитра состояния комплекта/тома: финальные — по тяжести, промежуточные — нейтрально. */
+export const SET_STATE_TONE: Record<PresentationSetState, StatusTone> = {
+  A: "success",
+  B: "warning",
+  C: "danger",
+  under_review: "neutral",
+  annulled: "neutral",
 }
 
 export const MANAGEMENT_DECISION_STATUS_TONE: Record<

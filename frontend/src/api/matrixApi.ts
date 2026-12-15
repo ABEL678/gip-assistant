@@ -55,6 +55,34 @@ export const CROSS_TASK_STATUS_COLORS: Record<CrossTaskStatus, string> = {
   OVERDUE: "bg-red-100 text-red-800 border-red-300",
 }
 
+/** Квадрант проекции Эйзенхауэра (пакет 1 методик, шаг 1.4). */
+export type PriorityQuadrant = "do_now" | "schedule" | "delegate" | "later"
+
+export const PRIORITY_QUADRANT_LABELS: Record<PriorityQuadrant, string> = {
+  do_now: "Делать сейчас",
+  schedule: "Запланировать",
+  delegate: "Делегировать",
+  later: "Отложить",
+}
+
+/** Запись проекции: всё вычислено из данных задачи, ручного ввода нет. */
+export interface PriorityMatrixEntry {
+  task_id: string
+  title: string
+  importance: boolean
+  urgency: boolean
+  quadrant: PriorityQuadrant
+  priority: number | null
+  deadline: string | null
+  reasons: string[]
+}
+
+export interface PriorityMatrix {
+  project_id: string
+  urgent_working_days: number
+  entries: PriorityMatrixEntry[]
+}
+
 export const matrixApi = {
   async getMatrix(projectId: string): Promise<CrossTask[]> {
     const { data } = await apiClient.get<CrossTask[]>(`/projects/${projectId}/matrix`)
@@ -76,9 +104,17 @@ export const matrixApi = {
     return data
   },
 
-    async getCrossTaskTasks(crossTaskId: string): Promise<CrossTaskTask[]> {
+  async getCrossTaskTasks(crossTaskId: string): Promise<CrossTaskTask[]> {
     const { data } = await apiClient.get<CrossTaskTask[]>(
       `/cross-tasks/${crossTaskId}/tasks`,
+    )
+    return data
+  },
+
+  /** Read-only проекция «важность × срочность» (GET /projects/{id}/priority-matrix). */
+  async getPriorityMatrix(projectId: string): Promise<PriorityMatrix> {
+    const { data } = await apiClient.get<PriorityMatrix>(
+      `/projects/${projectId}/priority-matrix`,
     )
     return data
   },

@@ -25,7 +25,11 @@ import { GoalForm } from "@/components/GoalForm"
 import { GoalProposalList } from "@/components/GoalProposalList"
 import { SimilarityMatrixPanel } from "@/components/SimilarityMatrixPanel"
 import { ProtocolSummaryPanel } from "@/components/ProtocolSummaryPanel"
-import { type GoalProposalApprove, type GoalProposal } from "@/api/goalApi"
+import {
+  type GoalProposalApprove,
+  type GoalProposal,
+  type ValidationResult,
+} from "@/api/goalApi"
 import { type GoalCreate, type GoalUpdate } from "@/api/goalApi"
 import { goalApi } from "@/api/goalApi"
 
@@ -39,6 +43,11 @@ export function GoalsPage() {
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Результат проверки по цели: карточка показывает его (включая
+  // SMART-предупреждения) без повторного POST /validate.
+  const [validationResults, setValidationResults] = useState<
+    Record<string, ValidationResult>
+  >({})
 
   const { data: goals, isLoading: goalsLoading, isError: goalsError } = useGoals(projectId!)
   const { data: proposals, isLoading: proposalsLoading, refetch } = useGoalProposals(projectId!)
@@ -104,6 +113,9 @@ export function GoalsPage() {
 
   const handleValidate = (goalId: string) => {
     validateMutation.mutate(goalId, {
+      onSuccess: (result) => {
+        setValidationResults((prev) => ({ ...prev, [goalId]: result }))
+      },
       onError: (err: Error) => setError(err.message),
     })
   }
@@ -189,6 +201,7 @@ export function GoalsPage() {
               }}
               onDelete={handleDelete}
               onValidate={handleValidate}
+              validationResult={validationResults[goal.id] ?? null}
               highlighted={goal.id === focusedGoalId}
             />
           ))}

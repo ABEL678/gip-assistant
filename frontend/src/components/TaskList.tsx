@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { Fragment, useMemo, useState } from "react"
 import {
   Table,
   TableBody,
@@ -15,6 +15,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Input } from "@/components/ui/input"
+import { Button } from "@/components/ui/button"
 import { useTasks, useUpdateTask } from "@/hooks/useTasks"
 import {
   TASK_STATUS_LABELS,
@@ -23,6 +24,7 @@ import {
   type TaskStatus,
 } from "@/api/tasksApi"
 import { Search } from "lucide-react"
+import { TaskRaciPanel } from "@/components/TaskRaciPanel"
 
 interface TaskListProps {
   projectId: string
@@ -36,6 +38,8 @@ const STATUSES: TaskStatus[] = [
   "DONE",
   "CANCELLED",
 ]
+
+const PRIORITY_VALUES = ["1", "2", "3", "4", "5"]
 
 function isOverdue(task: Task): boolean {
   if (!task.deadline) return false
@@ -51,6 +55,8 @@ export function TaskList({ projectId }: TaskListProps) {
   const [sectionFilter, setSectionFilter] = useState<string>("all")
   const [search, setSearch] = useState("")
   const [showOverdueOnly, setShowOverdueOnly] = useState(false)
+  // Раскрытая строка RACI (одна за раз): запрос ролей уходит только по раскрытию.
+  const [expandedRaciTaskId, setExpandedRaciTaskId] = useState<string | null>(null)
 
   const sections = useMemo(() => {
     if (!tasks) return []
@@ -84,6 +90,13 @@ export function TaskList({ projectId }: TaskListProps) {
 
   const handleStatusChange = (taskId: string, newStatus: TaskStatus) => {
     updateMutation.mutate({ taskId, payload: { status: newStatus } })
+  }
+
+  const handlePriorityChange = (taskId: string, value: string) => {
+    updateMutation.mutate({
+      taskId,
+      payload: { priority: value === "none" ? null : Number(value) },
+    })
   }
 
   if (isPending) {
@@ -187,68 +200,127 @@ export function TaskList({ projectId }: TaskListProps) {
               <TableHead>Название</TableHead>
               <TableHead className="w-[140px]">Раздел</TableHead>
               <TableHead className="w-[140px]">Дедлайн</TableHead>
+              <TableHead className="w-[130px]" title="1 — наивысший, 5 — низший">
+                Приоритет
+              </TableHead>
               <TableHead className="w-[180px]">Статус</TableHead>
+              <TableHead className="w-[220px]">Ответственность (RACI)</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filtered.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={4} className="text-center text-muted-foreground py-8">
+                <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
                   Нет задач по выбранным фильтрам
                 </TableCell>
               </TableRow>
             ) : (
               filtered.slice(0, 200).map((task) => (
-                <TableRow key={task.id}>
-                  <TableCell className="font-medium">{task.title}</TableCell>
-                  <TableCell className="text-sm text-muted-foreground">
-                    {task.section_code || "—"}
-                  </TableCell>
-                  <TableCell className="text-sm">
-                    {task.deadline ? (
-                      <span
-                        className={isOverdue(task) ? "text-destructive font-medium" : ""}
+                <Fragment key={task.id}>
+                  <TableRow>
+                    <TableCell className="font-medium">{task.title}</TableCell>
+                    <TableCell className="text-sm text-muted-foreground">
+                      {task.section_code || "—"}
+                    </TableCell>
+                    <TableCell className="text-sm">
+                      {task.deadline ? (
+                        <span
+                          className={isOverdue(task) ? "text-destructive font-medium" : ""}
+                        >
+                          {new Date(task.deadline).toLocaleDateString("ru-RU")}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <Select
+                        value={task.priority !== null ? String(task.priority) : "none"}
+                        onValueChange={(v) => handlePriorityChange(task.id, v)}
                       >
-                        {new Date(task.deadline).toLocaleDateString("ru-RU")}
-                      </span>
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <Select
-                      value={task.status ?? undefined}
-                      onValueChange={(v) => handleStatusChange(task.id, v as TaskStatus)}
-                    >
-                      <SelectTrigger className="h-8">
-                        <SelectValue>
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded text-xs ${
-                              task.status
-                                ? TASK_STATUS_COLORS[task.status]
-                                : "bg-red-100 text-red-800"
-                            }`}
-                          >
-                            {task.status
-                              ? TASK_STATUS_LABELS[task.status]
-                              : `Неизвестный статус (${task.status_raw ?? "—"})`}
-                          </span>
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        {STATUSES.map((s) => (
-                          <SelectItem key={s} value={s}>
+                        <SelectTrigger className="h-8 w-[100px]" aria-label="Приоритет задачи">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">Не задан</SelectItem>
+                          {PRIORITY_VALUES.map((p) => (
+                            <SelectItem key={p} value={p}>
+                              {p}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </TableCell>
+                    <TableCell>
+                      <Select
+                        value={task.status ?? undefined}
+                        onValueChange={(v) => handleStatusChange(task.id, v as TaskStatus)}
+                      >
+                        <SelectTrigger className="h-8">
+                          <SelectValue>
                             <span
-                              className={`inline-block px-2 py-0.5 rounded text-xs ${TASK_STATUS_COLORS[s]}`}
+                              className={`inline-block px-2 py-0.5 rounded text-xs ${
+                                task.status
+                                  ? TASK_STATUS_COLORS[task.status]
+                                  : "bg-red-100 text-red-800"
+                              }`}
                             >
-                              {TASK_STATUS_LABELS[s]}
+                              {task.status
+                                ? TASK_STATUS_LABELS[task.status]
+                                : `Неизвестный статус (${task.status_raw ?? "—"})`}
                             </span>
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </TableCell>
-                </TableRow>
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          {STATUSES.map((s) => (
+                            <SelectItem key={s} value={s}>
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded text-xs ${TASK_STATUS_COLORS[s]}`}
+                              >
+                                {TASK_STATUS_LABELS[s]}
+                              </span>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs text-muted-foreground">
+                          R ·{" "}
+                          {task.assignee_id
+                            ? `Пользователь ${task.assignee_id.slice(0, 8)}`
+                            : "не назначен"}
+                        </span>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-7 text-xs"
+                          aria-expanded={expandedRaciTaskId === task.id}
+                          onClick={() =>
+                            setExpandedRaciTaskId((current) =>
+                              current === task.id ? null : task.id,
+                            )
+                          }
+                        >
+                          {expandedRaciTaskId === task.id ? "Скрыть роли" : "Роли (RACI)"}
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                  {expandedRaciTaskId === task.id && (
+                    <TableRow>
+                      <TableCell colSpan={6} className="bg-muted/30">
+                        <TaskRaciPanel
+                          taskId={task.id}
+                          projectId={projectId}
+                          responsibleId={task.assignee_id}
+                          knownSections={sections}
+                        />
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </Fragment>
               ))
             )}
           </TableBody>

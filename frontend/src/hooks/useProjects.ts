@@ -7,3 +7,12 @@ export function useProjects() {
     queryFn: projectsApi.getAll,
   })
 }
+
+/** Участники проекта — источник выбора субъекта RACI-роли. */
+export function useProjectMembers(projectId: string) {
+  return useQuery({
+    queryKey: ["project-members", projectId],
+    queryFn: () => projectsApi.getMembers(projectId),
+    enabled: !!projectId,
+  })
+}

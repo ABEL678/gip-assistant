@@ -16,6 +16,8 @@ export interface Task {
   // null — статус строки не распознан (терпимое чтение, решение M-3)
   status: TaskStatus | null
   status_raw: string | null
+  // Приоритет 1–5; null — не задан (пакет 1 методик, шаг 1.1)
+  priority: number | null
   assignee_id: string | null
   deadline: string | null
   section_code: string | null
@@ -43,6 +45,56 @@ export const TASK_STATUS_COLORS: Record<TaskStatus, string> = {
   CANCELLED: "bg-red-100 text-red-800",
 }
 
+/** Роль RACI в `raci_assignments` (R — существующий `assignee`, решение Д1). */
+export type RaciRole = "accountable" | "consulted" | "informed"
+
+export const RACI_ROLE_SHORT: Record<RaciRole, string> = {
+  accountable: "A",
+  consulted: "C",
+  informed: "I",
+}
+
+export const RACI_ROLE_LABELS: Record<RaciRole, string> = {
+  accountable: "A — отвечает за результат",
+  consulted: "C — с ним консультируются",
+  informed: "I — его информируют",
+}
+
+export interface RaciAssignment {
+  id: string
+  object_type: "task" | "backlog_item" | "decision"
+  object_id: string
+  role: RaciRole
+  user_id: string | null
+  section_code: string | null
+  created_at: string | null
+  updated_at: string | null
+}
+
+/** Автопредложение роли: **не сохранено**, ГИП утверждает его через PUT. */
+export interface RaciProposal {
+  role: RaciRole
+  user_id: string | null
+  section_code: string | null
+  reason: string
+}
+
+export interface TaskRoles {
+  task_id: string
+  project_id: string
+  /** R = `tasks.assignee_id` (решение владельца Д1). */
+  responsible_id: string | null
+  assignments: RaciAssignment[]
+  suggestions: RaciProposal[]
+}
+
+/** Строка тела PUT /api/tasks/{id}/roles: у роли ровно один субъект. */
+export interface RaciAssignmentInput {
+  role: RaciRole
+  user_id?: string | null
+  section_code?: string | null
+}
+
 export const tasksApi = {
   async getByProject(
     projectId: string,
@@ -56,7 +108,9 @@ export const tasksApi = {
 
   async update(
     taskId: string,
-    payload: Partial<Pick<Task, "title" | "description" | "status" | "deadline" | "section_code">>,
+    payload: Partial<
+      Pick<Task, "title" | "description" | "status" | "deadline" | "section_code" | "priority">
+    >,
   ): Promise<Task> {
     const { data } = await apiClient.patch<Task>(`/tasks/${taskId}`, payload)
     return data
@@ -64,6 +118,23 @@ export const tasksApi = {
 
   async getById(taskId: string): Promise<Task> {
     const { data } = await apiClient.get<Task>(`/tasks/${taskId}`)
+    return data
+  },
+
+  /** RACI-роли задачи: R + A/C/I + автопредложение (GET /tasks/{id}/roles). */
+  async getTaskRoles(taskId: string): Promise<TaskRoles> {
+    const { data } = await apiClient.get<TaskRoles>(`/tasks/${taskId}/roles`)
+    return data
+  },
+
+  /** Заменить набор ролей задачи целиком (PUT /tasks/{id}/roles). 422 — инвариант. */
+  async replaceTaskRoles(
+    taskId: string,
+    assignments: RaciAssignmentInput[],
+  ): Promise<TaskRoles> {
+    const { data } = await apiClient.put<TaskRoles>(`/tasks/${taskId}/roles`, {
+      assignments,
+    })
     return data
   },
 }

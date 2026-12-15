@@ -26,6 +26,7 @@ import {
 
 import { DocumentCard } from "@/components/DocumentCard"
 import { AssignmentPanel } from "@/components/AssignmentPanel"
+import { PriorityMatrixPanel } from "@/components/PriorityMatrixPanel"
 
 export function ProjectPage() {
   const { id } = useParams<{ id: string }>()
@@ -247,6 +248,9 @@ export function ProjectPage() {
           <TaskList projectId={id!} />
         </CardContent>
       </Card>
+
+      {/* Проекция Эйзенхауэра (пакет 1 методик, шаг 1.4) — read-only, без ручного ввода */}
+      <PriorityMatrixPanel projectId={id!} />
 
       {/* Г11, §3.7: разовое задание в СОД — исключение, а не штатный поток. */}
       <AssignmentPanel projectCode={project.code} projectId={id} />

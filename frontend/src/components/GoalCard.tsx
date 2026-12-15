@@ -45,6 +45,11 @@ interface GoalCardProps {
   onValidate?: (goalId: string) => void
   /** Цель пришла по ссылке «Проверить вердикт цели» (?goal=<id>). */
   highlighted?: boolean
+  /**
+   * Результат проверки, полученный родителем (GoalsPage): карточка показывает
+   * его, не повторяя POST /validate. Без него карточка проверяет сама.
+   */
+  validationResult?: ValidationResult | null
 }
 
 export function GoalCard({
@@ -54,6 +59,7 @@ export function GoalCard({
   onDelete,
   onValidate,
   highlighted = false,
+  validationResult = null,
 }: GoalCardProps) {
   const { id, formulation, deadline, priority, state, premise_ids, verification_status } = goal
   const [evidence, setEvidence] = useState<ValidationResult | null>(null)
@@ -117,48 +123,68 @@ export function GoalCard({
         )}
       </CardContent>
 
-      {showEvidence && evidence && (
-        <div className="px-6 pb-2 space-y-2 border-t pt-2">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-muted-foreground">Результат проверки:</p>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-5 px-1 text-xs"
-              onClick={() => setShowEvidence(false)}
-            >
-              <ChevronDown className="h-3 w-3" />
-            </Button>
+      {(() => {
+        // Результат от родителя показывается сразу; свой — по кнопке «Проверить».
+        const result = validationResult ?? (showEvidence ? evidence : null)
+        if (!result) return null
+        return (
+          <div className="px-6 pb-2 space-y-2 border-t pt-2">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-muted-foreground">Результат проверки:</p>
+              {validationResult === null && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-5 px-1 text-xs"
+                  onClick={() => setShowEvidence(false)}
+                >
+                  <ChevronDown className="h-3 w-3" />
+                </Button>
+              )}
+            </div>
+            {result.evidence.length > 0 && (
+              <div>
+                <p className="text-xs font-medium">Доказательства:</p>
+                {result.evidence.map((ev, i) => (
+                  <div key={i} className="text-xs text-muted-foreground ml-2">
+                    {ev.field}: {String(ev.value)}{" "}
+                    <Badge variant="secondary" className="text-[9px]">{ev.owner}</Badge>
+                  </div>
+                ))}
+              </div>
+            )}
+            {result.missing.length > 0 && (
+              <div>
+                <p className="text-xs font-medium text-amber-600">Не подтверждено:</p>
+                {result.missing.map((m, i) => (
+                  <p key={i} className="text-xs text-muted-foreground ml-2">– {m}</p>
+                ))}
+              </div>
+            )}
+            {result.contradictions.length > 0 && (
+              <div>
+                <p className="text-xs font-medium text-destructive">Противоречия:</p>
+                {result.contradictions.map((c, i) => (
+                  <p key={i} className="text-xs text-muted-foreground ml-2">– {c}</p>
+                ))}
+              </div>
+            )}
+            {(result.warnings?.length ?? 0) > 0 && (
+              <div className="rounded-md border border-sky-300 bg-sky-50 px-3 py-2">
+                <p className="text-xs font-medium text-sky-800">
+                  Предупреждения (SMART):
+                </p>
+                {result.warnings?.map((w, i) => (
+                  <p key={i} className="text-xs text-sky-900 ml-2">– {w}</p>
+                ))}
+                <p className="text-[10px] text-sky-800/80 mt-1">
+                  Вердикт проверки эти предупреждения не меняют.
+                </p>
+              </div>
+            )}
           </div>
-          {evidence.evidence.length > 0 && (
-            <div>
-              <p className="text-xs font-medium">Доказательства:</p>
-              {evidence.evidence.map((ev, i) => (
-                <div key={i} className="text-xs text-muted-foreground ml-2">
-                  {ev.field}: {String(ev.value)}{" "}
-                  <Badge variant="secondary" className="text-[9px]">{ev.owner}</Badge>
-                </div>
-              ))}
-            </div>
-          )}
-          {evidence.missing.length > 0 && (
-            <div>
-              <p className="text-xs font-medium text-amber-600">Не подтверждено:</p>
-              {evidence.missing.map((m, i) => (
-                <p key={i} className="text-xs text-muted-foreground ml-2">– {m}</p>
-              ))}
-            </div>
-          )}
-          {evidence.contradictions.length > 0 && (
-            <div>
-              <p className="text-xs font-medium text-destructive">Противоречия:</p>
-              {evidence.contradictions.map((c, i) => (
-                <p key={i} className="text-xs text-muted-foreground ml-2">– {c}</p>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+        )
+      })()}
 
       <CardFooter className="gap-2">
         <Button

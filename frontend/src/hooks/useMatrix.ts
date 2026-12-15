@@ -46,3 +46,12 @@ export function useCrossTaskTasks(crossTaskId: string | null) {
     enabled: !!crossTaskId,
   })
 }
+
+/** Read-only проекция Эйзенхауэра проекта (GET /projects/{id}/priority-matrix). */
+export function usePriorityMatrix(projectId: string) {
+  return useQuery({
+    queryKey: ["priority-matrix", projectId],
+    queryFn: () => matrixApi.getPriorityMatrix(projectId),
+    enabled: !!projectId,
+  })
+}

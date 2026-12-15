@@ -95,6 +95,11 @@ export interface ValidationResult {
   evidence: ValidationEvidence[]
   missing: string[]
   contradictions: string[]
+  /**
+   * SMART-предупреждения постановки цели (пакет 1 методик, шаг 1.3):
+   * не меняют вердикт и не смешиваются с `missing`/`contradictions`.
+   */
+  warnings: string[]
 }
 
 export interface SimilarityLink {

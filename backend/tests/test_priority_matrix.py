@@ -196,13 +196,43 @@ async def test_blocking_rfi_makes_task_urgent():
 
 
 @pytest.mark.asyncio
-async def test_done_task_is_not_urgent():
-    """Закрытая задача не срочная, даже если срок прошёл."""
+async def test_closed_tasks_excluded_from_projection():
+    """Закрытые задачи в проекцию не входят — даже с priority=1 и открытым RFI."""
     done = _task(
-        title="Готово", deadline=date(2026, 12, 1), status=TaskStatus.DONE
+        title="Готово",
+        priority=1,
+        deadline=date(2026, 12, 1),
+        status=TaskStatus.DONE,
     )
-    entries = await _service([done]).build(PROJECT_ID, today=TODAY)
-    assert entries[0].urgency is False
+    cancelled = _task(title="Отменено", priority=1, status=TaskStatus.CANCELLED)
+    done_rfi = _task(
+        title="Готово с RFI",
+        priority=1,
+        is_rfi=True,
+        rfi_state=RfiState.OPEN,
+        status=TaskStatus.DONE,
+    )
+    entries = await _service([done, cancelled, done_rfi]).build(
+        PROJECT_ID, today=TODAY
+    )
+
+    assert entries == []
+
+
+@pytest.mark.asyncio
+async def test_active_priority_one_task_stays_do_now():
+    """Активная задача с priority=1 и близким сроком по-прежнему «делать сейчас»."""
+    active = _task(
+        title="В работе",
+        priority=1,
+        deadline=date(2026, 12, 18),
+        status=TaskStatus.IN_PROGRESS,
+    )
+    entries = await _service([active]).build(PROJECT_ID, today=TODAY)
+    by_id = {entry.task_id: entry for entry in entries}
+
+    assert set(by_id) == {active.id}
+    assert by_id[active.id].quadrant == PriorityQuadrant.DO_NOW
 
 
 @pytest.mark.asyncio

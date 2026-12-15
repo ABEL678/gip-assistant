@@ -115,11 +115,18 @@ class PriorityMatrixService:
         Задачи без срока и без признаков важности попадают в квадрант
         «отложить»: проекция показывает состояние данных, а не выдумывает
         срочность (DOMAIN §4.4.1).
+
+        Закрытые задачи (`DONE`/`CANCELLED`) в проекцию **не входят**: она
+        показывает рабочую очередь, а не закрытый объём. Поэтому приоритет
+        или RFI закрытой задачи не делают её важной/срочной — до `_importance`
+        и `_urgency` такие задачи не доходят.
         """
         as_of = today or date.today()
         tasks = await self._task_repo.get_by_project(project_id)
         entries: list[PriorityMatrixEntry] = []
         for task in tasks:
+            if task.status in _TERMINAL_TASK_STATUSES:
+                continue
             reasons: list[str] = []
             importance = await self._importance(task, reasons)
             urgency = self._urgency(task, as_of, reasons)
@@ -179,7 +186,12 @@ class PriorityMatrixService:
         return important
 
     def _urgency(self, task: Task, today: date, reasons: list[str]) -> bool:
-        """Срочность: просрочка, срок ≤ N рабочих дней, блокирующий RFI."""
+        """Срочность: просрочка, срок ≤ N рабочих дней, блокирующий RFI, срок RFI.
+
+        Ветки срочности по сроку задачи и по сроку ответа на RFI закрытую
+        задачу не срочат (`_TERMINAL_TASK_STATUSES`); сюда закрытые задачи
+        вообще не доходят — `build()` их отбрасывает.
+        """
         urgent = False
         terminal = task.status in _TERMINAL_TASK_STATUSES
 

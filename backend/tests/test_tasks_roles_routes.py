@@ -181,6 +181,23 @@ async def test_put_roles_422_on_invariant_violation():
 
 
 @pytest.mark.asyncio
+async def test_put_roles_empty_set_clears_all_roles():
+    """PUT с пустым `assignments` — снять все роли (200), инвариант «один A» не про пустой набор."""
+    task = _task()
+    service, repo = _service([task])
+    app = _guarded_app(service, actor=_actor(), task=task)
+
+    async with _client(app) as client:
+        response = await client.put(
+            f"/api/tasks/{task.id}/roles", json={"assignments": []}
+        )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["assignments"] == []
+    assert repo.replace_calls == 1
+
+
+@pytest.mark.asyncio
 async def test_put_roles_404_for_unknown_task():
     """PUT по несуществующей задаче — 404, не 422."""
     service, _repo = _service([])

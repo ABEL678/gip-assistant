@@ -8,6 +8,7 @@ from backend.src.adapters.db.models.backlog_item_rfi_link import (
     BacklogItemRfiLinkModel,
 )
 from backend.src.adapters.db.models.change import ChangeModel
+from backend.src.adapters.db.models.corrective_action import CorrectiveActionModel
 from backend.src.adapters.db.models.cross_task import CrossTask
 from backend.src.adapters.db.models.decision import DecisionModel
 from backend.src.adapters.db.models.decision_goal import DecisionGoalModel
@@ -58,6 +59,7 @@ from backend.src.adapters.db.models.result_goal import ResultGoalModel
 from backend.src.adapters.db.models.revision import RevisionModel
 from backend.src.adapters.db.models.revision_decision import RevisionDecisionModel
 from backend.src.adapters.db.models.revoked_token import RevokedTokenModel
+from backend.src.adapters.db.models.root_cause import RootCauseNodeModel
 from backend.src.adapters.db.models.section_executor_plan import (
     SectionExecutorPlanModel,
 )
@@ -81,6 +83,7 @@ __all__ = [
     "BacklogItemPremiseModel",
     "BacklogItemRfiLinkModel",
     "ChangeModel",
+    "CorrectiveActionModel",
     "CrossTask",
     "DecisionGoalModel",
     "DecisionLinkModel",
@@ -121,6 +124,7 @@ __all__ = [
     "ResultGoalModel",
     "ResultModel",
     "RevokedTokenModel",
+    "RootCauseNodeModel",
     "SectionExecutorPlanHistoryModel",
     "SectionExecutorPlanModel",
     "SpineAssignmentModel",

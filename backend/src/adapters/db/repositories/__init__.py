@@ -15,6 +15,9 @@ from backend.src.adapters.db.repositories.backlog_item_rfi_link_repo import (
 from backend.src.adapters.db.repositories.change_repository import (
     SqlAlchemyChangeRepository,
 )
+from backend.src.adapters.db.repositories.corrective_action_repo import (
+    SqlAlchemyCorrectiveActionRepository,
+)
 from backend.src.adapters.db.repositories.cross_task_repo import (
     SqlAlchemyCrossTaskRepository,
 )
@@ -117,6 +120,9 @@ from backend.src.adapters.db.repositories.revoked_token_repo import (
 from backend.src.adapters.db.repositories.rfi_repository import (
     SqlAlchemyRfiRepository,
 )
+from backend.src.adapters.db.repositories.root_cause_repo import (
+    SqlAlchemyRootCauseRepository,
+)
 from backend.src.adapters.db.repositories.section_executor_plan_repo import (
     SqlAlchemySectionExecutorPlanRepository,
 )
@@ -148,6 +154,7 @@ __all__ = [
     "SqlAlchemyBacklogItemRepository",
     "SqlAlchemyBacklogItemRfiLinkRepository",
     "SqlAlchemyChangeRepository",
+    "SqlAlchemyCorrectiveActionRepository",
     "SqlAlchemyCrossTaskRepository",
     "SqlAlchemyDecisionLinkRepository",
     "SqlAlchemyDecisionNormRepository",
@@ -180,6 +187,7 @@ __all__ = [
     "SqlAlchemyRfiRepository",
     "SqlAlchemyResultRepository",
     "SqlAlchemyRevokedTokenRepository",
+    "SqlAlchemyRootCauseRepository",
     "SqlAlchemyRevisionDecisionRepository",
     "SqlAlchemyRevisionRepository",
     "SqlAlchemySectionExecutorPlanRepository",

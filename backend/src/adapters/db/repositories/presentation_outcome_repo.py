@@ -76,6 +76,15 @@ class SqlAlchemyPresentationOutcomeRepository(PresentationOutcomeRepository):
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none() is not None
 
+    async def get_by_id(
+        self, outcome_id: UUID
+    ) -> PresentationOutcome | None:
+        """Протокол по внутреннему UUID (пакет 2 методик: источник дерева)."""
+        model = await self._session.get(PresentationOutcomeModel, outcome_id)
+        if model is None:
+            return None
+        return self._to_domain(model)
+
     async def latest_version(
         self,
         release_stage_id: UUID,

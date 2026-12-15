@@ -787,3 +787,32 @@ class PriorityQuadrant(StrEnum):
     SCHEDULE = "schedule"  # Важно, не срочно — запланировать
     DELEGATE = "delegate"  # Не важно, срочно — делегировать
     LATER = "later"  # Не важно и не срочно — отложить
+
+
+class CauseSourceType(StrEnum):
+    """Факт-источник дерева причин (пакет 2, пакет 7.1 плана методик).
+
+    Дерево причин привязано к **факту**: замечание протокола предъявления,
+    стоп-сигнал, просроченная задача или отклонённое предъявление. Сам факт
+    не переписывается — узел лишь ссылается на него полиморфной парой
+    `(source_type, source_id)` без FK.
+    """
+
+    REMARK = "remark"  # Замечание протокола предъявления (К5)
+    STOP_FLAG = "stop_flag"  # Стоп-сигнал ревизии
+    OVERDUE_TASK = "overdue_task"  # Просроченная задача
+    PRESENTATION_REJECTED = "presentation_rejected"  # Отклонённое предъявление
+
+
+class CorrectiveActionState(StrEnum):
+    """Состояние корректирующего действия (PDCA, Act; пакет 2 плана методик).
+
+    Разрешённые переходы: `proposed → approved | rejected`,
+    `approved → done`. Повторный `approve` запрещён: черновик `Goal`/`Task`
+    создаётся ровно один раз.
+    """
+
+    PROPOSED = "proposed"  # Предложено (черновик ГИПа)
+    APPROVED = "approved"  # Утверждено (создан черновик Goal/Task)
+    REJECTED = "rejected"  # Отклонено
+    DONE = "done"  # Выполнено

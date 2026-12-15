@@ -13,6 +13,7 @@ from backend.src.domain.entities.agent_log import AgentLogEntry
 from backend.src.domain.entities.backlog_item import BacklogItem
 from backend.src.domain.entities.backlog_item_rfi_link import BacklogItemRfiLink
 from backend.src.domain.entities.change import Change
+from backend.src.domain.entities.corrective_action import CorrectiveAction
 from backend.src.domain.entities.cross_task import CrossTask
 from backend.src.domain.entities.decision import Decision
 from backend.src.domain.entities.decision_link import DecisionLink
@@ -47,6 +48,7 @@ from backend.src.domain.entities.release_stage_milestone import ReleaseStageMile
 from backend.src.domain.entities.result import Result
 from backend.src.domain.entities.revision import Revision
 from backend.src.domain.entities.revision_decision import RevisionDecision
+from backend.src.domain.entities.root_cause import RootCauseNode
 from backend.src.domain.entities.section_executor_plan import (
     SectionExecutorPlan,
     SectionExecutorPlanHistory,
@@ -60,6 +62,7 @@ from backend.src.domain.entities.task import Task
 from backend.src.domain.entities.user import User
 from backend.src.domain.value_objects.document import LifecycleStatus
 from backend.src.domain.value_objects.enums import (
+    CauseSourceType,
     ExternalIdObjectType,
     ExternalIdSource,
     ManagementDecisionStatus,
@@ -1421,6 +1424,10 @@ class PresentationOutcomeRepository(ABC):
         """Вставить протокол; `False` — ключ идемпотентности уже есть."""
 
     @abstractmethod
+    async def get_by_id(self, outcome_id: UUID) -> PresentationOutcome | None:
+        """Протокол по внутреннему UUID (пакет 2 методик: источник дерева)."""
+
+    @abstractmethod
     async def list_by_stage(
         self, release_stage_id: UUID
     ) -> list[PresentationOutcome]:
@@ -1561,3 +1568,64 @@ class RaciAssignmentRepository(ABC):
     @abstractmethod
     async def save(self, assignment: RaciAssignment) -> RaciAssignment:
         """Создать или обновить одну роль (`merge` по id)."""
+
+
+class RootCauseRepository(ABC):
+    """Порт узлов дерева причин (`root_cause_nodes`, пакет 2 методик).
+
+    Дерево адресуется фактом-источником: `(source_type, source_id,
+    source_key)`. Узлы одного дерева — плоский список; иерархию собирает
+    домен/API по `parent_id`.
+    """
+
+    @abstractmethod
+    async def get_by_id(self, node_id: UUID) -> RootCauseNode | None:
+        """Узел по ID."""
+
+    @abstractmethod
+    async def list_by_source(
+        self,
+        project_id: UUID,
+        source_type: CauseSourceType,
+        source_id: UUID,
+        source_key: str | None = None,
+    ) -> list[RootCauseNode]:
+        """Узлы дерева одного факта-источника (порядок: глубина, создание)."""
+
+    @abstractmethod
+    async def list_by_project(self, project_id: UUID) -> list[RootCauseNode]:
+        """Все узлы проекта (сводка/диагностика)."""
+
+    @abstractmethod
+    async def save(self, node: RootCauseNode) -> RootCauseNode:
+        """Создать или обновить узел (`merge` по id)."""
+
+
+class CorrectiveActionRepository(ABC):
+    """Порт корректирующих действий (`corrective_actions`, пакет 2 методик)."""
+
+    @abstractmethod
+    async def get_by_id(self, action_id: UUID) -> CorrectiveAction | None:
+        """Действие по ID."""
+
+    @abstractmethod
+    async def list_by_project(
+        self, project_id: UUID
+    ) -> list[CorrectiveAction]:
+        """Все действия проекта (порядок: создание)."""
+
+    @abstractmethod
+    async def list_by_release_stage(
+        self, release_stage_id: UUID
+    ) -> list[CorrectiveAction]:
+        """Действия разбора цикла по релиз-этапу."""
+
+    @abstractmethod
+    async def list_by_root_cause(
+        self, node_id: UUID
+    ) -> list[CorrectiveAction]:
+        """Действия по корневой причине."""
+
+    @abstractmethod
+    async def save(self, action: CorrectiveAction) -> CorrectiveAction:
+        """Создать или обновить действие (`merge` по id)."""

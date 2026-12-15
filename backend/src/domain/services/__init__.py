@@ -8,6 +8,10 @@ from backend.src.domain.services.backlog_item_rfi_link_service import (
 )
 from backend.src.domain.services.backlog_item_service import BacklogItemService
 from backend.src.domain.services.change_service import ChangeService
+from backend.src.domain.services.corrective_action_service import (
+    CorrectiveActionService,
+)
+from backend.src.domain.services.cycle_review_service import CycleReviewService
 from backend.src.domain.services.decision_link_service import DecisionLinkService
 from backend.src.domain.services.decision_norm_service import DecisionNormService
 from backend.src.domain.services.decision_proposal_service import (
@@ -58,6 +62,7 @@ from backend.src.domain.services.rfi_agent_service import (
 )
 from backend.src.domain.services.rfi_proposal_service import RfiProposalService
 from backend.src.domain.services.rfi_service import RfiService
+from backend.src.domain.services.root_cause_service import RootCauseService
 from backend.src.domain.services.rule_based_goal_validator import RuleBasedGoalValidator
 from backend.src.domain.services.section_executor_plan_service import (
     SectionExecutorPlanService,
@@ -86,6 +91,8 @@ __all__ = [
     "BacklogItemService",
     "BacklogItemRfiLinkService",
     "ChangeService",
+    "CorrectiveActionService",
+    "CycleReviewService",
     "DecisionLinkService",
     "DecisionNormService",
     "DecisionProposalService",
@@ -120,6 +127,7 @@ __all__ = [
     "ResultService",
     "RevisionDecisionService",
     "RevisionService",
+    "RootCauseService",
     "RuleBasedGoalValidator",
     "SectionExecutorPlanService",
     "SectionSeedResult",

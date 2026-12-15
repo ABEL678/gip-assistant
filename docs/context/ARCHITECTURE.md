@@ -3,8 +3,8 @@
 > **Назначение:** описание структуры проекта, слоёв, стека и правил.
 > Для ИИ-агентов: что где лежит, куда класть новый код, что нельзя нарушать.
 
-**Версия:** 1.4
-**Обновлено:** 10.12.2026 (шаг R3.1: слой прав «роль × операция» — §2.1, §2.4, §6; охват гейта расширен до 20 из 23 роутеров, долг записи `OBSERVER` закрыт целиком; `users.role` — `VARCHAR(20) + CHECK` вместо enum, §7.4; миграция M1 `a7b8c9d0e1f2`)
+**Версия:** 1.5
+**Обновлено:** 17.12.2026 (пакет 2 управленческих методик: дерево причин, корректирующие действия, разбор цикла — раздел «Пакет 2 управленческих методик»; ранее 17.12.2026 — раздел «Пакет 1»; 1.4 — 10.12.2026, шаг R3.1: слой прав «роль × операция» — §2.1, §2.4, §6; охват гейта расширен до 20 из 23 роутеров, долг записи `OBSERVER` закрыт целиком; `users.role` — `VARCHAR(20) + CHECK` вместо enum, §7.4; миграция M1 `a7b8c9d0e1f2`)
 
 ---
 
@@ -889,6 +889,35 @@ TTL ≤ 900 с, выдача журналируется.
 и предложение — из данных); SMART-предупреждения не меняют `verification_status`
 (решение владельца Д4); R не дублируется в `raci_assignments` — он остаётся в
 `tasks.assignee_id` (решение Д1).
+
+---
+
+## Пакет 2 управленческих методик (backend, 17.12.2026, ветка `feat/management-methods-p2`)
+
+Основание: `docs/tasks/management_methods_plan.md` §4 «Пакет 2», онтология
+DOMAIN §6.1–§6.2 (ред. 1.6 — точечное дополнение вместе с кодом). Методы —
+**линзы над фактами проекта**, а не новые разделы: сбой — это факт (замечание
+протокола, отклонённое предъявление, стоп-сигнал, просроченная задача),
+разбор начинается с привязки к нему.
+
+| Слой | Что добавлено |
+|------|---------------|
+| Домен (сущности) | `entities/root_cause.py`: `RootCauseNode`, `RootCauseInvariantError`, `normalize_root_cause_text` / `normalize_root_cause_category` / `normalize_source_key`, `validate_parent_link` (родитель — то же дерево, глубина ≤ `ROOT_CAUSE_MAX_DEPTH = 8`), `validate_root_cause_promotion` (корневая — только лист, прежняя пометка снимается); `entities/corrective_action.py`: `CorrectiveAction`, `CorrectiveActionInvariantError`, `normalize_corrective_action_formulation`, `validate_action_anchor` (ровно один якорь), `ensure_transition` (`proposed → approved \| rejected`, `approved → done`) |
+| Домен (enum'ы) | `CauseSourceType` (`remark`/`stop_flag`/`overdue_task`/`presentation_rejected`), `CorrectiveActionState` (`proposed`/`approved`/`rejected`/`done`) — `value_objects/enums.py` |
+| Домен (сервисы) | `root_cause_service.py`: `RootCauseService` (`list_tree`, `add_node`, `mark_root_cause`; факт-источник проверяется до записи: протокол `presentation_outcomes` → этап → проект, стоп-сигнал → ревизия → документ → проект, просроченная задача — срок истёк и не закрыта, `overdue_violation`), `RootCauseTree`; `corrective_action_service.py`: `CorrectiveActionService` (`create`, `approve` → черновик `Goal` (`PLAN`) или `Task` (`NOT_STARTED`, `source="corrective_action"`) в том же проекте + связь; повторный `approve` → инвариант; `reject`, `complete`), `APPROVE_TARGETS`; `cycle_review_service.py`: `CycleReviewService` — **read-only** «Check» (`K4Facts`, `CoverageFacts`, `OutcomeFacts`, `CycleReviewView`, `diagnostics` вместо выдуманных нулей — DOMAIN §4.4.1) |
+| Порты/адаптеры | `RootCauseRepository` → `SqlAlchemyRootCauseRepository` (таблица `root_cause_nodes`), `CorrectiveActionRepository` → `SqlAlchemyCorrectiveActionRepository` (`corrective_actions`); модели `adapters/db/models/root_cause.py`, `corrective_action.py`; `PresentationOutcomeRepository.get_by_id` (протокол по UUID — источник дерева); порты и репозитории зарегистрированы в `__init__.py` |
+| Приложение (DTO) | `dto/root_cause.py`: `RootCauseNodeCreate` / `RootCauseNodeRead` / `RootCauseTreeRead`, `CorrectiveActionCreate` / `CorrectiveActionApprove` / `CorrectiveActionRead`, `K4FactsRead`, `CoverageFactsRead`, `OutcomeFactsRead`, `CycleReviewRead` |
+| DI | `dependencies.py`: `get_root_cause_repo` / `get_corrective_action_repo`, `get_root_cause_service` / `get_corrective_action_service` / `get_cycle_review_service` (+ `*Dep`-алиасы) |
+| API | роутер `routes/root_causes.py` (8 операций: `GET/POST /api/projects/{project_id}/root-causes`, `POST /api/root-causes/{node_id}/mark-root`, `GET/POST /api/projects/{project_id}/corrective-actions`, `POST /api/corrective-actions/{action_id}/approve\|reject\|complete`) — `AUTH_GUARDED` + `ROLE_GUARD`; `GET /api/release-stages/{release_stage_id}/cycle-review` — в роутере `release_stages`; роутер подключён в `main.py`. `access.py`: `OWNERSHIP_PATH_PARAMS` += `node_id`, `release_stage_id`; в `enforce_ownership` ветки `node_id` (узел → проект), `release_stage_id` в path (этап → проект) и `action_id` под `/api/corrective-actions` (своё хранилище, разводится путём); чужой объект → `404 Объект не найден` (fail-closed), нарушение инварианта → `422` |
+| БД | миграция `c4e6a9d2f8b1` (additive, обратимая, revises `f3a8c2d7b1e4`): таблицы `root_cause_nodes`, `corrective_actions`; enum-типы `cause_source_type`, `corrective_action_state`; CHECK `ck_root_cause_nodes_depth_range`, `ck_root_cause_nodes_text_not_empty`, `ck_corrective_actions_anchor`, `ck_corrective_actions_formulation_not_empty`; частичный уникальный `uq_root_cause_nodes_one_root` (`COALESCE(source_key, '')` WHERE `is_root_cause`); индексы `ix_root_cause_nodes_project/source/parent`, `ix_corrective_actions_project/root_cause/release_stage`. Применена на dev-БД, `alembic heads` → `c4e6a9d2f8b1` |
+| Тесты | `test_root_cause_domain.py`, `test_root_cause_service.py`, `test_corrective_action_service.py`, `test_cycle_review_service.py`, `test_root_causes_routes.py` (httpx.AsyncClient + ASGITransport, гварды **живые** — подменяются только актор, сессия, сервисы и репозитории); `test_auth_coverage.py` — счётчик операций 121 → 129 (+8); `test_permission_gate.py` — роутеров под `ROLE_GUARD` 26 → 27, с гейтом 23 → 24 |
+| Синхронные доки | `DOMAIN.md` (ред. 1.6: §6.1, §6.2), `DATABASE.md` (2.10: §2.48, §2.49), `API.md` (1.9: §21h + счётчики групп), `TASKS.md`, `CONTEXT.md` |
+
+**Что НЕ делается сознательно:** отдельного экрана «разбор сбоя» нет (линза —
+блок в карточке факта); ИИ-предложение формулировок причин — отдельный шаг
+(§9.6), не пакет 2; `cycle-review` ничего не пишет и не выдумывает (нет данных —
+`null`/нули + `diagnostics`); действие не создаёт приказ — `approve` даёт
+**черновик** `Goal`/`Task`, решение о работе принимает ГИП.
 
 ---
 

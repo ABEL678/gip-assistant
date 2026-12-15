@@ -37,6 +37,7 @@ from backend.src.adapters.api.routes import (
     results_router,
     revisions_router,
     rfis_router,
+    root_causes_router,
     spine_router,
     tasks_router,
     timeline_router,
@@ -118,6 +119,7 @@ app.include_router(results_router)
 app.include_router(project_standards_router)
 app.include_router(revisions_router)
 app.include_router(rfis_router)
+app.include_router(root_causes_router)
 app.include_router(release_stages_router)
 app.include_router(spine_router)
 

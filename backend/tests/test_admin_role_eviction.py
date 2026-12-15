@@ -141,6 +141,8 @@ async def _enforce(user: User, path: str = "/api/agents/rfi/log", query: str = "
             "decision_link_repo",
             "stage_repo",
             "backlog_repo",
+            "root_cause_repo",
+            "corrective_action_repo",
         )
     }
     await enforce_ownership(_request(path, query=query), user, **kwargs)

@@ -18,6 +18,7 @@ from backend.src.adapters.api.access import AUTH_GUARDED, require_gip_or_admin
 from backend.src.adapters.api.dependencies import (
     BacklogItemRfiLinkServiceDep,
     CurrentUserDep,
+    CycleReviewServiceDep,
     ManagementDecisionRepoDep,
     ReleaseStageRepoDep,
     ReleaseStageViewServiceDep,
@@ -30,6 +31,13 @@ from backend.src.application.dto.release_stage import (
     ReleaseStageMilestoneRead,
     ReleaseStageOverviewRead,
 )
+from backend.src.application.dto.root_cause import (
+    CorrectiveActionRead,
+    CoverageFactsRead,
+    CycleReviewRead,
+    K4FactsRead,
+    OutcomeFactsRead,
+)
 from backend.src.application.dto.spine import ReleaseStageRead
 from backend.src.application.dto.spine_pull import (
     BacklogItemRfiLinkCreate,
@@ -40,6 +48,9 @@ from backend.src.application.dto.spine_pull import (
     StageProgressRead,
 )
 from backend.src.domain.entities.presentation_outcome import PresentationOutcome
+from backend.src.domain.services.cycle_review_service import (
+    CycleReviewNotFoundError,
+)
 from backend.src.domain.services.presentation_statuses import (
     parse_presentation_statuses,
 )
@@ -259,6 +270,55 @@ async def get_release_stage_overview(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(err)
         ) from err
     return _overview_read(overview)
+
+
+@router.get(
+    "/release-stages/{release_stage_id}/cycle-review",
+    response_model=CycleReviewRead,
+    summary="Разбор цикла (PDCA Check): факты К3/К4/К5 и действия этапа",
+)
+async def get_cycle_review(
+    release_stage_id: UUID,
+    user: CurrentUserDep,
+    review_service: CycleReviewServiceDep,
+) -> CycleReviewRead:
+    """«Check» разбора цикла — только факты, ничего не пишется.
+
+    Отсутствие данных не выдумывается (DOMAIN §4.4.1): пустые снимки К4 и
+    отчёт о покрытии К3 приходят как `null`, агрегаты протоколов — нулями,
+    а `diagnostics` перечисляет, чего именно не пришло. 404 — этапа нет
+    (или он в чужом проекте: решает гвард изоляции).
+    """
+    try:
+        view = await review_service.review(release_stage_id)
+    except CycleReviewNotFoundError as err:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(err)
+        ) from err
+    return CycleReviewRead(
+        release_stage_id=view.release_stage_id,
+        project_id=view.project_id,
+        k4=(
+            K4FactsRead.model_validate(view.k4, from_attributes=True)
+            if view.k4 is not None
+            else None
+        ),
+        coverage=(
+            CoverageFactsRead.model_validate(
+                view.coverage, from_attributes=True
+            )
+            if view.coverage is not None
+            else None
+        ),
+        outcomes=OutcomeFactsRead.model_validate(
+            view.outcomes, from_attributes=True
+        ),
+        corrective_actions=[
+            CorrectiveActionRead.model_validate(item, from_attributes=True)
+            for item in view.corrective_actions
+        ],
+        diagnostics=list(view.diagnostics),
+    )
 
 
 @router.get(

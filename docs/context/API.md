@@ -4,8 +4,8 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически из OpenAPI
 > (`/openapi.json`). Пока — вручную.
 
-**Версия:** 1.8
-**Обновлено:** 11.12.2026 (шаг R2.5: управление составом проекта и смена владельца по HTTP, §2.1; контракт отказа изоляции 403 → **404 `Объект не найден`** — breaking change, §1.1)
+**Версия:** 1.9
+**Обновлено:** 17.12.2026 (пакет 2 методик: дерево причин, корректирующие действия и разбор цикла — §21h; +9 маршрутов. Ранее 1.8 — 11.12.2026, шаг R2.5: управление составом проекта и смена владельца по HTTP, §2.1; контракт отказа изоляции 403 → **404 `Объект не найден`** — breaking change, §1.1)
 **Base URL:** `http://localhost:8000`
 **Документация:** `http://localhost:8000/api/docs` (Swagger UI)
 
@@ -13,7 +13,7 @@
 
 ## 1. Обзор
 
-**Всего эндпоинтов:** 160 — 157 route-операций в роутерах `backend/src/adapters/api/routes/` + 3 системных (сверено с кодом 17.12.2026; шаг «признак `notified` у `Premise`» добавил 1 — `POST /api/premises/{id}/acknowledge`). В этом документе описана основная часть; Actions, Results, ProjectStandards, Revisions и отдельные эндпоинты Goals/Premises — отдельный документационный проход (HANDOFF §5).
+**Всего эндпоинтов:** 178 route-операций в 30 роутерах `backend/src/adapters/api/routes/` (в их числе 3 системных — `/api/health`, `/api/version`, `/api/ai/ping`) — сверено с кодом 17.12.2026 счётом декораторов `@router.<метод>`: пакет 2 методик добавил 9 (8 в роутере `root_causes` + `GET /api/release-stages/{release_stage_id}/cycle-review` в `release_stages`). Прежняя цифра 160 (157 + 3) была занижена на 9 ещё до пакета 2 — пересчёт по коду. В этом документе описана основная часть; Actions, Results, ProjectStandards, Revisions и отдельные эндпоинты Goals/Premises — отдельный документационный проход (HANDOFF §5).
 
 **Группы:**
 
@@ -38,6 +38,8 @@
 | DecisionLinks | 5 | `/api/projects/{id}/decision-links`, `/api/decision-links`, `/api/decisions/{id}/links` |
 | DecisionNorms | 4 | `/api/decisions/{id}/norms`, `/api/norms/{id}/decisions` |
 | RFI | 8 | `/api/projects/{id}/rfis`, `/api/rfis`, `/api/projects/{id}/rfis/proposals` |
+| RootCauses (пакет 2 методик) | 8 | `/api/projects/{id}/root-causes`, `/api/root-causes/{node_id}`, `/api/projects/{id}/corrective-actions`, `/api/corrective-actions/{action_id}` |
+| CycleReview (пакет 2 методик) | 1 | `/api/release-stages/{release_stage_id}/cycle-review` |
 | System | 3 | `/api/health`, `/api/version`, `/api/ai/ping` |
 
 ---
@@ -2477,6 +2479,139 @@ Query-параметры:
   `on_critical_path` в строках тогда всегда `false`; UI не рисует жирных полос.
 - `400` — `date_from` позже `date_to`.
 - Пустой проект — `rows: []`, `range_start`/`range_end: null` (не ошибка).
+
+---
+
+## 21h. Разбор сбоя и разбор цикла — пакет 2 методик (ветка `feat/management-methods-p2`)
+
+Дерево причин (`root_cause_nodes`, DOMAIN §6.1), корректирующие действия
+(`corrective_actions`, DOMAIN §6.2) и read-only «разбор цикла» (PDCA «Check»).
+Роутер `root_causes` (8 операций) — под `AUTH_GUARDED` + `ROLE_GUARD`
+(операция из HTTP-метода: `read` для GET, `create` для POST — матрица прав;
+роль не допущена → `403`). `GET /api/release-stages/{release_stage_id}/cycle-review`
+живёт в роутере `release_stages` (JWT, как остальные чтения этапа).
+
+**Изоляция — `404 {"detail": "Объект не найден"}`**: проект, узел дерева
+(`/api/root-causes/{node_id}/…`), корректирующее действие
+(`/api/corrective-actions/{action_id}/…`), релиз-этап разбора цикла
+(`/api/release-stages/{release_stage_id}/…`) в чужом проекте неотличимы от
+несуществующих.
+
+**Ошибки домена — `422`** (`detail` — текст инварианта): пустая/длинная
+формулировка, неизвестный или чужой факт-источник, родитель из другого дерева,
+превышение глубины, пометка корневой причины не на листе, не ровно один якорь
+действия, узел не помечен корневой причиной, недопустимый переход состояния,
+повторный `approve`.
+
+### GET /api/projects/{project_id}/root-causes?source_type=&source_id=&source_key=
+
+Дерево причин **одного** факта-источника: плоский список `nodes` (иерархия —
+по `parent_id`), «5 почему» и диаграмма Исикавы — два представления одного
+дерева. `source_type` и `source_id` — обязательные query-параметры (без них
+`422` схемы), `source_key` — `external_id` замечания в протоколе (`null` — не
+замечание). Ответ `200`:
+
+```json
+{
+  "project_id": "…", "source_type": "remark", "source_id": "…",
+  "source_key": "R-3",
+  "nodes": [{"id": "…", "project_id": "…", "source_type": "remark",
+             "source_id": "…", "source_key": "R-3", "parent_id": null,
+             "text": "не проверен раздел", "category": "процесс",
+             "is_root_cause": false, "depth": 0,
+             "created_by": "…", "created_at": "…", "updated_at": "…"}]
+}
+```
+
+Пустой список — не ошибка (дерева ещё нет).
+
+### POST /api/projects/{project_id}/root-causes
+
+Тело: `source_type` (`remark` | `stop_flag` | `overdue_task` |
+`presentation_rejected`), `source_id` (UUID факта), `source_key` (≤ 100,
+необязателен), `parent_id` (необязателен), `text` (1…1000), `category`
+(≤ 50, необязательна). Ответ `201` — узел (`RootCauseNodeRead`).
+
+Система проверяет структуру: глубина = глубина родителя + 1, предел **8**
+(`ck_root_cause_nodes_depth_range`); родитель — из того же проекта и того же
+факта (включая `source_key`); факт-источник существует и принадлежит проекту
+(замечание/отклонённое предъявление → протокол `presentation_outcomes` →
+этап → проект, `source_key` обязан быть среди `remarks` протокола, для
+`presentation_rejected` исход — `rejected`; стоп-сигнал → ревизия → документ →
+проект; `overdue_task` → задача проекта с истёкшим сроком и не закрытая).
+
+### POST /api/root-causes/{node_id}/mark-root
+
+Без тела. Ответ `200` — **всё дерево** (`RootCauseTreeRead`, как в GET, чтобы
+UI увидел снятую прежнюю пометку). Корневая причина — **только лист** (у узла
+есть дочерние → `422`); на дерево ровно одна: прежняя пометка снимается в той
+же операции (частичный уникальный индекс `uq_root_cause_nodes_one_root` с
+`COALESCE(source_key, '')`). Узла нет или он чужой → `404`.
+
+### GET /api/projects/{project_id}/corrective-actions
+
+Ответ `200` — список `CorrectiveActionRead` проекта (все состояния: `proposed`,
+`approved`, `rejected`, `done`).
+
+### POST /api/projects/{project_id}/corrective-actions
+
+Тело: `formulation` (1…1000) и **ровно один** якорь — `root_cause_node_id`
+или `release_stage_id`. Ответ `201` — действие в состоянии `proposed`.
+`422`: ни одного якоря или оба; якорь не найден или в другом проекте; узел не
+помечен корневой причиной (`is_root_cause = false`).
+
+### POST /api/corrective-actions/{action_id}/approve
+
+Тело: `{"target": "goal" | "task"}`. Ответ `200` — действие в состоянии
+`approved` с заполненной связью: `approve` создаёт в том же проекте
+**черновик** — `Goal` (состояние `PLAN`) либо `Task` (статус `NOT_STARTED`,
+`source = "corrective_action"`) — и связывает его (`linked_goal_id` /
+`linked_task_id`). Это черновик, а не приказ: дальше живёт обычная жизнь
+цели/задачи. Повторный `approve` (действие уже связано) → `422`; действие не в
+`proposed` → `422`; `target` вне `goal`/`task` → `422` схемы; действия нет или
+оно в чужом проекте → `404`.
+
+### POST /api/corrective-actions/{action_id}/reject
+
+Без тела. `proposed → rejected`, ответ `200` — действие. Не из `proposed` →
+`422`; нет действия → `404`.
+
+### POST /api/corrective-actions/{action_id}/complete
+
+Без тела. `approved → done`, ответ `200` — действие. Не из `approved` → `422`;
+нет действия → `404`.
+
+### GET /api/release-stages/{release_stage_id}/cycle-review
+
+PDCA «Check» — **read-only**: ничего не пишется и не выдумывается (DOMAIN
+§4.4.1). Ответ `200` (`CycleReviewRead`):
+
+```json
+{
+  "release_stage_id": "…", "project_id": "…",
+  "k4": {"payload_version": "…", "received_at": "…",
+         "norm_hours_accepted": "…", "norm_hours_total": "…",
+         "plan_deviation_norm_hours": "…", "plan_deviation_days": 3,
+         "forecast_acceptance_date": "…", "forecast_generated_at": "…",
+         "burnup": [], "data_state": "…"},
+  "coverage": {"payload_version": "…", "received_at": "…",
+               "coverage_applied": true, "section_scope": ["…"],
+               "uncovered_sections": [], "out_of_scope_waves": 1},
+  "outcomes": {"total": 2, "accepted": 0, "accepted_with_remarks": 1,
+               "rejected": 1, "remarks_total": 4,
+               "remarks_by_severity": {"critical": 1, "unknown": 3}},
+  "corrective_actions": [],
+  "diagnostics": ["снимок К4 по этапу не принят: фактов К4 нет"]
+}
+```
+
+`k4` — последний снимок К4 этапа (`null`, если снимка не принимали),
+`coverage` — последний снимок К3 с отчётом о покрытии разделов (`null`, если
+не принимали), `outcomes` — агрегаты протоколов предъявления К5 (нули, если
+протоколов нет; замечание без `severity` считается под ключом `unknown`),
+`corrective_actions` — действия, привязанные к этапу, `diagnostics` —
+человекочитаемый перечень того, чего именно не пришло. Этапа нет или он в
+чужом проекте → `404`.
 
 ---
 

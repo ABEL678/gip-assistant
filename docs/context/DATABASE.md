@@ -4,7 +4,12 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически через
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
-**Версия:** 2.9
+**Версия:** 2.10
+**Изменения 2.10 (18.12.2026):** пакет 2 методик — §2.48 `root_cause_nodes`
+(дерево причин сбоя) и §2.49 `corrective_actions` (корректирующие действия
+PDCA «Act»); миграция `c4e6a9d2f8b1` (additive, revises `f3a8c2d7b1e4`,
+**единственная голова** `alembic heads` → `c4e6a9d2f8b1`), на dev-БД не
+накатывалась (накат — отдельным шагом оркестратора).
 **Изменения 2.9 (15.12.2026):** долг №2 «рассинхрон тип поля ↔ перечисление» —
 четыре колонки переведены с `VARCHAR` на PG enum-типы: `tasks.status` →
 `task_status`, `projects.stage` → `stage_type`, `cross_tasks.status` →
@@ -1990,4 +1995,90 @@ Append-only история решений — по образцу `task_status_h
 **Enum-типы** создаются этой же ревизией (`raci_object_type`, `raci_role`); в
 моделях — `sa.Enum(..., create_type=False)` (правило AGENTS.md).
 
+## 2.48. root_cause_nodes — дерево причин сбоя (пакет 2 методик, DOMAIN §6.1)
 
+Миграция: `backend/alembic/versions/c4e6a9d2f8b1_management_methods_p2_cause_analysis.py`
+(additive, обратимая; та же ревизия создаёт `corrective_actions`).
+
+**Назначение:** узлы дерева причин. «5 почему» и диаграмма Исикавы — две
+визуализации одного дерева: один узел — одна причина, иерархия по
+`parent_id`, категории Исикавы — в `category`. Дерево привязано к
+**факту-источнику** полиморфной парой `(source_type, source_id)` без FK
+(прецедент `external_id_links`).
+
+| Поле | Тип | Ограничения | Описание |
+|------|-----|-------------|----------|
+| `id` | uuid | PK | ID узла |
+| `project_id` | uuid → `projects.id` ON DELETE CASCADE | NOT NULL | проект (периметр) |
+| `source_type` | `cause_source_type` (PG enum) | NOT NULL | `remark` / `stop_flag` / `overdue_task` / `presentation_rejected` |
+| `source_id` | uuid | NOT NULL, **без FK** | UUID факта-источника (полиморфно) |
+| `source_key` | varchar(100) | NULL | external_id замечания внутри протокола (`null` — не замечание) |
+| `parent_id` | uuid → `root_cause_nodes.id` ON DELETE CASCADE | NULL | родительский узел (`null` — корень дерева) |
+| `text` | varchar(1000) | NOT NULL | формулировка причины |
+| `category` | varchar(50) | NULL | категория Исикавы |
+| `is_root_cause` | boolean | NOT NULL, default `false` | корневая причина (только лист, одна на дерево) |
+| `depth` | integer | NOT NULL, default 0 | глубина: корень = 0, ребёнок = родитель + 1 |
+| `created_by` | uuid → `users.id` ON DELETE SET NULL | NULL | автор формулировки |
+| `created_at`, `updated_at` | timestamptz | NOT NULL, default `now()` | метки строки |
+
+**Инварианты (домен `root_cause.py` + БД):**
+
+- глубина 0…8 — `ck_root_cause_nodes_depth_range`; предел домена —
+  `ROOT_CAUSE_MAX_DEPTH = 8`;
+- родитель — в том же проекте и том же факте-источнике (включая `source_key`);
+  глубина ребёнка = глубина родителя + 1 (проверяет сервис);
+- корневая причина — только лист; одна на дерево — частичный уникальный
+  индекс `uq_root_cause_nodes_one_root` (`source_type`, `source_id`,
+  `COALESCE(source_key, '')`) WHERE `is_root_cause` (повторная пометка
+  снимает прежнюю в той же операции);
+- текст причины непустой — `ck_root_cause_nodes_text_not_empty`;
+- факт-источник существует и принадлежит проекту (проверяет
+  `RootCauseService`: замечание/отклонённое предъявление → `presentation_outcomes`
+  → `release_stages` → проект; стоп-сигнал → `revisions` → `documents` →
+  проект; просроченная задача → `tasks` проекта с истёкшим сроком и не
+  закрытая).
+
+Индексы: `ix_root_cause_nodes_project` (`project_id`),
+`ix_root_cause_nodes_source` (`source_type`, `source_id`, `source_key`),
+`ix_root_cause_nodes_parent` (`parent_id`), плюс частичный уникальный выше.
+
+**Enum-тип** `cause_source_type` создаётся этой же ревизией; в модели —
+`sa.Enum(..., create_type=False)` (правило AGENTS.md).
+
+## 2.49. corrective_actions — корректирующие действия (пакет 2 методик, DOMAIN §6.2)
+
+**Назначение:** корректирующее действие PDCA «Act». Якорь — **ровно один**:
+корневая причина дерева или релиз-этап разбора цикла (домен требует ровно
+один, БД — хотя бы один). Утверждение создаёт черновик `Goal`/`Task` и
+связывает его.
+
+| Поле | Тип | Ограничения | Описание |
+|------|-----|-------------|----------|
+| `id` | uuid | PK | ID действия |
+| `project_id` | uuid → `projects.id` ON DELETE CASCADE | NOT NULL | проект (периметр) |
+| `root_cause_node_id` | uuid → `root_cause_nodes.id` ON DELETE CASCADE | NULL | якорь: корневая причина |
+| `release_stage_id` | uuid → `release_stages.id` ON DELETE CASCADE | NULL | якорь: релиз-этап разбора цикла |
+| `formulation` | varchar(1000) | NOT NULL | формулировка действия |
+| `state` | `corrective_action_state` (PG enum) | NOT NULL, default `proposed` | `proposed` / `approved` / `rejected` / `done` |
+| `linked_goal_id` | uuid → `goals.id` ON DELETE SET NULL | NULL | черновик цели (`approve` с `target=goal`) |
+| `linked_task_id` | uuid → `tasks.id` ON DELETE SET NULL | NULL | черновик задачи (`approve` с `target=task`) |
+| `created_by` | uuid → `users.id` ON DELETE SET NULL | NULL | автор действия |
+| `created_at`, `updated_at` | timestamptz | NOT NULL, default `now()` | метки строки |
+
+**Инварианты (домен `corrective_action.py` + БД):**
+
+- `ck_corrective_actions_anchor`: `root_cause_node_id IS NOT NULL OR
+  release_stage_id IS NOT NULL` (домен строже: ровно один якорь);
+- узел-якорь обязан быть помечен `is_root_cause` и принадлежать проекту
+  (проверяет `CorrectiveActionService`);
+- формулировка непустая — `ck_corrective_actions_formulation_not_empty`;
+- переходы: `proposed → approved | rejected`, `approved → done`; повторный
+  `approve` запрещён (черновик создаётся ровно один раз, связь проверяется
+  по `linked_goal_id`/`linked_task_id`).
+
+Индексы: `ix_corrective_actions_project` (`project_id`),
+`ix_corrective_actions_root_cause` (`root_cause_node_id`),
+`ix_corrective_actions_release_stage` (`release_stage_id`).
+
+**Enum-тип** `corrective_action_state` создаётся этой же ревизией; в модели —
+`sa.Enum(..., create_type=False)`.

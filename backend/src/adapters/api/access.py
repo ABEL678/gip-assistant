@@ -34,6 +34,7 @@ from backend.src.adapters.api.dependencies import (
     ActionRepoDep,
     BacklogItemRepoDep,
     ChangeRepoDep,
+    CorrectiveActionRepoDep,
     CrossTaskRepoDep,
     CurrentUserDep,
     DecisionLinkRepoDep,
@@ -53,6 +54,7 @@ from backend.src.adapters.api.dependencies import (
     ReleaseStageRepoDep,
     ResultRepoDep,
     RevisionRepoDep,
+    RootCauseRepoDep,
     TaskRepoDep,
     get_current_user,
 )
@@ -110,6 +112,11 @@ OWNERSHIP_PATH_PARAMS = frozenset(
         "link_id",
         "stage_id",
         "item_id",
+        # Пакет 2 методик: узел дерева причин (`/api/root-causes/{node_id}/…`)
+        # и релиз-этап в path разбора цикла
+        # (`/api/release-stages/{release_stage_id}/cycle-review`).
+        "node_id",
+        "release_stage_id",
         # Код проекта — адрес «кода» (не UUID): маршруты вида
         # `/api/spine/projects/{project_code}/…` называют периметр кодом,
         # потому что именно код уходит в СОД (`PULL_PATHS`). Ветка ниже
@@ -340,6 +347,8 @@ async def enforce_ownership(
     decision_link_repo: DecisionLinkRepoDep,
     stage_repo: ReleaseStageRepoDep,
     backlog_repo: BacklogItemRepoDep,
+    root_cause_repo: RootCauseRepoDep,
+    corrective_action_repo: CorrectiveActionRepoDep,
 ) -> None:
     """404 по ресурсу из path/query; нет ресурса в маршруте — пропустить.
 
@@ -467,6 +476,18 @@ async def enforce_ownership(
         return
 
     if "action_id" in params:
+        if path.startswith("/api/corrective-actions"):
+            # Пакет 2 методик: `action_id` здесь — корректирующее действие,
+            # а не `actions` (у тех же имён разное хранилище; разводит путь).
+            corrective_action = await corrective_action_repo.get_by_id(
+                UUID(str(params["action_id"]))
+            )
+            if corrective_action is None:
+                raise _not_found()
+            await _project(
+                corrective_action.project_id, user, project_repo, member_repo
+            )
+            return
         action = await action_repo.get_by_id(UUID(str(params["action_id"])))
         if action is None:
             raise _not_found()
@@ -548,6 +569,24 @@ async def enforce_ownership(
         if stage is None:
             raise _not_found()
         await _project(stage.project_id, user, project_repo, member_repo)
+        return
+
+    # Пакет 2 методик: разбор цикла адресует этап в path (`release_stage_id`),
+    # в отличие от query-параметра того же имени ниже.
+    if "release_stage_id" in params:
+        stage = await stage_for_access(
+            stage_repo, UUID(str(params["release_stage_id"])), user, member_repo
+        )
+        if stage is None:
+            raise _not_found()
+        await _project(stage.project_id, user, project_repo, member_repo)
+        return
+
+    if "node_id" in params:
+        node = await root_cause_repo.get_by_id(UUID(str(params["node_id"])))
+        if node is None:
+            raise _not_found()
+        await _project(node.project_id, user, project_repo, member_repo)
         return
 
     if "item_id" in params:

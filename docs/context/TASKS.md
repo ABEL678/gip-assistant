@@ -4354,16 +4354,60 @@ API не проверялся нигде, кроме трёх точечных �
 - ✅ **Доки:** сняты утверждения «UI не трогался» (факт — коммит `dee7615`),
   `API.md` — `priority` задачи, семантика пустого набора ролей, «редактор
   проекта» вместо «утверждение ГИПа», правило проекции про закрытые задачи.
-- ⏳ Коммит правок по ревью — за оркестратором (в рабочем дереве).
+- ✅ Коммит правок по ревью: `91f7a1f` (ветка `feat/management-methods-p1`).
+
+### 17.12.2026 — Пакет 2 управленческих методик (backend, ветка `feat/management-methods-p2`)
+
+Основание: `docs/tasks/management_methods_plan.md` §4 «Пакет 2», решения
+владельца: ветка stacked от `feat/management-methods-p1`; онтология —
+точечное дополнение `DOMAIN.md` (ред. 1.6, §6.1–§6.2) вместе с кодом.
+
+- ✅ **Модель.** `root_cause_nodes` (полиморфный источник `source_type` +
+  `source_id`, `source_key` для замечания внутри протокола; `parent_id`,
+  `depth` ≤ 8, `is_root_cause` только у листа и один на дерево; enum
+  `CauseSourceType`: remark / stop_flag / overdue_task / presentation_rejected) и
+  `corrective_actions` (`root_cause_node_id` / `release_stage_id` — ровно один
+  якорь; enum `CorrectiveActionState`: proposed / approved / rejected / done;
+  `linked_goal_id` / `linked_task_id`). Миграция `c4e6a9d2f8b1` (additive,
+  обратимая, `down_revision = f3a8c2d7b1e4`), применена на dev-БД
+  (`alembic heads` → `c4e6a9d2f8b1`).
+- ✅ **Сервисы.** `RootCauseService` (дерево, инварианты, проверка факта-источника
+  до записи), `CorrectiveActionService` (`create`, `approve` → черновик `Goal`
+  (`PLAN`) или `Task` (`NOT_STARTED`, `source="corrective_action"`) в том же
+  проекте + связь, повторный `approve` → инвариант, `reject`, `complete`),
+  `CycleReviewService` — read-only «Check» по последнему снимку К4, отчёту
+  покрытия К3 и протоколам предъявления (нет данных → `null` + `diagnostics`).
+- ✅ **API.** 8 операций роутера `root_causes` (`GET/POST
+  /api/projects/{project_id}/root-causes`, `POST /api/root-causes/{node_id}/mark-root`,
+  `GET/POST /api/projects/{project_id}/corrective-actions`,
+  `POST /api/corrective-actions/{action_id}/approve|reject|complete`) +
+  `GET /api/release-stages/{release_stage_id}/cycle-review`; `AUTH_GUARDED` +
+  `ROLE_GUARD`, `OWNERSHIP_PATH_PARAMS` += `node_id`, `action_id`,
+  `release_stage_id`; чужое → 404, инвариант → 422. `test_auth_coverage.py`:
+  121 → 129 операций; `test_permission_gate.py`: роутеров 26 → 27.
+- ✅ **Тесты:** `test_root_cause_domain.py`, `test_root_cause_service.py`,
+  `test_corrective_action_service.py`, `test_cycle_review_service.py`,
+  `test_root_causes_routes.py` — 62 новых теста, живые гварды. Полный suite:
+  **2304 passed** (17.12.2026). Исправлен `test_admin_role_eviction.py`
+  (хелпер `_enforce` — добавлены новые аргументы `enforce_ownership`).
+  `test_auth_test_utils_debt.py` — baseline 0 соблюдён.
+- ✅ **Синхронные доки:** `DOMAIN.md` (ред. 1.6, §6.1–§6.2), `DATABASE.md`
+  (§2.48, §2.49), `API.md` (9 операций + счётчики), `ARCHITECTURE.md`
+  (раздел «Пакет 2»), `CONTEXT.md` (п. 19).
+- ✅ **ruff** по затронутым файлам — чисто; в `backend/src`+`backend/tests`
+  остаются только pre-existing ошибки baseline.
+- **UI пакета 2 не входил в этот шаг** (план §4 пакет 2 описывает backend:
+  домен, сервисы, API). Коммит — `feat/management-methods-p2`; push/мерж и
+  приёмочный аудит — за владельцем/оркестратором.
 
 ## 6. Метрики проекта
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 2222 passed (17.12.2026, `feat/management-methods-p1`, полный suite; пакет 1 методик: +30 новых тестов в 5 файлах — `test_raci_service.py`, `test_raci_model.py`, `test_tasks_roles_routes.py`, `test_priority_matrix.py`, `test_smart_warnings.py`; ранее: 2052 passed — `feat/rfi-suggestion`, 2040 → 2052 = +12: 6 в `test_rfi_proposal_service.py`, 5 в `test_rfis_routes.py`, 1 сквозной в `test_rfi_proposal_dedup_end_to_end.py`, 0 failed, 0 errors, 3:31; 1931 passed — правки по вердикту аудита refresh-httponly) | — |
+| Тесты pytest (backend) | 2304 passed (17.12.2026, `feat/management-methods-p2`, полный suite; пакет 2 методик: +62 новых теста в 5 файлах — `test_root_cause_domain.py`, `test_root_cause_service.py`, `test_corrective_action_service.py`, `test_cycle_review_service.py`, `test_root_causes_routes.py`, плюс правка `test_admin_role_eviction.py`; ранее 2222 passed — `feat/management-methods-p1`, +30: пакет 1 методик; 2052 passed — `feat/rfi-suggestion`; 1931 passed — правки по вердикту аудита refresh-httponly) | — |
 | `ruff check backend/` | 23 (baseline 23; в изменённых файлах чистого старта — 0; 17.12.2026 пакет 1 методик — затронутые файлы: `All checks passed`) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
-| Таблиц в БД | 55 = 53 прикладных + `alembic_version` + `alembic_seed_sections` (15.12.2026, сверено с живой базой; правки по аудиту Г11: +1 — `spine_assignment`); 17.12.2026: +1 — `raci_assignments` (миграция `f3a8c2d7b1e4` применена на dev-БД, `alembic heads` → `f3a8c2d7b1e4`) | — |
+| Таблиц в БД | 57 = 55 прикладных + `alembic_version` + `alembic_seed_sections` (15.12.2026, сверено с живой базой; правки по аудиту Г11: +1 — `spine_assignment`); 17.12.2026: +1 — `raci_assignments` (`f3a8c2d7b1e4`), +2 — `root_cause_nodes`, `corrective_actions` (`c4e6a9d2f8b1`, обе миграции применены на dev-БД, `alembic heads` → `c4e6a9d2f8b1`) | — |
 | `sa.Enum`-колонок с `values_callable` | 18 из 18 (09.12.2026: +5 enum шага 5.2); 15.12.2026 добавлены ещё 2 колонки (`spine_assignment.kind`/`outcome`) — обе с `values_callable` | — |
 | Эндпоинтов API | +9 операций шага 5.3 (3 pull + 5 чтения + health; OpenAPI — пересчитать при приёмке) | — |
 | Клиентов | 0 | 1 пилот |

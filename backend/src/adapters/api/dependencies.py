@@ -21,6 +21,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyBacklogItemRepository,
     SqlAlchemyBacklogItemRfiLinkRepository,
     SqlAlchemyChangeRepository,
+    SqlAlchemyCorrectiveActionRepository,
     SqlAlchemyCrossTaskRepository,
     SqlAlchemyDecisionLinkRepository,
     SqlAlchemyDecisionNormRepository,
@@ -55,6 +56,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyRevisionRepository,
     SqlAlchemyRevokedTokenRepository,
     SqlAlchemyRfiRepository,
+    SqlAlchemyRootCauseRepository,
     SqlAlchemySectionExecutorPlanRepository,
     SqlAlchemySpineAssignmentRepository,
     SqlAlchemySpineCallLogRepository,
@@ -92,6 +94,7 @@ from backend.src.domain.ports.repositories import (
     BacklogItemRepository,
     BacklogItemRfiLinkRepository,
     ChangeRepository,
+    CorrectiveActionRepository,
     CrossTaskRepository,
     DecisionLinkRepository,
     DecisionNormRepository,
@@ -125,6 +128,7 @@ from backend.src.domain.ports.repositories import (
     RevisionRepository,
     RevokedTokenRepository,
     RfiRepository,
+    RootCauseRepository,
     SectionExecutorPlanRepository,
     SpineAssignmentRepository,
     SpineCallLogRepository,
@@ -148,6 +152,8 @@ from backend.src.domain.services import (
     BacklogItemRfiLinkService,
     BacklogItemService,
     ChangeService,
+    CorrectiveActionService,
+    CycleReviewService,
     DecisionLinkService,
     DecisionNormService,
     DecisionProposalService,
@@ -181,6 +187,7 @@ from backend.src.domain.services import (
     RfiAgentService,
     RfiProposalService,
     RfiService,
+    RootCauseService,
     RuleBasedGoalValidator,
     SectionExecutorPlanService,
     SimilarityMatrixService,
@@ -1473,4 +1480,95 @@ def get_priority_matrix_service(
 
 PriorityMatrixServiceDep = Annotated[
     PriorityMatrixService, Depends(get_priority_matrix_service)
+]
+
+
+# ---------- Пакет 2 методик: дерево причин, действия, разбор цикла ----------
+
+
+def get_root_cause_repo(session: DbSession) -> RootCauseRepository:
+    """Узлы дерева причин (`root_cause_nodes`, DOMAIN §6.1)."""
+    return SqlAlchemyRootCauseRepository(session)
+
+
+RootCauseRepoDep = Annotated[RootCauseRepository, Depends(get_root_cause_repo)]
+
+
+def get_corrective_action_repo(
+    session: DbSession,
+) -> CorrectiveActionRepository:
+    """Корректирующие действия (`corrective_actions`, DOMAIN §6.2)."""
+    return SqlAlchemyCorrectiveActionRepository(session)
+
+
+CorrectiveActionRepoDep = Annotated[
+    CorrectiveActionRepository, Depends(get_corrective_action_repo)
+]
+
+
+def get_root_cause_service(
+    root_cause_repo: RootCauseRepoDep,
+    presentation_outcome_repo: PresentationOutcomeRepoDep,
+    release_stage_repo: ReleaseStageRepoDep,
+    stop_flag_repo: StopFlagRepoDep,
+    revision_repo: RevisionRepoDep,
+    document_repo: DocumentRepoDep,
+    task_repo: TaskRepoDep,
+) -> RootCauseService:
+    """Дерево причин: источник проверяется по факту до записи узла."""
+    return RootCauseService(
+        root_cause_repo=root_cause_repo,
+        presentation_outcome_repo=presentation_outcome_repo,
+        release_stage_repo=release_stage_repo,
+        stop_flag_repo=stop_flag_repo,
+        revision_repo=revision_repo,
+        document_repo=document_repo,
+        task_repo=task_repo,
+    )
+
+
+RootCauseServiceDep = Annotated[
+    RootCauseService, Depends(get_root_cause_service)
+]
+
+
+def get_corrective_action_service(
+    action_repo: CorrectiveActionRepoDep,
+    root_cause_repo: RootCauseRepoDep,
+    release_stage_repo: ReleaseStageRepoDep,
+    goal_repo: GoalRepoDep,
+    task_repo: TaskRepoDep,
+) -> CorrectiveActionService:
+    """Корректирующие действия: approve создаёт черновик Goal/Task."""
+    return CorrectiveActionService(
+        action_repo=action_repo,
+        root_cause_repo=root_cause_repo,
+        release_stage_repo=release_stage_repo,
+        goal_repo=goal_repo,
+        task_repo=task_repo,
+    )
+
+
+CorrectiveActionServiceDep = Annotated[
+    CorrectiveActionService, Depends(get_corrective_action_service)
+]
+
+
+def get_cycle_review_service(
+    stage_repo: ReleaseStageRepoDep,
+    progress_repo: StageProgressRepoDep,
+    outcome_repo: PresentationOutcomeRepoDep,
+    action_repo: CorrectiveActionRepoDep,
+) -> CycleReviewService:
+    """Read-only «разбор цикла»: факты К3/К4/К5 и действия этапа."""
+    return CycleReviewService(
+        stage_repo=stage_repo,
+        progress_repo=progress_repo,
+        outcome_repo=outcome_repo,
+        action_repo=action_repo,
+    )
+
+
+CycleReviewServiceDep = Annotated[
+    CycleReviewService, Depends(get_cycle_review_service)
 ]

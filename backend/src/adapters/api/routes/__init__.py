@@ -48,6 +48,9 @@ from backend.src.adapters.api.routes.release_stages import (
 from backend.src.adapters.api.routes.results import router as results_router
 from backend.src.adapters.api.routes.revisions import router as revisions_router
 from backend.src.adapters.api.routes.rfis import router as rfis_router
+from backend.src.adapters.api.routes.root_causes import (
+    router as root_causes_router,
+)
 from backend.src.adapters.api.routes.spine import router as spine_router
 from backend.src.adapters.api.routes.tasks import router as tasks_router
 from backend.src.adapters.api.routes.timeline import router as timeline_router
@@ -79,6 +82,7 @@ __all__ = [
     "revisions_router",
     "results_router",
     "rfis_router",
+    "root_causes_router",
     "spine_router",
     "tasks_router",
     "timeline_router",

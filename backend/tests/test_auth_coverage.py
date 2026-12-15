@@ -44,6 +44,7 @@ ROUTES = [
     ("results", "/api/projects/{id}/results"),
     ("revisions", "/api/documents/{id}/revisions"),
     ("rfis", "/api/projects/{id}/rfis"),
+    ("root_causes", "/api/projects/{id}/root-causes"),
     ("tasks", "/api/projects/{id}/tasks"),
 ]
 
@@ -106,8 +107,14 @@ def test_collected_121_operations() -> None:
     /api/tasks/{task_id}/roles` и `GET /api/projects/{project_id}/
     priority-matrix`. Если счёт разошёлся — решите, нужен ли новому маршруту
     JWT, и обновите это число вместе с `ROUTES` выше.
+
+    121 → 129 в пакете 2 методик: роутер `root_causes` — 8 операций
+    (3 дерева причин + 5 корректирующих действий). Разбор цикла
+    (`GET /api/release-stages/{release_stage_id}/cycle-review`) живёт в
+    роутере `release_stages`, который в этот список не входит (он под
+    `AUTH_GUARDED`, но без `ROLE_GUARD`).
     """
-    assert len(ROUTE_OPERATIONS) == 121
+    assert len(ROUTE_OPERATIONS) == 129
 
 
 @pytest.mark.parametrize("method,path", ROUTE_OPERATIONS)

@@ -4402,12 +4402,23 @@ API не проверялся нигде, кроме трёх точечных �
 - **UI пакета 2 не входил в этот шаг** (план §4 пакет 2 описывает backend:
   домен, сервисы, API). Коммит — `feat/management-methods-p2`; push/мерж и
   приёмочный аудит — за владельцем/оркестратором.
+- ✅ **Правки по ревью (независимый code-reviewer, «частично согласен»):**
+  коммит `662900b` — MF-1: `validate_parent_link` запрещает ребёнка у
+  корневой причины (422, тесты домен/сервис/роут); m-2: `source_key` только
+  для `remark` (`ensure_source_key_allowed`); m-3: DB-тест частичного
+  уникального индекса `uq_root_cause_nodes_one_root`
+  (`test_root_cause_one_root_unique_index.py`); MF-2/m-8: `DATABASE.md`
+  (миграция применена на dev-БД, head `c4e6a9d2f8b1`), `TASKS.md`
+  (`OWNERSHIP_PATH_PARAMS` — новыми только `node_id`/`release_stage_id`,
+  178 route-операций в 30 роутерах). Точечный прогон — 75 passed; полный
+  suite — **2316 passed** (17.12.2026). Отчёт ревью:
+  `reports/2026-12-17-gip-p2-review.md` (вне репо).
 
 ## 6. Метрики проекта
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 2304 passed (17.12.2026, `feat/management-methods-p2`, полный suite; пакет 2 методик: +62 новых теста в 5 файлах — `test_root_cause_domain.py`, `test_root_cause_service.py`, `test_corrective_action_service.py`, `test_cycle_review_service.py`, `test_root_causes_routes.py`, плюс правка `test_admin_role_eviction.py`; ранее 2222 passed — `feat/management-methods-p1`, +30: пакет 1 методик; 2052 passed — `feat/rfi-suggestion`; 1931 passed — правки по вердикту аудита refresh-httponly) | — |
+| Тесты pytest (backend) | 2316 passed (17.12.2026, `feat/management-methods-p2`, полный suite; пакет 2 методик: +62 новых теста в 5 файлах — `test_root_cause_domain.py`, `test_root_cause_service.py`, `test_corrective_action_service.py`, `test_cycle_review_service.py`, `test_root_causes_routes.py`, плюс правка `test_admin_role_eviction.py`; по ревью: новый `test_root_cause_one_root_unique_index.py` (5 тестов) и 7 тестов в существующих файлах; ранее 2222 passed — `feat/management-methods-p1`, +30: пакет 1 методик; 2052 passed — `feat/rfi-suggestion`; 1931 passed — правки по вердикту аудита refresh-httponly) | — |
 | `ruff check backend/` | 23 (baseline 23; в изменённых файлах чистого старта — 0; 17.12.2026 пакет 1 методик — затронутые файлы: `All checks passed`) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
 | Таблиц в БД | 57 = 55 прикладных + `alembic_version` + `alembic_seed_sections` (15.12.2026, сверено с живой базой; правки по аудиту Г11: +1 — `spine_assignment`); 17.12.2026: +1 — `raci_assignments` (`f3a8c2d7b1e4`), +2 — `root_cause_nodes`, `corrective_actions` (`c4e6a9d2f8b1`, обе миграции применены на dev-БД, `alembic heads` → `c4e6a9d2f8b1`) | — |

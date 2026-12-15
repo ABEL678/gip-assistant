@@ -28,6 +28,7 @@ from uuid import UUID
 from backend.src.domain.entities.root_cause import (
     RootCauseInvariantError,
     RootCauseNode,
+    ensure_source_key_allowed,
     normalize_root_cause_category,
     normalize_root_cause_text,
     normalize_source_key,
@@ -128,7 +129,8 @@ class RootCauseService:
         Raises:
             RootCauseInvariantError: пустая/длинная формулировка, неизвестный
                 факт-источник или чужой проект, родитель из другого дерева,
-                предел глубины.
+                предел глубины, ребёнок у корневой причины, ключ замечания
+                у источника, отличного от `remark`.
         """
         text_value = normalize_root_cause_text(text)
         key = normalize_source_key(source_key)
@@ -194,6 +196,7 @@ class RootCauseService:
         source_key: str | None,
     ) -> None:
         """Факт-источник существует и принадлежит проекту."""
+        ensure_source_key_allowed(source_type, source_key)
         if source_type in (
             CauseSourceType.REMARK,
             CauseSourceType.PRESENTATION_REJECTED,

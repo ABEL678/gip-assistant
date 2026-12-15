@@ -20,6 +20,7 @@ from backend.src.domain.entities.root_cause import (
     ROOT_CAUSE_TEXT_MAX_LENGTH,
     RootCauseInvariantError,
     RootCauseNode,
+    ensure_source_key_allowed,
     normalize_root_cause_category,
     normalize_root_cause_text,
     normalize_source_key,
@@ -138,6 +139,19 @@ def test_depth_limit_is_enforced():
     assert validate_parent_link(allowed, deepest_parent) == ROOT_CAUSE_MAX_DEPTH
 
 
+def test_child_of_root_cause_is_rejected():
+    """У корневой причины не может быть дочерних причин (она — лист)."""
+    parent = _node(is_root_cause=True)
+    child = _child(parent)
+    with pytest.raises(RootCauseInvariantError, match="дочерних причин"):
+        validate_parent_link(child, parent)
+
+
+def test_child_of_non_root_cause_is_allowed():
+    parent = _node(is_root_cause=False)
+    assert validate_parent_link(_child(parent), parent) == parent.depth + 1
+
+
 # ---------- корневая причина: лист и единственность ----------
 
 
@@ -159,6 +173,23 @@ def test_previous_root_cause_is_unmarked():
 def test_promotion_returns_no_duplicates_for_current_root():
     node = _node(is_root_cause=True)
     assert validate_root_cause_promotion([node], node) == []
+
+
+# ---------- ключ дерева: только у замечания протокола ----------
+
+
+def test_source_key_is_allowed_only_for_remark():
+    ensure_source_key_allowed(CauseSourceType.REMARK, "R-1")
+    for source_type in (
+        CauseSourceType.STOP_FLAG,
+        CauseSourceType.OVERDUE_TASK,
+        CauseSourceType.PRESENTATION_REJECTED,
+    ):
+        ensure_source_key_allowed(source_type, None)
+        with pytest.raises(
+            RootCauseInvariantError, match="только для замечания"
+        ):
+            ensure_source_key_allowed(source_type, "R-1")
 
 
 # ---------- корректирующее действие ----------

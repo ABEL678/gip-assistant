@@ -422,6 +422,54 @@ async def test_create_root_cause_422_on_parent_from_other_source():
 
 
 @pytest.mark.asyncio
+async def test_create_root_cause_422_when_parent_is_root_cause():
+    """У корневой причины не может быть дочерних причин → 422 (MF-1)."""
+    ctx = _Ctx()
+    parent = _node(ctx, text="корневая причина", is_root=True)
+    ctx.node_repo.nodes[parent.id] = parent
+    app = ctx.app()
+
+    async with _client(app) as client:
+        response = await client.post(
+            f"/api/projects/{ctx.project_id}/root-causes",
+            json={
+                "source_type": "remark",
+                "source_id": str(ctx.outcome.id),
+                "source_key": "R-1",
+                "parent_id": str(parent.id),
+                "text": "продолжение «почему»",
+            },
+        )
+
+    assert response.status_code == 422, response.text
+    assert "дочерних причин" in response.json()["detail"]
+    assert ctx.node_repo.saved == []
+    assert parent.is_root_cause is True
+
+
+@pytest.mark.asyncio
+async def test_create_root_cause_422_when_source_key_given_for_stop_flag():
+    """Ключ замечания допустим только для `remark` → 422 (m-2)."""
+    ctx = _Ctx()
+    app = ctx.app()
+
+    async with _client(app) as client:
+        response = await client.post(
+            f"/api/projects/{ctx.project_id}/root-causes",
+            json={
+                "source_type": "stop_flag",
+                "source_id": str(uuid4()),
+                "source_key": "K-1",
+                "text": "причина",
+            },
+        )
+
+    assert response.status_code == 422, response.text
+    assert "только для замечания" in response.json()["detail"]
+    assert ctx.node_repo.saved == []
+
+
+@pytest.mark.asyncio
 async def test_mark_root_cause_unmarks_previous():
     ctx = _Ctx()
     first = _node(ctx, text="первая")

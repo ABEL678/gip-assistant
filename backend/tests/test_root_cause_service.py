@@ -511,6 +511,55 @@ async def test_mark_root_cause_unknown_node_raises_not_found():
 
 
 @pytest.mark.asyncio
+async def test_child_cannot_be_added_to_root_cause():
+    """Сценарий ревью: A → mark-root → ребёнок у A отвергается (MF-1)."""
+    project_id = uuid4()
+    stage, protocol = _remark_source(project_id)
+    service, repo = _service(outcomes=[protocol], stages=[stage])
+
+    node = await service.add_node(
+        project_id,
+        CauseSourceType.REMARK,
+        protocol.id,
+        "корневая причина",
+        source_key="R-1",
+    )
+    await service.mark_root_cause(node.id)
+    assert node.is_root_cause is True
+
+    with pytest.raises(RootCauseInvariantError, match="дочерних причин"):
+        await service.add_node(
+            project_id,
+            CauseSourceType.REMARK,
+            protocol.id,
+            "ребёнок",
+            source_key="R-1",
+            parent_id=node.id,
+        )
+
+    assert node.is_root_cause is True
+    assert len(repo.nodes) == 1
+
+
+@pytest.mark.asyncio
+async def test_source_key_is_rejected_for_non_remark_source():
+    """Ключ замечания у стоп-сигнала отвергается до проверки факта (m-2)."""
+    stop_flag_id = uuid4()
+    service, repo = _service()
+
+    with pytest.raises(RootCauseInvariantError, match="только для замечания"):
+        await service.add_node(
+            uuid4(),
+            CauseSourceType.STOP_FLAG,
+            stop_flag_id,
+            "причина",
+            source_key="K-1",
+        )
+
+    assert repo.saved == []
+
+
+@pytest.mark.asyncio
 async def test_list_tree_returns_only_nodes_of_source():
     project_id = uuid4()
     stage, protocol = _remark_source(project_id)

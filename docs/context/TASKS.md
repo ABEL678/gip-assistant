@@ -4382,9 +4382,12 @@ API не проверялся нигде, кроме трёх точечных �
   `GET/POST /api/projects/{project_id}/corrective-actions`,
   `POST /api/corrective-actions/{action_id}/approve|reject|complete`) +
   `GET /api/release-stages/{release_stage_id}/cycle-review`; `AUTH_GUARDED` +
-  `ROLE_GUARD`, `OWNERSHIP_PATH_PARAMS` += `node_id`, `action_id`,
-  `release_stage_id`; чужое → 404, инвариант → 422. `test_auth_coverage.py`:
-  121 → 129 операций; `test_permission_gate.py`: роутеров 26 → 27.
+  `ROLE_GUARD`; в `OWNERSHIP_PATH_PARAMS` новыми именами добавлены только
+  `node_id` и `release_stage_id` (`action_id` был в наборе и раньше — для
+  него добавлена ветка разведения пути `/api/corrective-actions`: своё
+  хранилище действий). Чужое → 404, инвариант → 422.
+  `test_auth_coverage.py`: 121 → 129 операций; `test_permission_gate.py`:
+  роутеров 26 → 27.
 - ✅ **Тесты:** `test_root_cause_domain.py`, `test_root_cause_service.py`,
   `test_corrective_action_service.py`, `test_cycle_review_service.py`,
   `test_root_causes_routes.py` — 62 новых теста, живые гварды. Полный suite:
@@ -4409,7 +4412,7 @@ API не проверялся нигде, кроме трёх точечных �
 | Тесты (frontend) | 0 | — (UI сброшен) |
 | Таблиц в БД | 57 = 55 прикладных + `alembic_version` + `alembic_seed_sections` (15.12.2026, сверено с живой базой; правки по аудиту Г11: +1 — `spine_assignment`); 17.12.2026: +1 — `raci_assignments` (`f3a8c2d7b1e4`), +2 — `root_cause_nodes`, `corrective_actions` (`c4e6a9d2f8b1`, обе миграции применены на dev-БД, `alembic heads` → `c4e6a9d2f8b1`) | — |
 | `sa.Enum`-колонок с `values_callable` | 18 из 18 (09.12.2026: +5 enum шага 5.2); 15.12.2026 добавлены ещё 2 колонки (`spine_assignment.kind`/`outcome`) — обе с `values_callable` | — |
-| Эндпоинтов API | +9 операций шага 5.3 (3 pull + 5 чтения + health; OpenAPI — пересчитать при приёмке) | — |
+| Эндпоинтов API | 178 route-операций в 30 роутерах (сверено с кодом 17.12.2026; пакет 2 методик: +9 операций; ранее — +9 операций шага 5.3: 3 pull + 5 чтения + health) | — |
 | Клиентов | 0 | 1 пилот |
 | MRR | 0 ₽ | 5 000 ₽ |
 | `docs/context/` готовность | 9/9 файлов + `docs/README.md` | 9/9 |

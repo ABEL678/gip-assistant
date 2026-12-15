@@ -8,8 +8,8 @@
 **Изменения 2.10 (18.12.2026):** пакет 2 методик — §2.48 `root_cause_nodes`
 (дерево причин сбоя) и §2.49 `corrective_actions` (корректирующие действия
 PDCA «Act»); миграция `c4e6a9d2f8b1` (additive, revises `f3a8c2d7b1e4`,
-**единственная голова** `alembic heads` → `c4e6a9d2f8b1`), на dev-БД не
-накатывалась (накат — отдельным шагом оркестратора).
+**единственная голова** `alembic heads` → `c4e6a9d2f8b1`) — **применена на
+dev-БД** (`alembic current` → `c4e6a9d2f8b1 (head)`, сверено 18.12.2026).
 **Изменения 2.9 (15.12.2026):** долг №2 «рассинхрон тип поля ↔ перечисление» —
 четыре колонки переведены с `VARCHAR` на PG enum-типы: `tasks.status` →
 `task_status`, `projects.stage` → `stage_type`, `cross_tasks.status` →

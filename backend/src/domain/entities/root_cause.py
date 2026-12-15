@@ -15,9 +15,12 @@
 * текст причины непустой (≤ 1000 символов), категория ≤ 50;
 * `parent` — в том же проекте и в том же источнике (`source_type`, `source_id`,
   `source_key`), глубина ребёнка = глубина родителя + 1 (корень = 0),
-  жёсткий предел глубины — 8;
+  жёсткий предел глубины — 8; у корневой причины не может быть дочерних
+  причин (она — лист);
 * корневая причина (`is_root_cause`) — только у листа и ровно одна на дерево;
-  при повторной пометке прежняя снимается сервисом.
+  при повторной пометке прежняя снимается сервисом;
+* `source_key` (external_id замечания в протоколе) допустим только для
+  `CauseSourceType.REMARK`.
 """
 
 from __future__ import annotations
@@ -126,13 +129,34 @@ def normalize_source_key(source_key: str | None) -> str | None:
     return value
 
 
+def ensure_source_key_allowed(
+    source_type: CauseSourceType, source_key: str | None
+) -> None:
+    """Ключ замечания допустим только для источника `remark`.
+
+    Для остальных типов (`stop_flag`, `overdue_task`, `presentation_rejected`)
+    ключ дробил бы дерево факта и обходил правило «одна корневая причина на
+    факт» (уникальность считается по ключу дерева).
+
+    Raises:
+        RootCauseInvariantError: непустой ключ при типе, отличном от `remark`.
+    """
+    if source_key is None:
+        return
+    if source_type != CauseSourceType.REMARK:
+        raise RootCauseInvariantError(
+            "ключ допустим только для замечания протокола: "
+            f"источник {source_type.value} не имеет ключей замечаний"
+        )
+
+
 def validate_parent_link(node: RootCauseNode, parent: RootCauseNode | None) -> int:
     """Проверить размещение узла под родителем и вернуть его глубину.
 
     Правила: родитель — из того же проекта и того же дерева (тип, UUID и
-    ключ факта совпадают); глубина ребёнка = глубина родителя + 1; предел
-    глубины — `ROOT_CAUSE_MAX_DEPTH`. `parent is None` — корень дерева
-    (глубина 0).
+    ключ факта совпадают); у корневой причины не может быть дочерних причин;
+    глубина ребёнка = глубина родителя + 1; предел глубины —
+    `ROOT_CAUSE_MAX_DEPTH`. `parent is None` — корень дерева (глубина 0).
 
     Raises:
         RootCauseInvariantError: перечисление нарушенных правил.
@@ -150,6 +174,10 @@ def validate_parent_link(node: RootCauseNode, parent: RootCauseNode | None) -> i
     if parent.source_identity() != node.source_identity():
         violations.append(
             "родительский узел относится к другому факту-источнику"
+        )
+    if parent.is_root_cause:
+        violations.append(
+            "у корневой причины не может быть дочерних причин"
         )
     depth = parent.depth + 1
     if depth > ROOT_CAUSE_MAX_DEPTH:

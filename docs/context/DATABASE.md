@@ -159,6 +159,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | status | task_status | NULL, default='NOT_STARTED' | PG enum `task_status`: `NOT_STARTED`/`IN_PROGRESS`/`REVIEW`/`REWORK`/`DONE`/`CANCELLED` (`TaskStatus`). Значение вне перечня отвергают БД и валидация DTO (`422`); дефектная строка читается терпимо (`status=null` + `status_raw`, `409` только на записи — решение M-3, миграция `848492512dbf` шаг 0: нераспознанное → `NULL`, `NOT NULL` снят) |
 | assignee_id | UUID | FK → executors.id, nullable | Исполнитель |
 | deadline | DATE | nullable | Дедлайн |
+| priority | SMALLINT | NULL, CHECK 1–5 | Приоритет 1–5 (пакет 1 методик, шаг 1.1; решение владельца Д2). `NULL` — приоритет не задан. Добавлен миграцией `f3a8c2d7b1e4` |
 | section_code | VARCHAR(50) | nullable | Раздел-источник |
 | sort_order | INT | NOT NULL, default=0 | Порядок |
 | source | VARCHAR(20) | NOT NULL, default='manual' | Источник |
@@ -192,6 +193,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 
 - `ck_tasks_rfi_cause`: `(is_rfi = false) OR (rfi_cause_decision_id IS NOT NULL OR rfi_cause_goal_id IS NOT NULL)`
 - `ck_tasks_rfi_state`: `(is_rfi = false AND rfi_state IS NULL) OR (is_rfi = true AND rfi_state IS NOT NULL)`
+- `ck_tasks_priority_range`: `priority IS NULL OR (priority BETWEEN 1 AND 5)` — миграция `f3a8c2d7b1e4`
 
 **FK:**
 
@@ -1948,5 +1950,44 @@ Append-only история решений — по образцу `task_status_h
 (`ceil(остаток объёма / (рабочие дни × 8 ч))`) считается на лету из К4 + К2 и
 нигде не кешируется — см. `docs/context/API.md` §25. `required_executors` и
 `norm_hours_volume` — снимки на момент решения, а не текущий расчёт.
+
+## 2.47. raci_assignments — RACI-роли A/C/I (пакет 1 методик, шаг 1.1)
+
+Миграция: `backend/alembic/versions/f3a8c2d7b1e4_management_methods_p1_raci.py`
+(additive, обратимая; та же ревизия добавляет `tasks.priority`).
+
+**Назначение:** роли **A** (accountable), **C** (consulted), **I** (informed) на
+объектах проекта. **R** (responsible) в таблицу не пишется — это существующий
+ответственный (`tasks.assignee_id`), решение владельца Д1. Полиморфная ссылка
+`(object_type, object_id)` — без FK (прецедент `external_id_links`).
+
+| Поле | Тип | Ограничения | Описание |
+|------|-----|-------------|----------|
+| `id` | uuid | PK | ID назначения |
+| `project_id` | uuid → `projects.id` ON DELETE CASCADE | NOT NULL | проект (периметр) |
+| `object_type` | `raci_object_type` (PG enum) | NOT NULL | `task` / `backlog_item` / `decision` |
+| `object_id` | uuid | NOT NULL, **без FK** | объект (полиморфно) |
+| `role` | `raci_role` (PG enum) | NOT NULL | `accountable` / `consulted` / `informed` |
+| `user_id` | uuid → `users.id` ON DELETE SET NULL | NULL | субъект-человек |
+| `section_code` | varchar(20) | NULL | субъект-раздел ПП № 87 |
+| `created_at`, `updated_at` | timestamptz | NOT NULL, default `now()` | метки строки |
+
+**Инварианты (домен `validate_raci_invariants` + БД):**
+
+- ровно один `accountable` на объект — частичный уникальный индекс
+  `uq_raci_assignments_accountable` (`object_type`, `object_id`) WHERE
+  `role = 'accountable'`;
+- уникальность роли на субъект: `uq_raci_assignments_object_role_user`
+  (`object_type`, `object_id`, `role`, `user_id`) и
+  `uq_raci_assignments_object_role_section` (…, `section_code`)
+  (NULL-субъекты в PostgreSQL не конфликтуют — поэтому два индекса);
+- `ck_raci_assignments_one_subject`: ровно один субъект —
+  `(user_id IS NOT NULL) <> (section_code IS NOT NULL)`.
+
+Индексы: `ix_raci_assignments_object` (`object_type`, `object_id`),
+`ix_raci_assignments_project` (`project_id`), плюс частичный уникальный выше.
+
+**Enum-типы** создаются этой же ревизией (`raci_object_type`, `raci_role`); в
+моделях — `sa.Enum(..., create_type=False)` (правило AGENTS.md).
 
 

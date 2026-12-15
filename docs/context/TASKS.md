@@ -4290,14 +4290,62 @@ API не проверялся нигде, кроме трёх точечных �
 
 - ✅ initial 7 tables (миграция f9f9bed0be0f).
 
+### 17.12.2026 — Пакет 1 управленческих методик (шаги 1.1–1.4, backend, ветка `feat/management-methods-p1`)
+
+Основание: `docs/tasks/management_methods_plan.md` §4, решения владельца
+Д1 (R = существующий `assignee`, в `raci_assignments` только A/C/I),
+Д2 (`tasks.priority` `SmallInteger NULL` 1–5), Д4 (SMART — только
+предупреждения, вердикт не меняется).
+
+- ✅ **1.1 Модель.** `tasks.priority` (nullable, CHECK `BETWEEN 1 AND 5`);
+  таблица `raci_assignments` (полиморфная пара `object_type, object_id` без FK;
+  enum-типы `raci_object_type`, `raci_role`; `user_id` → `users` SET NULL;
+  `section_code` varchar(20); частичный уникальный
+  `uq_raci_assignments_accountable` — ровно один `accountable` на объект);
+  доменная сущность `RaciAssignment` + `validate_raci_invariants`, порт
+  `RaciAssignmentRepository`, репозиторий, DTO `raci.py`, `TaskRead/TaskUpdate`
+  += `priority`. Миграция `f3a8c2d7b1e4_management_methods_p1_raci.py`
+  (additive, обратимая), **единственная голова** (`alembic heads`).
+  Накат на dev-базу — отдельным шагом владельца.
+- ✅ **1.2 Сервис ответственности.** `RaciService`: замена набора ролей
+  целиком с проверкой инвариантов (один `accountable`, один субъект у роли,
+  без дублей, субъект существует: `users` / разделы проекта),
+  автопредложение по разделам ПП № 87 × участникам проекта (**не
+  сохраняется** без утверждения). API: `GET/PUT /api/tasks/{task_id}/roles`
+  под `AUTH_GUARDED` + `ROLE_GUARD` (404 — нет задачи, 422 — нарушен
+  инвариант). UI не трогался.
+- ✅ **1.3 SMART-предупреждения.** `ValidationResult.warnings` (аддитивно,
+  по умолчанию `[]`); `smart_goal_warnings` в `RuleBasedGoalValidator` (нет
+  срока / нет приоритета / нет числа в формулировке); `smart_warnings` в
+  `backlog_item_service` — отдельный список `BacklogItem.smart_warnings`,
+  контракт `granularity_warnings` не изменился. Вердикт проверки не зависит
+  от предупреждений (тест `test_smart_warnings.py`).
+- ✅ **1.4 Проекция Эйзенхауэра.** `PriorityMatrixService` (read-only:
+  важность — `priority <= 2` или связь с целью приоритета ≤ 2 напрямую/через
+  решение; срочность — просрочка, срок ≤ `PRIORITY_MATRIX_URGENT_WORKING_DAYS`
+  = 3 рабочих дня, блокирующий RFI); API
+  `GET /api/projects/{project_id}/priority-matrix` (в роутере `matrix`).
+- ✅ **Тесты:** новые файлы `test_raci_service.py`, `test_raci_model.py`,
+  `test_tasks_roles_routes.py`, `test_priority_matrix.py`,
+  `test_smart_warnings.py` — точечный прогон: **28 passed, 0 failed**.
+  `test_auth_coverage.py` — счётчик операций 118 → 121 (три новых маршрута).
+  Остаточное: DB-тесты `test_status_tolerance.py` и
+  `test_task_repository_batch.py` падают на `column "priority" of relation
+  "tasks" does not exist` — тестовая база без наката миграции
+  `f3a8c2d7b1e4` (ожидаемо до шага владельца).
+- ✅ **ruff** по затронутым файлам — чисто (`All checks passed`).
+- ✅ **Синхронные доки:** `DATABASE.md` (колонка + §2.47), `API.md` (три
+  маршрута), `ARCHITECTURE.md` (сущности/сервисы пакета 1), `CONTEXT.md` (п. 18).
+- ⏳ Коммит/пуш/мерж — за оркестратором; аудит пакета — после пуша.
+
 ## 6. Метрики проекта
 
 | Метрика | Значение | Цель |
 |---------|----------|------|
-| Тесты pytest (backend) | 2052 passed (17.12.2026, `feat/rfi-suggestion`: 2040 → 2052 = +12: 6 в `test_rfi_proposal_service.py`, 5 в `test_rfis_routes.py`, 1 сквозной в `test_rfi_proposal_dedup_end_to_end.py`; 0 failed, 0 errors, 3:31. Ранее: 1931 passed — правки по вердикту аудита refresh-httponly) | — |
-| `ruff check backend/` | 23 (baseline 23; в изменённых файлах чистого старта — 0) | 0 |
+| Тесты pytest (backend) | 2052 passed (17.12.2026, `feat/rfi-suggestion`: 2040 → 2052 = +12: 6 в `test_rfi_proposal_service.py`, 5 в `test_rfis_routes.py`, 1 сквозной в `test_rfi_proposal_dedup_end_to_end.py`; 0 failed, 0 errors, 3:31. Ранее: 1931 passed — правки по вердикту аудита refresh-httponly; 17.12.2026 пакет 1 методик: +28 новых тестов в 5 файлах — точечный прогон 28 passed, полный suite не запускался) | — |
+| `ruff check backend/` | 23 (baseline 23; в изменённых файлах чистого старта — 0; 17.12.2026 пакет 1 методик — затронутые файлы: `All checks passed`) | 0 |
 | Тесты (frontend) | 0 | — (UI сброшен) |
-| Таблиц в БД | 55 = 53 прикладных + `alembic_version` + `alembic_seed_sections` (15.12.2026, сверено с живой базой; правки по аудиту Г11: +1 — `spine_assignment`) | — |
+| Таблиц в БД | 55 = 53 прикладных + `alembic_version` + `alembic_seed_sections` (15.12.2026, сверено с живой базой; правки по аудиту Г11: +1 — `spine_assignment`); 17.12.2026: +1 — `raci_assignments` (миграция `f3a8c2d7b1e4`, накат — отдельным шагом владельца) | — |
 | `sa.Enum`-колонок с `values_callable` | 18 из 18 (09.12.2026: +5 enum шага 5.2); 15.12.2026 добавлены ещё 2 колонки (`spine_assignment.kind`/`outcome`) — обе с `values_callable` | — |
 | Эндпоинтов API | +9 операций шага 5.3 (3 pull + 5 чтения + health; OpenAPI — пересчитать при приёмке) | — |
 | Клиентов | 0 | 1 пилот |

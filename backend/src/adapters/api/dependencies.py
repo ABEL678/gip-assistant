@@ -47,6 +47,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyProjectRepository,
     SqlAlchemyProjectSectionRepository,
     SqlAlchemyProjectStandardRepository,
+    SqlAlchemyRaciAssignmentRepository,
     SqlAlchemyReleaseStageMilestoneRepository,
     SqlAlchemyReleaseStageRepository,
     SqlAlchemyResultRepository,
@@ -116,6 +117,7 @@ from backend.src.domain.ports.repositories import (
     ProjectRepository,
     ProjectSectionRepository,
     ProjectStandardRepository,
+    RaciAssignmentRepository,
     ReleaseStageMilestoneRepository,
     ReleaseStageRepository,
     ResultRepository,
@@ -165,11 +167,13 @@ from backend.src.domain.services import (
     MatrixService,
     NormService,
     PremiseService,
+    PriorityMatrixService,
     ProjectMemberService,
     ProjectSectionService,
     ProjectService,
     ProjectStandardService,
     ProposalProtocolService,
+    RaciService,
     ReleaseStageViewService,
     ResultService,
     RevisionDecisionService,
@@ -1418,4 +1422,55 @@ def get_section_executor_plan_service(
 
 SectionExecutorPlanServiceDep = Annotated[
     SectionExecutorPlanService, Depends(get_section_executor_plan_service)
+]
+
+
+# ---------- Пакет 1 методик: RACI + проекция Эйзенхауэра (шаги 1.2, 1.4) ----------
+
+
+def get_raci_repo(session: DbSession) -> RaciAssignmentRepository:
+    """RACI-роли A/C/I на объектах проекта (`raci_assignments`, шаг 1.1)."""
+    return SqlAlchemyRaciAssignmentRepository(session)
+
+
+RaciRepoDep = Annotated[RaciAssignmentRepository, Depends(get_raci_repo)]
+
+
+def get_raci_service(
+    raci_repo: RaciRepoDep,
+    task_repo: TaskRepoDep,
+    member_repo: ProjectMemberRepoDep,
+    member_section_repo: ProjectMemberSectionRepoDep,
+    section_repo: ProjectSectionRepoDep,
+    user_repo: UserRepoDep,
+) -> RaciService:
+    """Роли задачи: R — `assignee`, A/C/I — `raci_assignments`, предложение по разделам."""
+    return RaciService(
+        raci_repo=raci_repo,
+        task_repo=task_repo,
+        member_repo=member_repo,
+        member_section_repo=member_section_repo,
+        section_repo=section_repo,
+        user_repo=user_repo,
+    )
+
+
+RaciServiceDep = Annotated[RaciService, Depends(get_raci_service)]
+
+
+def get_priority_matrix_service(
+    task_repo: TaskRepoDep,
+    decision_repo: DecisionRepoDep,
+    goal_repo: GoalRepoDep,
+) -> PriorityMatrixService:
+    """Read-only проекция Эйзенхауэра: важность × срочность задач проекта."""
+    return PriorityMatrixService(
+        task_repo=task_repo,
+        decision_repo=decision_repo,
+        goal_repo=goal_repo,
+    )
+
+
+PriorityMatrixServiceDep = Annotated[
+    PriorityMatrixService, Depends(get_priority_matrix_service)
 ]

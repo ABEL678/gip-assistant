@@ -47,6 +47,7 @@ from backend.src.adapters.db.models.project_member import ProjectMember
 from backend.src.adapters.db.models.project_member_section import ProjectMemberSection
 from backend.src.adapters.db.models.project_section import ProjectSection
 from backend.src.adapters.db.models.project_standard import ProjectStandardModel
+from backend.src.adapters.db.models.raci_assignment import RaciAssignmentModel
 from backend.src.adapters.db.models.release_stage import ReleaseStageModel
 from backend.src.adapters.db.models.release_stage_milestone import (
     ReleaseStageMilestoneModel,
@@ -111,6 +112,7 @@ __all__ = [
     "ProjectMemberSection",
     "ProjectSection",
     "ProjectStandardModel",
+    "RaciAssignmentModel",
     "ReleaseStageMilestoneModel",
     "ReleaseStageModel",
     "ReleaseStageResultModel",

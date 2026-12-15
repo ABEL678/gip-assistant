@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
     String,
     Text,
     text,
@@ -73,6 +74,12 @@ class Task(Base, TimestampMixin):
             "(is_rfi = false AND rfi_state IS NULL) OR (is_rfi = true AND rfi_state IS NOT NULL)",
             name="ck_tasks_rfi_state",
         ),
+        # Приоритет 1–5 (шаг 1.1 плана методик, решение владельца Д2):
+        # `NULL` — приоритет не задан (это данные, а не ошибка).
+        CheckConstraint(
+            "priority IS NULL OR (priority BETWEEN 1 AND 5)",
+            name="ck_tasks_priority_range",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -106,6 +113,8 @@ class Task(Base, TimestampMixin):
         nullable=True,
     )
     deadline: Mapped[date | None] = mapped_column(Date, nullable=True)
+    #: Приоритет 1–5 (шаг 1.1 плана методик); `NULL` — не задан.
+    priority: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     section_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
     to_section_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

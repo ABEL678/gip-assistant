@@ -2,6 +2,7 @@
 
 GET   /api/projects/{id}/matrix           — матрица проекта
 POST  /api/projects/{id}/matrix/generate  — автогенерация
+GET   /api/projects/{id}/priority-matrix  — проекция Эйзенхауэра (read-only)
 GET   /api/cross-tasks/{id}               — детали ячейки
 PATCH /api/cross-tasks/{id}               — изменение статуса
 """
@@ -14,11 +15,19 @@ from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
 from backend.src.adapters.api.dependencies import (
     CrossTaskRepoDep,
     MatrixServiceDep,
+    PriorityMatrixServiceDep,
     ProjectRepoDep,
 )
 from backend.src.application.dto.cross_task import (
     CrossTaskRead,
     CrossTaskUpdate,
+)
+from backend.src.application.dto.priority_matrix import (
+    PriorityMatrixEntryRead,
+    PriorityMatrixRead,
+)
+from backend.src.domain.services.priority_matrix_service import (
+    PRIORITY_MATRIX_URGENT_WORKING_DAYS,
 )
 
 router = APIRouter(
@@ -40,6 +49,42 @@ async def get_matrix(
     """Вернуть все ячейки матрицы проекта."""
     cross_tasks = await cross_task_repo.get_by_project(project_id)
     return [CrossTaskRead.model_validate(ct, from_attributes=True) for ct in cross_tasks]
+
+
+@router.get(
+    "/projects/{project_id}/priority-matrix",
+    response_model=PriorityMatrixRead,
+    summary="Матрица Эйзенхауэра: важность × срочность (read-only проекция)",
+)
+async def get_priority_matrix(
+    project_id: UUID,
+    service: PriorityMatrixServiceDep,
+) -> PriorityMatrixRead:
+    """Проекция важности и срочности задач проекта (шаг 1.4 плана методик).
+
+    Ручного ввода квадранта нет: важность — `priority <= 2` или связь с целью
+    высокого приоритета; срочность — просрочка, срок ≤ N рабочих дней
+    (порог в ответе) или блокирующий RFI. Доступ — под теми же guard'ами, что
+    у матрицы смежников (JWT + изоляция проекта + роль).
+    """
+    entries = await service.build(project_id)
+    return PriorityMatrixRead(
+        project_id=project_id,
+        urgent_working_days=PRIORITY_MATRIX_URGENT_WORKING_DAYS,
+        entries=[
+            PriorityMatrixEntryRead(
+                task_id=entry.task_id,
+                title=entry.title,
+                importance=entry.importance,
+                urgency=entry.urgency,
+                quadrant=entry.quadrant,
+                priority=entry.priority,
+                deadline=entry.deadline,
+                reasons=entry.reasons,
+            )
+            for entry in entries
+        ],
+    )
 
 
 @router.post(

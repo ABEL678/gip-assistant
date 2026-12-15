@@ -49,6 +49,10 @@ class BacklogItem:
         granularity_warnings: Предупреждения валидатора гранулярности.
             Транзиентное поле домена — **в БД не сохраняется**, заполняется
             BacklogItemService при создании элемента.
+        smart_warnings: SMART-предупреждения постановки (нет измеримого
+            результата в формулировке и т.п.; шаг 1.3 плана методик,
+            решение владельца Д4 — только предупреждения, создание не
+            блокируют). Транзиентное поле — **в БД не сохраняется**.
         id: UUID элемента.
         created_at: Дата создания.
         updated_at: Дата обновления.
@@ -68,6 +72,7 @@ class BacklogItem:
     source_decision_id: UUID | None = None
     premise_ids: list[UUID] = field(default_factory=list)
     granularity_warnings: list[GranularityIssue] = field(default_factory=list)
+    smart_warnings: list[GranularityIssue] = field(default_factory=list)
     id: UUID = field(default_factory=uuid4)
     created_at: datetime | None = None
     updated_at: datetime | None = None

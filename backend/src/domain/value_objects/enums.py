@@ -744,3 +744,46 @@ class PresentationOutcomeStatus(StrEnum):
     ACCEPTED = "accepted"  # Принят
     ACCEPTED_WITH_REMARKS = "accepted_with_remarks"  # Принят с замечаниями
     REJECTED = "rejected"  # Отклонён
+
+
+class RaciObjectType(StrEnum):
+    """Тип объекта RACI-назначения (пакет 1, шаг 1.1 плана управленческих методик).
+
+    Полиморфный ключ: `raci_assignments.object_id` ссылается на строку одной
+    из этих таблиц без FK (прецедент — `external_id_links`). RACI-ролей на
+    объекте ровно столько, сколько нужно по смыслу: A/C/I здесь, R —
+    существующий ответственный (`tasks.assignee_id`, решение владельца Д1).
+    """
+
+    TASK = "task"  # Задача
+    BACKLOG_ITEM = "backlog_item"  # Элемент состава работ
+    DECISION = "decision"  # Решение
+
+
+class RaciRole(StrEnum):
+    """Роль в RACI-назначении (решение владельца Д1: R — не здесь).
+
+    * `accountable` — отвечает за результат (ровно один на объект);
+    * `consulted` — с ним консультируются (двусторонняя связь);
+    * `informed` — его информируют (односторонняя связь).
+
+    `R` (responsible) хранится там, где уже был: `tasks.assignee_id` и
+    `goals.responsible_id`; дублировать его в этой таблице запрещено (Д1).
+    """
+
+    ACCOUNTABLE = "accountable"
+    CONSULTED = "consulted"
+    INFORMED = "informed"
+
+
+class PriorityQuadrant(StrEnum):
+    """Квадрант матрицы Эйзенхауэра (пакет 1, шаг 1.4 плана методик).
+
+    Значения только **вычисляются** из данных (приоритет, срок, блокирующий
+    RFI, связь с целью высокого приоритета): ручного ввода квадранта нет.
+    """
+
+    DO_NOW = "do_now"  # Важно и срочно — делать сейчас
+    SCHEDULE = "schedule"  # Важно, не срочно — запланировать
+    DELEGATE = "delegate"  # Не важно, срочно — делегировать
+    LATER = "later"  # Не важно и не срочно — отложить

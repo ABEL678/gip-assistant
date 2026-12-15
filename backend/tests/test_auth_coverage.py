@@ -99,8 +99,15 @@ def _app_no_auth() -> FastAPI:
     return app
 
 
-def test_collected_118_operations() -> None:
-    assert len(ROUTE_OPERATIONS) == 118
+def test_collected_121_operations() -> None:
+    """Счёт операций закреплён: новый маршрут обязан быть под AUTH_GUARDED.
+
+    118 → 121 в пакете 1 методик (шаги 1.2, 1.4): `GET/PUT
+    /api/tasks/{task_id}/roles` и `GET /api/projects/{project_id}/
+    priority-matrix`. Если счёт разошёлся — решите, нужен ли новому маршруту
+    JWT, и обновите это число вместе с `ROUTES` выше.
+    """
+    assert len(ROUTE_OPERATIONS) == 121
 
 
 @pytest.mark.parametrize("method,path", ROUTE_OPERATIONS)

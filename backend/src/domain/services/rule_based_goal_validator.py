@@ -13,6 +13,7 @@ from backend.src.application.dto.validation_result import (
     ValidationEvidence,
     ValidationResult,
 )
+from backend.src.domain.entities.goal import Goal
 from backend.src.domain.ports.goal_validator import GoalValidatorService
 from backend.src.domain.ports.repositories import (
     GoalRepository,
@@ -33,6 +34,37 @@ def _parse_date(value: object) -> object:
     if isinstance(value, str):
         return _date.fromisoformat(value)
     return value
+
+
+def smart_goal_warnings(goal: Goal) -> list[str]:
+    """SMART-предупреждения постановки цели (шаг 1.3 плана методик).
+
+    Чистая функция без I/O. Предупреждения **не меняют** вердикт проверки
+    (решение владельца Д4): они не попадают ни в `missing`, ни в
+    `contradictions` и не влияют на `verification_status`. Правила — только по
+    данным цели, без домыслов (DOMAIN §4.4.1):
+
+    * нет срока (`goal.deadline is None`);
+    * нет приоритета (`goal.priority is None`);
+    * в формулировке нет измеримого результата — ни одного числа
+      (`re.search(r"\\d", formulation)` не находит цифр).
+
+    Args:
+        goal: Цель, прошедшая разбор.
+
+    Returns:
+        Список текстов предупреждений (пустой, если замечаний нет).
+    """
+    warnings: list[str] = []
+    if goal.deadline is None:
+        warnings.append("SMART: срок достижения цели не задан")
+    if goal.priority is None:
+        warnings.append("SMART: приоритет цели не задан (шкала 1–5)")
+    if not re.search(r"\d", goal.formulation or ""):
+        warnings.append(
+            "SMART: в формулировке нет измеримого результата (ни одного числа)"
+        )
+    return warnings
 
 
 class RuleBasedGoalValidator(GoalValidatorService):
@@ -222,4 +254,5 @@ class RuleBasedGoalValidator(GoalValidatorService):
             evidence=evidence,
             missing=missing,
             contradictions=contradictions,
+            warnings=smart_goal_warnings(goal),
         )

@@ -101,6 +101,7 @@ def to_domain(model: TaskModel, premise_ids: list[UUID] | None = None) -> Task:
         status_raw=status_raw,
         assignee_id=model.assignee_id,
         deadline=model.deadline,
+        priority=model.priority,
         section_code=model.section_code,
         to_section_code=model.to_section_code,
         sort_order=model.sort_order,

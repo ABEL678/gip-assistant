@@ -41,6 +41,7 @@ from backend.src.domain.entities.project import Project
 from backend.src.domain.entities.project_member import ProjectMember
 from backend.src.domain.entities.project_section import ProjectSection
 from backend.src.domain.entities.project_standard import ProjectStandard
+from backend.src.domain.entities.raci_assignment import RaciAssignment
 from backend.src.domain.entities.release_stage import ReleaseStage
 from backend.src.domain.entities.release_stage_milestone import ReleaseStageMilestone
 from backend.src.domain.entities.result import Result
@@ -63,6 +64,7 @@ from backend.src.domain.value_objects.enums import (
     ExternalIdSource,
     ManagementDecisionStatus,
     ProjectStandardType,
+    RaciObjectType,
     SpineContract,
     TaskStatus,
 )
@@ -1520,3 +1522,42 @@ class SectionExecutorPlanRepository(ABC):
         self, plan_id: UUID
     ) -> list[SectionExecutorPlanHistory]:
         """История решения в порядке `changed_at` (от старого к новому)."""
+
+
+class RaciAssignmentRepository(ABC):
+    """Порт RACI-ролей на объектах проекта (`raci_assignments`, шаг 1.1).
+
+    Объект адресуется полиморфной парой `(object_type, object_id)`: строки
+    трёх таблиц (`tasks`, `backlog_items`, `decisions`) живут в одной таблице
+    ролей. R (`responsible`) в этот порт не попадает — он остаётся в
+    `tasks.assignee_id` (решение владельца Д1).
+    """
+
+    @abstractmethod
+    async def list_for_object(
+        self,
+        object_type: RaciObjectType,
+        object_id: UUID,
+    ) -> list[RaciAssignment]:
+        """Роли объекта (A/C/I) в порядке «роль → субъект»."""
+
+    @abstractmethod
+    async def list_by_project(self, project_id: UUID) -> list[RaciAssignment]:
+        """Все роли проекта (сводка/диагностика)."""
+
+    @abstractmethod
+    async def replace_for_object(
+        self,
+        object_type: RaciObjectType,
+        object_id: UUID,
+        assignments: list[RaciAssignment],
+    ) -> list[RaciAssignment]:
+        """Заменить набор ролей объекта целиком (PUT ролей, атомарно).
+
+        Старые строки объекта удаляются, новые вставляются в той же
+        транзакции запроса: частично применённого набора ролей не бывает.
+        """
+
+    @abstractmethod
+    async def save(self, assignment: RaciAssignment) -> RaciAssignment:
+        """Создать или обновить одну роль (`merge` по id)."""

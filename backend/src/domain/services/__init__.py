@@ -33,6 +33,9 @@ from backend.src.domain.services.management_decision_service import (
 from backend.src.domain.services.matrix_service import MatrixService
 from backend.src.domain.services.norm_service import NormService
 from backend.src.domain.services.premise_service import PremiseService
+from backend.src.domain.services.priority_matrix_service import (
+    PriorityMatrixService,
+)
 from backend.src.domain.services.project_member_service import ProjectMemberService
 from backend.src.domain.services.project_section_seed_service import (
     SectionSeedResult,
@@ -42,6 +45,7 @@ from backend.src.domain.services.project_section_service import ProjectSectionSe
 from backend.src.domain.services.project_service import ProjectService
 from backend.src.domain.services.project_standard_service import ProjectStandardService
 from backend.src.domain.services.proposal_protocol_service import ProposalProtocolService
+from backend.src.domain.services.raci_service import RaciService
 from backend.src.domain.services.release_stage_view_service import (
     ReleaseStageViewService,
 )
@@ -101,11 +105,13 @@ __all__ = [
     "MatrixService",
     "NormService",
     "PremiseService",
+    "PriorityMatrixService",
     "ProjectMemberService",
     "ProjectSectionService",
     "ProjectService",
     "ProjectStandardService",
     "ProposalProtocolService",
+    "RaciService",
     "RfiAgentRunResult",
     "RfiAgentService",
     "RfiProposalService",

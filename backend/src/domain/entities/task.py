@@ -37,6 +37,10 @@ class Task:
     rfi_due_date: date | None = None
     rfi_state: RfiState | None = None
     premise_ids: list[UUID] = field(default_factory=list)
+    #: Приоритет 1–5 (`tasks.priority`, шаг 1.1 плана методик; решение
+    #: владельца Д2 — `SmallInteger NULL` 1–5, как у Goal/BacklogItem).
+    #: `None` — приоритет не задан (данных нет; SMART выдаёт предупреждение).
+    priority: int | None = None
     id: UUID = field(default_factory=uuid4)
     created_at: datetime | None = None
     updated_at: datetime | None = None

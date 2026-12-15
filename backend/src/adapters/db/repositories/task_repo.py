@@ -181,6 +181,7 @@ class SqlAlchemyTaskRepository(TaskRepository):
             ),
             assignee_id=domain.assignee_id,
             deadline=domain.deadline,
+            priority=domain.priority,
             section_code=domain.section_code,
             to_section_code=domain.to_section_code,
             sort_order=domain.sort_order,

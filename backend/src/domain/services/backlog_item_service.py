@@ -24,6 +24,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection
 from decimal import Decimal
 from uuid import UUID
@@ -164,6 +165,41 @@ def validate_granularity(
     return issues
 
 
+def smart_warnings(formulation: str) -> list[GranularityIssue]:
+    """SMART-предупреждения элемента состава (шаг 1.3 плана методик).
+
+    Чистая функция; аналог `smart_goal_warnings` у цели. Предупреждения
+    **не блокируют** создание (решение владельца Д4) и не попадают в
+    `granularity_warnings` — это отдельный список `smart_warnings`:
+    существующий контракт валидатора гранулярности (ошибки/предупреждения
+    §3.8) не меняется.
+
+    Правило по данным: в формулировке нет измеримого результата — ни одного
+    числа. Срок и приоритет у элемента состава задаются полями (`priority`
+    обязателен и проверяется гранулярностью), поэтому «нет срока» здесь не
+    оценивается: поля срока у `BacklogItem` нет.
+
+    Args:
+        formulation: Формулировка элемента состава работ.
+
+    Returns:
+        Список предупреждений (`severity="warning"`).
+    """
+    warnings: list[GranularityIssue] = []
+    if not re.search(r"\d", formulation or ""):
+        warnings.append(
+            GranularityIssue(
+                field="formulation",
+                message=(
+                    "SMART: в формулировке нет измеримого результата "
+                    "(ни одного числа)"
+                ),
+                severity="warning",
+            )
+        )
+    return warnings
+
+
 class BacklogItemService:
     """Сервис создания элементов состава работ (правило «вводная → элемент»)."""
 
@@ -245,6 +281,7 @@ class BacklogItemService:
         )
         saved = await self._backlog_repo.save(item)
         saved.granularity_warnings = warnings
+        saved.smart_warnings = smart_warnings(formulation)
         return saved
 
     async def create_from_decision(
@@ -312,6 +349,7 @@ class BacklogItemService:
         )
         saved = await self._backlog_repo.save(item)
         saved.granularity_warnings = warnings
+        saved.smart_warnings = smart_warnings(formulation)
         return saved
 
     # ---------- Внутренние проверки ----------

@@ -868,4 +868,26 @@ TTL ≤ 900 с, выдача журналируется.
 
 ---
 
+## Пакет 1 управленческих методик (backend, 17.12.2026)
+
+Методы встроены как **линзы над существующими данными**, а не как новые разделы
+продукта (DOMAIN §2: «система предлагает — ГИП утверждает»):
+
+| Слой | Что добавлено |
+|------|---------------|
+| Домен (сущности) | `entities/raci_assignment.py`: `RaciAssignment`, `RaciInvariantError`, `validate_raci_invariants` (ровно один `accountable` на объект; у роли ровно один субъект `user_id` xor `section_code`; без дублей); `Task.priority: int \| None`; `BacklogItem.smart_warnings` (транзиентное поле) |
+| Домен (enum'ы) | `RaciObjectType` (`task`/`backlog_item`/`decision`), `RaciRole` (`accountable`/`consulted`/`informed`), `PriorityQuadrant` (`do_now`/`schedule`/`delegate`/`later`) — `value_objects/enums.py` |
+| Домен (сервисы) | `raci_service.py`: `RaciService` — замена набора ролей задачи целиком, инварианты, автопредложение по разделам ПП № 87 × участникам проекта (не сохраняется без утверждения); `priority_matrix_service.py`: `PriorityMatrixService` — read-only проекция Эйзенхауэра, `PRIORITY_MATRIX_URGENT_WORKING_DAYS = 3`, `working_days_until`, `quadrant_for`; `rule_based_goal_validator.py`: `smart_goal_warnings`; `backlog_item_service.py`: `smart_warnings` |
+| Порты/адаптеры | `RaciAssignmentRepository` (порт) → `SqlAlchemyRaciAssignmentRepository` (таблица `raci_assignments`, полиморфная пара `object_type, object_id` без FK); модель `adapters/db/models/raci_assignment.py`; `tasks.priority` в модели и маппингах |
+| Приложение (DTO) | `dto/raci.py` (`RaciRoleInput`, `TaskRolesReplace`, `RaciAssignmentRead`, `RaciProposalRead`, `TaskRolesRead`), `dto/priority_matrix.py`, `ValidationResult.warnings`, `TaskRead/TaskUpdate/TaskBase.priority` |
+| API | `GET/PUT /api/tasks/{task_id}/roles` (роутер `tasks`, те же `AUTH_GUARDED` + `ROLE_GUARD`), `GET /api/projects/{project_id}/priority-matrix` (роутер `matrix`); 404 — нет задачи, 422 — нарушен инвариант |
+| БД | миграция `f3a8c2d7b1e4` (additive): `tasks.priority` + CHECK 1–5, таблица `raci_assignments`, enum-типы `raci_object_type` / `raci_role`, частичный уникальный `uq_raci_assignments_accountable` |
+
+**Что НЕ делается сознательно:** ручной ввод квадранта и RACI-анкеты (проекция
+и предложение — из данных); SMART-предупреждения не меняют `verification_status`
+(решение владельца Д4); R не дублируется в `raci_assignments` — он остаётся в
+`tasks.assignee_id` (решение Д1). UI пакета 1 не входил в объём шага.
+
+---
+
 **Конец ARCHITECTURE.md.**

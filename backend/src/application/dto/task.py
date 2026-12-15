@@ -14,6 +14,8 @@ class TaskBase(BaseModel):
     title: str = Field(..., min_length=1, max_length=500)
     description: str | None = None
     deadline: date | None = None
+    #: Приоритет 1–5 (шаг 1.1 плана методик); `None` — не задан.
+    priority: int | None = Field(default=None, ge=1, le=5)
     section_code: str | None = Field(default=None, max_length=50)
     to_section_code: str | None = Field(default=None, max_length=50)
     assignee_id: uuid.UUID | None = None
@@ -33,6 +35,7 @@ class TaskUpdate(BaseModel):
     description: str | None = None
     status: TaskStatus | None = None
     deadline: date | None = None
+    priority: int | None = Field(default=None, ge=1, le=5)
     section_code: str | None = Field(default=None, max_length=50)
     to_section_code: str | None = Field(default=None, max_length=50)
     assignee_id: uuid.UUID | None = None
@@ -60,6 +63,8 @@ class TaskRead(TaskBase):
     status: TaskStatus | None
     #: Фактический код нераспознанного статуса (`null` у здоровой строки).
     status_raw: str | None
+    #: Приоритет 1–5; `null` — не задан (поле additive, шаг 1.1).
+    priority: int | None
     sort_order: int
     source: str
     is_complex: bool

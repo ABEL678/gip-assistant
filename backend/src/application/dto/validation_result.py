@@ -29,3 +29,7 @@ class ValidationResult(BaseModel):
     evidence: list[ValidationEvidence] = Field(default_factory=list)
     missing: list[str] = Field(default_factory=list)
     contradictions: list[str] = Field(default_factory=list)
+    #: SMART-предупреждения постановки цели (шаг 1.3 плана методик, решение
+    #: владельца Д4): **не** меняют `verification_status` и не попадают ни в
+    #: `missing`, ни в `contradictions` — это подсказка человеку, а не отказ.
+    warnings: list[str] = Field(default_factory=list)

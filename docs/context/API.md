@@ -22,8 +22,8 @@
 | Auth (каркас) | 3 | `/api/auth` |
 | Projects | 4 | `/api/projects` |
 | ProjectMembers (R2.5) | 5 | `/api/projects/{id}/members`, `/api/projects/{id}/owner` |
-| Tasks | 4 | `/api/tasks`, `/api/projects/{id}/tasks` |
-| Matrix | 5 | `/api/projects/{id}/matrix`, `/api/cross-tasks` |
+| Tasks | 6 | `/api/tasks`, `/api/projects/{id}/tasks`, `/api/tasks/{id}/roles` (пакет 1 методик) |
+| Matrix | 6 | `/api/projects/{id}/matrix`, `/api/cross-tasks`, `/api/projects/{id}/priority-matrix` |
 | Import | 3 | `/api/projects/{id}/import-*` |
 | EntityTypes | 5 | `/api/projects/{id}/entity-types`, `/api/entity-types` |
 | Entities | 5 | `/api/entity-types/{id}/entities`, `/api/entities` |
@@ -411,6 +411,47 @@ RULES.md §12.5.5). Читается через `GET /api/agent-gateway/agent-lo
 данные (см. `DATABASE.md`, рецепт при падении миграции), потом строка
 редактируется.
 
+### GET /api/tasks/{task_id}/roles
+
+**Описание:** RACI-роли задачи (пакет 1 методик, шаг 1.2). Гварды — те же, что
+у роутов задач (`AUTH_GUARDED` + `ROLE_GUARD`: JWT, изоляция проекта, роль).
+
+**Ответ 200:**
+    {
+      "task_id": "uuid",
+      "project_id": "uuid",
+      "responsible_id": "uuid | null",   // R = tasks.assignee_id (решение Д1)
+      "assignments": [
+        {"id": "uuid", "object_type": "task", "object_id": "uuid",
+         "role": "accountable", "user_id": "uuid", "section_code": null, ...}
+      ],
+      "suggestions": [
+        {"role": "consulted", "user_id": "uuid", "section_code": "АР",
+         "reason": "участник проекта ведёт раздел-источник АР"}
+      ]
+    }
+
+**Автопредложение** (`suggestions`) считается по разделам ПП № 87 × участникам
+проекта (`project_members` + `project_member_sections`) и **не сохраняется**:
+A — участник раздела-получателя (`to_section_code`), иначе ГИП проекта;
+C — участники раздела-источника (`section_code`); I — ГИП проекта.
+
+**Ошибка 404:** задачи нет.
+
+### PUT /api/tasks/{task_id}/roles
+
+**Описание:** заменить набор ролей задачи целиком (утверждение ГИПа).
+
+**Body:** `{"assignments": [{"role": "accountable", "user_id": "uuid"},
+{"role": "consulted", "section_code": "АР"}]}` — у роли ровно один субъект
+(`user_id` xor `section_code`).
+
+**Ответ 200:** форма — как у GET (новый набор + пересчитанное предложение).
+
+**Ошибка 404:** задачи нет. **Ошибка 422:** нарушен инвариант — не ровно один
+`accountable`, роль без субъекта или с двумя, дубль роли, неизвестный
+пользователь, неизвестный код раздела проекта.
+
 ### GET /api/cross-tasks/{cross_task_id}/tasks
 
 **Описание:** все задачи пары разделов (ячейки матрицы).
@@ -434,6 +475,30 @@ RULES.md §12.5.5). Читается через `GET /api/agent-gateway/agent-lo
 ---
 
 ## 4. Matrix
+
+### GET /api/projects/{project_id}/priority-matrix
+
+**Описание:** read-only проекция Эйзенхауэра (пакет 1 методик, шаг 1.4).
+Ручного ввода квадранта нет. Гварды — как у матрицы смежников.
+
+**Ответ 200:**
+    {
+      "project_id": "uuid",
+      "urgent_working_days": 3,
+      "entries": [
+        {"task_id": "uuid", "title": "…", "importance": true, "urgency": true,
+         "quadrant": "do_now", "priority": 1, "deadline": "2026-12-18",
+         "reasons": ["приоритет задачи 1 (1–2)", "срок …: осталось 1 раб. дн. (порог 3)"]}
+      ]
+    }
+
+**Правила:** важность — `tasks.priority <= 2` или связь с целью приоритета
+`<= 2` (напрямую `rfi_cause_goal_id` или через решение `decision_id →
+Decision.goal_ids`); срочность — просрочка, срок ≤ 3 рабочих дней
+(`PRIORITY_MATRIX_URGENT_WORKING_DAYS`), блокирующий RFI (`is_rfi` +
+`rfi_state` в `open`/`sent`/`escalated`) или наступивший/просроченный
+`rfi_due_date`. Закрытая задача (`DONE`/`CANCELLED`) срочной не считается.
+Квадранты: `do_now` / `schedule` / `delegate` / `later`.
 
 ### GET /api/projects/{project_id}/matrix
 

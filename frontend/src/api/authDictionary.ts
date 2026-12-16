@@ -7,6 +7,9 @@ import axios from "axios"
  * GIP → ГИП, DESIGNER → Проектировщик, OBSERVER → Наблюдатель,
  * ADMIN → Администратор, GROUP_LEAD → Руководитель группы,
  * ORG_HEAD → Руководитель организации.
+ *
+ * DESIGNER — историческая роль: в текущем backend её нет (удалена в R1.1);
+ * запись оставлена для старых данных.
  */
 
 export type UserRoleCode =

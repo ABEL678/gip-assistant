@@ -1,4 +1,9 @@
 /** @type {import('tailwindcss').Config} */
+const tok = (name) => ({ opacityValue }) =>
+  opacityValue === undefined
+    ? `var(${name})`
+    : `color-mix(in srgb, var(${name}) calc(${opacityValue} * 100%), transparent)`
+
 export default {
   darkMode: ["class"],
   content: [
@@ -9,38 +14,38 @@ export default {
     extend: {
       colors: {
         /* shadcn-ключи: значения — HEX-переменные в src/index.css (Спека §3.1) */
-        border: "var(--border)",
-        input: "var(--input)",
-        ring: "var(--ring)",
-        background: "var(--background)",
-        foreground: "var(--foreground)",
+        border: tok("--border"),
+        input: tok("--input"),
+        ring: tok("--ring"),
+        background: tok("--background"),
+        foreground: tok("--foreground"),
         primary: {
-          DEFAULT: "var(--primary)",
-          foreground: "var(--primary-foreground)",
+          DEFAULT: tok("--primary"),
+          foreground: tok("--primary-foreground"),
         },
         secondary: {
-          DEFAULT: "var(--secondary)",
-          foreground: "var(--secondary-foreground)",
+          DEFAULT: tok("--secondary"),
+          foreground: tok("--secondary-foreground"),
         },
         destructive: {
-          DEFAULT: "var(--destructive)",
-          foreground: "var(--destructive-foreground)",
+          DEFAULT: tok("--destructive"),
+          foreground: tok("--destructive-foreground"),
         },
         muted: {
-          DEFAULT: "var(--muted)",
-          foreground: "var(--muted-foreground)",
+          DEFAULT: tok("--muted"),
+          foreground: tok("--muted-foreground"),
         },
         accent: {
-          DEFAULT: "var(--accent)",
-          foreground: "var(--accent-foreground)",
+          DEFAULT: tok("--accent"),
+          foreground: tok("--accent-foreground"),
         },
         popover: {
-          DEFAULT: "var(--popover)",
-          foreground: "var(--popover-foreground)",
+          DEFAULT: tok("--popover"),
+          foreground: tok("--popover-foreground"),
         },
         card: {
-          DEFAULT: "var(--card)",
-          foreground: "var(--card-foreground)",
+          DEFAULT: tok("--card"),
+          foreground: tok("--card-foreground"),
         },
 
         /* Поверхности, границы, текст, контролы (Спека §2.2, §2.8) */
@@ -131,7 +136,7 @@ export default {
       },
       borderRadius: {
         sm: "var(--radius-sm)",
-        md: "calc(var(--radius) - 2px)",
+        md: "var(--radius-md)",
         DEFAULT: "var(--radius)",
         lg: "var(--radius-lg)",
         pill: "var(--radius-pill)",
@@ -146,6 +151,9 @@ export default {
         fast: "var(--motion-fast)",
         DEFAULT: "var(--motion-base)",
         slow: "var(--motion-slow)",
+      },
+      transitionTimingFunction: {
+        DEFAULT: "var(--motion-ease)",
       },
     },
   },

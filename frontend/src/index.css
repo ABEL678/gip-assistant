@@ -4,48 +4,104 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 0 0% 3.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 0 0% 3.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 0 0% 3.9%;
-    --primary: 0 0% 9%;
-    --primary-foreground: 0 0% 98%;
-    --secondary: 0 0% 96.1%;
-    --secondary-foreground: 0 0% 9%;
-    --muted: 0 0% 96.1%;
-    --muted-foreground: 0 0% 45.1%;
-    --accent: 0 0% 96.1%;
-    --accent-foreground: 0 0% 9%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 0 0% 89.8%;
-    --input: 0 0% 89.8%;
-    --ring: 0 0% 3.9%;
-    --radius: 0.5rem;
-  }
+    /* ==== Поверхности, границы, текст, акцент (Спека §2.2) ==== */
+    --c-bg-app: #F6F6F4;
+    --c-bg-surface: #FFFFFF;
+    --c-bg-surface-hover: #FAFAF8;
+    --c-bg-surface-sunken: #EFEFEC;
+    --c-bg-header: #1E293B;
+    --c-bg-header-hover: #2C3E57;
+    --c-bg-row-hover: #EDF2F9;
 
-  .dark {
-    --background: 0 0% 3.9%;
-    --foreground: 0 0% 98%;
-    --card: 0 0% 3.9%;
-    --card-foreground: 0 0% 98%;
-    --popover: 0 0% 3.9%;
-    --popover-foreground: 0 0% 98%;
-    --primary: 0 0% 98%;
-    --primary-foreground: 0 0% 9%;
-    --secondary: 0 0% 14.9%;
-    --secondary-foreground: 0 0% 98%;
-    --muted: 0 0% 14.9%;
-    --muted-foreground: 0 0% 63.9%;
-    --accent: 0 0% 14.9%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 0 0% 14.9%;
-    --input: 0 0% 14.9%;
-    --ring: 0 0% 83.1%;
+    --c-border-hairline: #E4E4E0;
+    --c-border-default: #D4D4CE;
+    --c-border-strong: #CBD5E1;
+    --c-border-control: #82827C;
+    --c-border-header: #334155;
+
+    --c-text-primary: #191917;
+    --c-text-secondary: #6E6E68;
+    --c-text-muted: #71716A;
+    --c-text-faint: #94A3B8;
+    --c-text-on-dark: #F8FAFC;
+    --c-text-on-dark-muted: #9AA7BD;
+
+    --c-accent: #3D5A98;
+    --c-accent-hover: #33508A;
+    --c-accent-pressed: #2A4478;
+    --c-accent-subtle: #EDF1F7;
+    --c-accent-on-subtle: #2F4A7E;
+    --c-accent-on-header: #9FB6DF;
+
+    /* ==== Статусы: solid / subtle / on (Спека §2.3) ==== */
+    --s-wait-solid: #4674A4;
+    --s-wait-subtle: #EBF2F9;
+    --s-wait-on: #2D5C88;
+    --s-progress-solid: #2E7D8C;
+    --s-progress-subtle: #E6F3F5;
+    --s-progress-on: #1F5F6B;
+    --s-review-solid: #9A650F;
+    --s-review-subtle: #F9F1DF;
+    --s-review-on: #7A5410;
+    --s-attention-solid: #B44E48;
+    --s-attention-subtle: #F9EBEA;
+    --s-attention-on: #96332E;
+    --s-done-solid: #3F7D56;
+    --s-done-subtle: #E9F3EC;
+    --s-done-on: #2C5F40;
+    --s-closed-solid: #5D6770;
+    --s-closed-subtle: #F0F1F2;
+    --s-closed-on: #4A545C;
+    --s-canceled-solid: #3F3F3C;
+    --s-canceled-subtle: #ECECEA;
+    --s-canceled-on: #262624;
+
+    /* ==== Контролы, строки, радиусы, тени (Спека §2.5) ==== */
+    --ctl-sm: 28px;
+    --ctl-md: 32px;
+    --ctl-lg: 40px;
+    --row-compact: 36px;
+    --row-comfort: 48px;
+
+    --radius: 0.5rem;
+    --radius-sm: 6px;
+    --radius-lg: 12px;
+    --radius-pill: 999px;
+
+    --shadow-1: 0 1px 2px rgba(25, 25, 23, 0.05);
+    --shadow-2: 0 2px 8px rgba(25, 25, 23, 0.08);
+    --shadow-3: 0 8px 24px rgba(25, 25, 23, 0.14);
+
+    /* ==== Motion (Спека §2.6) ==== */
+    --motion-fast: 120ms;
+    --motion-base: 180ms;
+    --motion-slow: 240ms;
+    --motion-ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+    /* ==== Focus-ring — двухслойное кольцо (Спека §2.7) ==== */
+    --focus-inner: #FFFFFF;
+    --focus-ring: 0 0 0 2px var(--focus-inner), 0 0 0 4px var(--c-accent);
+
+    /* ==== shadcn-переменные (маппинг Спека §3.1) ==== */
+    --background: var(--c-bg-app);
+    --foreground: var(--c-text-primary);
+    --card: var(--c-bg-surface);
+    --card-foreground: var(--c-text-primary);
+    --popover: var(--c-bg-surface);
+    --popover-foreground: var(--c-text-primary);
+    --primary: var(--c-accent);
+    --primary-foreground: #FFFFFF;
+    --secondary: var(--c-accent-subtle);
+    --secondary-foreground: var(--c-accent-on-subtle);
+    --muted: var(--c-bg-surface-sunken);
+    --muted-foreground: var(--c-text-muted);
+    --accent: var(--c-accent-subtle);
+    --accent-foreground: var(--c-text-primary);
+    --destructive: var(--s-attention-solid);
+    --destructive-foreground: #FFFFFF;
+    --border: var(--c-border-default);
+    --input: var(--c-border-control);
+    --ring: var(--c-accent);
   }
 }
 

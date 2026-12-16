@@ -3,16 +3,27 @@ import axios from "axios"
 /**
  * Словарь ролей и подписей auth-контура (план 6.1 §6.4).
  *
- * Термины ролей — по словарю комплекса (DOMAIN.md), не выдумывать:
- * GIP → ГИП, DESIGNER → Проектировщик, OBSERVER → Наблюдатель.
+ * Термины ролей — по словарю комплекса (DOMAIN.md) и решению Р-6§3, не выдумывать:
+ * GIP → ГИП, DESIGNER → Проектировщик, OBSERVER → Наблюдатель,
+ * ADMIN → Администратор, GROUP_LEAD → Руководитель группы,
+ * ORG_HEAD → Руководитель организации.
  */
 
-export type UserRoleCode = "GIP" | "DESIGNER" | "OBSERVER"
+export type UserRoleCode =
+  | "GIP"
+  | "DESIGNER"
+  | "OBSERVER"
+  | "ADMIN"
+  | "GROUP_LEAD"
+  | "ORG_HEAD"
 
 export const ROLE_LABELS: Record<UserRoleCode, string> = {
   GIP: "ГИП",
   DESIGNER: "Проектировщик",
   OBSERVER: "Наблюдатель",
+  ADMIN: "Администратор",
+  GROUP_LEAD: "Руководитель группы",
+  ORG_HEAD: "Руководитель организации",
 }
 
 /** Человеческая подпись роли; неизвестный код возвращается как есть. */

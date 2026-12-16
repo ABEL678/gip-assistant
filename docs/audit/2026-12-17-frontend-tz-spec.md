@@ -128,7 +128,7 @@
 
 **Дополнение по проверке координатора (17.12.2026).** После сверки ред. 0.2 перепроверено по репозиторию и внесено:
 
-1. HSL→HEX: §3.1 Спеки переводит переменные `index.css` в HEX, а `frontend/tailwind.config.js` маппит shadcn-ключи как `hsl(var(--X))` — при HEX это невалидный CSS (цвета, рамки, кольцо фокуса). В Спеке §2.8/§3.1/§9 шаг 1 добавлено требование замены `hsl(var(--X))` → `var(--X)` для ключей `border`, `input`, `ring`, `background`, `foreground`, `primary(+foreground)`, `secondary(+foreground)`, `destructive(+foreground)`, `muted(+foreground)`, `accent(+foreground)`, `popover(+foreground)`, `card(+foreground)` и добавлен `control` → `var(--c-border-control)`.
+1. HSL→HEX: §3.1 Спеки переводит переменные `index.css` в HEX, а `frontend/tailwind.config.js` маппил shadcn-ключи как `hsl(var(--X))` — при HEX это невалидный CSS (цвета, рамки, кольцо фокуса). В Спеке §2.8/§3.1/§9 шаг 1 добавлено требование перевода ключей `border`, `input`, `ring`, `background`, `foreground`, `primary(+foreground)`, `secondary(+foreground)`, `destructive(+foreground)`, `muted(+foreground)`, `accent(+foreground)`, `popover(+foreground)`, `card(+foreground)` на color-function helper (без alpha — `var(--X)`, с alpha — `color-mix(...)`; см. п. 9) и добавлен `control` → `var(--c-border-control)`.
 2. Состояние ветки: текущая ветка `feat/management-methods-p2` (head `43ddac8`, 16.12.2026 00:15 +0300; пакет 2 — `6df404b`, `662900b`, `43ddac8`, backend и доки, `frontend/` не менялся); базис — `main@9debf3d`; фронтенд-дельта относительно базиса — по-прежнему только пакет 1; `App.tsx` не менялся (35 маршрутов); сдвиг `API.md` на текущем head — +82 (verify-email 1562→1644), после §21h — +215; перепривязка — после слияния пакетов 1–2. Обновлены шапки ТЗ/Спеки, §0, §2.2, Р-7§3.
 3. Остаточные ссылки: строка `CONTEXT.md` «UX — канвас, не списки» приведена к `:243` (Р-9, В-3); контраст дефолтного `--muted-foreground` — «4,74:1» (Р-10); счётчик эндпоинтов и фраза о долге — `API.md:16` (Р-5, Р-13, В-2, §7), диапазон §1.1 — `:16-41`.
 4. ТЗ §8.1 приведена к Спеце §2.2: `#D4D4CE`/`#CBD5E1` (1,49:1/1,48:1) для контролов не применяются и допустимы только как декоративные рамки; рамка контрола — `--c-border-control` `#82827C`; вариант outline кнопки в Спеке §4.2 переведён на `border-control`.
@@ -136,6 +136,7 @@
 6. «Обозначения» дополнены по грепу используемых идентификаторов: ТЗ — Р-3, Р-4, Р-10; Спека — Р-7, В-9.
 7. Пути: ТЗ — `docs/ТЗ_Фронтенд_ред0.2.md`, Спека — `docs/specs/FRONTEND_SPEC_ред0.2.md`, отчёт — `docs/audit/2026-12-17-frontend-tz-spec.md`; `.gitignore` не менялся.
 8. Конфликт имени `accent` (выявлен фронтенд-экспертом). §2.8 Спеки добавляла группу `accent.{DEFAULT,hover,pressed,subtle,"on-subtle"}`, тогда как существующий shadcn-ключ `accent` — это фон ховера (`--accent` = `#EDF1F7`); одновременно они несовместимы. Решение: shadcn `accent` сохраняется как `var(--accent)` без смены семантики; солидный акцент `#3D5A98` выражается через shadcn `primary` (`var(--primary)`) и CSS-переменные `--c-accent`/`--c-accent-hover`/`--c-accent-pressed`; отдельная группа `accent.*` в `theme.extend.colors` не вводится. В Спеке: §2.2 — оговорка о разделении; §4.2 — вариант primary переведён с `bg-accent` на `bg-primary` с текстом `text-primary-foreground` (белый). Встроенный текст Спеки синхронизирован с внешним файлом.
+9. Независимое ревью пакета 1 (шаги 1–2 Спеки; `C:\Users\abelo\Stream Harness\frontend-step1-2-review.md`) — вердикт «частично»: MAJOR — после перехода переменных на HEX «голый» `var(--X)` в Tailwind 3.4 перестаёт генерировать alpha-утилиты (27 классов в 22 файлах: `bg-destructive/10`, `ring-ring/50`, `hover:bg-primary/80`, `bg-primary/5`, `bg-muted/50`, `bg-input/30` и др.); MINOR — `rounded-md` 6px вместо 8px и отсутствие `--radius-md`, мёртвая роль `DESIGNER`, не подключён `--motion-ease`. Исправлено коммитом `5a1320f`: shadcn-ключи в `frontend/tailwind.config.js` обёрнуты в color-function helper (`var(--X)` без alpha / `color-mix(in srgb, var(--X) calc(<alpha> * 100%), transparent)` при alpha), переменные остаются HEX; добавлены `--radius-md: 8px` и `borderRadius.md = var(--radius-md)`; `transitionTimingFunction.DEFAULT = var(--motion-ease)`; у `DESIGNER` — комментарий об исторической роли. Спека §2.6/§2.8/§3.1/§9 шаг 1 приведена в соответствие (helper, радиус md, easing, проверка alpha-утилит в собранном CSS). Встроенный текст Спеки синхронизирован с внешним файлом.
 
 ---
 
@@ -710,6 +711,8 @@ React 19 + TypeScript (~6.0) + Vite 8 (`package.json:27,47-48`); React Router 7;
 
 Длительности: fast 120ms, base 180ms, slow 240ms; easing `cubic-bezier(0.16, 1, 0.3, 1)` (`tokens.json:221-226`). Анимируются только: opacity, transform, цвета фона/рамки. Скрытие/появление модалок — fast; смены состояния бейджей — base. `@media (prefers-reduced-motion: reduce)` — отключить переходы/анимации глобально (правило ТЗ лендинга §9.3).
 
+Маппинг в `tailwind.config.js`: `transitionDuration` — `fast`/`DEFAULT`/`slow` (120/180/240ms), `transitionTimingFunction.DEFAULT = var(--motion-ease)` (реализовано в `5a1320f`), поэтому `transition`/`transition-*` без явного класса длительности используют 180ms и целевую кривую, а не дефолт Tailwind.
+
 ### 2.7. Focus-ring
 
 Двухслойное кольцо `tokens.json:227-229`: внешний слой — акцент 2px, внутренний — цвет подложки 2px: `box-shadow: 0 0 0 2px #FFFFFF, 0 0 0 4px #3D5A98` на светлых поверхностях; на графитовом хедере внутренний слой — `#1E293B`. Применяется ко всем интерактивным элементам через `focus-visible`; offset через box-shadow, не outline-offset (кольцо не обрезается контейнером). На тёмных поверхностях внутренний слой подбирается от подложки автоматически (CSS-переменная `--focus-inner`).
@@ -718,14 +721,24 @@ React 19 + TypeScript (~6.0) + Vite 8 (`package.json:27,47-48`); React Router 7;
 
 | Секция | Изменение |
 |---|---|
-| `theme.extend.colors` | добавить `app`, `surface.{DEFAULT,hover,sunken}`, `header`, `row-hover`, `hairline`, `line`, `ink.{DEFAULT,secondary,muted,faint}`, `status.{wait,progress,review,attention,done,closed,canceled}.{DEFAULT,subtle,on}`, `control` → `var(--c-border-control)` (рамки контролов, Р-9§3) — все через `var(...)` (образец `sod tailwind.config.js:15-55`); отдельная группа `accent.*` не вводится: shadcn-ключ `accent` сохраняет семантику фона ховера (`--accent` = `#EDF1F7`), солидный акцент — через `primary` и `--c-accent*` (§2.2); существующие shadcn-ключи `border`, `input`, `ring`, `background`, `foreground`, `primary(+foreground)`, `secondary(+foreground)`, `destructive(+foreground)`, `muted(+foreground)`, `accent(+foreground)`, `popover(+foreground)`, `card(+foreground)` перевести с `hsl(var(--X))` на `var(--X)` — переменные §3.1 становятся HEX, и `hsl()` даёт невалидный CSS |
+| `theme.extend.colors` | добавить `app`, `surface.{DEFAULT,hover,sunken}`, `header`, `row-hover`, `hairline`, `line`, `ink.{DEFAULT,secondary,muted,faint}`, `status.{wait,progress,review,attention,done,closed,canceled}.{DEFAULT,subtle,on}`, `control` → `var(--c-border-control)` (рамки контролов, Р-9§3) — все через `var(...)` (образец `sod tailwind.config.js:15-55`); отдельная группа `accent.*` не вводится: shadcn-ключ `accent` сохраняет семантику фона ховера (`--accent` = `#EDF1F7`), солидный акцент — через `primary` и `--c-accent*` (§2.2); существующие shadcn-ключи `border`, `input`, `ring`, `background`, `foreground`, `primary(+foreground)`, `secondary(+foreground)`, `destructive(+foreground)`, `muted(+foreground)`, `accent(+foreground)`, `popover(+foreground)`, `card(+foreground)` — через color-function helper: без alpha helper возвращает `var(--X)`, с alpha — `color-mix(in srgb, var(--X) calc(<alpha> * 100%), transparent)`; «голый» `var(--X)` в Tailwind 3.4 не поддерживает opacity-модификатор `/NN` (утилиты пропадают из CSS) — не применять; переменные §3.1 остаются HEX (пример helper — ниже) |
 | `theme.extend.fontFamily` | `sans: ["Geist Variable", "Geist", "-apple-system", "Segoe UI", "Roboto", "Helvetica Neue", "Arial", "sans-serif"]`, `mono` — без изменений |
 | `theme.extend.fontSize` | шкала display/heading/subhead/body-lg/body/second/caption из §2.4 |
 | `theme.extend.spacing` | `ctl-sm/ctl-md/ctl-lg`, `row-compact/row-comfort` |
-| `theme.extend.borderRadius` | `sm: 6px`, `DEFAULT: 8px`, `lg: 12px`, `pill: 999px` (замещает shadcn-расчёт от `--radius`, совместимость сохранить через прежние `md`/`lg` алиасы на переходный период) |
+| `theme.extend.borderRadius` | `sm: 6px`, `md: var(--radius-md)` (8px), `DEFAULT: var(--radius)` (8px), `lg: 12px`, `pill: 999px`; `--radius-md: 8px` определён в `:root` (`src/index.css`); shadcn-расчёт `md = calc(var(--radius) - 2px)` (6px) заменён — `md` = 8px, согласовано с §2.5 |
 | `theme.extend.boxShadow` | `1/2/3` через `var(--shadow-*)`, `ring: var(--focus-ring)` |
-| `theme.extend.transitionDuration` | `fast: 120ms`, `DEFAULT: 180ms`, `slow: 240ms` |
+| `theme.extend.transitionDuration` | `fast: 120ms`, `DEFAULT: 180ms`, `slow: 240ms`; при необходимости явного класса `duration-base` — алиас `base: var(--motion-base)` (необязателен) |
+| `theme.extend.transitionTimingFunction` | `DEFAULT: var(--motion-ease)` — `transition`/`transition-*` по умолчанию используют `cubic-bezier(0.16, 1, 0.3, 1)` (§2.6; реализовано в `5a1320f`) |
 | `plugins` | без изменений (tw-animate-css остаётся) |
+
+Новые кастомные токены (`app`, `surface`, `status`, …) маппятся через `var(...)`; если к ним понадобится opacity-модификатор `/NN`, применяется тот же color-function helper. Пример helper (из `5a1320f`, `frontend/tailwind.config.js`):
+
+```js
+const tok = (name) => ({ opacityValue }) =>
+  opacityValue === undefined
+    ? `var(${name})`
+    : `color-mix(in srgb, var(${name}) calc(${opacityValue} * 100%), transparent)`
+```
 
 ### 2.9. Контроль контраста
 
@@ -763,7 +776,7 @@ React 19 + TypeScript (~6.0) + Vite 8 (`package.json:27,47-48`); React Router 7;
 | `--radius: 0.5rem` | 8px | совпадает с целевым md — без смены значения |
 | `.dark`-блок `:29-49` | удалить | мёртвый код (Р-11); возвращается отдельным решением с тёмной парой токенов |
 
-Переменные формата `H S% L%` переводятся в HEX-эквиваленты (единый формат — HEX, упрощает сверку с `tokens.json` Стрим-када). Поскольку все shadcn-переменные (кроме `--radius`) становятся HEX, обёртки `hsl(var(--X))` в `tailwind.config.js` для ключей `border`, `input`, `ring`, `background`, `foreground`, `primary(+foreground)`, `secondary(+foreground)`, `destructive(+foreground)`, `muted(+foreground)`, `accent(+foreground)`, `popover(+foreground)`, `card(+foreground)` заменяются на `var(--X)` — иначе цвета, рамки и кольцо фокуса невалидны (§2.8, §9 шаг 1).
+Переменные формата `H S% L%` переводятся в HEX-эквиваленты (единый формат — HEX, упрощает сверку с `tokens.json` Стрим-када). Все shadcn-переменные (кроме `--radius`) становятся HEX, поэтому обёртки `hsl(var(--X))` в `tailwind.config.js` для ключей `border`, `input`, `ring`, `background`, `foreground`, `primary(+foreground)`, `secondary(+foreground)`, `destructive(+foreground)`, `muted(+foreground)`, `accent(+foreground)`, `popover(+foreground)`, `card(+foreground)` заменяются на color-function helper: без alpha он возвращает `var(--X)`, с alpha — `color-mix(in srgb, var(--X) calc(<alpha> * 100%), transparent)` (пример — §2.8). «Голого» `var(--X)` недостаточно: Tailwind 3.4 не генерирует для него alpha-утилиты `/NN` — пропадают `bg-destructive/10`, `ring-ring/50`, `hover:bg-primary/80`, `bg-primary/5`, `bg-muted/50` и др. (§2.8, §9 шаг 1).
 
 ### 3.2. Порядок миграции экранов
 
@@ -916,7 +929,7 @@ Label связан с полем; ошибка — `aria-describedby` + `aria-in
 
 | Шаг | Содержание | Файлы | Риск/примечание |
 |---|---|---|---|
-| 1. Токены и конфиг | Переменные §2, маппинг §3.1, `tailwind.config.js` §2.8 — включая замену `hsl(var(--X))` → `var(--X)` во всех shadcn-ключах `border`, `input`, `ring`, `background`, `foreground`, `primary(+foreground)`, `secondary(+foreground)`, `destructive(+foreground)`, `muted(+foreground)`, `accent(+foreground)`, `popover(+foreground)`, `card(+foreground)` (переменные §3.1 — HEX, с `hsl()` — невалидный CSS; §2.8, §3.1) и `control` → `var(--c-border-control)`; `lang="ru"`, title, словарь ролей (Р-6§3) | `src/index.css`, `tailwind.config.js`, `index.html`, `src/api/authDictionary.ts` | Низкий: обратимо, без логики |
+| 1. Токены и конфиг | Переменные §2, маппинг §3.1, `tailwind.config.js` §2.8 — включая перевод всех shadcn-ключей `border`, `input`, `ring`, `background`, `foreground`, `primary(+foreground)`, `secondary(+foreground)`, `destructive(+foreground)`, `muted(+foreground)`, `accent(+foreground)`, `popover(+foreground)`, `card(+foreground)` на color-function helper (`var(--X)` без alpha / `color-mix(in srgb, var(--X) calc(<alpha> * 100%), transparent)` при alpha; переменные §3.1 — HEX; §2.8, §3.1) и `control` → `var(--c-border-control)`; `lang="ru"`, title, словарь ролей (Р-6§3). Проверка: в собранном CSS присутствуют alpha-утилиты `bg-destructive/10`, `ring-ring/50`, `hover:bg-primary/80`, `bg-primary/5`, `bg-muted/50`, `bg-input/30` | `src/index.css`, `tailwind.config.js`, `index.html`, `src/api/authDictionary.ts` | Низкий: обратимо, без логики |
 | 2. Шрифт | Импорт Geist в `main.tsx`, fontFamily | `src/main.tsx`, `tailwind.config.js` | Низкий: зависимость уже в lock |
 | 3. Примитивы | Перегенерация 12 компонентов под v3.4 + skeleton/toast/dropdown-menu/popover/tabs/sheet/form (§4.1), `cn` → `@/lib/utils` (Р-12) | `src/components/ui/*`, `package.json` (devDep shadcn) | Средний: перегенерация может менять классы вызовов — прогон `npm run build` и осмотр экранов |
 | 4. Оболочка | Layout: хедер 48px, лента разделов проекта, skip-link, live-регионы, 404-маршрут | `src/components/Layout.tsx`, `src/App.tsx`, `src/pages/NotFoundPage.tsx` | Средний: навигация затрагивает все экраны |

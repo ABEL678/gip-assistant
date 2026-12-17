@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { StatusBadge } from "@/components/StatusBadge"
 import { ACTION_STATE_TONE } from "@/lib/statusTones"
 import {
+  CircleDashed,
   CircleCheck,
   CircleX,
   Clock,
@@ -43,6 +44,8 @@ interface ActionCardProps {
   action: Action
   onEdit: (action: Action) => void
   onDelete: (id: string) => void
+  /** Ролевой гейт: OBSERVER не видит действий записи (ТЗ §5.4, §8.6). */
+  canWrite?: boolean
   /** Идёт удаление этого действия. */
   deleting?: boolean
 }
@@ -51,6 +54,7 @@ export function ActionCard({
   action,
   onEdit,
   onDelete,
+  canWrite = true,
   deleting = false,
 }: ActionCardProps) {
   const { id, formulation, measurable_result, deadline, state, created_at } = action
@@ -71,8 +75,8 @@ export function ActionCard({
       <CardHeader className="flex flex-row items-start justify-between gap-3">
         <CardTitle className="flex-1 text-base">{formulation}</CardTitle>
         <StatusBadge
-          tone={ACTION_STATE_TONE[state]}
-          icon={STATE_ICONS[state]}
+          tone={ACTION_STATE_TONE[state] ?? "wait"}
+          icon={STATE_ICONS[state] ?? <CircleDashed />}
           label={ACTION_STATE_LABELS[state] ?? state}
         />
       </CardHeader>
@@ -107,30 +111,32 @@ export function ActionCard({
         </dl>
       </CardContent>
 
-      <CardFooter className="flex-wrap gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={(e) => {
-            e.stopPropagation()
-            onEdit(action)
-          }}
-          disabled={deleting}
-        >
-          <Pencil aria-hidden="true" /> Изменить
-        </Button>
-        <Button
-          variant="destructive"
-          size="sm"
-          onClick={(e) => {
-            e.stopPropagation()
-            onDelete(id)
-          }}
-          disabled={deleting}
-        >
-          <Trash2 aria-hidden="true" /> {deleting ? "Удаление…" : "Удалить"}
-        </Button>
-      </CardFooter>
+      {canWrite ? (
+        <CardFooter className="flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={(e) => {
+              e.stopPropagation()
+              onEdit(action)
+            }}
+            disabled={deleting}
+          >
+            <Pencil aria-hidden="true" /> Изменить
+          </Button>
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={(e) => {
+              e.stopPropagation()
+              onDelete(id)
+            }}
+            disabled={deleting}
+          >
+            <Trash2 aria-hidden="true" /> {deleting ? "Удаление…" : "Удалить"}
+          </Button>
+        </CardFooter>
+      ) : null}
     </Card>
   )
 }

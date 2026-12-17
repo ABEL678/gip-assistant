@@ -42,6 +42,8 @@ interface PremiseCardProps {
   onEdit: (premise: Premise) => void
   onDelete: (id: string) => void
   onAcknowledge?: (id: string) => void
+  /** Ролевой гейт: OBSERVER не видит действий записи (ТЗ §5.4, §8.6). */
+  canWrite?: boolean
   /** Идёт подтверждение изменения этой вводной. */
   acknowledging?: boolean
   /** Идёт удаление этой вводной. */
@@ -89,6 +91,7 @@ export function PremiseCard({
   onEdit,
   onDelete,
   onAcknowledge,
+  canWrite = true,
   acknowledging = false,
   deleting = false,
 }: PremiseCardProps) {
@@ -246,35 +249,37 @@ export function PremiseCard({
         ) : null}
       </CardContent>
 
-      <CardFooter className="flex-wrap gap-2">
-        {!notified && onAcknowledge ? (
+      {canWrite ? (
+        <CardFooter className="flex-wrap gap-2">
+          {!notified && onAcknowledge ? (
+            <Button
+              size="sm"
+              title="Подтвердить, что изменение доведено до исполнителя: снимает признак «изменено молча» с зависимых целей"
+              onClick={() => onAcknowledge(id)}
+              disabled={acknowledging}
+            >
+              <Check aria-hidden="true" />
+              {acknowledging ? "Подтверждаю…" : "Подтвердить изменение"}
+            </Button>
+          ) : null}
           <Button
+            variant="outline"
             size="sm"
-            title="Подтвердить, что изменение доведено до исполнителя: снимает признак «изменено молча» с зависимых целей"
-            onClick={() => onAcknowledge(id)}
-            disabled={acknowledging}
+            onClick={() => onEdit(premise)}
+            disabled={deleting}
           >
-            <Check aria-hidden="true" />
-            {acknowledging ? "Подтверждаю…" : "Подтвердить изменение"}
+            <Pencil aria-hidden="true" /> Изменить
           </Button>
-        ) : null}
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => onEdit(premise)}
-          disabled={deleting}
-        >
-          <Pencil aria-hidden="true" /> Изменить
-        </Button>
-        <Button
-          variant="destructive"
-          size="sm"
-          onClick={() => onDelete(id)}
-          disabled={deleting}
-        >
-          <Trash2 aria-hidden="true" /> {deleting ? "Удаление…" : "Удалить"}
-        </Button>
-      </CardFooter>
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={() => onDelete(id)}
+            disabled={deleting}
+          >
+            <Trash2 aria-hidden="true" /> {deleting ? "Удаление…" : "Удалить"}
+          </Button>
+        </CardFooter>
+      ) : null}
     </Card>
   )
 }

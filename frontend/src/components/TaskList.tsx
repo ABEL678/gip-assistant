@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react"
+import { Link } from "react-router-dom"
 import {
   Table,
   TableBody,
@@ -7,6 +8,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { Button } from "@/components/ui/button"
 import {
   Select,
   SelectContent,
@@ -17,8 +19,11 @@ import {
 import { Input } from "@/components/ui/input"
 import { useTasks, useUpdateTask } from "@/hooks/useTasks"
 import { StatusBadge } from "@/components/StatusBadge"
+import { EmptyState } from "@/components/EmptyState"
+import { ErrorState } from "@/components/ErrorState"
+import { RegistrySkeleton } from "@/components/RegistrySkeleton"
 import { useToast } from "@/components/ToastHost"
-import { toApiError } from "@/lib/apiError"
+import { describeApiError, toApiError } from "@/lib/apiError"
 import { TASK_STATUS_TONE } from "@/lib/statusTones"
 import {
   TASK_STATUS_LABELS,
@@ -30,6 +35,7 @@ import {
   CircleDashed,
   CircleX,
   Eye,
+  ListChecks,
   LoaderCircle,
   Search,
   TriangleAlert,
@@ -69,7 +75,7 @@ function formatDeadline(deadline: string): string {
 }
 
 export function TaskList({ projectId }: TaskListProps) {
-  const { data: tasks, isPending, isError, error } = useTasks(projectId)
+  const { data: tasks, isPending, isError, error, refetch } = useTasks(projectId)
   const updateMutation = useUpdateTask(projectId)
   const toast = useToast()
 
@@ -127,22 +133,43 @@ export function TaskList({ projectId }: TaskListProps) {
   }
 
   if (isPending) {
-    return <div className="text-muted-foreground py-8">Загрузка задач...</div>
+    return <RegistrySkeleton rows={5} cols={4} />
   }
 
   if (isError) {
+    // Сырая техническая строка не показывается: человеческий заголовок,
+    // детали — в свёрнутом блоке, «Повторить» — для сети/5xx (ТЗ §5.3–5.4).
+    const view = describeApiError(error, "Не удалось загрузить задачи")
     return (
-      <div className="text-destructive py-8">
-        Ошибка загрузки задач: {(error as Error).message}
-      </div>
+      <ErrorState
+        message={view.title}
+        hint={view.hint}
+        detail={view.detail}
+        onRetry={
+          view.canRetry
+            ? () => {
+                void refetch()
+              }
+            : undefined
+        }
+      />
     )
   }
 
   if (!tasks || tasks.length === 0) {
     return (
-      <div className="text-muted-foreground py-8">
-        В проекте пока нет задач. Импортируйте Excel.
-      </div>
+      <EmptyState
+        icon={<ListChecks />}
+        title="Задач пока нет"
+        hint="Импортируйте реестр задач из Excel — разделы, сроки и статусы появятся здесь."
+        action={
+          <Button asChild variant="outline" size="sm">
+            <Link to={`/projects/${projectId}/import`}>
+              Импортировать задачи
+            </Link>
+          </Button>
+        }
+      />
     )
   }
 
@@ -276,9 +303,9 @@ export function TaskList({ projectId }: TaskListProps) {
                         <SelectValue>
                           {task.status ? (
                             <StatusBadge
-                              tone={TASK_STATUS_TONE[task.status]}
-                              icon={STATUS_ICONS[task.status]}
-                              label={TASK_STATUS_LABELS[task.status]}
+                              tone={TASK_STATUS_TONE[task.status] ?? "wait"}
+                              icon={STATUS_ICONS[task.status] ?? <CircleDashed />}
+                              label={TASK_STATUS_LABELS[task.status] ?? task.status}
                             />
                           ) : (
                             <StatusBadge

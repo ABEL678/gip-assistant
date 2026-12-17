@@ -12,9 +12,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { CardSkeleton } from "@/components/CardSkeleton"
+import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { EmptyState } from "@/components/EmptyState"
-import { ErrorState } from "@/components/ErrorState"
+import { RegistryError } from "@/components/RegistryError"
 import { useToast } from "@/components/ToastHost"
+import { useAuth } from "@/auth/AuthContext"
 import {
   usePremises,
   useCreatePremise,
@@ -33,6 +35,7 @@ import {
 } from "@/api/premiseApi"
 import { premiseApi } from "@/api/premiseApi"
 import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
+import { canWrite } from "@/lib/permissions"
 
 const PREMISE_FORM_FIELDS: PremiseFormField[] = [
   "category",
@@ -51,9 +54,13 @@ export function PremisesPage() {
   const { id: projectId } = useParams<{ id: string }>()
   const queryClient = useQueryClient()
   const toast = useToast()
+  const { user } = useAuth()
+  // OBSERVER не видит действий записи (ТЗ §5.4, §6.4, §8.6).
+  const allowWrite = canWrite(user?.role)
 
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<Premise | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<
     Partial<Record<PremiseFormField, string>>
@@ -163,15 +170,18 @@ export function PremisesPage() {
     }
   }
 
-  const handleDelete = async (id: string) => {
-    if (deleteMutation.isPending) return
-    if (!window.confirm("Удалить эту вводную?")) return
+  // Удаление — через Dialog с именем объекта (ТЗ §7.4, Спека §4.6).
+  const confirmDelete = async () => {
+    const target = deleteTarget
+    if (!target || deleteMutation.isPending) return
     try {
-      await deleteMutation.mutateAsync(id)
-      toast.success("Вводная удалена")
-      if (editingId === id) closeForm()
+      await deleteMutation.mutateAsync(target.id)
+      toast.success("Вводная удалена", `«${target.name}»`)
+      if (editingId === target.id) closeForm()
     } catch (err) {
       toast.error("Вводная не удалена", editErrorMessage(err))
+    } finally {
+      setDeleteTarget(null)
     }
   }
 
@@ -207,16 +217,6 @@ export function PremisesPage() {
       }
     : undefined
 
-  const listError = isError ? toApiError(error) : null
-  const errorDetail = listError
-    ? [
-        listError.status ? `Код ${listError.status}` : null,
-        listError.detail,
-      ]
-        .filter(Boolean)
-        .join(": ")
-    : undefined
-
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -242,17 +242,19 @@ export function PremisesPage() {
             ) : null}
           </div>
         </div>
-        <Button onClick={openCreate}>
-          <Plus aria-hidden="true" /> Добавить вводную
-        </Button>
+        {allowWrite ? (
+          <Button onClick={openCreate}>
+            <Plus aria-hidden="true" /> Добавить вводную
+          </Button>
+        ) : null}
       </div>
 
       {isPending ? (
         <CardSkeleton count={6} />
       ) : isError ? (
-        <ErrorState
-          message="Не удалось загрузить вводные"
-          detail={errorDetail}
+        <RegistryError
+          error={error}
+          fallbackTitle="Не удалось загрузить вводные"
           onRetry={() => {
             void refetch()
           }}
@@ -262,7 +264,11 @@ export function PremisesPage() {
           icon={<FileText />}
           title="Вводных пока нет"
           hint="Добавьте договор, ТЗ или исходные данные — по ним система проверит цели проекта."
-          action={<Button onClick={openCreate}>Добавить вводную</Button>}
+          action={
+            allowWrite ? (
+              <Button onClick={openCreate}>Добавить вводную</Button>
+            ) : undefined
+          }
         />
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -270,9 +276,10 @@ export function PremisesPage() {
             <PremiseCard
               key={premise.id}
               premise={premise}
+              canWrite={allowWrite}
               onEdit={openEdit}
-              onDelete={(id) => {
-                void handleDelete(id)
+              onDelete={() => {
+                setDeleteTarget(premise)
               }}
               onAcknowledge={(id) => {
                 void handleAcknowledge(id)
@@ -321,6 +328,23 @@ export function PremisesPage() {
           />
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title={
+          deleteTarget
+            ? `Удалить вводную „${deleteTarget.name}“?`
+            : "Удалить вводную?"
+        }
+        description="Вводная исчезнет из реестра, а зависимые цели перестанут получать её данные. Действие необратимо."
+        pending={deleteMutation.isPending}
+        onConfirm={() => {
+          void confirmDelete()
+        }}
+        onCancel={() => {
+          if (!deleteMutation.isPending) setDeleteTarget(null)
+        }}
+      />
     </div>
   )
 }

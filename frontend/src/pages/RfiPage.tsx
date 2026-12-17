@@ -12,9 +12,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { CardSkeleton } from "@/components/CardSkeleton"
+import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { EmptyState } from "@/components/EmptyState"
-import { ErrorState } from "@/components/ErrorState"
+import { RegistryError } from "@/components/RegistryError"
 import { useToast } from "@/components/ToastHost"
+import { useAuth } from "@/auth/AuthContext"
 import {
   useRfis,
   useRfiProposals,
@@ -39,6 +41,7 @@ import {
   proposalKey,
 } from "@/api/rfiApi"
 import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
+import { canWrite } from "@/lib/permissions"
 
 const RFI_FORM_FIELDS: RfiFormField[] = [
   "title",
@@ -51,9 +54,13 @@ const RFI_FORM_FIELDS: RfiFormField[] = [
 export function RfiPage() {
   const { id: projectId } = useParams<{ id: string }>()
   const toast = useToast()
+  const { user } = useAuth()
+  // OBSERVER не видит действий записи и запуска агента (ТЗ §5.4, §6.6, §8.6).
+  const allowWrite = canWrite(user?.role)
 
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<Rfi | null>(null)
   const [editingProposal, setEditingProposal] = useState<RfiProposal | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<
@@ -272,15 +279,18 @@ export function RfiPage() {
     }
   }
 
-  const handleDelete = async (rfiId: string) => {
-    if (deleteMutation.isPending) return
-    if (!window.confirm("Удалить этот RFI?")) return
+  // Удаление — через Dialog с именем объекта (ТЗ §7.4, Спека §4.6).
+  const confirmDelete = async () => {
+    const target = deleteTarget
+    if (!target || deleteMutation.isPending) return
     try {
-      await deleteMutation.mutateAsync(rfiId)
-      toast.success("RFI удалён")
-      if (editingId === rfiId) closeForm()
+      await deleteMutation.mutateAsync(target.id)
+      toast.success("RFI удалён", `«${target.title}»`)
+      if (editingId === target.id) closeForm()
     } catch (err) {
       toast.error("RFI не удалён", errorMessage(err))
+    } finally {
+      setDeleteTarget(null)
     }
   }
 
@@ -344,23 +354,6 @@ export function RfiPage() {
     void refetchProposals()
   }
 
-  const rfisApiErr = rfisError ? toApiError(rfisErrorObj) : null
-  const rfisErrorDetail = rfisApiErr
-    ? [rfisApiErr.status ? `Код ${rfisApiErr.status}` : null, rfisApiErr.detail]
-        .filter(Boolean)
-        .join(": ")
-    : undefined
-
-  const proposalsApiErr = proposalsError ? toApiError(proposalsErrorObj) : null
-  const proposalsErrorDetail = proposalsApiErr
-    ? [
-        proposalsApiErr.status ? `Код ${proposalsApiErr.status}` : null,
-        proposalsApiErr.detail,
-      ]
-        .filter(Boolean)
-        .join(": ")
-    : undefined
-
   const dialogTitle = editingProposal
     ? "Править предложение RFI"
     : editingId
@@ -398,9 +391,11 @@ export function RfiPage() {
             ) : null}
           </div>
         </div>
-        <Button onClick={openCreate}>
-          <Plus aria-hidden="true" /> Создать RFI
-        </Button>
+        {allowWrite ? (
+          <Button onClick={openCreate}>
+            <Plus aria-hidden="true" /> Создать RFI
+          </Button>
+        ) : null}
       </div>
 
       <div className="space-y-6">
@@ -408,9 +403,9 @@ export function RfiPage() {
         {rfisPending ? (
           <CardSkeleton count={6} />
         ) : rfisError ? (
-          <ErrorState
-            message="Не удалось загрузить RFI"
-            detail={rfisErrorDetail}
+          <RegistryError
+            error={rfisErrorObj}
+            fallbackTitle="Не удалось загрузить RFI"
             onRetry={() => {
               void refetchRfis()
             }}
@@ -420,7 +415,11 @@ export function RfiPage() {
             icon={<MessageSquare />}
             title="RFI пока нет"
             hint="Создайте запрос информации — укажите причину (решение или цель) и срок, либо утвердите предложение системы в блоке ниже."
-            action={<Button onClick={openCreate}>Создать RFI</Button>}
+            action={
+              allowWrite ? (
+                <Button onClick={openCreate}>Создать RFI</Button>
+              ) : undefined
+            }
           />
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -431,9 +430,10 @@ export function RfiPage() {
                 causeLabel={getCauseLabel(rfi)}
                 causeHref={getCauseHref(rfi)}
                 premiseLabels={getPremiseLabels(rfi)}
+                canWrite={allowWrite}
                 onEdit={openEditRfi}
-                onDelete={(id) => {
-                  void handleDelete(id)
+                onDelete={() => {
+                  setDeleteTarget(rfi)
                 }}
                 deleting={
                   deleteMutation.isPending &&
@@ -446,9 +446,9 @@ export function RfiPage() {
 
         {/* Предложено системой — отдельный блок, не смешивается с утверждёнными */}
         {proposalsError ? (
-          <ErrorState
-            message="Не удалось загрузить предложения системы"
-            detail={proposalsErrorDetail}
+          <RegistryError
+            error={proposalsErrorObj}
+            fallbackTitle="Не удалось загрузить предложения системы"
             onRetry={() => {
               void refetchProposals()
             }}
@@ -461,6 +461,7 @@ export function RfiPage() {
             proposals={visibleProposals}
             decisionLabels={decisionLabels}
             goalLabels={goalLabels}
+            canWrite={allowWrite}
             onCreateFromProposal={(proposal) => {
               void handleCreateFromProposal(proposal)
             }}
@@ -477,7 +478,7 @@ export function RfiPage() {
         )}
 
         {/* Агент RFI (6.12e): ручной запуск, просрочка, журнал */}
-        {projectId && <RfiAgentPanel projectId={projectId} />}
+        {projectId && <RfiAgentPanel projectId={projectId} canRun={allowWrite} />}
       </div>
 
       <Dialog
@@ -511,6 +512,23 @@ export function RfiPage() {
           />
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title={
+          deleteTarget
+            ? `Удалить RFI „${deleteTarget.title}“?`
+            : "Удалить RFI?"
+        }
+        description="RFI исчезнет из реестра. Действие необратимо."
+        pending={deleteMutation.isPending}
+        onConfirm={() => {
+          void confirmDelete()
+        }}
+        onCancel={() => {
+          if (!deleteMutation.isPending) setDeleteTarget(null)
+        }}
+      />
     </div>
   )
 }

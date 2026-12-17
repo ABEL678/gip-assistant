@@ -40,6 +40,8 @@ interface RfiCardProps {
   premiseLabels: string[]
   onEdit: (rfi: Rfi) => void
   onDelete: (rfiId: string) => void
+  /** Ролевой гейт: OBSERVER не видит действий записи (ТЗ §5.4, §8.6). */
+  canWrite?: boolean
   /** Идёт удаление этого RFI. */
   deleting?: boolean
 }
@@ -58,6 +60,7 @@ export function RfiCard({
   premiseLabels,
   onEdit,
   onDelete,
+  canWrite = true,
   deleting = false,
 }: RfiCardProps) {
   const { id, title, rfi_due_date, rfi_state, created_at } = rfi
@@ -73,8 +76,8 @@ export function RfiCard({
       <CardHeader className="flex flex-row items-start justify-between gap-3">
         <CardTitle className="flex-1 text-base">{title}</CardTitle>
         <StatusBadge
-          tone={RFI_STATE_TONE[rfi_state]}
-          icon={STATE_ICONS[rfi_state]}
+          tone={RFI_STATE_TONE[rfi_state] ?? "wait"}
+          icon={STATE_ICONS[rfi_state] ?? <CircleDashed />}
           label={RFI_STATE_LABELS[rfi_state] ?? rfi_state}
         />
       </CardHeader>
@@ -147,30 +150,32 @@ export function RfiCard({
         </div>
       </CardContent>
 
-      <CardFooter className="flex-wrap gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={(e) => {
-            e.stopPropagation()
-            onEdit(rfi)
-          }}
-          disabled={deleting}
-        >
-          <Pencil aria-hidden="true" /> Изменить
-        </Button>
-        <Button
-          variant="destructive"
-          size="sm"
-          onClick={(e) => {
-            e.stopPropagation()
-            onDelete(id)
-          }}
-          disabled={deleting}
-        >
-          <Trash2 aria-hidden="true" /> {deleting ? "Удаление…" : "Удалить"}
-        </Button>
-      </CardFooter>
+      {canWrite ? (
+        <CardFooter className="flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={(e) => {
+              e.stopPropagation()
+              onEdit(rfi)
+            }}
+            disabled={deleting}
+          >
+            <Pencil aria-hidden="true" /> Изменить
+          </Button>
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={(e) => {
+              e.stopPropagation()
+              onDelete(id)
+            }}
+            disabled={deleting}
+          >
+            <Trash2 aria-hidden="true" /> {deleting ? "Удаление…" : "Удалить"}
+          </Button>
+        </CardFooter>
+      ) : null}
     </Card>
   )
 }

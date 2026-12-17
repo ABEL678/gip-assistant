@@ -30,12 +30,11 @@ import {
 } from "@/components/ui/table"
 import { StatusBadge, type StatusTone } from "@/components/StatusBadge"
 import { EmptyState } from "@/components/EmptyState"
-import { ErrorState } from "@/components/ErrorState"
+import { RegistryError } from "@/components/RegistryError"
 import { RegistrySkeleton } from "@/components/RegistrySkeleton"
 import { ProjectCreateDialog } from "@/components/ProjectCreateDialog"
 import { useAuth } from "@/auth/AuthContext"
 import { useProjects } from "@/hooks/useProjects"
-import { toApiError } from "@/lib/apiError"
 import { STAGE_TYPE_LABELS } from "@/api/spineDictionary"
 import type { Project } from "@/api/projectsApi"
 import type { StageType } from "@/api/releaseStageApi"
@@ -214,16 +213,6 @@ export function ProjectsPage() {
     navigate(`/projects/${project.id}`)
   }
 
-  const apiErr = isError ? toApiError(error) : null
-  const errorDetail = apiErr
-    ? [
-        apiErr.status ? `Код ${apiErr.status}` : null,
-        apiErr.detail,
-      ]
-        .filter(Boolean)
-        .join(": ")
-    : undefined
-
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -246,9 +235,9 @@ export function ProjectsPage() {
       {isPending ? (
         <RegistrySkeleton rows={6} cols={4} />
       ) : isError ? (
-        <ErrorState
-          message="Не удалось загрузить проекты"
-          detail={errorDetail}
+        <RegistryError
+          error={error}
+          fallbackTitle="Не удалось загрузить проекты"
           onRetry={() => {
             void refetch()
           }}

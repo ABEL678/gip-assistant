@@ -71,6 +71,8 @@ interface GoalCardProps {
   onEdit: (goal: Goal) => void
   onDelete: (id: string) => void
   onValidate?: (goalId: string) => void
+  /** Ролевой гейт: OBSERVER не видит действий записи (ТЗ §5.4, §8.6). */
+  canWrite?: boolean
   /** Цель пришла по ссылке «Проверить вердикт цели» (?goal=<id>). */
   highlighted?: boolean
   /** Результат последней проверки (из ответа POST /goals/{id}/validate). */
@@ -98,6 +100,7 @@ export function GoalCard({
   onEdit,
   onDelete,
   onValidate,
+  canWrite = true,
   highlighted = false,
   validation = null,
   validating = false,
@@ -132,7 +135,8 @@ export function GoalCard({
     }
   }
 
-  const verificationTone = VERIFICATION_STATUS_TONE[verification_status]
+  // Неизвестный код статуса терпим: тон — wait, подпись — сырой код (ТЗ §8.7).
+  const verificationTone = VERIFICATION_STATUS_TONE[verification_status] ?? "wait"
 
   return (
     <Card
@@ -145,8 +149,8 @@ export function GoalCard({
       <CardHeader className="flex flex-row items-start justify-between gap-3">
         <CardTitle className="flex-1 text-base">{formulation}</CardTitle>
         <StatusBadge
-          tone={GOAL_STATE_TONE[state]}
-          icon={STATE_ICONS[state]}
+          tone={GOAL_STATE_TONE[state] ?? "wait"}
+          icon={STATE_ICONS[state] ?? <CircleDashed />}
           label={STATE_LABELS[state] ?? state}
         />
       </CardHeader>
@@ -201,7 +205,7 @@ export function GoalCard({
             </h3>
             <StatusBadge
               tone={verificationTone}
-              icon={VERIFICATION_ICONS[verification_status]}
+              icon={VERIFICATION_ICONS[verification_status] ?? <CircleDashed />}
               label={VERIFICATION_LABELS[verification_status] ?? verification_status}
               title="Статус проверки по данным вводных"
             />
@@ -259,41 +263,44 @@ export function GoalCard({
             </>
           ) : (
             <p className="text-caption text-muted-foreground">
-              {VERIFICATION_HINTS[verification_status]}
+              {VERIFICATION_HINTS[verification_status] ??
+                "Статус проверки не распознан — нажмите «Проверить»."}
             </p>
           )}
         </section>
       </CardContent>
 
-      <CardFooter className="flex-wrap gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            void handleValidate()
-          }}
-          disabled={busy}
-        >
-          <ShieldCheck aria-hidden="true" />
-          {busy ? "Проверка…" : "Проверить"}
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => onEdit(goal)}
-          disabled={deleting}
-        >
-          <Pencil aria-hidden="true" /> Изменить
-        </Button>
-        <Button
-          variant="destructive"
-          size="sm"
-          onClick={() => onDelete(id)}
-          disabled={deleting}
-        >
-          <Trash2 aria-hidden="true" /> {deleting ? "Удаление…" : "Удалить"}
-        </Button>
-      </CardFooter>
+      {canWrite ? (
+        <CardFooter className="flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void handleValidate()
+            }}
+            disabled={busy}
+          >
+            <ShieldCheck aria-hidden="true" />
+            {busy ? "Проверка…" : "Проверить"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => onEdit(goal)}
+            disabled={deleting}
+          >
+            <Pencil aria-hidden="true" /> Изменить
+          </Button>
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={() => onDelete(id)}
+            disabled={deleting}
+          >
+            <Trash2 aria-hidden="true" /> {deleting ? "Удаление…" : "Удалить"}
+          </Button>
+        </CardFooter>
+      ) : null}
     </Card>
   )
 }

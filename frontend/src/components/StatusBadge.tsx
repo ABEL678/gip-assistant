@@ -48,7 +48,8 @@ const toneStyles: Record<StatusTone, { badge: string; icon: string }> = {
 }
 
 export interface StatusBadgeProps {
-  tone: StatusTone
+  /** Тон статуса. Неизвестный/отсутствующий код — fallback на `wait`. */
+  tone?: StatusTone
   icon: ReactNode
   label: string
   className?: string
@@ -63,12 +64,16 @@ export function StatusBadge({
   className,
   title,
 }: StatusBadgeProps) {
-  const styles = toneStyles[tone]
+  // Неизвестный код статуса не должен ронять экран (ТЗ §8.7): тон и подпись
+  // терпимы к значению, которого нет в словаре тонов.
+  const resolvedTone: StatusTone =
+    tone && tone in toneStyles ? tone : "wait"
+  const styles = toneStyles[resolvedTone]
 
   return (
     <span
       data-slot="status-badge"
-      data-tone={tone}
+      data-tone={resolvedTone}
       title={title}
       className={cn(
         "inline-flex h-5 w-fit shrink-0 items-center justify-center gap-1 rounded-pill px-2 py-0.5 text-caption whitespace-nowrap",

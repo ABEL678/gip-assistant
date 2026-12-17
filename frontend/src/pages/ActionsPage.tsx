@@ -12,9 +12,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { CardSkeleton } from "@/components/CardSkeleton"
+import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { EmptyState } from "@/components/EmptyState"
-import { ErrorState } from "@/components/ErrorState"
+import { RegistryError } from "@/components/RegistryError"
 import { useToast } from "@/components/ToastHost"
+import { useAuth } from "@/auth/AuthContext"
 import {
   useActions,
   useCreateAction,
@@ -29,6 +31,7 @@ import {
   type ActionUpdate,
 } from "@/api/actionApi"
 import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
+import { canWrite } from "@/lib/permissions"
 
 const ACTION_FORM_FIELDS: ActionFormField[] = [
   "formulation",
@@ -43,9 +46,13 @@ export function ActionsPage() {
   const [searchParams] = useSearchParams()
   const taskFilter = searchParams.get("task")
   const toast = useToast()
+  const { user } = useAuth()
+  // OBSERVER не видит действий записи (ТЗ §5.4, §6.6, §8.6).
+  const allowWrite = canWrite(user?.role)
 
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<Action | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<
     Partial<Record<ActionFormField, string>>
@@ -161,30 +168,23 @@ export function ActionsPage() {
     }
   }
 
-  const handleDelete = async (actionId: string) => {
-    if (deleteMutation.isPending) return
-    if (!window.confirm("Удалить это действие?")) return
+  // Удаление — через Dialog с именем объекта (ТЗ §7.4, Спека §4.6).
+  const confirmDelete = async () => {
+    const target = deleteTarget
+    if (!target || deleteMutation.isPending) return
     try {
-      await deleteMutation.mutateAsync(actionId)
-      toast.success("Действие удалено")
-      if (editingId === actionId) closeForm()
+      await deleteMutation.mutateAsync(target.id)
+      toast.success("Действие удалено", `«${target.formulation}»`)
+      if (editingId === target.id) closeForm()
     } catch (err) {
       toast.error("Действие не удалено", errorMessage(err))
+    } finally {
+      setDeleteTarget(null)
     }
   }
 
   const editingAction = editingId
     ? rows.find((action) => action.id === editingId)
-    : undefined
-
-  const listError = isError ? toApiError(error) : null
-  const errorDetail = listError
-    ? [
-        listError.status ? `Код ${listError.status}` : null,
-        listError.detail,
-      ]
-        .filter(Boolean)
-        .join(": ")
     : undefined
 
   return (
@@ -212,17 +212,19 @@ export function ActionsPage() {
             ) : null}
           </div>
         </div>
-        <Button onClick={openCreate}>
-          <Plus aria-hidden="true" /> Добавить действие
-        </Button>
+        {allowWrite ? (
+          <Button onClick={openCreate}>
+            <Plus aria-hidden="true" /> Добавить действие
+          </Button>
+        ) : null}
       </div>
 
       {isPending ? (
         <CardSkeleton count={6} />
       ) : isError ? (
-        <ErrorState
-          message="Не удалось загрузить действия"
-          detail={errorDetail}
+        <RegistryError
+          error={error}
+          fallbackTitle="Не удалось загрузить действия"
           onRetry={() => {
             void refetch()
           }}
@@ -236,7 +238,11 @@ export function ActionsPage() {
               ? "По выбранной задаче действий нет — добавьте действие или откройте общий реестр."
               : "Добавьте действие — что нужно сделать, какой результат измерить и к какому сроку."
           }
-          action={<Button onClick={openCreate}>Добавить действие</Button>}
+          action={
+            allowWrite ? (
+              <Button onClick={openCreate}>Добавить действие</Button>
+            ) : undefined
+          }
         />
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -244,9 +250,10 @@ export function ActionsPage() {
             <ActionCard
               key={action.id}
               action={action}
+              canWrite={allowWrite}
               onEdit={openEdit}
-              onDelete={(id) => {
-                void handleDelete(id)
+              onDelete={() => {
+                setDeleteTarget(action)
               }}
               deleting={
                 deleteMutation.isPending &&
@@ -289,6 +296,23 @@ export function ActionsPage() {
           />
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title={
+          deleteTarget
+            ? `Удалить действие „${deleteTarget.formulation}“?`
+            : "Удалить действие?"
+        }
+        description="Действие исчезнет из реестра; вернуть его будет нельзя."
+        pending={deleteMutation.isPending}
+        onConfirm={() => {
+          void confirmDelete()
+        }}
+        onCancel={() => {
+          if (!deleteMutation.isPending) setDeleteTarget(null)
+        }}
+      />
     </div>
   )
 }

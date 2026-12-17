@@ -12,9 +12,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { CardSkeleton } from "@/components/CardSkeleton"
+import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { EmptyState } from "@/components/EmptyState"
-import { ErrorState } from "@/components/ErrorState"
+import { RegistryError } from "@/components/RegistryError"
 import { useToast } from "@/components/ToastHost"
+import { useAuth } from "@/auth/AuthContext"
 import {
   useGoals,
   useGoalProposals,
@@ -40,6 +42,7 @@ import {
   goalApi,
 } from "@/api/goalApi"
 import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
+import { canWrite } from "@/lib/permissions"
 
 const GOAL_FORM_FIELDS: GoalFormField[] = [
   "formulation",
@@ -58,6 +61,9 @@ export function GoalsPage() {
   const { id: projectId } = useParams<{ id: string }>()
   const queryClient = useQueryClient()
   const toast = useToast()
+  const { user } = useAuth()
+  // OBSERVER не видит действий записи (ТЗ §5.4, §6.4, §8.6).
+  const allowWrite = canWrite(user?.role)
   // Ссылка «Проверить вердикт цели» ведёт прямо к конкретной цели:
   // /projects/:id/goals?goal=<id> — скролл к карточке и подсветка.
   const [searchParams] = useSearchParams()
@@ -65,6 +71,7 @@ export function GoalsPage() {
 
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<Goal | null>(null)
   const [editingProposal, setEditingProposal] = useState<GoalProposal | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<
@@ -223,15 +230,18 @@ export function GoalsPage() {
     }
   }
 
-  const handleDelete = async (id: string) => {
-    if (deleteMutation.isPending) return
-    if (!window.confirm("Удалить эту цель?")) return
+  // Удаление — через Dialog с именем объекта (ТЗ §7.4, Спека §4.6).
+  const confirmDelete = async () => {
+    const target = deleteTarget
+    if (!target || deleteMutation.isPending) return
     try {
-      await deleteMutation.mutateAsync(id)
-      toast.success("Цель удалена")
-      if (editingId === id) closeForm()
+      await deleteMutation.mutateAsync(target.id)
+      toast.success("Цель удалена", `«${target.formulation}»`)
+      if (editingId === target.id) closeForm()
     } catch (err) {
       toast.error("Цель не удалена", errorMessage(err))
+    } finally {
+      setDeleteTarget(null)
     }
   }
 
@@ -297,26 +307,6 @@ export function GoalsPage() {
         }
       : undefined
 
-  const goalsApiErr = goalsError ? toApiError(goalsErrorObj) : null
-  const goalsErrorDetail = goalsApiErr
-    ? [
-        goalsApiErr.status ? `Код ${goalsApiErr.status}` : null,
-        goalsApiErr.detail,
-      ]
-        .filter(Boolean)
-        .join(": ")
-    : undefined
-
-  const proposalsApiErr = proposalsError ? toApiError(proposalsErrorObj) : null
-  const proposalsErrorDetail = proposalsApiErr
-    ? [
-        proposalsApiErr.status ? `Код ${proposalsApiErr.status}` : null,
-        proposalsApiErr.detail,
-      ]
-        .filter(Boolean)
-        .join(": ")
-    : undefined
-
   const dialogTitle = editingProposal
     ? "Править предложение"
     : editingId
@@ -354,9 +344,11 @@ export function GoalsPage() {
             ) : null}
           </div>
         </div>
-        <Button onClick={openCreate}>
-          <Plus aria-hidden="true" /> Создать цель
-        </Button>
+        {allowWrite ? (
+          <Button onClick={openCreate}>
+            <Plus aria-hidden="true" /> Создать цель
+          </Button>
+        ) : null}
       </div>
 
       <div className="space-y-6">
@@ -364,9 +356,9 @@ export function GoalsPage() {
         {goalsPending ? (
           <CardSkeleton count={6} />
         ) : goalsError ? (
-          <ErrorState
-            message="Не удалось загрузить цели"
-            detail={goalsErrorDetail}
+          <RegistryError
+            error={goalsErrorObj}
+            fallbackTitle="Не удалось загрузить цели"
             onRetry={() => {
               void refetchGoals()
             }}
@@ -376,7 +368,11 @@ export function GoalsPage() {
             icon={<Lightbulb />}
             title="Целей пока нет"
             hint="Создайте цель вручную или утвердите предложение системы в блоке ниже."
-            action={<Button onClick={openCreate}>Создать цель</Button>}
+            action={
+              allowWrite ? (
+                <Button onClick={openCreate}>Создать цель</Button>
+              ) : undefined
+            }
           />
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -389,9 +385,10 @@ export function GoalsPage() {
                     (pid) => premiseNameMap.get(pid) ?? "Вводная",
                   ) ?? []
                 }
+                canWrite={allowWrite}
                 onEdit={openEditGoal}
-                onDelete={(id) => {
-                  void handleDelete(id)
+                onDelete={() => {
+                  setDeleteTarget(goal)
                 }}
                 onValidate={(goalId) => {
                   void handleValidate(goalId)
@@ -413,9 +410,9 @@ export function GoalsPage() {
 
         {/* Предложено системой — отдельный блок, не смешивается с утверждёнными */}
         {proposalsError ? (
-          <ErrorState
-            message="Не удалось загрузить предложения системы"
-            detail={proposalsErrorDetail}
+          <RegistryError
+            error={proposalsErrorObj}
+            fallbackTitle="Не удалось загрузить предложения системы"
             onRetry={() => {
               void refetchProposals()
             }}
@@ -426,6 +423,7 @@ export function GoalsPage() {
           <GoalProposalList
             proposals={proposals ?? []}
             premiseNames={premiseNameMap}
+            canWrite={allowWrite}
             onApprove={(data) => {
               void handleApprove(data)
             }}
@@ -473,6 +471,23 @@ export function GoalsPage() {
           />
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title={
+          deleteTarget
+            ? `Удалить цель „${deleteTarget.formulation}“?`
+            : "Удалить цель?"
+        }
+        description="Цель исчезнет из реестра вместе с результатами проверки. Действие необратимо."
+        pending={deleteMutation.isPending}
+        onConfirm={() => {
+          void confirmDelete()
+        }}
+        onCancel={() => {
+          if (!deleteMutation.isPending) setDeleteTarget(null)
+        }}
+      />
     </div>
   )
 }

@@ -32,6 +32,8 @@ interface RfiProposalListProps {
   onReject: (proposal: RfiProposal) => void
   /** «Править»: открывает форму с подставленными полями предложения. */
   onEdit: (proposal: RfiProposal) => void
+  /** Ролевой гейт: OBSERVER не видит утверждения/эскалации/правки/отклонения. */
+  canWrite?: boolean
   /** Идёт утверждение/эскалация — блокируем повторные действия. */
   approving: boolean
   /** Идёт обновление списка предложений. */
@@ -50,6 +52,7 @@ export function RfiProposalList({
   onRefresh,
   onReject,
   onEdit,
+  canWrite = true,
   approving,
   refreshing = false,
   rejectedKeys = [],
@@ -141,7 +144,8 @@ export function RfiProposalList({
                       {proposal.formulation}
                     </h3>
 
-                    <div className="space-y-1.5 rounded-md bg-surface-sunken px-3 py-2 text-caption text-muted-foreground">
+                    {/* muted на sunken даёт 4,27:1 — ниже 4,5:1 (ТЗ §8.1.1). */}
+                    <div className="space-y-1.5 rounded-md bg-surface-sunken px-3 py-2 text-caption text-foreground">
                       <p className="font-medium text-foreground">
                         Основание предложения
                       </p>
@@ -206,43 +210,45 @@ export function RfiProposalList({
                       ) : null}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      {isCreate ? (
+                    {canWrite ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {isCreate ? (
+                          <Button
+                            size="sm"
+                            onClick={() => onCreateFromProposal(proposal)}
+                            disabled={approving || cannotCreate}
+                          >
+                            <Check aria-hidden="true" />
+                            {approving ? "Утверждаю…" : "Утвердить"}
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            onClick={() => onEscalate(proposal)}
+                            disabled={approving || cannotEscalate}
+                          >
+                            <ArrowUp aria-hidden="true" />
+                            {approving ? "Эскалирую…" : "Эскалировать"}
+                          </Button>
+                        )}
                         <Button
+                          variant="outline"
                           size="sm"
-                          onClick={() => onCreateFromProposal(proposal)}
-                          disabled={approving || cannotCreate}
+                          disabled={approving}
+                          onClick={() => onEdit(proposal)}
                         >
-                          <Check aria-hidden="true" />
-                          {approving ? "Утверждаю…" : "Утвердить"}
+                          <Pencil aria-hidden="true" /> Править
                         </Button>
-                      ) : (
                         <Button
+                          variant="ghost"
                           size="sm"
-                          onClick={() => onEscalate(proposal)}
-                          disabled={approving || cannotEscalate}
+                          disabled={approving}
+                          onClick={() => onReject(proposal)}
                         >
-                          <ArrowUp aria-hidden="true" />
-                          {approving ? "Эскалирую…" : "Эскалировать"}
+                          <X aria-hidden="true" /> Отклонить
                         </Button>
-                      )}
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={approving}
-                        onClick={() => onEdit(proposal)}
-                      >
-                        <Pencil aria-hidden="true" /> Править
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={approving}
-                        onClick={() => onReject(proposal)}
-                      >
-                        <X aria-hidden="true" /> Отклонить
-                      </Button>
-                    </div>
+                      </div>
+                    ) : null}
 
                     {isCreate && cannotCreate ? (
                       <p className="text-caption text-status-attention-on">
@@ -282,14 +288,14 @@ export function RfiProposalList({
                         icon={<X />}
                         label="Отклонено"
                       />
-                      <span className="text-caption text-muted-foreground">
+                      <span className="text-caption text-status-closed-on">
                         {RULE_LABELS[proposal.rule] ?? proposal.rule}
                       </span>
                     </div>
-                    <p className="text-sm text-muted-foreground">
+                    <p className="text-sm text-status-closed-on">
                       {proposal.formulation}
                     </p>
-                    <p className="text-caption text-muted-foreground">
+                    <p className="text-caption text-status-closed-on">
                       Отклонено вами: RFI из предложения не будет создан.
                       Отметка действует до обновления данных страницы —
                       сервер отклонение не сохраняет.

@@ -37,6 +37,8 @@ import { RFI_STATE_TONE } from "@/lib/statusTones"
 
 interface RfiAgentPanelProps {
   projectId: string
+  /** Ролевой гейт: ручной запуск агента — не OBSERVER (ТЗ §6.6, §8.6). */
+  canRun?: boolean
 }
 
 const RFI_STATE_ICONS: Record<RfiState, ReactNode> = {
@@ -104,8 +106,8 @@ function OverdueRow({ rfi }: { rfi: RfiOverdueProjection }) {
         </span>
         {rfi.rfi_state ? (
           <StatusBadge
-            tone={RFI_STATE_TONE[rfi.rfi_state]}
-            icon={RFI_STATE_ICONS[rfi.rfi_state]}
+            tone={RFI_STATE_TONE[rfi.rfi_state] ?? "wait"}
+            icon={RFI_STATE_ICONS[rfi.rfi_state] ?? <CircleDashed />}
             label={RFI_STATE_LABELS[rfi.rfi_state] ?? rfi.rfi_state}
           />
         ) : null}
@@ -138,7 +140,7 @@ function LogRow({ entry }: { entry: AgentLogEntry }) {
   )
 }
 
-export function RfiAgentPanel({ projectId }: RfiAgentPanelProps) {
+export function RfiAgentPanel({ projectId, canRun = true }: RfiAgentPanelProps) {
   const {
     data: overdue,
     isPending: overduePending,
@@ -183,23 +185,27 @@ export function RfiAgentPanel({ projectId }: RfiAgentPanelProps) {
             <Bot aria-hidden="true" className="size-5" /> Агент RFI
           </h2>
           <p className="text-caption text-muted-foreground">
-            Автономия агента: {allowed.join(", ")}. Запуск — только вручную
-            (планировщика нет).
+            Автономия агента: {allowed.join(", ")}.{" "}
+            {canRun
+              ? "Запуск — только вручную (планировщика нет)."
+              : "Запуск доступен ГИП, руководителю группы, руководителю организации и администратору."}
           </p>
         </div>
-        <Button
-          onClick={() => {
-            void handleRun()
-          }}
-          disabled={runMutation.isPending || !projectId}
-        >
-          {runMutation.isPending ? (
-            <Loader2 aria-hidden="true" className="animate-spin" />
-          ) : (
-            <Play aria-hidden="true" />
-          )}
-          {runMutation.isPending ? "Запуск…" : "Запустить агент"}
-        </Button>
+        {canRun ? (
+          <Button
+            onClick={() => {
+              void handleRun()
+            }}
+            disabled={runMutation.isPending || !projectId}
+          >
+            {runMutation.isPending ? (
+              <Loader2 aria-hidden="true" className="animate-spin" />
+            ) : (
+              <Play aria-hidden="true" />
+            )}
+            {runMutation.isPending ? "Запуск…" : "Запустить агент"}
+          </Button>
+        ) : null}
       </div>
 
       {lastRun ? (

@@ -24,6 +24,8 @@ interface GoalProposalListProps {
   onRefresh: () => void
   /** Локально отклонённые предложения: остаются в списке приглушёнными, цель не создаётся. */
   rejectedIds?: string[]
+  /** Ролевой гейт: OBSERVER не видит действий утверждения/правки/отклонения. */
+  canWrite?: boolean
   /** Идёт утверждение — блокируем повторные действия. */
   approving?: boolean
   /** Идёт обновление списка предложений. */
@@ -73,6 +75,7 @@ export function GoalProposalList({
   onEdit,
   onRefresh,
   rejectedIds = [],
+  canWrite = true,
   approving = false,
   refreshing = false,
 }: GoalProposalListProps) {
@@ -150,7 +153,8 @@ export function GoalProposalList({
 
                     <h3 className="text-base font-medium">{formulation}</h3>
 
-                    <div className="space-y-1.5 rounded-md bg-surface-sunken px-3 py-2 text-caption text-muted-foreground">
+                    {/* muted на sunken даёт 4,27:1 — ниже 4,5:1 (ТЗ §8.1.1). */}
+                    <div className="space-y-1.5 rounded-md bg-surface-sunken px-3 py-2 text-caption text-foreground">
                       <p className="font-medium text-foreground">
                         Основание предложения
                       </p>
@@ -212,39 +216,41 @@ export function GoalProposalList({
                       ) : null}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        size="sm"
-                        disabled={approving}
-                        onClick={() =>
-                          onApprove({
-                            formulation,
-                            deadline: deadline || null,
-                            priority: priority ?? null,
-                            premise_ids,
-                          })
-                        }
-                      >
-                        <Check aria-hidden="true" />
-                        {approving ? "Утверждаю…" : "Утвердить"}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={approving}
-                        onClick={() => onEdit(proposal)}
-                      >
-                        <Pencil aria-hidden="true" /> Править
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={approving}
-                        onClick={() => onReject(id)}
-                      >
-                        <X aria-hidden="true" /> Отклонить
-                      </Button>
-                    </div>
+                    {canWrite ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          size="sm"
+                          disabled={approving}
+                          onClick={() =>
+                            onApprove({
+                              formulation,
+                              deadline: deadline || null,
+                              priority: priority ?? null,
+                              premise_ids,
+                            })
+                          }
+                        >
+                          <Check aria-hidden="true" />
+                          {approving ? "Утверждаю…" : "Утвердить"}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={approving}
+                          onClick={() => onEdit(proposal)}
+                        >
+                          <Pencil aria-hidden="true" /> Править
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={approving}
+                          onClick={() => onReject(id)}
+                        >
+                          <X aria-hidden="true" /> Отклонить
+                        </Button>
+                      </div>
+                    ) : null}
                   </article>
                 </li>
               )
@@ -274,14 +280,14 @@ export function GoalProposalList({
                         icon={<X />}
                         label="Отклонено"
                       />
-                      <span className="text-caption text-muted-foreground">
+                      <span className="text-caption text-status-closed-on">
                         {RULE_LABELS[proposal.rule] ?? proposal.rule}
                       </span>
                     </div>
-                    <p className="text-sm text-muted-foreground">
+                    <p className="text-sm text-status-closed-on">
                       {proposal.formulation}
                     </p>
-                    <p className="text-caption text-muted-foreground">
+                    <p className="text-caption text-status-closed-on">
                       Отклонено вами: цель из предложения не будет создана.
                       Отметка действует до обновления данных страницы —
                       сервер отклонение не сохраняет.

@@ -66,6 +66,58 @@ function extractFields(detail: unknown): ApiFieldError[] {
     .filter((issue) => issue.field !== "" || issue.message !== "")
 }
 
+/**
+ * Представление ошибки запроса для экрана/блока (ТЗ §5.3–5.4, Спека §10).
+ *
+ * 403 → «Нет доступа» (текст роли/операции — в диагностике), 404 → «Объект
+ * не найден»; для 403/404 «Повторить» не предлагается. Остальное — заданный
+ * экраном человеческий заголовок + кнопка повтора.
+ */
+export interface ApiErrorView {
+  /** Человеческий заголовок состояния. */
+  title: string
+  /** Пояснение под заголовком (для 403 — текст роли/операции из `detail`). */
+  hint?: string
+  /** Техническая диагностика `Код N: detail` — для свёрнутого блока. */
+  detail?: string
+  /** Можно ли предлагать «Повторить» (для 403/404 — нет). */
+  canRetry: boolean
+  /** 404: экран предлагает выход на реестр проектов. */
+  isNotFound: boolean
+}
+
+export function describeApiError(
+  error: unknown,
+  fallbackTitle: string,
+): ApiErrorView {
+  const apiErr = toApiError(error)
+  const detail =
+    [apiErr.status ? `Код ${apiErr.status}` : null, apiErr.detail]
+      .filter(Boolean)
+      .join(": ") || undefined
+
+  if (apiErr.status === 403) {
+    // ТЗ §5.4: блок «Нет доступа» с текстом роли/операции из detail — на виду,
+    // а не только в свёрнутой диагностике.
+    return {
+      title: "Нет доступа",
+      hint: apiErr.detail ?? undefined,
+      detail: "Код 403",
+      canRetry: false,
+      isNotFound: false,
+    }
+  }
+  if (apiErr.status === 404) {
+    return {
+      title: "Объект не найден",
+      detail,
+      canRetry: false,
+      isNotFound: true,
+    }
+  }
+  return { title: fallbackTitle, detail, canRetry: true, isNotFound: false }
+}
+
 export function toApiError(error: unknown): ApiError {
   if (!axios.isAxiosError(error)) {
     return { status: null, detail: null, fields: [] }

@@ -1,11 +1,31 @@
-import { type Goal, type GoalState, type VerificationStatus } from "@/api/goalApi"
-import { type ValidationResult } from "@/api/goalApi"
-import { goalApi } from "@/api/goalApi"
+import { useState, type ReactNode } from "react"
+import { Link } from "react-router-dom"
+import {
+  type Goal,
+  type GoalState,
+  type VerificationStatus,
+  type ValidationResult,
+  goalApi,
+} from "@/api/goalApi"
 import { Card, CardHeader, CardContent, CardFooter, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { ChevronDown, Pencil, Trash2, ShieldCheck } from "lucide-react"
-import { useState } from "react"
+import { StatusBadge } from "@/components/StatusBadge"
+import { useToast } from "@/components/ToastHost"
+import { toApiError } from "@/lib/apiError"
+import { GOAL_STATE_TONE, VERIFICATION_STATUS_TONE } from "@/lib/statusTones"
+import { cn } from "@/lib/utils"
+import {
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  Clock,
+  LoaderCircle,
+  Pencil,
+  ShieldCheck,
+  Trash2,
+  TriangleAlert,
+} from "lucide-react"
 
 const STATE_LABELS: Record<GoalState, string> = {
   plan: "В плане",
@@ -14,11 +34,11 @@ const STATE_LABELS: Record<GoalState, string> = {
   cancelled: "Отменена",
 }
 
-const STATE_BADGE: Record<GoalState, "default" | "secondary" | "destructive" | "outline"> = {
-  plan: "default",
-  in_progress: "secondary",
-  achieved: "outline",
-  cancelled: "destructive",
+const STATE_ICONS: Record<GoalState, ReactNode> = {
+  plan: <Clock />,
+  in_progress: <LoaderCircle />,
+  achieved: <CircleCheck />,
+  cancelled: <CircleX />,
 }
 
 const VERIFICATION_LABELS: Record<VerificationStatus, string> = {
@@ -29,12 +49,20 @@ const VERIFICATION_LABELS: Record<VerificationStatus, string> = {
   changed_silently: "Изменено молча",
 }
 
-const VERIFICATION_BADGE: Record<VerificationStatus, "default" | "secondary" | "destructive" | "outline"> = {
-  confirmed: "default",
-  requires_check: "secondary",
-  no_data: "outline",
-  not_confirmed: "destructive",
-  changed_silently: "destructive",
+const VERIFICATION_ICONS: Record<VerificationStatus, ReactNode> = {
+  confirmed: <CircleCheck />,
+  requires_check: <Clock />,
+  no_data: <CircleDashed />,
+  not_confirmed: <CircleX />,
+  changed_silently: <TriangleAlert />,
+}
+
+const VERIFICATION_HINTS: Record<VerificationStatus, string> = {
+  confirmed: "Цель подтверждена данными вводных.",
+  requires_check: "Нажмите «Проверить», чтобы получить доказательства и противоречия.",
+  no_data: "Для проверки не хватает данных вводных — нужен RFI.",
+  not_confirmed: "Данные вводных не подтверждают цель — нажмите «Проверить» для разбора.",
+  changed_silently: "Вводная изменена молча — подтвердите изменение или проверьте цель заново.",
 }
 
 interface GoalCardProps {
@@ -45,6 +73,23 @@ interface GoalCardProps {
   onValidate?: (goalId: string) => void
   /** Цель пришла по ссылке «Проверить вердикт цели» (?goal=<id>). */
   highlighted?: boolean
+  /** Результат последней проверки (из ответа POST /goals/{id}/validate). */
+  validation?: ValidationResult | null
+  /** Идёт проверка этой цели. */
+  validating?: boolean
+  /** Идёт удаление этой цели. */
+  deleting?: boolean
+}
+
+function formatEvidenceValue(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "нет данных"
+  if (typeof value === "string") return value
+  if (typeof value === "number" || typeof value === "boolean") return String(value)
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return String(value)
+  }
 }
 
 export function GoalCard({
@@ -54,55 +99,72 @@ export function GoalCard({
   onDelete,
   onValidate,
   highlighted = false,
+  validation = null,
+  validating = false,
+  deleting = false,
 }: GoalCardProps) {
   const { id, formulation, deadline, priority, state, premise_ids, verification_status } = goal
-  const [evidence, setEvidence] = useState<ValidationResult | null>(null)
-  const [showEvidence, setShowEvidence] = useState(false)
-  const [validating, setValidating] = useState(false)
+  const toast = useToast()
+  const [localEvidence, setLocalEvidence] = useState<ValidationResult | null>(null)
+  const [localValidating, setLocalValidating] = useState(false)
+
+  const evidence = validation ?? localEvidence
+  const busy = validating || localValidating
 
   const handleValidate = async () => {
+    if (busy) return
     if (onValidate) {
       onValidate(id)
       return
     }
-    setValidating(true)
+    setLocalValidating(true)
     try {
       const result = await goalApi.validateGoal(id)
-      setEvidence(result)
-      setShowEvidence(true)
+      setLocalEvidence(result)
+    } catch (err) {
+      const apiErr = toApiError(err)
+      toast.error(
+        "Не удалось проверить цель",
+        apiErr.detail ?? "Повторите попытку позже",
+      )
     } finally {
-      setValidating(false)
+      setLocalValidating(false)
     }
   }
+
+  const verificationTone = VERIFICATION_STATUS_TONE[verification_status]
 
   return (
     <Card
       id={`goal-${id}`}
-      className={`hover:shadow-md transition-shadow${
-        highlighted ? " ring-2 ring-primary ring-offset-2" : ""
-      }`}
+      className={cn(
+        "transition-shadow hover:shadow-2 focus-within:shadow-ring",
+        highlighted && "ring-2 ring-primary",
+      )}
     >
       <CardHeader className="flex flex-row items-start justify-between gap-3">
-        <CardTitle className="text-base flex-1">{formulation}</CardTitle>
-        <div className="flex gap-1">
-          <Badge variant={STATE_BADGE[state] ?? "default"}>
-            {STATE_LABELS[state]}
-          </Badge>
-          <Badge variant={VERIFICATION_BADGE[verification_status] ?? "outline"}>
-            {VERIFICATION_LABELS[verification_status]}
-          </Badge>
-        </div>
+        <CardTitle className="flex-1 text-base">{formulation}</CardTitle>
+        <StatusBadge
+          tone={GOAL_STATE_TONE[state]}
+          icon={STATE_ICONS[state]}
+          label={STATE_LABELS[state] ?? state}
+        />
       </CardHeader>
 
-      <CardContent className="space-y-2 text-sm">
-        {deadline && (
-          <p className="text-muted-foreground">Срок: {deadline}</p>
-        )}
-        {priority !== null && (
-          <p className="text-muted-foreground">Приоритет: {priority}</p>
-        )}
+      <CardContent className="space-y-3 text-sm">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+          <dt className="text-muted-foreground">Срок</dt>
+          <dd className={cn(!deadline && "text-muted-foreground")}>
+            {deadline || "нет данных"}
+          </dd>
+          <dt className="text-muted-foreground">Приоритет</dt>
+          <dd className={cn(priority === null && "text-muted-foreground")}>
+            {priority !== null ? priority : "нет данных"}
+          </dd>
+        </dl>
+
         {premiseNames.length > 0 && (
-          <div className="flex flex-wrap gap-1 mt-2">
+          <div className="flex flex-wrap gap-1">
             {premiseNames.slice(0, 3).map((name) => (
               <Badge key={name} variant="outline" className="text-xs">
                 {name}
@@ -115,86 +177,121 @@ export function GoalCard({
             )}
           </div>
         )}
+
+        {verification_status === "no_data" && (
+          <p className="flex flex-wrap items-center gap-1 text-caption text-muted-foreground">
+            <CircleDashed aria-hidden="true" className="size-3.5" />
+            <span>Данных для проверки нет —</span>
+            <Link
+              to={`/projects/${goal.project_id}/rfis`}
+              className="rounded-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:shadow-ring"
+            >
+              нужен RFI
+            </Link>
+          </p>
+        )}
+
+        <section
+          aria-label="Проверка цели"
+          className="space-y-2 rounded-md border border-line p-3"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-caption font-medium text-muted-foreground">
+              Проверка
+            </h3>
+            <StatusBadge
+              tone={verificationTone}
+              icon={VERIFICATION_ICONS[verification_status]}
+              label={VERIFICATION_LABELS[verification_status] ?? verification_status}
+              title="Статус проверки по данным вводных"
+            />
+          </div>
+
+          {evidence ? (
+            <>
+              {evidence.evidence.length > 0 ? (
+                <div className="space-y-1">
+                  <p className="text-caption font-medium text-status-done-on">
+                    Доказательства
+                  </p>
+                  <ul className="space-y-1 pl-4 text-caption text-muted-foreground">
+                    {evidence.evidence.map((ev, index) => (
+                      <li key={`${ev.premise_id}-${ev.field}-${index}`}>
+                        {ev.field}: {formatEvidenceValue(ev.value)} —{" "}
+                        <Badge variant="secondary">
+                          {ev.owner ? `владелец: ${ev.owner}` : "владелец: нет данных"}
+                        </Badge>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <p className="text-caption text-muted-foreground">
+                  Доказательств не найдено.
+                </p>
+              )}
+
+              {evidence.missing.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-caption font-medium text-status-review-on">
+                    Не подтверждено
+                  </p>
+                  <ul className="space-y-0.5 pl-4 text-caption text-muted-foreground">
+                    {evidence.missing.map((item, index) => (
+                      <li key={`${item}-${index}`}>– {item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {evidence.contradictions.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-caption font-medium text-status-attention-on">
+                    Противоречия
+                  </p>
+                  <ul className="space-y-0.5 pl-4 text-caption text-muted-foreground">
+                    {evidence.contradictions.map((item, index) => (
+                      <li key={`${item}-${index}`}>– {item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="text-caption text-muted-foreground">
+              {VERIFICATION_HINTS[verification_status]}
+            </p>
+          )}
+        </section>
       </CardContent>
 
-      {showEvidence && evidence && (
-        <div className="px-6 pb-2 space-y-2 border-t pt-2">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-muted-foreground">Результат проверки:</p>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-5 px-1 text-xs"
-              onClick={() => setShowEvidence(false)}
-            >
-              <ChevronDown className="h-3 w-3" />
-            </Button>
-          </div>
-          {evidence.evidence.length > 0 && (
-            <div>
-              <p className="text-xs font-medium">Доказательства:</p>
-              {evidence.evidence.map((ev, i) => (
-                <div key={i} className="text-xs text-muted-foreground ml-2">
-                  {ev.field}: {String(ev.value)}{" "}
-                  <Badge variant="secondary" className="text-[9px]">{ev.owner}</Badge>
-                </div>
-              ))}
-            </div>
-          )}
-          {evidence.missing.length > 0 && (
-            <div>
-              <p className="text-xs font-medium text-amber-600">Не подтверждено:</p>
-              {evidence.missing.map((m, i) => (
-                <p key={i} className="text-xs text-muted-foreground ml-2">– {m}</p>
-              ))}
-            </div>
-          )}
-          {evidence.contradictions.length > 0 && (
-            <div>
-              <p className="text-xs font-medium text-destructive">Противоречия:</p>
-              {evidence.contradictions.map((c, i) => (
-                <p key={i} className="text-xs text-muted-foreground ml-2">– {c}</p>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      <CardFooter className="gap-2">
+      <CardFooter className="flex-wrap gap-2">
         <Button
           variant="outline"
           size="sm"
-          onClick={handleValidate}
-          disabled={validating}
-          className="h-7 text-xs"
+          onClick={() => {
+            void handleValidate()
+          }}
+          disabled={busy}
         >
-          {validating ? (
-            "Проверка..."
-          ) : (
-            <>
-              <ShieldCheck className="h-3 w-3 mr-1" /> Проверить
-            </>
-          )}
+          <ShieldCheck aria-hidden="true" />
+          {busy ? "Проверка…" : "Проверить"}
         </Button>
         <Button
           variant="outline"
           size="sm"
-          onClick={(e) => {
-            e.stopPropagation()
-            onEdit(goal)
-          }}
+          onClick={() => onEdit(goal)}
+          disabled={deleting}
         >
-          <Pencil className="h-4 w-4 mr-1" /> Изменить
+          <Pencil aria-hidden="true" /> Изменить
         </Button>
         <Button
           variant="destructive"
           size="sm"
-          onClick={(e) => {
-            e.stopPropagation()
-            onDelete(id)
-          }}
+          onClick={() => onDelete(id)}
+          disabled={deleting}
         >
-          <Trash2 className="h-4 w-4 mr-1" /> Удалить
+          <Trash2 aria-hidden="true" /> {deleting ? "Удаление…" : "Удалить"}
         </Button>
       </CardFooter>
     </Card>

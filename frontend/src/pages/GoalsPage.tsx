@@ -1,16 +1,20 @@
 import { useState, useEffect } from "react"
 import { useParams, Link, useSearchParams } from "react-router-dom"
-import { ArrowLeft, Plus } from "lucide-react"
-import { useQuery } from "@tanstack/react-query"
+import { ArrowLeft, Lightbulb, Plus } from "lucide-react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { projectsApi } from "@/api/projectsApi"
-import { Button } from "@/components/ui/button"
-import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { CardSkeleton } from "@/components/CardSkeleton"
+import { EmptyState } from "@/components/EmptyState"
+import { ErrorState } from "@/components/ErrorState"
+import { useToast } from "@/components/ToastHost"
 import {
   useGoals,
   useGoalProposals,
@@ -21,16 +25,39 @@ import {
 } from "@/hooks/useGoals"
 import { usePremises } from "@/hooks/usePremises"
 import { GoalCard } from "@/components/GoalCard"
-import { GoalForm } from "@/components/GoalForm"
+import { GoalForm, type GoalFormField } from "@/components/GoalForm"
 import { GoalProposalList } from "@/components/GoalProposalList"
 import { SimilarityMatrixPanel } from "@/components/SimilarityMatrixPanel"
 import { ProtocolSummaryPanel } from "@/components/ProtocolSummaryPanel"
-import { type GoalProposalApprove, type GoalProposal } from "@/api/goalApi"
-import { type GoalCreate, type GoalUpdate } from "@/api/goalApi"
-import { goalApi } from "@/api/goalApi"
+import {
+  type Goal,
+  type GoalProposalApprove,
+  type GoalProposal,
+  type GoalCreate,
+  type GoalUpdate,
+  type ValidationResult,
+  type VerificationStatus,
+  goalApi,
+} from "@/api/goalApi"
+import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
+
+const GOAL_FORM_FIELDS: GoalFormField[] = [
+  "formulation",
+  "deadline",
+  "priority",
+  "state",
+  "premise_ids",
+  "field_schema",
+]
+
+type GoalFormInitialData = GoalUpdate & {
+  verification_status?: VerificationStatus
+}
 
 export function GoalsPage() {
   const { id: projectId } = useParams<{ id: string }>()
+  const queryClient = useQueryClient()
+  const toast = useToast()
   // Ссылка «Проверить вердикт цели» ведёт прямо к конкретной цели:
   // /projects/:id/goals?goal=<id> — скролл к карточке и подсветка.
   const [searchParams] = useSearchParams()
@@ -38,10 +65,30 @@ export function GoalsPage() {
 
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [editingProposal, setEditingProposal] = useState<GoalProposal | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<
+    Partial<Record<GoalFormField, string>>
+  >({})
+  const [saving, setSaving] = useState(false)
+  const [rejectedIds, setRejectedIds] = useState<string[]>([])
+  const [validations, setValidations] = useState<Record<string, ValidationResult>>({})
 
-  const { data: goals, isLoading: goalsLoading, isError: goalsError } = useGoals(projectId!)
-  const { data: proposals, isLoading: proposalsLoading, refetch } = useGoalProposals(projectId!)
+  const {
+    data: goals,
+    isPending: goalsPending,
+    isError: goalsError,
+    error: goalsErrorObj,
+    refetch: refetchGoals,
+  } = useGoals(projectId!)
+  const {
+    data: proposals,
+    isPending: proposalsPending,
+    isError: proposalsError,
+    error: proposalsErrorObj,
+    refetch: refetchProposals,
+    isFetching: proposalsFetching,
+  } = useGoalProposals(projectId!)
   const { data: allPremises } = usePremises(projectId!)
   const { data: project } = useQuery({
     queryKey: ["project", projectId],
@@ -53,6 +100,9 @@ export function GoalsPage() {
   const approveMutation = useApproveProposal(projectId!)
   const validateMutation = useValidateGoal()
 
+  const rows = goals ?? []
+  const count = rows.length
+
   // Скролл к цели, на которую ведёт ссылка из предложения RFI
   useEffect(() => {
     if (!focusedGoalId || !goals?.length) return
@@ -62,161 +112,364 @@ export function GoalsPage() {
 
   // Build premise name map from all project premises
   const premiseNameMap = new Map<string, string>()
-  allPremises?.forEach((p) => {
-    premiseNameMap.set(p.id, p.name)
+  allPremises?.forEach((premise) => {
+    premiseNameMap.set(premise.id, premise.name)
   })
 
-  const handleCreate = (data: GoalCreate | GoalUpdate) => {
-    if (editingId) {
-      // Update existing goal
-      goalApi.updateGoal(editingId, data as GoalUpdate).then(() => {
-        setEditingId(null)
-        setShowForm(false)
-      }).catch((err: Error) => setError(err.message))
-    } else {
-      createMutation.mutate(data as never, {
-        onError: (err: Error) => setError(err.message),
-        onSuccess: () => setShowForm(false),
-      })
-    }
+  const resetFormState = () => {
+    setFormError(null)
+    setFieldErrors({})
   }
 
-  const handleDelete = (id: string) => {
-    if (window.confirm("Удалить эту цель?")) {
-      deleteMutation.mutate(id)
-    }
-  }
-
-  const handleApprove = (data: GoalProposalApprove) => {
-    approveMutation.mutate(data as never, {
-      onError: (err: Error) => setError(err.message),
-    })
-  }
-
-  const handleReject = (_premiseId: string) => {
-    // Remove from local list only (not saved)
-  }
-
-  const handleEditProposal = (proposal: GoalProposal) => {
-    setEditingId(proposal.premise.id)
+  const openCreate = () => {
+    setEditingId(null)
+    setEditingProposal(null)
+    resetFormState()
     setShowForm(true)
   }
 
-  const handleValidate = (goalId: string) => {
-    validateMutation.mutate(goalId, {
-      onError: (err: Error) => setError(err.message),
-    })
+  const openEditGoal = (goal: Goal) => {
+    setEditingId(goal.id)
+    setEditingProposal(null)
+    resetFormState()
+    setShowForm(true)
   }
 
-  if (goalsLoading || proposalsLoading) {
-    return <div className="text-muted-foreground">Загрузка...</div>
+  const openEditProposal = (proposal: GoalProposal) => {
+    setEditingProposal(proposal)
+    setEditingId(null)
+    resetFormState()
+    setShowForm(true)
   }
 
-  if (goalsError) {
-    return (
-      <Alert variant="destructive">
-        <AlertDescription>Ошибка загрузки целей</AlertDescription>
-      </Alert>
+  const closeForm = () => {
+    setShowForm(false)
+    setEditingId(null)
+    setEditingProposal(null)
+    resetFormState()
+  }
+
+  const errorMessage = (err: unknown): string => {
+    const apiErr = toApiError(err)
+    if (apiErr.detail) return apiErr.detail
+    if (apiErr.status === 403) return API_ERROR_MESSAGES.forbidden
+    if (apiErr.status === 404) return API_ERROR_MESSAGES.notFound
+    return API_ERROR_MESSAGES.unknown
+  }
+
+  const applyFormError = (err: unknown) => {
+    const apiErr = toApiError(err)
+
+    if (apiErr.status === 422) {
+      const next: Partial<Record<GoalFormField, string>> = {}
+      const unknown: string[] = []
+      for (const issue of apiErr.fields) {
+        if (GOAL_FORM_FIELDS.includes(issue.field as GoalFormField)) {
+          next[issue.field as GoalFormField] =
+            issue.message || "Проверьте значение поля"
+        } else if (issue.message) {
+          unknown.push(issue.message)
+        }
+      }
+      setFieldErrors(next)
+      const message = API_ERROR_MESSAGES.validation
+      setFormError(
+        unknown.length > 0 ? `${message}: ${unknown.join("; ")}` : message,
+      )
+      toast.error("Цель не сохранена", message)
+      return
+    }
+
+    const message = errorMessage(err)
+    setFormError(message)
+    toast.error("Цель не сохранена", message)
+  }
+
+  const handleSubmit = async (data: GoalCreate | GoalUpdate) => {
+    if (saving) return
+    setSaving(true)
+    setFormError(null)
+    setFieldErrors({})
+
+    try {
+      if (editingProposal) {
+        // «Править» у предложения: правки утверждаются как цель from-proposal.
+        const payload: GoalProposalApprove = {
+          formulation: data.formulation?.trim() || editingProposal.formulation,
+          deadline: data.deadline ?? null,
+          priority: data.priority ?? null,
+          premise_ids: data.premise_ids ?? editingProposal.premise_ids,
+        }
+        const created = await approveMutation.mutateAsync(payload)
+        toast.success(
+          "Цель утверждена из предложения",
+          `«${created.formulation}» добавлена в реестр`,
+        )
+      } else if (editingId) {
+        // PATCH цели; список реестра обновляем инвалидацией.
+        const updated = await goalApi.updateGoal(editingId, data as GoalUpdate)
+        await queryClient.invalidateQueries({ queryKey: ["goals", projectId] })
+        await queryClient.invalidateQueries({ queryKey: ["goal", editingId] })
+        toast.success("Цель обновлена", `«${updated.formulation}»`)
+      } else {
+        const created = await createMutation.mutateAsync(data as GoalCreate)
+        toast.success("Цель создана", `«${created.formulation}»`)
+      }
+      closeForm()
+    } catch (err) {
+      applyFormError(err)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleDelete = async (id: string) => {
+    if (deleteMutation.isPending) return
+    if (!window.confirm("Удалить эту цель?")) return
+    try {
+      await deleteMutation.mutateAsync(id)
+      toast.success("Цель удалена")
+      if (editingId === id) closeForm()
+    } catch (err) {
+      toast.error("Цель не удалена", errorMessage(err))
+    }
+  }
+
+  const handleApprove = async (data: GoalProposalApprove) => {
+    if (approveMutation.isPending) return
+    try {
+      const created = await approveMutation.mutateAsync(data)
+      toast.success(
+        "Цель утверждена",
+        `«${created.formulation}» добавлена в реестр`,
+      )
+    } catch (err) {
+      toast.error("Предложение не утверждено", errorMessage(err))
+    }
+  }
+
+  // Отклонение не удаляет запись: предложение остаётся в списке приглушённым.
+  // Сервер отклонение не хранит — отметка живёт до обновления данных страницы.
+  const handleReject = (proposalId: string) => {
+    setRejectedIds((prev) =>
+      prev.includes(proposalId) ? prev : [...prev, proposalId],
+    )
+    toast.success(
+      "Предложение отклонено",
+      "Цель не создана; запись осталась в списке до обновления данных",
     )
   }
 
+  const handleValidate = async (goalId: string) => {
+    if (validateMutation.isPending) return
+    try {
+      const result = await validateMutation.mutateAsync(goalId)
+      setValidations((prev) => ({ ...prev, [goalId]: result }))
+      toast.success("Проверка выполнена", "Статус цели обновлён по данным вводных")
+    } catch (err) {
+      toast.error("Не удалось проверить цель", errorMessage(err))
+    }
+  }
+
+  const editingGoal = editingId
+    ? rows.find((goal) => goal.id === editingId)
+    : undefined
+  const editingGoalSchema = editingGoal
+    ? (editingGoal as Goal & { field_schema?: Record<string, unknown> }).field_schema
+    : undefined
+
+  const formInitialData: GoalFormInitialData | undefined = editingProposal
+    ? {
+        formulation: editingProposal.formulation,
+        deadline: editingProposal.deadline,
+        priority: editingProposal.priority,
+        premise_ids: editingProposal.premise_ids,
+      }
+    : editingGoal
+      ? {
+          formulation: editingGoal.formulation,
+          deadline: editingGoal.deadline,
+          priority: editingGoal.priority,
+          state: editingGoal.state,
+          premise_ids: editingGoal.premise_ids,
+          field_schema: editingGoalSchema,
+          verification_status: editingGoal.verification_status,
+        }
+      : undefined
+
+  const goalsApiErr = goalsError ? toApiError(goalsErrorObj) : null
+  const goalsErrorDetail = goalsApiErr
+    ? [
+        goalsApiErr.status ? `Код ${goalsApiErr.status}` : null,
+        goalsApiErr.detail,
+      ]
+        .filter(Boolean)
+        .join(": ")
+    : undefined
+
+  const proposalsApiErr = proposalsError ? toApiError(proposalsErrorObj) : null
+  const proposalsErrorDetail = proposalsApiErr
+    ? [
+        proposalsApiErr.status ? `Код ${proposalsApiErr.status}` : null,
+        proposalsApiErr.detail,
+      ]
+        .filter(Boolean)
+        .join(": ")
+    : undefined
+
+  const dialogTitle = editingProposal
+    ? "Править предложение"
+    : editingId
+      ? "Редактировать цель"
+      : "Создать цель"
+
+  const dialogDescription = editingProposal
+    ? "Поля подставлены из предложения системы. Сохранение утвердит предложение как цель."
+    : editingId
+      ? "Измените поля цели и сохраните."
+      : "Заполните поля цели. Обязательна формулировка."
+
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center gap-4">
-        <Link to={`/projects/${projectId}`}>
-          <Button variant="ghost" size="icon">
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
-        <div className="flex-1">
-          <h1 className="text-2xl font-bold">
-            Цели{project ? ` — ${project.name}` : ""}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Управление целями проекта
-          </p>
+    <div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Link
+            to={`/projects/${projectId}`}
+            aria-label="Назад к проекту"
+            className={buttonVariants({ variant: "ghost", size: "icon" })}
+          >
+            <ArrowLeft aria-hidden="true" />
+          </Link>
+          <div className="flex items-baseline gap-2">
+            <h1 className="text-display">
+              Цели{project ? ` — ${project.name}` : ""}
+            </h1>
+            {!goalsPending && !goalsError ? (
+              <span
+                className="text-body tabular-nums text-muted-foreground"
+                aria-label={`Всего целей: ${count}`}
+              >
+                {count}
+              </span>
+            ) : null}
+          </div>
         </div>
-        <Button onClick={() => setShowForm(true)}>
-          <Plus className="h-4 w-4 mr-2" /> Добавить цель
+        <Button onClick={openCreate}>
+          <Plus aria-hidden="true" /> Создать цель
         </Button>
       </div>
 
-      {error && (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
+      <div className="space-y-6">
+        {/* Утверждённые цели — реестр карточками */}
+        {goalsPending ? (
+          <CardSkeleton count={6} />
+        ) : goalsError ? (
+          <ErrorState
+            message="Не удалось загрузить цели"
+            detail={goalsErrorDetail}
+            onRetry={() => {
+              void refetchGoals()
+            }}
+          />
+        ) : count === 0 ? (
+          <EmptyState
+            icon={<Lightbulb />}
+            title="Целей пока нет"
+            hint="Создайте цель вручную или утвердите предложение системы в блоке ниже."
+            action={<Button onClick={openCreate}>Создать цель</Button>}
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {rows.map((goal) => (
+              <GoalCard
+                key={goal.id}
+                goal={goal}
+                premiseNames={
+                  goal.premise_ids?.map(
+                    (pid) => premiseNameMap.get(pid) ?? "Вводная",
+                  ) ?? []
+                }
+                onEdit={openEditGoal}
+                onDelete={(id) => {
+                  void handleDelete(id)
+                }}
+                onValidate={(goalId) => {
+                  void handleValidate(goalId)
+                }}
+                highlighted={goal.id === focusedGoalId}
+                validation={validations[goal.id] ?? null}
+                validating={
+                  validateMutation.isPending &&
+                  validateMutation.variables === goal.id
+                }
+                deleting={
+                  deleteMutation.isPending &&
+                  deleteMutation.variables === goal.id
+                }
+              />
+            ))}
+          </div>
+        )}
 
-      {/* Proposed Goals */}
-      <div className="border rounded-lg p-4">
-        <GoalProposalList
-          proposals={proposals ?? []}
-          premiseNames={premiseNameMap}
-          onApprove={handleApprove}
-          onReject={handleReject}
-          onEdit={handleEditProposal}
-          onRefresh={() => refetch()}
-        />
-      </div>
+        {/* Предложено системой — отдельный блок, не смешивается с утверждёнными */}
+        {proposalsError ? (
+          <ErrorState
+            message="Не удалось загрузить предложения системы"
+            detail={proposalsErrorDetail}
+            onRetry={() => {
+              void refetchProposals()
+            }}
+          />
+        ) : proposalsPending ? (
+          <CardSkeleton count={2} />
+        ) : (
+          <GoalProposalList
+            proposals={proposals ?? []}
+            premiseNames={premiseNameMap}
+            onApprove={(data) => {
+              void handleApprove(data)
+            }}
+            onReject={handleReject}
+            onEdit={openEditProposal}
+            onRefresh={() => {
+              void refetchProposals()
+            }}
+            rejectedIds={rejectedIds}
+            approving={approveMutation.isPending}
+            refreshing={proposalsFetching}
+          />
+        )}
 
-      {/* Similarity Matrix */}
-      <div className="border rounded-lg p-4">
+        {/* Similarity Matrix */}
         <SimilarityMatrixPanel projectId={projectId!} />
+
+        {/* Protocol 3 runs */}
+        <ProtocolSummaryPanel projectId={projectId!} />
       </div>
 
-      {/* Protocol 3 runs */}
-      <ProtocolSummaryPanel projectId={projectId!} />
-
-      {/* Empty state */}
-      {!goalsLoading && !goalsError && goals && goals.length === 0 && (
-        <div className="text-center py-12 text-muted-foreground">
-          Пока нет целей
-        </div>
-      )}
-
-      {/* Grid */}
-      {!goalsLoading && !goalsError && goals && goals.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {goals.map((goal) => (
-            <GoalCard
-              key={goal.id}
-              goal={goal}
-              premiseNames={goal.premise_ids?.map((pid) => premiseNameMap.get(pid) ?? "Вводная") ?? []}
-              onEdit={(g) => {
-                setEditingId(g.id)
-                setShowForm(true)
-              }}
-              onDelete={handleDelete}
-              onValidate={handleValidate}
-              highlighted={goal.id === focusedGoalId}
-            />
-          ))}
-        </div>
-      )}
-
-      {/* Form Modal */}
-      <Dialog open={showForm} onOpenChange={(open) => {
-        if (!open) {
-          setShowForm(false)
-          setEditingId(null)
-        }
-      }}>
-        <DialogContent className="max-w-lg">
+      <Dialog
+        open={showForm}
+        onOpenChange={(open) => {
+          if (open) return
+          if (saving) return
+          closeForm()
+        }}
+      >
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>
-              {editingId ? "Редактировать цель" : "Добавить цель"}
-            </DialogTitle>
+            <DialogTitle>{dialogTitle}</DialogTitle>
+            <DialogDescription>{dialogDescription}</DialogDescription>
           </DialogHeader>
           <GoalForm
-            initialData={editingId ? (goals?.find((g) => g.id === editingId)) as GoalUpdate : undefined}
+            key={editingProposal ? `proposal-${editingProposal.id}` : editingId ?? "new"}
+            initialData={formInitialData}
             premiseNames={premiseNameMap}
-            onSubmit={handleCreate}
-            onCancel={() => {
-              setShowForm(false)
-              setEditingId(null)
-            }}
-            submitLabel="Сохранить"
+            onSubmit={handleSubmit}
+            onCancel={closeForm}
+            submitLabel={editingProposal ? "Утвердить цель" : "Сохранить"}
+            submitting={saving}
+            serverError={formError}
+            fieldErrors={fieldErrors}
           />
         </DialogContent>
       </Dialog>

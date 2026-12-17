@@ -1,30 +1,66 @@
 import { useState } from "react"
 import { useParams, Link } from "react-router-dom"
-import { ArrowLeft, Plus } from "lucide-react"
-import { useQuery } from "@tanstack/react-query"
+import { ArrowLeft, FileText, Plus } from "lucide-react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { projectsApi } from "@/api/projectsApi"
-import { Button } from "@/components/ui/button"
-import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { usePremises, useCreatePremise, useDeletePremise, useAcknowledgePremise } from "@/hooks/usePremises"
+import { CardSkeleton } from "@/components/CardSkeleton"
+import { EmptyState } from "@/components/EmptyState"
+import { ErrorState } from "@/components/ErrorState"
+import { useToast } from "@/components/ToastHost"
+import {
+  usePremises,
+  useCreatePremise,
+  useDeletePremise,
+  useAcknowledgePremise,
+} from "@/hooks/usePremises"
 import { PremiseCard } from "@/components/PremiseCard"
-import { PremiseForm } from "@/components/PremiseForm"
-import { type PremiseCreate, type PremiseUpdate } from "@/api/premiseApi"
+import {
+  PremiseForm,
+  type PremiseFormField,
+} from "@/components/PremiseForm"
+import {
+  type Premise,
+  type PremiseCreate,
+  type PremiseUpdate,
+} from "@/api/premiseApi"
 import { premiseApi } from "@/api/premiseApi"
+import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
+
+const PREMISE_FORM_FIELDS: PremiseFormField[] = [
+  "category",
+  "name",
+  "source",
+  "date",
+  "actual",
+  "mandatory",
+  "link",
+  "valid_until",
+  "data",
+  "field_schema",
+]
 
 export function PremisesPage() {
   const { id: projectId } = useParams<{ id: string }>()
+  const queryClient = useQueryClient()
+  const toast = useToast()
 
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<
+    Partial<Record<PremiseFormField, string>>
+  >({})
+  const [saving, setSaving] = useState(false)
 
-  const { data, isLoading, isError } = usePremises(projectId!)
+  const { data, isPending, isError, error, refetch } = usePremises(projectId!)
   const { data: project } = useQuery({
     queryKey: ["project", projectId],
     queryFn: () => projectsApi.getById(projectId!),
@@ -34,120 +70,254 @@ export function PremisesPage() {
   const deleteMutation = useDeletePremise(projectId!)
   const acknowledgeMutation = useAcknowledgePremise(projectId!)
 
-  const handleCreate = (data: PremiseCreate | PremiseUpdate) => {
-    if (editingId) {
-      // Update existing premise
-      premiseApi.updatePremise(editingId, data as PremiseUpdate).then(() => {
-        setEditingId(null)
-        setShowForm(false)
-      }).catch((err: Error) => setError(err.message))
-    } else {
-      createMutation.mutate(data as never, {
-        onError: (err: Error) => setError(err.message),
-        onSuccess: () => setShowForm(false),
-      })
+  const rows = data ?? []
+  const count = rows.length
+
+  const resetFormState = () => {
+    setFormError(null)
+    setFieldErrors({})
+  }
+
+  const openCreate = () => {
+    setEditingId(null)
+    resetFormState()
+    setShowForm(true)
+  }
+
+  const openEdit = (premise: Premise) => {
+    setEditingId(premise.id)
+    resetFormState()
+    setShowForm(true)
+  }
+
+  const closeForm = () => {
+    setShowForm(false)
+    setEditingId(null)
+    resetFormState()
+  }
+
+  const editErrorMessage = (err: unknown): string => {
+    const apiErr = toApiError(err)
+    if (apiErr.detail) return apiErr.detail
+    if (apiErr.status === 403) return API_ERROR_MESSAGES.forbidden
+    if (apiErr.status === 404) return API_ERROR_MESSAGES.notFound
+    return API_ERROR_MESSAGES.unknown
+  }
+
+  const applyFormError = (err: unknown) => {
+    const apiErr = toApiError(err)
+
+    if (apiErr.status === 422) {
+      const next: Partial<Record<PremiseFormField, string>> = {}
+      const unknown: string[] = []
+      for (const issue of apiErr.fields) {
+        if (PREMISE_FORM_FIELDS.includes(issue.field as PremiseFormField)) {
+          next[issue.field as PremiseFormField] =
+            issue.message || "Проверьте значение поля"
+        } else if (issue.message) {
+          unknown.push(issue.message)
+        }
+      }
+      setFieldErrors(next)
+      const message = API_ERROR_MESSAGES.validation
+      setFormError(
+        unknown.length > 0 ? `${message}: ${unknown.join("; ")}` : message,
+      )
+      toast.error("Вводная не сохранена", message)
+      return
+    }
+
+    const message = editErrorMessage(err)
+    setFormError(message)
+    toast.error("Вводная не сохранена", message)
+  }
+
+  const handleSubmit = async (payload: PremiseCreate | PremiseUpdate) => {
+    if (saving) return
+    setSaving(true)
+    setFormError(null)
+    setFieldErrors({})
+
+    try {
+      if (editingId) {
+        // PATCH вводной; список реестра обновляем инвалидацией (хук обновления
+        // инвалидирует только карточку, поэтому реестр — здесь).
+        const updated = await premiseApi.updatePremise(
+          editingId,
+          payload as PremiseUpdate,
+        )
+        await queryClient.invalidateQueries({ queryKey: ["premises", projectId] })
+        await queryClient.invalidateQueries({ queryKey: ["premise", editingId] })
+        toast.success("Вводная обновлена", `«${updated.name}»`)
+      } else {
+        const created = await createMutation.mutateAsync(
+          payload as PremiseCreate,
+        )
+        toast.success("Вводная создана", `«${created.name}»`)
+      }
+      closeForm()
+    } catch (err) {
+      applyFormError(err)
+    } finally {
+      setSaving(false)
     }
   }
 
-  const handleDelete = (id: string) => {
-    if (window.confirm("Удалить эту вводную?")) {
-      deleteMutation.mutate(id)
+  const handleDelete = async (id: string) => {
+    if (deleteMutation.isPending) return
+    if (!window.confirm("Удалить эту вводную?")) return
+    try {
+      await deleteMutation.mutateAsync(id)
+      toast.success("Вводная удалена")
+      if (editingId === id) closeForm()
+    } catch (err) {
+      toast.error("Вводная не удалена", editErrorMessage(err))
     }
   }
 
   // Ознакомление с изменением: notified=true, цели выходят из «изменено молча».
-  const handleAcknowledge = (id: string) => {
-    acknowledgeMutation.mutate(id, {
-      onError: (err: Error) => setError(err.message),
-    })
+  const handleAcknowledge = async (id: string) => {
+    if (acknowledgeMutation.isPending) return
+    try {
+      await acknowledgeMutation.mutateAsync(id)
+      toast.success(
+        "Изменение подтверждено",
+        "Зависимые цели выйдут из состояния «изменено молча»",
+      )
+    } catch (err) {
+      toast.error("Не удалось подтвердить изменение", editErrorMessage(err))
+    }
   }
 
-  if (isLoading) {
-    return <div className="text-muted-foreground">Загрузка...</div>
-  }
+  const editingPremise = editingId
+    ? rows.find((premise) => premise.id === editingId)
+    : undefined
+  const formInitialData: PremiseUpdate | undefined = editingPremise
+    ? {
+        category: editingPremise.category,
+        name: editingPremise.name,
+        source: editingPremise.source,
+        date: editingPremise.date,
+        actual: editingPremise.actual,
+        mandatory: editingPremise.mandatory,
+        link: editingPremise.link,
+        valid_until: editingPremise.valid_until,
+        data: editingPremise.data,
+        field_schema: editingPremise.schema,
+      }
+    : undefined
 
-  if (isError) {
-    return (
-      <Alert variant="destructive">
-        <AlertDescription>Ошибка загрузки</AlertDescription>
-      </Alert>
-    )
-  }
+  const listError = isError ? toApiError(error) : null
+  const errorDetail = listError
+    ? [
+        listError.status ? `Код ${listError.status}` : null,
+        listError.detail,
+      ]
+        .filter(Boolean)
+        .join(": ")
+    : undefined
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center gap-4">
-        <Link to={`/projects/${projectId}`}>
-          <Button variant="ghost" size="icon">
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
-        <div className="flex-1">
-          <h1 className="text-2xl font-bold">
-            Вводные{project ? ` — ${project.name}` : ""}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Управление вводными проекта
-          </p>
+    <div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Link
+            to={`/projects/${projectId}`}
+            aria-label="Назад к проекту"
+            className={buttonVariants({ variant: "ghost", size: "icon" })}
+          >
+            <ArrowLeft aria-hidden="true" />
+          </Link>
+          <div className="flex items-baseline gap-2">
+            <h1 className="text-display">
+              Вводные{project ? ` — ${project.name}` : ""}
+            </h1>
+            {!isPending && !isError ? (
+              <span
+                className="text-body tabular-nums text-muted-foreground"
+                aria-label={`Всего вводных: ${count}`}
+              >
+                {count}
+              </span>
+            ) : null}
+          </div>
         </div>
-        <Button onClick={() => setShowForm(true)}>
-          <Plus className="h-4 w-4 mr-2" /> Добавить вводную
+        <Button onClick={openCreate}>
+          <Plus aria-hidden="true" /> Добавить вводную
         </Button>
       </div>
 
-      {error && (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
-
-      {/* Empty state */}
-      {!isLoading && !isError && data && data.length === 0 && (
-        <div className="text-center py-12 text-muted-foreground">
-          Пока нет вводных
-        </div>
-      )}
-
-      {/* Grid */}
-      {!isLoading && !isError && data && data.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {data.map((premise) => (
+      {isPending ? (
+        <CardSkeleton count={6} />
+      ) : isError ? (
+        <ErrorState
+          message="Не удалось загрузить вводные"
+          detail={errorDetail}
+          onRetry={() => {
+            void refetch()
+          }}
+        />
+      ) : count === 0 ? (
+        <EmptyState
+          icon={<FileText />}
+          title="Вводных пока нет"
+          hint="Добавьте договор, ТЗ или исходные данные — по ним система проверит цели проекта."
+          action={<Button onClick={openCreate}>Добавить вводную</Button>}
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {rows.map((premise) => (
             <PremiseCard
               key={premise.id}
               premise={premise}
-              onEdit={(p) => {
-                setEditingId(p.id)
-                setShowForm(true)
+              onEdit={openEdit}
+              onDelete={(id) => {
+                void handleDelete(id)
               }}
-              onDelete={handleDelete}
-              onAcknowledge={handleAcknowledge}
+              onAcknowledge={(id) => {
+                void handleAcknowledge(id)
+              }}
+              acknowledging={
+                acknowledgeMutation.isPending &&
+                acknowledgeMutation.variables === premise.id
+              }
+              deleting={
+                deleteMutation.isPending &&
+                deleteMutation.variables === premise.id
+              }
             />
           ))}
         </div>
       )}
 
-      {/* Form Modal */}
-      <Dialog open={showForm} onOpenChange={(open) => {
-        if (!open) {
-          setShowForm(false)
-          setEditingId(null)
-        }
-      }}>
-        <DialogContent className="max-w-lg">
+      <Dialog
+        open={showForm}
+        onOpenChange={(open) => {
+          if (open) return
+          if (saving) return
+          closeForm()
+        }}
+      >
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>
               {editingId ? "Редактировать вводную" : "Добавить вводную"}
             </DialogTitle>
+            <DialogDescription>
+              {editingId
+                ? "Измените поля вводной и сохраните."
+                : "Заполните поля вводной. Обязательны категория и название."}
+            </DialogDescription>
           </DialogHeader>
           <PremiseForm
-            initialData={editingId ? (data?.find((p) => p.id === editingId)) as PremiseUpdate : undefined}
-            onSubmit={handleCreate}
-            onCancel={() => {
-              setShowForm(false)
-              setEditingId(null)
-            }}
+            key={editingId ?? "new"}
+            initialData={formInitialData}
+            onSubmit={handleSubmit}
+            onCancel={closeForm}
             submitLabel="Сохранить"
+            submitting={saving}
+            serverError={formError}
+            fieldErrors={fieldErrors}
           />
         </DialogContent>
       </Dialog>

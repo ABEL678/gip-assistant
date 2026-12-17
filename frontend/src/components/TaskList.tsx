@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import {
   Table,
   TableBody,
@@ -16,13 +16,24 @@ import {
 } from "@/components/ui/select"
 import { Input } from "@/components/ui/input"
 import { useTasks, useUpdateTask } from "@/hooks/useTasks"
+import { StatusBadge } from "@/components/StatusBadge"
+import { useToast } from "@/components/ToastHost"
+import { toApiError } from "@/lib/apiError"
+import { TASK_STATUS_TONE } from "@/lib/statusTones"
 import {
   TASK_STATUS_LABELS,
-  TASK_STATUS_COLORS,
   type Task,
   type TaskStatus,
 } from "@/api/tasksApi"
-import { Search } from "lucide-react"
+import {
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  Eye,
+  LoaderCircle,
+  Search,
+  TriangleAlert,
+} from "lucide-react"
 
 interface TaskListProps {
   projectId: string
@@ -37,15 +48,30 @@ const STATUSES: TaskStatus[] = [
   "CANCELLED",
 ]
 
+/** Иконка статуса задаёт смысл помимо цвета (ТЗ §8.1.2, Спека §4.5). */
+const STATUS_ICONS: Record<TaskStatus, ReactNode> = {
+  NOT_STARTED: <CircleDashed />,
+  IN_PROGRESS: <LoaderCircle />,
+  REVIEW: <Eye />,
+  REWORK: <TriangleAlert />,
+  DONE: <CircleCheck />,
+  CANCELLED: <CircleX />,
+}
+
 function isOverdue(task: Task): boolean {
   if (!task.deadline) return false
   if (task.status === "DONE" || task.status === "CANCELLED") return false
   return new Date(task.deadline) < new Date()
 }
 
+function formatDeadline(deadline: string): string {
+  return new Date(deadline).toLocaleDateString("ru-RU")
+}
+
 export function TaskList({ projectId }: TaskListProps) {
   const { data: tasks, isPending, isError, error } = useTasks(projectId)
   const updateMutation = useUpdateTask(projectId)
+  const toast = useToast()
 
   const [statusFilter, setStatusFilter] = useState<string>("all")
   const [sectionFilter, setSectionFilter] = useState<string>("all")
@@ -83,12 +109,26 @@ export function TaskList({ projectId }: TaskListProps) {
   }, [tasks])
 
   const handleStatusChange = (taskId: string, newStatus: TaskStatus) => {
-    updateMutation.mutate({ taskId, payload: { status: newStatus } })
+    updateMutation.mutate(
+      { taskId, payload: { status: newStatus } },
+      {
+        onSuccess: () => {
+          toast.success("Статус задачи обновлён")
+        },
+        onError: (err) => {
+          const apiErr = toApiError(err)
+          toast.error(
+            "Не удалось обновить статус задачи",
+            apiErr.detail ?? "Повторите попытку позже",
+          )
+        },
+      },
+    )
   }
 
   if (isPending) {
-  return <div className="text-muted-foreground py-8">Загрузка задач...</div>
-}
+    return <div className="text-muted-foreground py-8">Загрузка задач...</div>
+  }
 
   if (isError) {
     return (
@@ -112,19 +152,25 @@ export function TaskList({ projectId }: TaskListProps) {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <div className="p-3 border rounded-md">
           <div className="text-xs text-muted-foreground">Всего</div>
-          <div className="text-2xl font-semibold">{stats.total}</div>
+          <div className="text-2xl font-semibold tabular-nums">{stats.total}</div>
         </div>
         <div className="p-3 border rounded-md">
           <div className="text-xs text-muted-foreground">Просрочено</div>
-          <div className="text-2xl font-semibold text-destructive">{stats.overdue}</div>
+          <div className="text-2xl font-semibold tabular-nums text-status-attention">
+            {stats.overdue}
+          </div>
         </div>
         <div className="p-3 border rounded-md">
           <div className="text-xs text-muted-foreground">В работе</div>
-          <div className="text-2xl font-semibold text-blue-600">{stats.in_progress}</div>
+          <div className="text-2xl font-semibold tabular-nums text-status-progress">
+            {stats.in_progress}
+          </div>
         </div>
         <div className="p-3 border rounded-md">
           <div className="text-xs text-muted-foreground">Готово</div>
-          <div className="text-2xl font-semibold text-green-600">{stats.done}</div>
+          <div className="text-2xl font-semibold tabular-nums text-status-done">
+            {stats.done}
+          </div>
         </div>
       </div>
 
@@ -186,7 +232,7 @@ export function TaskList({ projectId }: TaskListProps) {
             <TableRow>
               <TableHead>Название</TableHead>
               <TableHead className="w-[140px]">Раздел</TableHead>
-              <TableHead className="w-[140px]">Дедлайн</TableHead>
+              <TableHead className="w-[200px]">Дедлайн</TableHead>
               <TableHead className="w-[180px]">Статус</TableHead>
             </TableRow>
           </TableHeader>
@@ -206,10 +252,16 @@ export function TaskList({ projectId }: TaskListProps) {
                   </TableCell>
                   <TableCell className="text-sm">
                     {task.deadline ? (
-                      <span
-                        className={isOverdue(task) ? "text-destructive font-medium" : ""}
-                      >
-                        {new Date(task.deadline).toLocaleDateString("ru-RU")}
+                      <span className="inline-flex flex-wrap items-center gap-1">
+                        <span>{formatDeadline(task.deadline)}</span>
+                        {isOverdue(task) && (
+                          <StatusBadge
+                            tone="attention"
+                            icon={<TriangleAlert />}
+                            label="Просрочено"
+                            title="Срок задачи истёк"
+                          />
+                        )}
                       </span>
                     ) : (
                       <span className="text-muted-foreground">—</span>
@@ -222,27 +274,30 @@ export function TaskList({ projectId }: TaskListProps) {
                     >
                       <SelectTrigger className="h-8">
                         <SelectValue>
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded text-xs ${
-                              task.status
-                                ? TASK_STATUS_COLORS[task.status]
-                                : "bg-red-100 text-red-800"
-                            }`}
-                          >
-                            {task.status
-                              ? TASK_STATUS_LABELS[task.status]
-                              : `Неизвестный статус (${task.status_raw ?? "—"})`}
-                          </span>
+                          {task.status ? (
+                            <StatusBadge
+                              tone={TASK_STATUS_TONE[task.status]}
+                              icon={STATUS_ICONS[task.status]}
+                              label={TASK_STATUS_LABELS[task.status]}
+                            />
+                          ) : (
+                            <StatusBadge
+                              tone="attention"
+                              icon={<TriangleAlert />}
+                              label={`Неизвестный статус (${task.status_raw ?? "—"})`}
+                              title="Статус строки не распознан"
+                            />
+                          )}
                         </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         {STATUSES.map((s) => (
                           <SelectItem key={s} value={s}>
-                            <span
-                              className={`inline-block px-2 py-0.5 rounded text-xs ${TASK_STATUS_COLORS[s]}`}
-                            >
-                              {TASK_STATUS_LABELS[s]}
-                            </span>
+                            <StatusBadge
+                              tone={TASK_STATUS_TONE[s]}
+                              icon={STATUS_ICONS[s]}
+                              label={TASK_STATUS_LABELS[s]}
+                            />
                           </SelectItem>
                         ))}
                       </SelectContent>

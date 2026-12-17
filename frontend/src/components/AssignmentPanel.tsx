@@ -1,5 +1,5 @@
-import { useState } from "react"
-import { Badge } from "@/components/ui/badge"
+import { useState, type ReactNode } from "react"
+import { StatusBadge, type StatusTone } from "@/components/StatusBadge"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -12,7 +12,6 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { STATUS_TONE } from "@/api/spineDictionary"
 import {
   ASSIGNMENT_OUTCOME_LABELS,
   ASSIGNMENT_OUTCOME_TONE,
@@ -20,10 +19,12 @@ import {
   describeAssignmentError,
   type AssignmentKind,
   type AssignmentResult,
+  type AssignmentTone,
 } from "@/api/assignmentApi"
 import { useSendAssignment } from "@/hooks/useAssignment"
 import { useAuth } from "@/auth/AuthContext"
 import { getRoleLabel } from "@/api/authDictionary"
+import { CircleCheck, CircleDashed, CircleX, TriangleAlert } from "lucide-react"
 
 interface AssignmentPanelProps {
   /** Код проекта — периметр задания; UUID проекта наружу не уходит (§1.1). */
@@ -35,6 +36,28 @@ interface AssignmentPanelProps {
 const MAX_SECTION_CODE = 20
 const MAX_NAME = 255
 const MAX_REASON = 500
+
+/**
+ * Тон исхода задания в семь смысловых статусов (Спека §2.3, §4.5).
+ *
+ * Словарь `ASSIGNMENT_OUTCOME_TONE` (api/assignmentApi) хранит четыре
+ * примитивных тона; здесь они переводятся в палитру StatusBadge:
+ * успех — done, расхождение/непонятный ответ — review (требует проверки),
+ * отказ — attention, «уже задано»/«не отправлено» — closed.
+ */
+const OUTCOME_TONE: Record<AssignmentTone, StatusTone> = {
+  success: "done",
+  warning: "review",
+  danger: "attention",
+  muted: "closed",
+}
+
+const OUTCOME_ICONS: Record<AssignmentTone, ReactNode> = {
+  success: <CircleCheck />,
+  warning: <TriangleAlert />,
+  danger: <CircleX />,
+  muted: <CircleDashed />,
+}
 
 /**
  * «Задать в СОД» — разовое исключение из штатного режима (Г11, §1.4/§3.7).
@@ -254,9 +277,11 @@ export function AssignmentPanel({ projectCode, projectId }: AssignmentPanelProps
           <Alert variant={result.ok ? "default" : "destructive"}>
             <AlertDescription className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
-                <Badge className={STATUS_TONE[tone]}>
-                  {ASSIGNMENT_OUTCOME_LABELS[result.outcome] ?? result.outcome}
-                </Badge>
+                <StatusBadge
+                  tone={OUTCOME_TONE[tone]}
+                  icon={OUTCOME_ICONS[tone]}
+                  label={ASSIGNMENT_OUTCOME_LABELS[result.outcome] ?? result.outcome}
+                />
                 <span>{result.message}</span>
               </div>
               <div className="text-xs text-muted-foreground">

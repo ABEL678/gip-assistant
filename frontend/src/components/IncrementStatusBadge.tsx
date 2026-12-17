@@ -1,5 +1,5 @@
 import { Badge } from "@/components/ui/badge"
-import { cn } from "cn"
+import { cn } from "@/lib/utils"
 import type { IncrementStatus } from "@/api/releaseStageApi"
 import {
   INCREMENT_STATUS_LABELS,

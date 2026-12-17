@@ -17,12 +17,10 @@ interface ProjectSection {
   path: string
   /** Путь, который подсвечивает пункт; по умолчанию — `path` и его подпути. */
   activePath?: string
-  /** Точное совпадение пути (для обзора). */
-  exact?: boolean
 }
 
 const PROJECT_SECTIONS: ProjectSection[] = [
-  { key: "overview", label: "Обзор", path: "", exact: true },
+  { key: "overview", label: "Обзор", path: "" },
   { key: "premises", label: "Вводные", path: "/premises" },
   { key: "goals", label: "Цели", path: "/goals" },
   { key: "decisions", label: "Решения", path: "/decisions" },
@@ -75,7 +73,7 @@ export function ProjectSectionNav() {
       className="sticky top-row-comfort z-40 border-b border-hairline bg-card"
     >
       <div className="container mx-auto px-4">
-        <div className="flex h-row-comfort items-center gap-1 overflow-x-auto py-2">
+        <div className="flex min-h-row-comfort items-center gap-1 overflow-x-auto overflow-y-hidden py-2">
           {PROJECT_SECTIONS.map((section) => {
             const isActive = section.key === activeKey
             return (

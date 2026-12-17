@@ -42,7 +42,7 @@ export function Layout() {
       </a>
 
       <header
-        className="sticky top-0 z-50 h-row-comfort border-b border-[color:var(--c-border-header)] bg-header text-[color:var(--c-text-on-dark)] [--focus-inner:#1E293B] [--focus-ring:0_0_0_2px_#1E293B,0_0_0_4px_var(--c-accent)]"
+        className="sticky top-0 z-50 h-row-comfort border-b border-[color:var(--c-border-header)] bg-header text-[color:var(--c-text-on-dark)] [--focus-ring:0_0_0_2px_var(--c-bg-header),0_0_0_4px_var(--c-accent-on-header)]"
       >
         <div className="container mx-auto flex h-full items-center gap-4 px-4 sm:gap-6">
           <Link
@@ -78,12 +78,14 @@ export function Layout() {
 
           <div className="ml-auto flex min-w-0 items-center gap-2 text-second sm:gap-3">
             {user && (
-              <span className="hidden min-w-0 items-center gap-1 text-[color:var(--c-text-on-dark-muted)] md:flex">
-                <span className="truncate text-[color:var(--c-text-on-dark)]">
+              <span className="flex min-w-0 items-center gap-1 text-[color:var(--c-text-on-dark-muted)]">
+                <span className="hidden truncate text-[color:var(--c-text-on-dark)] sm:inline">
                   {user.name}
                 </span>
-                <span aria-hidden="true">·</span>
-                <span className="whitespace-nowrap">
+                <span aria-hidden="true" className="hidden sm:inline">
+                  ·
+                </span>
+                <span className="min-w-0 truncate">
                   {getRoleLabel(user.role)}
                 </span>
               </span>

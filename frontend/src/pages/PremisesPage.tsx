@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useParams, Link } from "react-router-dom"
 import { ArrowLeft, FileText, Plus } from "lucide-react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { projectsApi } from "@/api/projectsApi"
 import { Button, buttonVariants } from "@/components/ui/button"
 import {
@@ -20,6 +20,7 @@ import { useAuth } from "@/auth/AuthContext"
 import {
   usePremises,
   useCreatePremise,
+  useUpdatePremise,
   useDeletePremise,
   useAcknowledgePremise,
 } from "@/hooks/usePremises"
@@ -33,7 +34,6 @@ import {
   type PremiseCreate,
   type PremiseUpdate,
 } from "@/api/premiseApi"
-import { premiseApi } from "@/api/premiseApi"
 import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
 import { canWrite } from "@/lib/permissions"
 
@@ -52,7 +52,6 @@ const PREMISE_FORM_FIELDS: PremiseFormField[] = [
 
 export function PremisesPage() {
   const { id: projectId } = useParams<{ id: string }>()
-  const queryClient = useQueryClient()
   const toast = useToast()
   const { user } = useAuth()
   // OBSERVER не видит действий записи (ТЗ §5.4, §6.4, §8.6).
@@ -74,6 +73,7 @@ export function PremisesPage() {
     enabled: !!projectId,
   })
   const createMutation = useCreatePremise(projectId!)
+  const updateMutation = useUpdatePremise(projectId!)
   const deleteMutation = useDeletePremise(projectId!)
   const acknowledgeMutation = useAcknowledgePremise(projectId!)
 
@@ -147,14 +147,12 @@ export function PremisesPage() {
 
     try {
       if (editingId) {
-        // PATCH вводной; список реестра обновляем инвалидацией (хук обновления
-        // инвалидирует только карточку, поэтому реестр — здесь).
-        const updated = await premiseApi.updatePremise(
-          editingId,
-          payload as PremiseUpdate,
-        )
-        await queryClient.invalidateQueries({ queryKey: ["premises", projectId] })
-        await queryClient.invalidateQueries({ queryKey: ["premise", editingId] })
+        // PATCH вводной через хук: он инвалидирует карточку, реестр
+        // и предложения системы, зависящие от вводных.
+        const updated = await updateMutation.mutateAsync({
+          premiseId: editingId,
+          payload: payload as PremiseUpdate,
+        })
         toast.success("Вводная обновлена", `«${updated.name}»`)
       } else {
         const created = await createMutation.mutateAsync(

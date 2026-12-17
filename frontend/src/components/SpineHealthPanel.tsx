@@ -21,7 +21,7 @@ import {
   SPINE_CALL_STATUS_LABELS,
   SPINE_CALL_STATUS_TONE,
   SPINE_CONTRACT_LABELS,
-  STATUS_TONE,
+  LEGACY_SPINE_STATUS_CLASSES,
   dictionaryLabel,
 } from "@/api/spineDictionary"
 import { useSpineHealth } from "@/hooks/useReleaseStage"
@@ -48,7 +48,13 @@ function CallRow({ call }: { call: SpineCallLog }) {
         {DIRECTION_LABELS[call.direction] ?? call.direction}
       </TableCell>
       <TableCell>
-        <Badge className={STATUS_TONE[SPINE_CALL_STATUS_TONE[call.status] ?? "neutral"]}>
+        <Badge
+          className={
+            LEGACY_SPINE_STATUS_CLASSES[
+              SPINE_CALL_STATUS_TONE[call.status] ?? "neutral"
+            ]
+          }
+        >
           {dictionaryLabel(SPINE_CALL_STATUS_LABELS, call.status)}
         </Badge>
       </TableCell>

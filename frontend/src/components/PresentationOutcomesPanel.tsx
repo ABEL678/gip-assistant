@@ -17,17 +17,17 @@ import {
 } from "@/api/releaseStageApi"
 import {
   DECISION_STATE_LABELS,
-  DECISION_STATE_TONE,
+  LEGACY_DECISION_STATE_TONE,
   DECISION_TYPE_LABELS,
   DOCUMENT_STATUS_LABELS,
-  DOCUMENT_STATUS_TONE,
+  LEGACY_DOCUMENT_STATUS_TONE,
+  LEGACY_SPINE_STATUS_CLASSES,
   PRESENTATION_OUTCOME_LABELS,
   PRESENTATION_OUTCOME_TONE,
   SEVERITY_LABELS,
   SEVERITY_TONE,
   SET_STATE_LABELS,
   SET_STATE_TONE,
-  STATUS_TONE,
   dictionaryLabel,
 } from "@/api/spineDictionary"
 
@@ -141,7 +141,7 @@ function SetStatusBadge({ setStatus }: { setStatus: PresentationSetStatus }) {
   return (
     <div className="flex flex-wrap items-baseline gap-2">
       <span className="text-xs text-muted-foreground">{scopeLabel}:</span>
-      <Badge className={STATUS_TONE[tone]}>{label}</Badge>
+      <Badge className={LEGACY_SPINE_STATUS_CLASSES[tone]}>{label}</Badge>
       <span className="text-xs text-muted-foreground">
         статус комплекта — по наихудшему документу, расчёт СОД
       </span>
@@ -154,10 +154,10 @@ function DocumentStatusRow({ doc }: { doc: PresentationDocumentStatus }) {
   const label = doc.status
     ? DOCUMENT_STATUS_LABELS[doc.status]
     : `статус не распознан: ${doc.raw_status || "—"}`
-  const tone = doc.status ? DOCUMENT_STATUS_TONE[doc.status] : "neutral"
+  const tone = doc.status ? LEGACY_DOCUMENT_STATUS_TONE[doc.status] : "neutral"
   return (
     <li className="flex flex-wrap items-baseline gap-2">
-      <Badge className={STATUS_TONE[tone]}>{label}</Badge>
+      <Badge className={LEGACY_SPINE_STATUS_CLASSES[tone]}>{label}</Badge>
       <span className="text-sm">
         {doc.title ?? doc.external_id ?? "документ без идентификатора"}
       </span>
@@ -210,7 +210,7 @@ function RemarkRow({ remark }: { remark: PresentationRemark }) {
   const tone = SEVERITY_TONE[remark.severity] ?? "neutral"
   return (
     <li className="flex flex-wrap items-baseline gap-2 border-b py-1 last:border-0">
-      <Badge className={STATUS_TONE[tone]}>
+      <Badge className={LEGACY_SPINE_STATUS_CLASSES[tone]}>
         {dictionaryLabel(SEVERITY_LABELS, remark.severity)}
       </Badge>
       <span className="text-sm">{remark.formulation}</span>
@@ -270,7 +270,7 @@ export function PresentationOutcomesPanel({
                   </div>
                   <Badge
                     className={
-                      STATUS_TONE[
+                      LEGACY_SPINE_STATUS_CLASSES[
                         PRESENTATION_OUTCOME_TONE[presentation.outcome] ?? "neutral"
                       ]
                     }
@@ -315,8 +315,10 @@ export function PresentationOutcomesPanel({
                       </span>
                       <Badge
                         className={
-                          STATUS_TONE[
-                            DECISION_STATE_TONE[presentation.decision.state] ??
+                          LEGACY_SPINE_STATUS_CLASSES[
+                            LEGACY_DECISION_STATE_TONE[
+                              presentation.decision.state
+                            ] ??
                               "neutral"
                           ]
                         }

@@ -45,12 +45,12 @@ import {
   MILESTONE_TYPE_TONE,
   PRESENTATION_OUTCOME_LABELS,
   RELEASE_STAGE_STATUS_LABELS,
-  RELEASE_STAGE_STATUS_TONE,
+  LEGACY_RELEASE_STAGE_STATUS_TONE,
   SECTION_STATE_LABELS,
   SECTION_STATE_TONE,
   SEVERITY_LABELS,
   STAGE_TYPE_LABELS,
-  STATUS_TONE,
+  LEGACY_SPINE_STATUS_CLASSES,
   dictionaryLabel,
   sectionIsMissing,
   uncoveredSectionTone,
@@ -145,7 +145,7 @@ function SectionScopeCard({ sectionCodes }: { sectionCodes: string[] }) {
           <>
             <div className="flex flex-wrap items-center gap-1">
               {codes.map((code) => (
-                <Badge key={code} className={STATUS_TONE.neutral}>
+                <Badge key={code} className={LEGACY_SPINE_STATUS_CLASSES.neutral}>
                   {code}
                 </Badge>
               ))}
@@ -376,7 +376,9 @@ export function ReleaseStagePage() {
         </div>
         <Badge
           className={
-            STATUS_TONE[RELEASE_STAGE_STATUS_TONE[stage.status] ?? "neutral"]
+            LEGACY_SPINE_STATUS_CLASSES[
+              LEGACY_RELEASE_STAGE_STATUS_TONE[stage.status] ?? "neutral"
+            ]
           }
         >
           {dictionaryLabel(RELEASE_STAGE_STATUS_LABELS, stage.status)}
@@ -722,7 +724,11 @@ export function ReleaseStagePage() {
                 const isMissing = sectionIsMissing(state)
                 return (
                   <li key={code} className="flex items-center gap-1">
-                    <Badge className={STATUS_TONE[uncoveredSectionTone(state)]}>
+                    <Badge
+                      className={
+                        LEGACY_SPINE_STATUS_CLASSES[uncoveredSectionTone(state)]
+                      }
+                    >
                       {code}
                     </Badge>
                     {isMissing && (
@@ -745,7 +751,7 @@ export function ReleaseStagePage() {
                   <li key={row.code} className="flex items-center gap-1">
                     <Badge
                       className={
-                        STATUS_TONE[
+                        LEGACY_SPINE_STATUS_CLASSES[
                           SECTION_STATE_TONE[row.section_state] ?? "neutral"
                         ]
                       }
@@ -790,7 +796,7 @@ export function ReleaseStagePage() {
                   <div className="flex items-center gap-2">
                     <Badge
                       className={
-                        STATUS_TONE[
+                        LEGACY_SPINE_STATUS_CLASSES[
                           MILESTONE_TYPE_TONE[milestone.milestone_type] ?? "neutral"
                         ]
                       }
@@ -861,7 +867,9 @@ export function ReleaseStagePage() {
                     </TableCell>
                     <TableCell>
                       {item.rfi_sla_overdue ? (
-                        <Badge className={STATUS_TONE.danger}>Просрочен</Badge>
+                        <Badge className={LEGACY_SPINE_STATUS_CLASSES.danger}>
+                          Просрочен
+                        </Badge>
                       ) : (
                         <span className="text-muted-foreground">—</span>
                       )}

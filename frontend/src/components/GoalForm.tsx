@@ -110,7 +110,9 @@ export function GoalForm({
 }: GoalFormProps) {
   const [formulation, setFormulation] = useState(initialData?.formulation ?? "")
   const [deadline, setDeadline] = useState(initialData?.deadline ?? "")
-  const [priority, setPriority] = useState(initialData?.priority?.toString() ?? "1")
+  // Пустая строка — приоритета нет (в API уходит null): у предложения
+  // системы `priority` может быть null, и форма не должна молча ставить 1.
+  const [priority, setPriority] = useState(initialData?.priority?.toString() ?? "")
   const [state, setState] = useState<GoalState>(initialData?.state ?? "plan")
   const [selectedPremises, setSelectedPremises] = useState<string[]>(
     initialData?.premise_ids ?? [],
@@ -129,7 +131,7 @@ export function GoalForm({
     if (initialData) {
       setFormulation(initialData.formulation ?? "")
       setDeadline(initialData.deadline ?? "")
-      setPriority(initialData.priority?.toString() ?? "1")
+      setPriority(initialData.priority?.toString() ?? "")
       setState(initialData.state ?? "plan")
       setSelectedPremises(initialData.premise_ids ?? [])
       setSchemaJson(
@@ -251,9 +253,9 @@ export function GoalForm({
         <div className="space-y-2">
           <Label htmlFor="priority">Приоритет</Label>
           <Select
-            value={priority}
+            value={priority || "none"}
             onValueChange={(v) => {
-              setPriority(v)
+              setPriority(v === "none" ? "" : v)
               clearFieldError("priority")
             }}
           >
@@ -261,6 +263,7 @@ export function GoalForm({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
+              <SelectItem value="none">Нет данных</SelectItem>
               {PRIORITIES.map((p) => (
                 <SelectItem key={p} value={p.toString()}>
                   {p}

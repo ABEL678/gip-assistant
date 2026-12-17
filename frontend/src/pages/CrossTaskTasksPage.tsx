@@ -1,7 +1,18 @@
-import { useMemo, useState } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import { useParams, Link } from "react-router-dom"
-import { ArrowLeft, ChevronDown, ChevronRight } from "lucide-react"
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  Eye,
+  LoaderCircle,
+  TriangleAlert,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { StatusBadge } from "@/components/StatusBadge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   Select,
@@ -14,9 +25,9 @@ import { useCrossTaskTasks, useMatrix } from "@/hooks/useMatrix"
 import { useUpdateTask } from "@/hooks/useTasks"
 import {
   TASK_STATUS_LABELS,
-  TASK_STATUS_COLORS,
   type TaskStatus,
 } from "@/api/tasksApi"
+import { TASK_STATUS_TONE } from "@/lib/statusTones"
 import type { CrossTaskTask } from "@/api/matrixApi"
 
 const ALL_STATUSES: TaskStatus[] = [
@@ -27,6 +38,16 @@ const ALL_STATUSES: TaskStatus[] = [
   "DONE",
   "CANCELLED",
 ]
+
+/** Иконка статуса задаёт смысл помимо цвета (ТЗ §8.1.2, Спека §4.5). */
+const STATUS_ICONS: Record<TaskStatus, ReactNode> = {
+  NOT_STARTED: <CircleDashed />,
+  IN_PROGRESS: <LoaderCircle />,
+  REVIEW: <Eye />,
+  REWORK: <TriangleAlert />,
+  DONE: <CircleCheck />,
+  CANCELLED: <CircleX />,
+}
 
 interface TaskGroup {
   key: string
@@ -250,27 +271,30 @@ function TaskRow({
         >
           <SelectTrigger className="h-8">
             <SelectValue>
-              <span
-                className={`inline-block px-2 py-0.5 rounded text-xs ${
-                  task.status
-                    ? TASK_STATUS_COLORS[task.status as TaskStatus] || ""
-                    : "bg-red-100 text-red-800"
-                }`}
-              >
-                {task.status
-                  ? TASK_STATUS_LABELS[task.status as TaskStatus] || task.status
-                  : `Неизвестный статус (${task.status_raw ?? "—"})`}
-              </span>
+              {task.status && task.status in TASK_STATUS_TONE ? (
+                <StatusBadge
+                  tone={TASK_STATUS_TONE[task.status as TaskStatus] ?? "wait"}
+                  icon={STATUS_ICONS[task.status as TaskStatus] ?? <CircleDashed />}
+                  label={TASK_STATUS_LABELS[task.status as TaskStatus] ?? task.status}
+                />
+              ) : (
+                <StatusBadge
+                  tone="attention"
+                  icon={<TriangleAlert />}
+                  label={`Неизвестный статус (${task.status_raw ?? task.status ?? "—"})`}
+                  title="Статус строки не распознан"
+                />
+              )}
             </SelectValue>
           </SelectTrigger>
           <SelectContent>
             {ALL_STATUSES.map((s) => (
               <SelectItem key={s} value={s}>
-                <span
-                  className={`inline-block px-2 py-0.5 rounded text-xs ${TASK_STATUS_COLORS[s]}`}
-                >
-                  {TASK_STATUS_LABELS[s]}
-                </span>
+                <StatusBadge
+                  tone={TASK_STATUS_TONE[s]}
+                  icon={STATUS_ICONS[s]}
+                  label={TASK_STATUS_LABELS[s]}
+                />
               </SelectItem>
             ))}
           </SelectContent>

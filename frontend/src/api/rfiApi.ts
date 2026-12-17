@@ -20,15 +20,6 @@ export const RFI_STATE_LABELS: Record<RfiState, string> = {
   escalated: "Эскалирован",
 }
 
-export const RFI_STATE_COLORS: Record<RfiState, string> = {
-  open: "bg-gray-100 text-gray-800",
-  sent: "bg-blue-100 text-blue-800",
-  answered: "bg-indigo-100 text-indigo-800",
-  registered: "bg-green-100 text-green-800",
-  closed: "bg-zinc-200 text-zinc-800",
-  escalated: "bg-red-100 text-red-800",
-}
-
 export interface Rfi {
   id: string
   project_id: string

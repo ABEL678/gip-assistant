@@ -4,7 +4,7 @@ import type { IncrementStatus } from "@/api/releaseStageApi"
 import {
   INCREMENT_STATUS_LABELS,
   INCREMENT_STATUS_TONE,
-  STATUS_TONE,
+  LEGACY_SPINE_STATUS_CLASSES,
   toneClass,
 } from "@/api/spineDictionary"
 
@@ -25,7 +25,7 @@ export function IncrementStatusBadge({
   return (
     <Badge
       className={cn(
-        tone ? STATUS_TONE[tone] : toneClass("neutral"),
+        tone ? LEGACY_SPINE_STATUS_CLASSES[tone] : toneClass("neutral"),
         "border-transparent",
         className,
       )}

@@ -150,9 +150,15 @@ export const INCREMENT_STATUS_ORDER: IncrementStatus[] = [
   "rejected",
 ]
 
-// ====== Палитра статусов (T4: семантика цвета) ======
+// ====== Легаси-палитра статусов (T4: семантика цвета) ======
+//
+// ВНИМАНИЕ: это легаси-классы Tailwind с жёсткими цветами (bg-blue-100 и т.п.)
+// для старых экранов спайна. Новый источник тонов — `lib/statusTones.ts` +
+// `components/StatusBadge.tsx` (семантические токены, «иконка + текст»).
+// Легаси-карты существуют только до миграции экранов на StatusBadge (шаг 6);
+// в новых экранах их не использовать и не добавлять.
 
-export const STATUS_TONE = {
+export const LEGACY_SPINE_STATUS_CLASSES = {
   neutral: "bg-muted text-foreground",
   info: "bg-blue-100 text-blue-800",
   progress: "bg-amber-100 text-amber-900",
@@ -162,9 +168,10 @@ export const STATUS_TONE = {
   muted: "bg-zinc-200 text-zinc-800",
 } as const
 
-export type StatusTone = keyof typeof STATUS_TONE
+/** Легаси-тон жёстких классов (до миграции на `StatusTone` из StatusBadge). */
+export type LegacySpineTone = keyof typeof LEGACY_SPINE_STATUS_CLASSES
 
-export const INCREMENT_STATUS_TONE: Record<IncrementStatus, StatusTone> = {
+export const INCREMENT_STATUS_TONE: Record<IncrementStatus, LegacySpineTone> = {
   draft: "muted",
   ready: "info",
   presented: "progress",
@@ -175,7 +182,7 @@ export const INCREMENT_STATUS_TONE: Record<IncrementStatus, StatusTone> = {
 
 export const PRESENTATION_OUTCOME_TONE: Record<
   PresentationOutcomeStatus,
-  StatusTone
+  LegacySpineTone
 > = {
   accepted: "success",
   accepted_with_remarks: "warning",
@@ -194,8 +201,16 @@ export const DOCUMENT_STATUS_LABELS: Record<DocumentStatusCode, string> = {
   C: "С — не согласовано, на доработку",
 }
 
-/** Палитра статусов документа: А — зелёный, В — жёлтый, С — красный. */
-export const DOCUMENT_STATUS_TONE: Record<DocumentStatusCode, StatusTone> = {
+/**
+ * Легаси-палитра статусов документа: А — зелёный, В — жёлтый, С — красный.
+ *
+ * Имя с префиксом `LEGACY_`, чтобы не конфликтовать с одноимённой картой
+ * тонов `DOCUMENT_STATUS_TONE` из `lib/statusTones.ts` (до шага 6).
+ */
+export const LEGACY_DOCUMENT_STATUS_TONE: Record<
+  DocumentStatusCode,
+  LegacySpineTone
+> = {
   A: "success",
   B: "warning",
   C: "danger",
@@ -216,8 +231,8 @@ export const SET_STATE_LABELS: Record<PresentationSetState, string> = {
   annulled: "аннулирован",
 }
 
-/** Палитра состояния комплекта/тома: финальные — по тяжести, промежуточные — нейтрально. */
-export const SET_STATE_TONE: Record<PresentationSetState, StatusTone> = {
+/** Легаси-палитра состояния комплекта/тома: финальные — по тяжести, промежуточные — нейтрально. */
+export const SET_STATE_TONE: Record<PresentationSetState, LegacySpineTone> = {
   A: "success",
   B: "warning",
   C: "danger",
@@ -227,7 +242,7 @@ export const SET_STATE_TONE: Record<PresentationSetState, StatusTone> = {
 
 export const MANAGEMENT_DECISION_STATUS_TONE: Record<
   ManagementDecisionStatus,
-  StatusTone
+  LegacySpineTone
 > = {
   proposed: "neutral",
   approved: "info",
@@ -236,7 +251,14 @@ export const MANAGEMENT_DECISION_STATUS_TONE: Record<
   verified: "success",
 }
 
-export const DECISION_STATE_TONE: Record<DecisionState, StatusTone> = {
+/**
+ * Легаси-палитра состояния решения. Одноимённая карта тонов StatusBadge —
+ * в `lib/statusTones.ts`; эта остаётся до миграции экранов (шаг 6).
+ */
+export const LEGACY_DECISION_STATE_TONE: Record<
+  DecisionState,
+  LegacySpineTone
+> = {
   plan: "neutral",
   in_progress: "progress",
   proposed: "warning",
@@ -245,18 +267,25 @@ export const DECISION_STATE_TONE: Record<DecisionState, StatusTone> = {
   replaced: "muted",
 }
 
-export const SEVERITY_TONE: Record<string, StatusTone> = {
+export const SEVERITY_TONE: Record<string, LegacySpineTone> = {
   blocking: "danger",
   major: "warning",
   minor: "info",
 }
 
-export const MILESTONE_TYPE_TONE: Record<MilestoneType, StatusTone> = {
+export const MILESTONE_TYPE_TONE: Record<MilestoneType, LegacySpineTone> = {
   acceptance: "info",
   expertise: "progress",
 }
 
-export const RELEASE_STAGE_STATUS_TONE: Record<ReleaseStageStatus, StatusTone> = {
+/**
+ * Легаси-палитра статуса релиз-этапа. Одноимённая карта тонов StatusBadge —
+ * в `lib/statusTones.ts`; эта остаётся до миграции экранов (шаг 6).
+ */
+export const LEGACY_RELEASE_STAGE_STATUS_TONE: Record<
+  ReleaseStageStatus,
+  LegacySpineTone
+> = {
   plan: "neutral",
   in_progress: "progress",
   accepted: "success",
@@ -264,7 +293,7 @@ export const RELEASE_STAGE_STATUS_TONE: Record<ReleaseStageStatus, StatusTone> =
   cancelled: "danger",
 }
 
-export const SPINE_CALL_STATUS_TONE: Record<SpineCallStatus, StatusTone> = {
+export const SPINE_CALL_STATUS_TONE: Record<SpineCallStatus, LegacySpineTone> = {
   ok: "success",
   failed: "danger",
   timeout: "warning",
@@ -283,8 +312,8 @@ export const SECTION_STATE_LABELS: Record<string, string> = {
   missing: "раздел отсутствует в составе проекта",
 }
 
-/** Палитра состояний раздела: отсутствие заметнее архива. */
-export const SECTION_STATE_TONE: Record<string, StatusTone> = {
+/** Легаси-палитра состояний раздела: отсутствие заметнее архива. */
+export const SECTION_STATE_TONE: Record<string, LegacySpineTone> = {
   active: "success",
   archived: "muted",
   missing: "danger",
@@ -307,13 +336,13 @@ export function sectionIsMissing(state: string | null | undefined): boolean {
  */
 export function uncoveredSectionTone(
   state: string | null | undefined,
-): StatusTone {
+): LegacySpineTone {
   if (!sectionIsMissing(state)) return "warning"
   return SECTION_STATE_TONE.missing ?? "danger"
 }
 
-export function toneClass(tone: StatusTone | undefined | null): string {
-  return STATUS_TONE[tone ?? "neutral"]
+export function toneClass(tone: LegacySpineTone | undefined | null): string {
+  return LEGACY_SPINE_STATUS_CLASSES[tone ?? "neutral"]
 }
 
 /** Подпись по словарю; неизвестное значение выводится как есть. */

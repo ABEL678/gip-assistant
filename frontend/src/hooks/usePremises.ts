@@ -33,7 +33,7 @@ export function useCreatePremise(projectId: string) {
   })
 }
 
-export function useUpdatePremise() {
+export function useUpdatePremise(projectId: string) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({
@@ -45,6 +45,9 @@ export function useUpdatePremise() {
     }) => premiseApi.updatePremise(premiseId, payload),
     onSuccess: (_, { premiseId }) => {
       queryClient.invalidateQueries({ queryKey: ["premise", premiseId] })
+      queryClient.invalidateQueries({ queryKey: ["premises", projectId] })
+      // Предложения системы зависят от вводных: после правки пересчитываются.
+      queryClient.invalidateQueries({ queryKey: ["goal-proposals", projectId] })
     },
   })
 }

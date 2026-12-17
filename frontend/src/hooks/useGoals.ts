@@ -40,6 +40,8 @@ export function useUpdateGoal(projectId?: string) {
     onSuccess: (_, { goalId }) => {
       queryClient.invalidateQueries({ queryKey: ["goal", goalId] })
       if (projectId) {
+        // Список реестра и канвас зависят от цели: после PATCH их надо обновить.
+        queryClient.invalidateQueries({ queryKey: ["goals", projectId] })
         queryClient.invalidateQueries({ queryKey: ["canvas", projectId] })
       }
     },

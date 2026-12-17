@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react"
 import { useParams, Link, useSearchParams } from "react-router-dom"
 import { ArrowLeft, Lightbulb, Plus } from "lucide-react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { projectsApi } from "@/api/projectsApi"
 import { Button, buttonVariants } from "@/components/ui/button"
 import {
@@ -21,6 +21,7 @@ import {
   useGoals,
   useGoalProposals,
   useCreateGoal,
+  useUpdateGoal,
   useDeleteGoal,
   useApproveProposal,
   useValidateGoal,
@@ -39,7 +40,6 @@ import {
   type GoalUpdate,
   type ValidationResult,
   type VerificationStatus,
-  goalApi,
 } from "@/api/goalApi"
 import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
 import { canWrite } from "@/lib/permissions"
@@ -59,7 +59,6 @@ type GoalFormInitialData = GoalUpdate & {
 
 export function GoalsPage() {
   const { id: projectId } = useParams<{ id: string }>()
-  const queryClient = useQueryClient()
   const toast = useToast()
   const { user } = useAuth()
   // OBSERVER не видит действий записи (ТЗ §5.4, §6.4, §8.6).
@@ -103,6 +102,7 @@ export function GoalsPage() {
     enabled: !!projectId,
   })
   const createMutation = useCreateGoal(projectId!)
+  const updateMutation = useUpdateGoal(projectId!)
   const deleteMutation = useDeleteGoal(projectId!)
   const approveMutation = useApproveProposal(projectId!)
   const validateMutation = useValidateGoal()
@@ -213,10 +213,12 @@ export function GoalsPage() {
           `«${created.formulation}» добавлена в реестр`,
         )
       } else if (editingId) {
-        // PATCH цели; список реестра обновляем инвалидацией.
-        const updated = await goalApi.updateGoal(editingId, data as GoalUpdate)
-        await queryClient.invalidateQueries({ queryKey: ["goals", projectId] })
-        await queryClient.invalidateQueries({ queryKey: ["goal", editingId] })
+        // PATCH цели через хук: он инвалидирует карточку, список реестра
+        // и канвас, который зависит от цели.
+        const updated = await updateMutation.mutateAsync({
+          goalId: editingId,
+          payload: data as GoalUpdate,
+        })
         toast.success("Цель обновлена", `«${updated.formulation}»`)
       } else {
         const created = await createMutation.mutateAsync(data as GoalCreate)

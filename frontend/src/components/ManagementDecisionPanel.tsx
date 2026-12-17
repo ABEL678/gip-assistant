@@ -19,7 +19,7 @@ import {
   MANAGEMENT_DECISION_STATUS_LABELS,
   MANAGEMENT_DECISION_STATUS_ORDER,
   MANAGEMENT_DECISION_STATUS_TONE,
-  STATUS_TONE,
+  LEGACY_SPINE_STATUS_CLASSES,
 } from "@/api/spineDictionary"
 import {
   useApproveDecision,
@@ -34,7 +34,11 @@ interface ManagementDecisionPanelProps {
 
 function DecisionStatusBadge({ status }: { status: ManagementDecisionStatus }) {
   return (
-    <Badge className={STATUS_TONE[MANAGEMENT_DECISION_STATUS_TONE[status]]}>
+    <Badge
+      className={
+        LEGACY_SPINE_STATUS_CLASSES[MANAGEMENT_DECISION_STATUS_TONE[status]]
+      }
+    >
       {MANAGEMENT_DECISION_STATUS_LABELS[status] ?? status}
     </Badge>
   )

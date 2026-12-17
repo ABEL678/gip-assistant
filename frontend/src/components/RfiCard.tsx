@@ -1,20 +1,47 @@
+import type { ReactNode } from "react"
+import { Link } from "react-router-dom"
 import {
   type Rfi,
-  RFI_STATE_COLORS,
+  type RfiState,
   RFI_STATE_LABELS,
   formatIsoDate,
 } from "@/api/rfiApi"
 import { Card, CardHeader, CardContent, CardFooter, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Pencil, Trash2 } from "lucide-react"
+import { StatusBadge } from "@/components/StatusBadge"
+import { RFI_STATE_TONE } from "@/lib/statusTones"
+import {
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  ExternalLink,
+  MessageSquare,
+  Pencil,
+  Send,
+  Trash2,
+  TriangleAlert,
+} from "lucide-react"
+
+const STATE_ICONS: Record<RfiState, ReactNode> = {
+  open: <CircleDashed />,
+  sent: <Send />,
+  answered: <MessageSquare />,
+  registered: <CircleCheck />,
+  closed: <CircleX />,
+  escalated: <TriangleAlert />,
+}
 
 interface RfiCardProps {
   rfi: Rfi
   causeLabel: string | null
+  /** Ссылка на причину RFI: карточку цели или реестр решений. */
+  causeHref?: string | null
   premiseLabels: string[]
   onEdit: (rfi: Rfi) => void
   onDelete: (rfiId: string) => void
+  /** Идёт удаление этого RFI. */
+  deleting?: boolean
 }
 
 function todayISO(): string {
@@ -24,7 +51,15 @@ function todayISO(): string {
   return `${now.getFullYear()}-${month}-${day}`
 }
 
-export function RfiCard({ rfi, causeLabel, premiseLabels, onEdit, onDelete }: RfiCardProps) {
+export function RfiCard({
+  rfi,
+  causeLabel,
+  causeHref = null,
+  premiseLabels,
+  onEdit,
+  onDelete,
+  deleting = false,
+}: RfiCardProps) {
   const { id, title, rfi_due_date, rfi_state, created_at } = rfi
 
   // Сравнение ISO-строк YYYY-MM-DD с локальной датой — без TZ-сдвигов.
@@ -34,36 +69,69 @@ export function RfiCard({ rfi, causeLabel, premiseLabels, onEdit, onDelete }: Rf
     !["closed", "registered"].includes(rfi_state)
 
   return (
-    <Card className="hover:shadow-md transition-shadow">
+    <Card className="transition-shadow hover:shadow-2 focus-within:shadow-ring">
       <CardHeader className="flex flex-row items-start justify-between gap-3">
-        <CardTitle className="text-base flex-1 line-clamp-2">{title}</CardTitle>
-        <Badge className={RFI_STATE_COLORS[rfi_state]}>
-          {RFI_STATE_LABELS[rfi_state]}
-        </Badge>
+        <CardTitle className="flex-1 text-base">{title}</CardTitle>
+        <StatusBadge
+          tone={RFI_STATE_TONE[rfi_state]}
+          icon={STATE_ICONS[rfi_state]}
+          label={RFI_STATE_LABELS[rfi_state] ?? rfi_state}
+        />
       </CardHeader>
 
-      <CardContent className="space-y-2 text-sm">
-        <p>
-          <span className="text-muted-foreground">Причина: </span>
-          {causeLabel ?? "—"}
-        </p>
+      <CardContent className="space-y-3 text-sm">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+          <dt className="text-muted-foreground">Причина</dt>
+          <dd className="min-w-0">
+            {causeLabel ? (
+              causeHref ? (
+                <Link
+                  to={causeHref}
+                  className="inline-flex items-center gap-1 rounded-sm text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:shadow-ring"
+                >
+                  <ExternalLink aria-hidden="true" className="size-3.5" />
+                  {causeLabel}
+                </Link>
+              ) : (
+                causeLabel
+              )
+            ) : (
+              <span className="text-muted-foreground">нет данных</span>
+            )}
+          </dd>
 
-        <p>
-          <span className="text-muted-foreground">Срок: </span>
-          {rfi_due_date ? (
-            <span className={overdue ? "text-red-600 font-medium" : undefined}>
+          <dt className="text-muted-foreground">Срок</dt>
+          <dd className="flex flex-wrap items-center gap-2">
+            <span
+              className={
+                !rfi_due_date ? "text-muted-foreground" : undefined
+              }
+            >
               {formatIsoDate(rfi_due_date)}
-              {overdue && " — просрочен"}
             </span>
-          ) : (
-            "—"
-          )}
-        </p>
+            {overdue ? (
+              <span className="inline-flex items-center gap-1 text-caption font-medium text-status-attention-on">
+                <TriangleAlert
+                  aria-hidden="true"
+                  className="size-3.5 text-status-attention"
+                />
+                просрочен
+              </span>
+            ) : null}
+          </dd>
+
+          <dt className="text-muted-foreground">Создан</dt>
+          <dd>
+            {created_at
+              ? new Date(created_at).toLocaleDateString("ru-RU")
+              : "нет данных"}
+          </dd>
+        </dl>
 
         <div className="flex flex-wrap items-center gap-1">
-          <span className="text-muted-foreground">Связи: </span>
+          <span className="text-muted-foreground">Связи:</span>
           {premiseLabels.length === 0 ? (
-            "—"
+            <span className="text-muted-foreground">нет данных</span>
           ) : (
             <>
               {premiseLabels.slice(0, 3).map((label, index) => (
@@ -77,13 +145,9 @@ export function RfiCard({ rfi, causeLabel, premiseLabels, onEdit, onDelete }: Rf
             </>
           )}
         </div>
-
-        <p className="text-xs text-muted-foreground">
-          Создан: {created_at ? new Date(created_at).toLocaleDateString("ru-RU") : "—"}
-        </p>
       </CardContent>
 
-      <CardFooter className="gap-2">
+      <CardFooter className="flex-wrap gap-2">
         <Button
           variant="outline"
           size="sm"
@@ -91,8 +155,9 @@ export function RfiCard({ rfi, causeLabel, premiseLabels, onEdit, onDelete }: Rf
             e.stopPropagation()
             onEdit(rfi)
           }}
+          disabled={deleting}
         >
-          <Pencil className="h-4 w-4 mr-1" /> Изменить
+          <Pencil aria-hidden="true" /> Изменить
         </Button>
         <Button
           variant="destructive"
@@ -101,8 +166,9 @@ export function RfiCard({ rfi, causeLabel, premiseLabels, onEdit, onDelete }: Rf
             e.stopPropagation()
             onDelete(id)
           }}
+          disabled={deleting}
         >
-          <Trash2 className="h-4 w-4 mr-1" /> Удалить
+          <Trash2 aria-hidden="true" /> {deleting ? "Удаление…" : "Удалить"}
         </Button>
       </CardFooter>
     </Card>

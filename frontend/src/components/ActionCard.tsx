@@ -1,50 +1,113 @@
-import { type Action, ACTION_STATE_LABELS } from "@/api/actionApi"
+import type { ReactNode } from "react"
+import {
+  type Action,
+  type ActionState,
+  ACTION_STATE_LABELS,
+} from "@/api/actionApi"
 import { Card, CardHeader, CardContent, CardFooter, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
-import { Pencil, Trash2 } from "lucide-react"
+import { StatusBadge } from "@/components/StatusBadge"
+import { ACTION_STATE_TONE } from "@/lib/statusTones"
+import {
+  CircleCheck,
+  CircleX,
+  Clock,
+  LoaderCircle,
+  Pencil,
+  Trash2,
+  TriangleAlert,
+} from "lucide-react"
+
+const STATE_ICONS: Record<ActionState, ReactNode> = {
+  plan: <Clock />,
+  in_progress: <LoaderCircle />,
+  done: <CircleCheck />,
+  overdue: <TriangleAlert />,
+  cancelled: <CircleX />,
+}
+
+function todayISO(): string {
+  const now = new Date()
+  const month = String(now.getMonth() + 1).padStart(2, "0")
+  const day = String(now.getDate()).padStart(2, "0")
+  return `${now.getFullYear()}-${month}-${day}`
+}
+
+function formatDate(value: string | null): string {
+  if (!value) return "—"
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("ru-RU")
+}
 
 interface ActionCardProps {
   action: Action
   onEdit: (action: Action) => void
   onDelete: (id: string) => void
+  /** Идёт удаление этого действия. */
+  deleting?: boolean
 }
 
-const STATE_BADGE_VARIANTS: Record<string, string> = {
-  plan: "bg-gray-100 text-gray-800",
-  in_progress: "bg-blue-100 text-blue-800",
-  done: "bg-green-100 text-green-800",
-  overdue: "bg-red-100 text-red-800",
-  cancelled: "bg-zinc-200 text-zinc-800",
-}
-
-export function ActionCard({ action, onEdit, onDelete }: ActionCardProps) {
+export function ActionCard({
+  action,
+  onEdit,
+  onDelete,
+  deleting = false,
+}: ActionCardProps) {
   const { id, formulation, measurable_result, deadline, state, created_at } = action
 
+  // Просрочка — не только цветом: бейдж статуса «Просрочено» (иконка + текст)
+  // и отдельная пометка у срока, если дедлайн в прошлом при активном статусе.
+  const overdueByDate =
+    deadline !== null &&
+    deadline.slice(0, 10) < todayISO() &&
+    state !== "done" &&
+    state !== "cancelled"
+  const overdue = state === "overdue" || overdueByDate
+
   return (
-    <Card className="hover:shadow-md transition-shadow">
+    <Card
+      className="transition-shadow hover:shadow-2 focus-within:shadow-ring"
+    >
       <CardHeader className="flex flex-row items-start justify-between gap-3">
-        <CardTitle className="text-base flex-1">{formulation}</CardTitle>
-        <Badge className={STATE_BADGE_VARIANTS[state] ?? ""}>
-          {ACTION_STATE_LABELS[state]}
-        </Badge>
+        <CardTitle className="flex-1 text-base">{formulation}</CardTitle>
+        <StatusBadge
+          tone={ACTION_STATE_TONE[state]}
+          icon={STATE_ICONS[state]}
+          label={ACTION_STATE_LABELS[state] ?? state}
+        />
       </CardHeader>
 
-      <CardContent className="space-y-2 text-sm">
-        {measurable_result && (
-          <p className="text-muted-foreground">Результат: {measurable_result}</p>
-        )}
-        {deadline && (
-          <p className="text-xs text-muted-foreground">
-            Дедлайн: {new Date(deadline).toLocaleDateString("ru-RU")}
-          </p>
-        )}
-        <p className="text-xs text-muted-foreground">
-          Создан: {new Date(created_at).toLocaleDateString("ru-RU")}
-        </p>
+      <CardContent className="space-y-3 text-sm">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+          <dt className="text-muted-foreground">Результат</dt>
+          <dd
+            className={
+              measurable_result ? "break-words" : "text-muted-foreground"
+            }
+          >
+            {measurable_result || "нет данных"}
+          </dd>
+          <dt className="text-muted-foreground">Дедлайн</dt>
+          <dd className="flex flex-wrap items-center gap-2">
+            <span className={!deadline ? "text-muted-foreground" : undefined}>
+              {formatDate(deadline)}
+            </span>
+            {overdue ? (
+              <span className="inline-flex items-center gap-1 text-caption font-medium text-status-attention-on">
+                <TriangleAlert
+                  aria-hidden="true"
+                  className="size-3.5 text-status-attention"
+                />
+                просрочено
+              </span>
+            ) : null}
+          </dd>
+          <dt className="text-muted-foreground">Создан</dt>
+          <dd>{formatDate(created_at)}</dd>
+        </dl>
       </CardContent>
 
-      <CardFooter className="gap-2">
+      <CardFooter className="flex-wrap gap-2">
         <Button
           variant="outline"
           size="sm"
@@ -52,8 +115,9 @@ export function ActionCard({ action, onEdit, onDelete }: ActionCardProps) {
             e.stopPropagation()
             onEdit(action)
           }}
+          disabled={deleting}
         >
-          <Pencil className="h-4 w-4 mr-1" /> Изменить
+          <Pencil aria-hidden="true" /> Изменить
         </Button>
         <Button
           variant="destructive"
@@ -62,8 +126,9 @@ export function ActionCard({ action, onEdit, onDelete }: ActionCardProps) {
             e.stopPropagation()
             onDelete(id)
           }}
+          disabled={deleting}
         >
-          <Trash2 className="h-4 w-4 mr-1" /> Удалить
+          <Trash2 aria-hidden="true" /> {deleting ? "Удаление…" : "Удалить"}
         </Button>
       </CardFooter>
     </Card>

@@ -1,7 +1,17 @@
-import { ArrowUp, Plus, RefreshCw, ExternalLink } from "lucide-react"
+import {
+  ArrowUp,
+  Check,
+  ExternalLink,
+  Pencil,
+  RefreshCw,
+  Sparkles,
+  X,
+} from "lucide-react"
 import { Link } from "react-router-dom"
-import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { StatusBadge } from "@/components/StatusBadge"
 import { type RfiProposal, proposalKey } from "@/api/rfiApi"
 
 const RULE_LABELS: Record<string, string> = {
@@ -13,102 +23,284 @@ const RULE_LABELS: Record<string, string> = {
 interface RfiProposalListProps {
   projectId: string
   proposals: RfiProposal[]
+  decisionLabels: Map<string, string>
+  goalLabels: Map<string, string>
   onCreateFromProposal: (proposal: RfiProposal) => void
   onEscalate: (proposal: RfiProposal) => void
   onRefresh: () => void
+  /** «Отклонить»: локальная отметка, запись остаётся в списке приглушённой. */
+  onReject: (proposal: RfiProposal) => void
+  /** «Править»: открывает форму с подставленными полями предложения. */
+  onEdit: (proposal: RfiProposal) => void
+  /** Идёт утверждение/эскалация — блокируем повторные действия. */
   approving: boolean
+  /** Идёт обновление списка предложений. */
+  refreshing?: boolean
+  /** Ключи локально отклонённых предложений. */
+  rejectedKeys?: string[]
 }
 
 export function RfiProposalList({
   projectId,
   proposals,
+  decisionLabels,
+  goalLabels,
   onCreateFromProposal,
   onEscalate,
   onRefresh,
+  onReject,
+  onEdit,
   approving,
+  refreshing = false,
+  rejectedKeys = [],
 }: RfiProposalListProps) {
+  const active = proposals.filter(
+    (proposal) => !rejectedKeys.includes(proposalKey(proposal)),
+  )
+  const rejected = proposals.filter((proposal) =>
+    rejectedKeys.includes(proposalKey(proposal)),
+  )
+
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h3 className="text-lg font-semibold">
-          Предложенные RFI{" "}
-          <span className="text-muted-foreground">({proposals.length})</span>
-        </h3>
-        <Button variant="outline" size="sm" onClick={onRefresh}>
-          <RefreshCw className="h-4 w-4 mr-1" /> Обновить
+    <Card>
+      <CardHeader className="flex flex-row items-start justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-heading">Предложено системой</h2>
+            <Badge variant="outline">{active.length}</Badge>
+          </div>
+          <p className="text-caption text-muted-foreground">
+            Предложения не являются утверждёнными RFI: утвердить, поправить
+            или отклонить решает ГИП. Система не создаёт RFI сама.
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onRefresh}
+          disabled={refreshing}
+        >
+          <RefreshCw aria-hidden="true" />
+          {refreshing ? "Обновляю…" : "Обновить"}
         </Button>
-      </div>
+      </CardHeader>
 
-      {proposals.length === 0 ? (
-        <div className="text-center py-8 text-muted-foreground">
-          Предложений нет
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {proposals.map((proposal) => {
-            const hasCause = Boolean(
-              proposal.reason_decision_id || proposal.reason_goal_id,
-            )
-            const cannotCreate = !hasCause || !proposal.rfi_due_date
-            const cannotEscalate = !proposal.existing_rfi_id
+      <CardContent className="space-y-3">
+        {active.length === 0 && rejected.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Предложений нет — система не нашла оснований предложить RFI.
+          </p>
+        ) : null}
 
-            return (
-              <div
-                key={proposalKey(proposal)}
-                className="border rounded-lg p-4 space-y-3"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant={proposal.action === "create" ? "default" : "destructive"}>
-                    {proposal.action === "create" ? "Создать RFI" : "Эскалировать"}
-                  </Badge>
-                  <Badge variant="secondary">
-                    {RULE_LABELS[proposal.rule] ?? proposal.rule}
-                  </Badge>
-                  {proposal.rfi_due_date && (
-                    <Badge variant="outline">Срок: {proposal.rfi_due_date}</Badge>
-                  )}
-                </div>
+        {active.length > 0 ? (
+          <ul className="space-y-3">
+            {active.map((proposal) => {
+              const key = proposalKey(proposal)
+              const hasDecision = Boolean(proposal.reason_decision_id)
+              const hasGoal = Boolean(proposal.reason_goal_id)
+              const hasCause = hasDecision || hasGoal
+              const isCreate = proposal.action === "create"
+              const cannotCreate = !hasCause || !proposal.rfi_due_date
+              const cannotEscalate = !proposal.existing_rfi_id
 
-                <p className="font-medium">{proposal.formulation}</p>
+              const decisionLabel = proposal.reason_decision_id
+                ? (decisionLabels.get(proposal.reason_decision_id) ??
+                  proposal.reason_decision_id)
+                : null
+              const goalLabel = proposal.reason_goal_id
+                ? (goalLabels.get(proposal.reason_goal_id) ??
+                  proposal.reason_goal_id)
+                : null
 
-                {proposal.rationale && (
-                  <p className="text-sm text-muted-foreground">{proposal.rationale}</p>
-                )}
-
-                {/* «Когда данных нет»: причина — цель; ссылка на вердикт валидатора.
-                    Ведёт прямо к карточке цели (?goal=<id>): GoalsPage скроллит и подсвечивает её. */}
-                {proposal.reason_goal_id && (
-                  <Link
-                    to={`/projects/${projectId}/goals?goal=${proposal.reason_goal_id}`}
-                    className="inline-flex items-center gap-1 text-sm text-primary underline-offset-4 hover:underline"
+              return (
+                <li key={key}>
+                  <article
+                    aria-label={`Предложение системы: ${proposal.formulation}`}
+                    className="space-y-3 rounded-lg border border-line bg-surface p-4"
                   >
-                    <ExternalLink className="h-4 w-4" /> Проверить вердикт цели
-                  </Link>
-                )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusBadge
+                        tone="review"
+                        icon={<Sparkles />}
+                        label="Предложено системой"
+                      />
+                      <Badge variant={isCreate ? "default" : "destructive"}>
+                        {isCreate ? "Создать RFI" : "Эскалировать"}
+                      </Badge>
+                      <Badge variant="outline">
+                        {RULE_LABELS[proposal.rule] ?? proposal.rule}
+                      </Badge>
+                      {proposal.rfi_due_date ? (
+                        <Badge variant="outline">
+                          Срок: {proposal.rfi_due_date}
+                        </Badge>
+                      ) : null}
+                    </div>
 
-                {/* approving — общий флаг страницы: дизейблим блок целиком, чтобы исключить двойное создание */}
-                {proposal.action === "create" ? (
-                  <Button
-                    size="sm"
-                    onClick={() => onCreateFromProposal(proposal)}
-                    disabled={approving || cannotCreate}
+                    <h3 className="text-base font-medium">
+                      {proposal.formulation}
+                    </h3>
+
+                    <div className="space-y-1.5 rounded-md bg-surface-sunken px-3 py-2 text-caption text-muted-foreground">
+                      <p className="font-medium text-foreground">
+                        Основание предложения
+                      </p>
+                      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                        <dt>Правило</dt>
+                        <dd className="text-foreground">
+                          {RULE_LABELS[proposal.rule] ?? proposal.rule}
+                        </dd>
+                        <dt>Причина</dt>
+                        <dd>
+                          {decisionLabel ? (
+                            <Link
+                              to={`/projects/${projectId}/decisions`}
+                              className="inline-flex items-center gap-1 rounded-sm text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:shadow-ring"
+                            >
+                              <ExternalLink
+                                aria-hidden="true"
+                                className="size-3.5"
+                              />
+                              Решение: {decisionLabel}
+                            </Link>
+                          ) : goalLabel ? (
+                            <Link
+                              to={`/projects/${projectId}/goals?goal=${proposal.reason_goal_id}`}
+                              className="inline-flex items-center gap-1 rounded-sm text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:shadow-ring"
+                            >
+                              <ExternalLink
+                                aria-hidden="true"
+                                className="size-3.5"
+                              />
+                              Цель: {goalLabel}
+                            </Link>
+                          ) : (
+                            "нет данных"
+                          )}
+                        </dd>
+                        <dt>Обоснование</dt>
+                        <dd className="break-words">
+                          {proposal.rationale || "нет данных"}
+                        </dd>
+                        {proposal.existing_rfi_id ? (
+                          <>
+                            <dt>Существующий RFI</dt>
+                            <dd className="break-all">
+                              {proposal.existing_rfi_id}
+                            </dd>
+                          </>
+                        ) : null}
+                      </dl>
+
+                      {proposal.reason_goal_id ? (
+                        <Link
+                          to={`/projects/${projectId}/goals?goal=${proposal.reason_goal_id}`}
+                          className="inline-flex items-center gap-1 rounded-sm text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:shadow-ring"
+                        >
+                          <ExternalLink
+                            aria-hidden="true"
+                            className="size-3.5"
+                          />
+                          Проверить вердикт цели
+                        </Link>
+                      ) : null}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isCreate ? (
+                        <Button
+                          size="sm"
+                          onClick={() => onCreateFromProposal(proposal)}
+                          disabled={approving || cannotCreate}
+                        >
+                          <Check aria-hidden="true" />
+                          {approving ? "Утверждаю…" : "Утвердить"}
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          onClick={() => onEscalate(proposal)}
+                          disabled={approving || cannotEscalate}
+                        >
+                          <ArrowUp aria-hidden="true" />
+                          {approving ? "Эскалирую…" : "Эскалировать"}
+                        </Button>
+                      )}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={approving}
+                        onClick={() => onEdit(proposal)}
+                      >
+                        <Pencil aria-hidden="true" /> Править
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={approving}
+                        onClick={() => onReject(proposal)}
+                      >
+                        <X aria-hidden="true" /> Отклонить
+                      </Button>
+                    </div>
+
+                    {isCreate && cannotCreate ? (
+                      <p className="text-caption text-status-attention-on">
+                        <span className="inline-flex items-center gap-1">
+                          <X aria-hidden="true" className="size-3.5" />
+                          У предложения нет причины или срока — утвердить
+                          нельзя; поправьте предложение через «Править».
+                        </span>
+                      </p>
+                    ) : null}
+                  </article>
+                </li>
+              )
+            })}
+          </ul>
+        ) : null}
+
+        {rejected.length > 0 ? (
+          <section
+            aria-label="Отклонённые предложения"
+            className="space-y-2"
+          >
+            <h3 className="text-caption font-medium text-muted-foreground">
+              Отклонено вами ({rejected.length}) — RFI не создан, запись
+              остаётся в списке
+            </h3>
+            <ul className="space-y-2">
+              {rejected.map((proposal) => (
+                <li key={proposalKey(proposal)}>
+                  <article
+                    aria-label={`Отклонённое предложение: ${proposal.formulation}`}
+                    className="space-y-1 rounded-lg border border-line bg-surface-sunken px-4 py-3"
                   >
-                    <Plus className="h-4 w-4 mr-1" /> Создать
-                  </Button>
-                ) : (
-                  <Button
-                    size="sm"
-                    onClick={() => onEscalate(proposal)}
-                    disabled={approving || cannotEscalate}
-                  >
-                    <ArrowUp className="h-4 w-4 mr-1" /> Эскалировать
-                  </Button>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      )}
-    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusBadge
+                        tone="closed"
+                        icon={<X />}
+                        label="Отклонено"
+                      />
+                      <span className="text-caption text-muted-foreground">
+                        {RULE_LABELS[proposal.rule] ?? proposal.rule}
+                      </span>
+                    </div>
+                    <p className="text-sm text-muted-foreground">
+                      {proposal.formulation}
+                    </p>
+                    <p className="text-caption text-muted-foreground">
+                      Отклонено вами: RFI из предложения не будет создан.
+                      Отметка действует до обновления данных страницы —
+                      сервер отклонение не сохраняет.
+                    </p>
+                  </article>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+      </CardContent>
+    </Card>
   )
 }

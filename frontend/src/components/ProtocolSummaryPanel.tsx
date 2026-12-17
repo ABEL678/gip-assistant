@@ -18,6 +18,8 @@ import { VERIFICATION_STATUS_TONE } from "@/lib/statusTones"
 
 interface ProtocolSummaryPanelProps {
   projectId: string
+  /** Право записи: OBSERVER не запускает прогоны (ТЗ §5.4, §6.4, §8.6). */
+  canWrite?: boolean
 }
 
 const VERIFICATION_LABELS: Record<VerificationStatus, string> = {
@@ -78,7 +80,10 @@ function FrequencySection({
   )
 }
 
-export function ProtocolSummaryPanel({ projectId }: ProtocolSummaryPanelProps) {
+export function ProtocolSummaryPanel({
+  projectId,
+  canWrite = true,
+}: ProtocolSummaryPanelProps) {
   const { data: protocol, isPending, mutate: run3Times } = useRun3Times(projectId)
   const toast = useToast()
 
@@ -102,10 +107,12 @@ export function ProtocolSummaryPanel({ projectId }: ProtocolSummaryPanelProps) {
     <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
         <CardTitle className="text-heading">Протокол 3 прогонов</CardTitle>
-        <Button onClick={handleRun} disabled={isPending} size="sm">
-          <Play aria-hidden="true" />
-          {isPending ? "Запуск…" : "Запустить 3 прогона"}
-        </Button>
+        {canWrite ? (
+          <Button onClick={handleRun} disabled={isPending} size="sm">
+            <Play aria-hidden="true" />
+            {isPending ? "Запуск…" : "Запустить 3 прогона"}
+          </Button>
+        ) : null}
       </CardHeader>
       <CardContent className="space-y-4">
         {protocol ? (
@@ -165,7 +172,9 @@ export function ProtocolSummaryPanel({ projectId }: ProtocolSummaryPanelProps) {
         ) : null}
         {!protocol && !isPending ? (
           <p className="text-sm text-muted-foreground">
-            Нажмите «Запустить 3 прогона» для анализа целей
+            {canWrite
+              ? "Нажмите «Запустить 3 прогона» для анализа целей"
+              : "Протокол ещё не запускался."}
           </p>
         ) : null}
       </CardContent>

@@ -444,7 +444,7 @@ export function GoalsPage() {
         <SimilarityMatrixPanel projectId={projectId!} />
 
         {/* Protocol 3 runs */}
-        <ProtocolSummaryPanel projectId={projectId!} />
+        <ProtocolSummaryPanel projectId={projectId!} canWrite={allowWrite} />
       </div>
 
       <Dialog

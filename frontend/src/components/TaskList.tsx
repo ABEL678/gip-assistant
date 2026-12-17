@@ -23,7 +23,9 @@ import { EmptyState } from "@/components/EmptyState"
 import { ErrorState } from "@/components/ErrorState"
 import { RegistrySkeleton } from "@/components/RegistrySkeleton"
 import { useToast } from "@/components/ToastHost"
+import { useAuth } from "@/auth/AuthContext"
 import { describeApiError, toApiError } from "@/lib/apiError"
+import { canWrite } from "@/lib/permissions"
 import { TASK_STATUS_TONE } from "@/lib/statusTones"
 import {
   TASK_STATUS_LABELS,
@@ -74,10 +76,34 @@ function formatDeadline(deadline: string): string {
   return new Date(deadline).toLocaleDateString("ru-RU")
 }
 
+/** Статус без возможности правки — для OBSERVER (ТЗ §5.4, §6.4, §8.6). */
+function TaskStatusView({ task }: { task: Task }) {
+  if (task.status) {
+    return (
+      <StatusBadge
+        tone={TASK_STATUS_TONE[task.status] ?? "wait"}
+        icon={STATUS_ICONS[task.status] ?? <CircleDashed />}
+        label={TASK_STATUS_LABELS[task.status] ?? task.status}
+      />
+    )
+  }
+  return (
+    <StatusBadge
+      tone="attention"
+      icon={<TriangleAlert />}
+      label={`Неизвестный статус (${task.status_raw ?? "—"})`}
+      title="Статус строки не распознан"
+    />
+  )
+}
+
 export function TaskList({ projectId }: TaskListProps) {
   const { data: tasks, isPending, isError, error, refetch } = useTasks(projectId)
   const updateMutation = useUpdateTask(projectId)
   const toast = useToast()
+  const { user } = useAuth()
+  // OBSERVER не меняет статусы задач (ТЗ §5.4, §6.4, §8.6).
+  const allowWrite = canWrite(user?.role)
 
   const [statusFilter, setStatusFilter] = useState<string>("all")
   const [sectionFilter, setSectionFilter] = useState<string>("all")
@@ -295,40 +321,31 @@ export function TaskList({ projectId }: TaskListProps) {
                     )}
                   </TableCell>
                   <TableCell>
-                    <Select
-                      value={task.status ?? undefined}
-                      onValueChange={(v) => handleStatusChange(task.id, v as TaskStatus)}
-                    >
-                      <SelectTrigger className="h-8">
-                        <SelectValue>
-                          {task.status ? (
-                            <StatusBadge
-                              tone={TASK_STATUS_TONE[task.status] ?? "wait"}
-                              icon={STATUS_ICONS[task.status] ?? <CircleDashed />}
-                              label={TASK_STATUS_LABELS[task.status] ?? task.status}
-                            />
-                          ) : (
-                            <StatusBadge
-                              tone="attention"
-                              icon={<TriangleAlert />}
-                              label={`Неизвестный статус (${task.status_raw ?? "—"})`}
-                              title="Статус строки не распознан"
-                            />
-                          )}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        {STATUSES.map((s) => (
-                          <SelectItem key={s} value={s}>
-                            <StatusBadge
-                              tone={TASK_STATUS_TONE[s]}
-                              icon={STATUS_ICONS[s]}
-                              label={TASK_STATUS_LABELS[s]}
-                            />
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    {allowWrite ? (
+                      <Select
+                        value={task.status ?? undefined}
+                        onValueChange={(v) => handleStatusChange(task.id, v as TaskStatus)}
+                      >
+                        <SelectTrigger className="h-8">
+                          <SelectValue>
+                            <TaskStatusView task={task} />
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          {STATUSES.map((s) => (
+                            <SelectItem key={s} value={s}>
+                              <StatusBadge
+                                tone={TASK_STATUS_TONE[s]}
+                                icon={STATUS_ICONS[s]}
+                                label={TASK_STATUS_LABELS[s]}
+                              />
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <TaskStatusView task={task} />
+                    )}
                   </TableCell>
                 </TableRow>
               ))

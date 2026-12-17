@@ -27,6 +27,8 @@ import {
   TASK_STATUS_LABELS,
   type TaskStatus,
 } from "@/api/tasksApi"
+import { useAuth } from "@/auth/AuthContext"
+import { canWrite } from "@/lib/permissions"
 import { TASK_STATUS_TONE } from "@/lib/statusTones"
 import type { CrossTaskTask } from "@/api/matrixApi"
 
@@ -68,6 +70,9 @@ export function CrossTaskTasksPage() {
     crossTaskId || null,
   )
   const updateMutation = useUpdateTask(projectId!)
+  const { user } = useAuth()
+  // OBSERVER не меняет статусы задач (ТЗ §5.4, §6.4, §8.6).
+  const allowWrite = canWrite(user?.role)
 
   const crossTask = crossTasks?.find((ct) => ct.id === crossTaskId)
 
@@ -202,6 +207,7 @@ export function CrossTaskTasksPage() {
                     <TaskRow
                       key={task.id}
                       task={task}
+                      canWrite={allowWrite}
                       onChangeStatus={(status) =>
                         updateMutation.mutate({
                           taskId: task.id,
@@ -230,9 +236,11 @@ export function CrossTaskTasksPage() {
 
 function TaskRow({
   task,
+  canWrite,
   onChangeStatus,
 }: {
   task: CrossTaskTask
+  canWrite: boolean
   onChangeStatus: (status: TaskStatus) => void
 }) {
   const overdueLabel =
@@ -265,41 +273,53 @@ function TaskRow({
         </div>
       </div>
       <div className="w-[180px] flex-shrink-0">
-        <Select
-          value={task.status ?? undefined}
-          onValueChange={(v) => onChangeStatus(v as TaskStatus)}
-        >
-          <SelectTrigger className="h-8">
-            <SelectValue>
-              {task.status && task.status in TASK_STATUS_TONE ? (
-                <StatusBadge
-                  tone={TASK_STATUS_TONE[task.status as TaskStatus] ?? "wait"}
-                  icon={STATUS_ICONS[task.status as TaskStatus] ?? <CircleDashed />}
-                  label={TASK_STATUS_LABELS[task.status as TaskStatus] ?? task.status}
-                />
-              ) : (
-                <StatusBadge
-                  tone="attention"
-                  icon={<TriangleAlert />}
-                  label={`Неизвестный статус (${task.status_raw ?? task.status ?? "—"})`}
-                  title="Статус строки не распознан"
-                />
-              )}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            {ALL_STATUSES.map((s) => (
-              <SelectItem key={s} value={s}>
-                <StatusBadge
-                  tone={TASK_STATUS_TONE[s]}
-                  icon={STATUS_ICONS[s]}
-                  label={TASK_STATUS_LABELS[s]}
-                />
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        {canWrite ? (
+          <Select
+            value={task.status ?? undefined}
+            onValueChange={(v) => onChangeStatus(v as TaskStatus)}
+          >
+            <SelectTrigger className="h-8">
+              <SelectValue>
+                <TaskStatusBadge task={task} />
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {ALL_STATUSES.map((s) => (
+                <SelectItem key={s} value={s}>
+                  <StatusBadge
+                    tone={TASK_STATUS_TONE[s]}
+                    icon={STATUS_ICONS[s]}
+                    label={TASK_STATUS_LABELS[s]}
+                  />
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : (
+          <TaskStatusBadge task={task} />
+        )}
       </div>
     </div>
+  )
+}
+
+/** Статус без возможности правки — для OBSERVER (ТЗ §5.4, §6.4, §8.6). */
+function TaskStatusBadge({ task }: { task: CrossTaskTask }) {
+  if (task.status && task.status in TASK_STATUS_TONE) {
+    return (
+      <StatusBadge
+        tone={TASK_STATUS_TONE[task.status as TaskStatus] ?? "wait"}
+        icon={STATUS_ICONS[task.status as TaskStatus] ?? <CircleDashed />}
+        label={TASK_STATUS_LABELS[task.status as TaskStatus] ?? task.status}
+      />
+    )
+  }
+  return (
+    <StatusBadge
+      tone="attention"
+      icon={<TriangleAlert />}
+      label={`Неизвестный статус (${task.status_raw ?? task.status ?? "—"})`}
+      title="Статус строки не распознан"
+    />
   )
 }

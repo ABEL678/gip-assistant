@@ -50,6 +50,7 @@ function ToastViewport({
 function Toast({
   className,
   tone = "success",
+  type = "background",
   duration,
   ...props
 }: React.ComponentProps<typeof ToastPrimitive.Root> & {
@@ -59,6 +60,7 @@ function Toast({
     <ToastPrimitive.Root
       data-slot="toast"
       data-tone={tone}
+      type={type}
       duration={duration ?? toastDurationByTone[tone]}
       className={cn(
         "pointer-events-auto relative flex w-full items-start justify-between gap-4 rounded-lg border p-4 pr-10 text-body shadow-2 transition-colors",
@@ -104,7 +106,7 @@ function ToastAction({
     <ToastPrimitive.Action
       data-slot="toast-action"
       className={cn(
-        "inline-flex h-8 shrink-0 items-center justify-center rounded-md border border-border bg-transparent px-3 text-sm font-medium text-current transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50",
+        "inline-flex h-8 shrink-0 items-center justify-center rounded-md border border-border bg-transparent px-3 text-sm font-medium text-current transition-colors hover:bg-muted focus-visible:outline-none focus-visible:shadow-ring disabled:pointer-events-none disabled:opacity-50",
         className
       )}
       {...props}
@@ -120,7 +122,7 @@ function ToastClose({
     <ToastPrimitive.Close
       data-slot="toast-close"
       className={cn(
-        "absolute top-2 right-2 rounded-md p-1 text-current opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none",
+        "absolute top-2 right-2 rounded-md p-1 text-current opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:shadow-ring disabled:pointer-events-none",
         className
       )}
       {...props}

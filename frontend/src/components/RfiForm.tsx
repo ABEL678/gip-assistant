@@ -1,14 +1,23 @@
-import { useEffect, useState } from "react"
+import type { ReactElement } from "react"
+import { useForm, useWatch } from "react-hook-form"
+import { zodResolver } from "@hookform/resolvers/zod"
 import {
   type Rfi,
   type RfiProposal,
-  type RfiState,
   type RfiUpdate,
   RFI_STATE_LABELS,
 } from "@/api/rfiApi"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Label } from "@/components/ui/label"
+import {
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+  useFormField,
+} from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -17,8 +26,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-
-type CauseType = "decision" | "goal"
+import {
+  RFI_STATE_VALUES,
+  type RfiFormValues,
+  rfiFormDefaults,
+  rfiFormSchema,
+} from "@/lib/validation/rfi"
 
 /** Поля тела POST/PATCH RFI — для маппинга 422 `detail[]` по именам (Спека §4.3). */
 export type RfiFormField =
@@ -48,6 +61,31 @@ interface RfiFormProps {
   fieldErrors?: Partial<Record<RfiFormField, string>>
 }
 
+/**
+ * Контрол поля: `aria-invalid`/`aria-describedby` учитывают и ошибку zod
+ * (RHF), и ошибку поля от сервера (422) — как в ручных формах до RHF.
+ */
+function FieldControl({
+  serverError,
+  children,
+}: {
+  serverError?: string
+  children: ReactElement
+}) {
+  const { error, formDescriptionId, formMessageId } = useFormField()
+  const hasError = Boolean(error) || Boolean(serverError)
+  return (
+    <FormControl
+      aria-invalid={hasError}
+      aria-describedby={
+        hasError ? `${formDescriptionId} ${formMessageId}` : formDescriptionId
+      }
+    >
+      {children}
+    </FormControl>
+  )
+}
+
 export function RfiForm({
   initialData,
   initialProposal = null,
@@ -60,310 +98,270 @@ export function RfiForm({
   fieldErrors = {},
 }: RfiFormProps) {
   const proposal = initialData ? null : initialProposal
-  const [title, setTitle] = useState(
-    initialData?.title ?? proposal?.formulation ?? "",
-  )
-  const [causeType, setCauseType] = useState<CauseType>(
-    initialData?.rfi_cause_goal_id || proposal?.reason_goal_id
-      ? "goal"
-      : "decision",
-  )
-  const [causeDecisionId, setCauseDecisionId] = useState(
-    initialData?.rfi_cause_decision_id ?? proposal?.reason_decision_id ?? "",
-  )
-  const [causeGoalId, setCauseGoalId] = useState(
-    initialData?.rfi_cause_goal_id ?? proposal?.reason_goal_id ?? "",
-  )
-  const [dueDate, setDueDate] = useState(
-    initialData?.rfi_due_date ?? proposal?.rfi_due_date ?? "",
-  )
-  const [rfiState, setRfiState] = useState<RfiState>(
-    initialData?.rfi_state ?? "open",
-  )
-  const [errors, setErrors] = useState<
-    Partial<Record<RfiFormField, string>>
-  >({})
 
-  // «Грязные» флаги: в edit в payload попадают только реально изменённые поля.
-  const [titleDirty, setTitleDirty] = useState(false)
-  const [causeDirty, setCauseDirty] = useState(false)
-  const [dueDateDirty, setDueDateDirty] = useState(false)
-  const [stateDirty, setStateDirty] = useState(false)
-
-  useEffect(() => {
-    if (initialData) {
-      setTitle(initialData.title)
-      setCauseType(initialData.rfi_cause_goal_id ? "goal" : "decision")
-      setCauseDecisionId(initialData.rfi_cause_decision_id ?? "")
-      setCauseGoalId(initialData.rfi_cause_goal_id ?? "")
-      setDueDate(initialData.rfi_due_date ?? "")
-      setRfiState(initialData.rfi_state)
-    } else if (initialProposal) {
-      setTitle(initialProposal.formulation)
-      setCauseType(initialProposal.reason_goal_id ? "goal" : "decision")
-      setCauseDecisionId(initialProposal.reason_decision_id ?? "")
-      setCauseGoalId(initialProposal.reason_goal_id ?? "")
-      setDueDate(initialProposal.rfi_due_date ?? "")
-      setRfiState("open")
-    }
-    setTitleDirty(false)
-    setCauseDirty(false)
-    setDueDateDirty(false)
-    setStateDirty(false)
-    setErrors({})
-  }, [initialData, initialProposal])
-
+  // «Грязные» флаги заменены сравнением с начальными значениями в submit:
+  // в edit в payload попадают только реально изменённые поля.
   const causeLocked =
-    (initialData?.rfi_cause_decision_id ?? initialData?.rfi_cause_goal_id ?? null) !== null
-  const options = causeType === "decision" ? causeOptions.decisions : causeOptions.goals
-  const selectedCauseId = causeType === "decision" ? causeDecisionId : causeGoalId
+    (initialData?.rfi_cause_decision_id ??
+      initialData?.rfi_cause_goal_id ??
+      null) !== null
   const dueDateRequired =
     (!!initialData && initialData.rfi_due_date !== null) || !!proposal
 
+  const form = useForm<RfiFormValues>({
+    resolver: zodResolver(
+      rfiFormSchema({
+        causeRequired: !initialData,
+        dueDateRequired,
+      }),
+    ),
+    // Страница монтирует форму по `key` записи — синхронизация эффектом не нужна.
+    defaultValues: rfiFormDefaults(initialData, initialProposal),
+  })
+  const busy = submitting || form.formState.isSubmitting
+
+  const title = useWatch({ control: form.control, name: "title" })
+  const causeType = useWatch({ control: form.control, name: "causeType" })
+  const causeDecisionId = useWatch({
+    control: form.control,
+    name: "rfi_cause_decision_id",
+  })
+  const causeGoalId = useWatch({
+    control: form.control,
+    name: "rfi_cause_goal_id",
+  })
+  const dueDate = useWatch({ control: form.control, name: "rfi_due_date" })
+
+  const activeCauseField =
+    causeType === "decision"
+      ? ("rfi_cause_decision_id" as const)
+      : ("rfi_cause_goal_id" as const)
+  const options =
+    causeType === "decision" ? causeOptions.decisions : causeOptions.goals
+  const selectedCauseId =
+    causeType === "decision" ? causeDecisionId : causeGoalId
   const causeMissing = !initialData && !selectedCauseId
   const dueDateInvalid = dueDateRequired && !dueDate
-  const submitDisabled = submitting || !title.trim() || causeMissing || dueDateInvalid
+  const submitDisabled =
+    submitting || !title.trim() || causeMissing || dueDateInvalid
 
-  const errorOf = (field: RfiFormField): string | undefined =>
-    errors[field] ?? fieldErrors[field]
-
-  const clearFieldError = (field: RfiFormField) => {
-    setErrors((prev) => {
-      if (!prev[field]) return prev
-      const next = { ...prev }
-      delete next[field]
-      return next
-    })
-  }
-
-  const inputProps = (field: RfiFormField) => ({
-    "aria-invalid": errorOf(field) ? true : undefined,
-    "aria-describedby": errorOf(field) ? `rfi-${field}-error` : undefined,
-  })
-
-  const fieldError = (field: RfiFormField) => {
-    const message = errorOf(field)
-    if (!message) return null
-    return (
-      <p id={`rfi-${field}-error`} className="text-caption text-destructive">
-        {message}
-      </p>
-    )
-  }
-
-  const handleTitleChange = (value: string) => {
-    setTitle(value)
-    setTitleDirty(value !== (initialData?.title ?? ""))
-    clearFieldError("title")
-  }
-
-  const handleCauseTypeChange = (value: CauseType) => {
-    setCauseType(value)
-    const initialValue =
-      value === "decision"
-        ? (initialData?.rfi_cause_decision_id ?? "")
-        : (initialData?.rfi_cause_goal_id ?? "")
-    const selectedValue = value === "decision" ? causeDecisionId : causeGoalId
-    setCauseDirty(selectedValue !== initialValue)
-    clearFieldError(
-      value === "decision" ? "rfi_cause_decision_id" : "rfi_cause_goal_id",
-    )
-  }
-
-  const handleCauseChange = (value: string) => {
-    if (causeType === "decision") {
-      setCauseDecisionId(value)
-      setCauseDirty(value !== (initialData?.rfi_cause_decision_id ?? ""))
-      clearFieldError("rfi_cause_decision_id")
-    } else {
-      setCauseGoalId(value)
-      setCauseDirty(value !== (initialData?.rfi_cause_goal_id ?? ""))
-      clearFieldError("rfi_cause_goal_id")
-    }
-  }
-
-  const handleDueDateChange = (value: string) => {
-    setDueDate(value)
-    setDueDateDirty(value !== (initialData?.rfi_due_date ?? ""))
-    clearFieldError("rfi_due_date")
-  }
-
-  const handleStateChange = (value: string) => {
-    const next = value as RfiState
-    setRfiState(next)
-    setStateDirty(next !== (initialData?.rfi_state ?? "open"))
-    clearFieldError("rfi_state")
-  }
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (submitDisabled) return
+  const handleSubmit = async (values: RfiFormValues) => {
+    if (submitting) return
 
     if (!initialData) {
       const payload: RfiUpdate = {
-        title: title.trim(),
-        rfi_state: rfiState,
+        title: values.title.trim(),
+        rfi_state: values.rfi_state,
       }
-      if (dueDate) payload.rfi_due_date = dueDate
-      if (causeType === "decision") {
-        payload.rfi_cause_decision_id = causeDecisionId
+      if (values.rfi_due_date) payload.rfi_due_date = values.rfi_due_date
+      if (values.causeType === "decision") {
+        payload.rfi_cause_decision_id = values.rfi_cause_decision_id
       } else {
-        payload.rfi_cause_goal_id = causeGoalId
+        payload.rfi_cause_goal_id = values.rfi_cause_goal_id
       }
       await onSubmit(payload)
       return
     }
 
+    // PATCH: отправляем только поля, отличающиеся от исходных.
     const payload: RfiUpdate = {}
-    if (titleDirty) payload.title = title.trim()
-    if (causeDirty) {
-      if (causeType === "decision") {
-        payload.rfi_cause_decision_id = causeDecisionId
+    if (values.title !== initialData.title.trim()) {
+      payload.title = values.title.trim()
+    }
+    const initialCause =
+      values.causeType === "decision"
+        ? (initialData.rfi_cause_decision_id ?? "")
+        : (initialData.rfi_cause_goal_id ?? "")
+    const selectedCause =
+      values.causeType === "decision"
+        ? values.rfi_cause_decision_id
+        : values.rfi_cause_goal_id
+    if (selectedCause !== initialCause) {
+      if (values.causeType === "decision") {
+        payload.rfi_cause_decision_id = values.rfi_cause_decision_id
       } else {
-        payload.rfi_cause_goal_id = causeGoalId
+        payload.rfi_cause_goal_id = values.rfi_cause_goal_id
       }
     }
-    if (dueDateDirty && dueDate) payload.rfi_due_date = dueDate
-    if (stateDirty) payload.rfi_state = rfiState
+    if (
+      values.rfi_due_date !== (initialData.rfi_due_date ?? "") &&
+      values.rfi_due_date
+    ) {
+      payload.rfi_due_date = values.rfi_due_date
+    }
+    if (values.rfi_state !== initialData.rfi_state) {
+      payload.rfi_state = values.rfi_state
+    }
     await onSubmit(payload)
   }
 
   const label =
-    submitLabel ?? (initialData ? "Сохранить" : proposal ? "Утвердить RFI" : "Создать")
+    submitLabel ??
+    (initialData ? "Сохранить" : proposal ? "Утвердить RFI" : "Создать")
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-4">
-      {serverError ? (
-        <Alert variant="destructive">
-          <AlertDescription>{serverError}</AlertDescription>
-        </Alert>
-      ) : null}
+    <Form {...form}>
+      <form
+        onSubmit={form.handleSubmit(handleSubmit)}
+        noValidate
+        className="space-y-4"
+      >
+        {serverError ? (
+          <Alert variant="destructive">
+            <AlertDescription>{serverError}</AlertDescription>
+          </Alert>
+        ) : null}
 
-      <div className="space-y-2">
-        <Label htmlFor="rfi-title">Заголовок (обязательно)</Label>
-        <Input
-          id="rfi-title"
-          value={title}
-          onChange={(e) => handleTitleChange(e.target.value)}
-          placeholder="Краткая формулировка запроса"
-          maxLength={1000}
-          required
-          {...inputProps("title")}
+        <FormField
+          control={form.control}
+          name="title"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Заголовок (обязательно)</FormLabel>
+              <FieldControl serverError={fieldErrors.title}>
+                <Input
+                  placeholder="Краткая формулировка запроса"
+                  maxLength={1000}
+                  required
+                  {...field}
+                />
+              </FieldControl>
+              <FormMessage>{fieldErrors.title}</FormMessage>
+            </FormItem>
+          )}
         />
-        {fieldError("title")}
-      </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="rfi-cause-type">Тип причины</Label>
-        <Select
-          value={causeType}
-          onValueChange={(v) => handleCauseTypeChange(v as CauseType)}
-          disabled={causeLocked}
-        >
-          <SelectTrigger id="rfi-cause-type">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="decision">Решение</SelectItem>
-            <SelectItem value="goal">Цель</SelectItem>
-          </SelectContent>
-        </Select>
-        {causeLocked && (
-          <p className="text-caption text-muted-foreground">
-            Тип причины нельзя изменить: он задан у RFI
-          </p>
-        )}
-      </div>
+        <FormField
+          control={form.control}
+          name="causeType"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Тип причины</FormLabel>
+              <Select
+                value={field.value}
+                onValueChange={field.onChange}
+                disabled={causeLocked}
+              >
+                <FormControl>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                </FormControl>
+                <SelectContent>
+                  <SelectItem value="decision">Решение</SelectItem>
+                  <SelectItem value="goal">Цель</SelectItem>
+                </SelectContent>
+              </Select>
+              {causeLocked && (
+                <p className="text-caption text-muted-foreground">
+                  Тип причины нельзя изменить: он задан у RFI
+                </p>
+              )}
+              <FormMessage />
+            </FormItem>
+          )}
+        />
 
-      <div className="space-y-2">
-        <Label htmlFor="rfi-cause">Причина (обязательно)</Label>
-        <Select
-          value={selectedCauseId}
-          onValueChange={handleCauseChange}
-          disabled={options.length === 0}
-        >
-          <SelectTrigger
-            id="rfi-cause"
-            {...inputProps(
-              causeType === "decision"
-                ? "rfi_cause_decision_id"
-                : "rfi_cause_goal_id",
-            )}
+        <FormField
+          control={form.control}
+          name={activeCauseField}
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Причина (обязательно)</FormLabel>
+              <Select
+                value={field.value}
+                onValueChange={field.onChange}
+                disabled={options.length === 0}
+              >
+                <FieldControl serverError={fieldErrors[activeCauseField]}>
+                  <SelectTrigger>
+                    <SelectValue
+                      placeholder={
+                        causeType === "decision"
+                          ? "Выберите решение"
+                          : "Выберите цель"
+                      }
+                    />
+                  </SelectTrigger>
+                </FieldControl>
+                <SelectContent>
+                  {options.map((option) => (
+                    <SelectItem key={option.id} value={option.id}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {options.length === 0 && (
+                <p className="text-caption text-muted-foreground">
+                  {causeType === "decision"
+                    ? "Нет доступных решений"
+                    : "Нет доступных целей"}
+                </p>
+              )}
+              <FormMessage>{fieldErrors[activeCauseField]}</FormMessage>
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name="rfi_due_date"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Срок RFI{proposal ? " (обязательно)" : ""}</FormLabel>
+              <FieldControl serverError={fieldErrors.rfi_due_date}>
+                <Input type="date" {...field} />
+              </FieldControl>
+              {dueDateRequired && (
+                <p className="text-caption text-muted-foreground">
+                  Срок можно изменить, но не очистить
+                </p>
+              )}
+              <FormMessage>{fieldErrors.rfi_due_date}</FormMessage>
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name="rfi_state"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Состояние</FormLabel>
+              <Select value={field.value} onValueChange={field.onChange}>
+                <FieldControl serverError={fieldErrors.rfi_state}>
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                </FieldControl>
+                <SelectContent>
+                  {RFI_STATE_VALUES.map((value) => (
+                    <SelectItem key={value} value={value}>
+                      {RFI_STATE_LABELS[value]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <FormMessage>{fieldErrors.rfi_state}</FormMessage>
+            </FormItem>
+          )}
+        />
+
+        <div className="flex justify-end gap-2 pt-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onCancel}
+            disabled={busy}
           >
-            <SelectValue
-              placeholder={
-                causeType === "decision" ? "Выберите решение" : "Выберите цель"
-              }
-            />
-          </SelectTrigger>
-          <SelectContent>
-            {options.map((option) => (
-              <SelectItem key={option.id} value={option.id}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {options.length === 0 && (
-          <p className="text-caption text-muted-foreground">
-            {causeType === "decision"
-              ? "Нет доступных решений"
-              : "Нет доступных целей"}
-          </p>
-        )}
-        {fieldError("rfi_cause_decision_id")}
-        {fieldError("rfi_cause_goal_id")}
-      </div>
-
-      <div className="space-y-2">
-        <Label htmlFor="rfi-due-date">
-          Срок RFI{proposal ? " (обязательно)" : ""}
-        </Label>
-        <Input
-          id="rfi-due-date"
-          type="date"
-          value={dueDate}
-          onChange={(e) => handleDueDateChange(e.target.value)}
-          {...inputProps("rfi_due_date")}
-        />
-        {dueDateRequired && (
-          <p className="text-caption text-muted-foreground">
-            Срок можно изменить, но не очистить
-          </p>
-        )}
-        {fieldError("rfi_due_date")}
-      </div>
-
-      <div className="space-y-2">
-        <Label htmlFor="rfi-state">Состояние</Label>
-        <Select value={rfiState} onValueChange={handleStateChange}>
-          <SelectTrigger id="rfi-state" className="w-full" {...inputProps("rfi_state")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {Object.entries(RFI_STATE_LABELS).map(([value, stateLabel]) => (
-              <SelectItem key={value} value={value}>
-                {stateLabel}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {fieldError("rfi_state")}
-      </div>
-
-      <div className="flex justify-end gap-2 pt-2">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={onCancel}
-          disabled={submitting}
-        >
-          Отмена
-        </Button>
-        <Button type="submit" disabled={submitDisabled}>
-          {submitting ? "Сохранение…" : label}
-        </Button>
-      </div>
-    </form>
+            Отмена
+          </Button>
+          <Button type="submit" disabled={submitDisabled}>
+            {submitting ? "Сохранение…" : label}
+          </Button>
+        </div>
+      </form>
+    </Form>
   )
 }

@@ -1,4 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react"
+import type { ReactElement, ReactNode } from "react"
+import { useForm, useWatch } from "react-hook-form"
+import { zodResolver } from "@hookform/resolvers/zod"
 import {
   type GoalCreate,
   type GoalUpdate,
@@ -7,6 +9,15 @@ import {
 } from "@/api/goalApi"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import {
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+  useFormField,
+} from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -19,6 +30,13 @@ import {
 import { StatusBadge } from "@/components/StatusBadge"
 import { Textarea } from "@/components/ui/textarea"
 import { VERIFICATION_STATUS_TONE } from "@/lib/statusTones"
+import { parseJsonObject, toISODate } from "@/lib/validation/common"
+import {
+  GOAL_STATE_VALUES,
+  type GoalFormValues,
+  goalFormDefaults,
+  goalFormSchema,
+} from "@/lib/validation/goal"
 import {
   CircleCheck,
   CircleDashed,
@@ -36,14 +54,16 @@ export type GoalFormField =
   | "premise_ids"
   | "field_schema"
 
-const STATES: { value: GoalState; label: string }[] = [
-  { value: "plan", label: "В плане" },
-  { value: "in_progress", label: "В работе" },
-  { value: "achieved", label: "Достигнута" },
-  { value: "cancelled", label: "Отменена" },
-]
+const STATE_LABELS: Record<GoalState, string> = {
+  plan: "В плане",
+  in_progress: "В работе",
+  achieved: "Достигнута",
+  cancelled: "Отменена",
+}
 
 const PRIORITIES = [1, 2, 3, 4, 5]
+
+const NO_PRIORITY = "none"
 
 const VERIFICATION_LABELS: Record<VerificationStatus, string> = {
   confirmed: "Подтверждена",
@@ -75,27 +95,29 @@ interface GoalFormProps {
   fieldErrors?: Partial<Record<GoalFormField, string>>
 }
 
-function parseJsonObject(value: string): Record<string, unknown> | null {
-  try {
-    const parsed: unknown = JSON.parse(value)
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return null
-    }
-    return parsed as Record<string, unknown>
-  } catch {
-    return null
-  }
-}
-
-function toISODate(v: string): string | null {
-  if (!v) return null
-  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v
-  const m = v.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})$/)
-  if (m) {
-    const [, day, month, year] = m
-    return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`
-  }
-  return v
+/**
+ * Контрол поля: `aria-invalid`/`aria-describedby` учитывают и ошибку zod
+ * (RHF), и ошибку поля от сервера (422) — как в ручных формах до RHF.
+ */
+function FieldControl({
+  serverError,
+  children,
+}: {
+  serverError?: string
+  children: ReactElement
+}) {
+  const { error, formDescriptionId, formMessageId } = useFormField()
+  const hasError = Boolean(error) || Boolean(serverError)
+  return (
+    <FormControl
+      aria-invalid={hasError}
+      aria-describedby={
+        hasError ? `${formDescriptionId} ${formMessageId}` : formDescriptionId
+      }
+    >
+      {children}
+    </FormControl>
+  )
 }
 
 export function GoalForm({
@@ -108,269 +130,228 @@ export function GoalForm({
   serverError = null,
   fieldErrors = {},
 }: GoalFormProps) {
-  const [formulation, setFormulation] = useState(initialData?.formulation ?? "")
-  const [deadline, setDeadline] = useState(initialData?.deadline ?? "")
-  // Пустая строка — приоритета нет (в API уходит null): у предложения
-  // системы `priority` может быть null, и форма не должна молча ставить 1.
-  const [priority, setPriority] = useState(initialData?.priority?.toString() ?? "")
-  const [state, setState] = useState<GoalState>(initialData?.state ?? "plan")
-  const [selectedPremises, setSelectedPremises] = useState<string[]>(
-    initialData?.premise_ids ?? [],
-  )
-  const [schemaJson, setSchemaJson] = useState(() => {
-    const fs = initialData?.field_schema
-    return fs ? JSON.stringify(fs, null, 2) : ""
+  const form = useForm<GoalFormValues>({
+    resolver: zodResolver(goalFormSchema),
+    // Страница монтирует форму по `key` записи — синхронизация эффектом не нужна.
+    defaultValues: goalFormDefaults(initialData),
   })
-  const [errors, setErrors] = useState<Partial<Record<GoalFormField, string>>>({})
+  const busy = submitting || form.formState.isSubmitting
+  const formulation = useWatch({ control: form.control, name: "formulation" })
   const verificationStatus = (
     initialData as Record<string, unknown> | undefined
   )?.verification_status as VerificationStatus | undefined
 
-  // Sync state when initialData changes (edit mode)
-  useEffect(() => {
-    if (initialData) {
-      setFormulation(initialData.formulation ?? "")
-      setDeadline(initialData.deadline ?? "")
-      setPriority(initialData.priority?.toString() ?? "")
-      setState(initialData.state ?? "plan")
-      setSelectedPremises(initialData.premise_ids ?? [])
-      setSchemaJson(
-        initialData.field_schema
-          ? JSON.stringify(initialData.field_schema, null, 2)
-          : "",
-      )
-    }
-  }, [initialData])
-
-  const errorOf = (field: GoalFormField): string | undefined =>
-    errors[field] ?? fieldErrors[field]
-
-  const clearFieldError = (field: GoalFormField) => {
-    setErrors((prev) => {
-      if (!prev[field]) return prev
-      const next = { ...prev }
-      delete next[field]
-      return next
-    })
-  }
-
-  const inputProps = (field: GoalFormField) => ({
-    "aria-invalid": errorOf(field) ? true : undefined,
-    "aria-describedby": errorOf(field) ? `goal-${field}-error` : undefined,
-  })
-
-  const fieldError = (field: GoalFormField) => {
-    const message = errorOf(field)
-    if (!message) return null
-    return (
-      <p id={`goal-${field}-error`} className="text-caption text-destructive">
-        {message}
-      </p>
-    )
-  }
-
-  const togglePremise = (premiseId: string) => {
-    setSelectedPremises((prev) =>
-      prev.includes(premiseId)
-        ? prev.filter((id) => id !== premiseId)
-        : [...prev, premiseId],
-    )
-  }
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const handleSubmit = async (values: GoalFormValues) => {
     if (submitting) return
 
-    const nextErrors: Partial<Record<GoalFormField, string>> = {}
-    if (!formulation.trim()) {
-      nextErrors.formulation = "Укажите формулировку цели"
-    }
-
-    let parsedSchema: Record<string, unknown> | undefined
-    if (schemaJson.trim()) {
-      const parsed = parseJsonObject(schemaJson)
-      if (!parsed) {
-        nextErrors.field_schema =
-          "Невалидный JSON в поле «Schema» — ожидается объект {...}"
-      } else {
-        parsedSchema = parsed
-      }
-    }
-
-    setErrors(nextErrors)
-    if (Object.keys(nextErrors).length > 0) return
+    const parsedSchema = values.field_schema.trim()
+      ? (parseJsonObject(values.field_schema) ?? undefined)
+      : undefined
 
     await onSubmit({
-      formulation: formulation.trim(),
-      deadline: toISODate(deadline),
-      priority: priority ? Number(priority) : null,
-      state,
-      premise_ids: selectedPremises,
+      formulation: values.formulation.trim(),
+      deadline: toISODate(values.deadline),
+      priority:
+        values.priority === NO_PRIORITY ? null : Number(values.priority),
+      state: values.state,
+      premise_ids: values.premise_ids,
       field_schema: parsedSchema,
     } as GoalCreate | GoalUpdate)
   }
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-4">
-      {serverError ? (
-        <Alert variant="destructive">
-          <AlertDescription>{serverError}</AlertDescription>
-        </Alert>
-      ) : null}
+    <Form {...form}>
+      <form
+        onSubmit={form.handleSubmit(handleSubmit)}
+        noValidate
+        className="space-y-4"
+      >
+        {serverError ? (
+          <Alert variant="destructive">
+            <AlertDescription>{serverError}</AlertDescription>
+          </Alert>
+        ) : null}
 
-      <div className="space-y-2">
-        <Label htmlFor="formulation">Формулировка (обязательно)</Label>
-        <Input
-          id="formulation"
-          value={formulation}
-          onChange={(e) => {
-            setFormulation(e.target.value)
-            clearFieldError("formulation")
-          }}
-          placeholder="Что нужно достичь"
-          required
-          {...inputProps("formulation")}
+        <FormField
+          control={form.control}
+          name="formulation"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Формулировка (обязательно)</FormLabel>
+              <FieldControl serverError={fieldErrors.formulation}>
+                <Input
+                  placeholder="Что нужно достичь"
+                  required
+                  {...field}
+                />
+              </FieldControl>
+              <FormMessage>{fieldErrors.formulation}</FormMessage>
+            </FormItem>
+          )}
         />
-        {fieldError("formulation")}
-      </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="deadline">Срок</Label>
-        <Input
-          id="deadline"
-          type="date"
-          value={deadline}
-          onChange={(e) => {
-            setDeadline(e.target.value)
-            clearFieldError("deadline")
-          }}
-          {...inputProps("deadline")}
+        <FormField
+          control={form.control}
+          name="deadline"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Срок</FormLabel>
+              <FieldControl serverError={fieldErrors.deadline}>
+                <Input type="date" {...field} />
+              </FieldControl>
+              <FormMessage>{fieldErrors.deadline}</FormMessage>
+            </FormItem>
+          )}
         />
-        {fieldError("deadline")}
-      </div>
 
-      <div className="grid grid-cols-2 gap-4">
-        <div className="space-y-2">
-          <Label htmlFor="priority">Приоритет</Label>
-          <Select
-            value={priority || "none"}
-            onValueChange={(v) => {
-              setPriority(v === "none" ? "" : v)
-              clearFieldError("priority")
-            }}
-          >
-            <SelectTrigger id="priority" className="w-full" {...inputProps("priority")}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">Нет данных</SelectItem>
-              {PRIORITIES.map((p) => (
-                <SelectItem key={p} value={p.toString()}>
-                  {p}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {fieldError("priority")}
+        <div className="grid grid-cols-2 gap-4">
+          <FormField
+            control={form.control}
+            name="priority"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Приоритет</FormLabel>
+                <Select value={field.value} onValueChange={field.onChange}>
+                  <FieldControl serverError={fieldErrors.priority}>
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                  </FieldControl>
+                  <SelectContent>
+                    <SelectItem value={NO_PRIORITY}>Нет данных</SelectItem>
+                    {PRIORITIES.map((p) => (
+                      <SelectItem key={p} value={p.toString()}>
+                        {p}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FormMessage>{fieldErrors.priority}</FormMessage>
+              </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name="state"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Состояние</FormLabel>
+                <Select value={field.value} onValueChange={field.onChange}>
+                  <FieldControl serverError={fieldErrors.state}>
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                  </FieldControl>
+                  <SelectContent>
+                    {GOAL_STATE_VALUES.map((value) => (
+                      <SelectItem key={value} value={value}>
+                        {STATE_LABELS[value]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FormMessage>{fieldErrors.state}</FormMessage>
+              </FormItem>
+            )}
+          />
         </div>
 
-        <div className="space-y-2">
-          <Label htmlFor="state">Состояние</Label>
-          <Select
-            value={state}
-            onValueChange={(v) => {
-              setState(v as GoalState)
-              clearFieldError("state")
-            }}
-          >
-            <SelectTrigger id="state" className="w-full" {...inputProps("state")}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {STATES.map((s) => (
-                <SelectItem key={s.value} value={s.value}>
-                  {s.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {fieldError("state")}
-        </div>
-      </div>
+        <FormField
+          control={form.control}
+          name="premise_ids"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Связанные вводные</FormLabel>
+              <div className="flex max-h-32 flex-wrap gap-2 overflow-y-auto rounded-md border border-line p-2">
+                {Array.from(premiseNames.entries()).map(([id, name]) => {
+                  const selected = field.value.includes(id)
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={selected}
+                      disabled={busy}
+                      onClick={() =>
+                        field.onChange(
+                          selected
+                            ? field.value.filter((value) => value !== id)
+                            : [...field.value, id],
+                        )
+                      }
+                      className={
+                        selected
+                          ? "rounded-md border border-primary bg-primary px-2 py-1 text-sm text-primary-foreground transition-colors focus-visible:outline-none focus-visible:shadow-ring"
+                          : "rounded-md border border-line bg-background px-2 py-1 text-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:shadow-ring"
+                      }
+                    >
+                      {name}
+                    </button>
+                  )
+                })}
+                {premiseNames.size === 0 && (
+                  <span className="text-sm text-muted-foreground">
+                    Вводных пока нет — сначала добавьте вводные
+                  </span>
+                )}
+              </div>
+              <FormMessage>{fieldErrors.premise_ids}</FormMessage>
+            </FormItem>
+          )}
+        />
 
-      <div className="space-y-2">
-        <Label>Связанные вводные</Label>
-        <div className="flex max-h-32 flex-wrap gap-2 overflow-y-auto rounded-md border border-line p-2">
-          {Array.from(premiseNames.entries()).map(([id, name]) => {
-            const selected = selectedPremises.includes(id)
-            return (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={selected}
-                disabled={submitting}
-                onClick={() => togglePremise(id)}
-                className={
-                  selected
-                    ? "rounded-md border border-primary bg-primary px-2 py-1 text-sm text-primary-foreground transition-colors focus-visible:outline-none focus-visible:shadow-ring"
-                    : "rounded-md border border-line bg-background px-2 py-1 text-sm transition-colors hover:bg-muted focus-visible:outline-none focus-visible:shadow-ring"
+        <div className="space-y-2">
+          <Label>Статус проверки</Label>
+          <div className="flex flex-wrap items-center gap-2">
+            {verificationStatus ? (
+              <StatusBadge
+                tone={VERIFICATION_STATUS_TONE[verificationStatus]}
+                icon={VERIFICATION_ICONS[verificationStatus]}
+                label={
+                  VERIFICATION_LABELS[verificationStatus] ?? verificationStatus
                 }
-              >
-                {name}
-              </button>
-            )
-          })}
-          {premiseNames.size === 0 && (
-            <span className="text-sm text-muted-foreground">
-              Вводных пока нет — сначала добавьте вводные
+              />
+            ) : (
+              <span className="text-sm text-muted-foreground">Не проверена</span>
+            )}
+            <span className="text-caption text-muted-foreground">
+              Статус назначает проверка по вводным, не эта форма.
             </span>
-          )}
+          </div>
         </div>
-        {fieldError("premise_ids")}
-      </div>
 
-      <div className="space-y-2">
-        <Label>Статус проверки</Label>
-        <div className="flex flex-wrap items-center gap-2">
-          {verificationStatus ? (
-            <StatusBadge
-              tone={VERIFICATION_STATUS_TONE[verificationStatus]}
-              icon={VERIFICATION_ICONS[verificationStatus]}
-              label={VERIFICATION_LABELS[verificationStatus] ?? verificationStatus}
-            />
-          ) : (
-            <span className="text-sm text-muted-foreground">Не проверена</span>
+        <FormField
+          control={form.control}
+          name="field_schema"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Schema (JSON, опционально)</FormLabel>
+              <FieldControl serverError={fieldErrors.field_schema}>
+                <Textarea
+                  placeholder='{"deadline": "date"}'
+                  className="min-h-16 font-mono"
+                  {...field}
+                />
+              </FieldControl>
+              <FormMessage>{fieldErrors.field_schema}</FormMessage>
+            </FormItem>
           )}
-          <span className="text-caption text-muted-foreground">
-            Статус назначает проверка по вводным, не эта форма.
-          </span>
-        </div>
-      </div>
-
-      <div className="space-y-2">
-        <Label htmlFor="schema">Schema (JSON, опционально)</Label>
-        <Textarea
-          id="schema"
-          value={schemaJson}
-          onChange={(e) => {
-            setSchemaJson(e.target.value)
-            clearFieldError("field_schema")
-          }}
-          placeholder='{"deadline": "date"}'
-          className="min-h-16 font-mono"
-          {...inputProps("field_schema")}
         />
-        {fieldError("field_schema")}
-      </div>
 
-      <div className="flex justify-end gap-2 pt-2">
-        <Button type="button" variant="outline" onClick={onCancel} disabled={submitting}>
-          Отмена
-        </Button>
-        <Button type="submit" disabled={submitting || !formulation.trim()}>
-          {submitting ? "Сохранение…" : submitLabel}
-        </Button>
-      </div>
-    </form>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onCancel}
+            disabled={busy}
+          >
+            Отмена
+          </Button>
+          <Button type="submit" disabled={busy || !formulation.trim()}>
+            {submitting ? "Сохранение…" : submitLabel}
+          </Button>
+        </div>
+      </form>
+    </Form>
   )
 }

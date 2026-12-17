@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react"
+import type { ReactElement } from "react"
+import { useForm, useWatch } from "react-hook-form"
+import { zodResolver } from "@hookform/resolvers/zod"
 import {
   type ActionCreate,
   type ActionUpdate,
@@ -7,8 +9,16 @@ import {
 } from "@/api/actionApi"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Label } from "@/components/ui/label"
-import { Textarea } from "@/components/ui/textarea"
+import {
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+  useFormField,
+} from "@/components/ui/form"
+import { Input } from "@/components/ui/input"
 import {
   Select,
   SelectContent,
@@ -16,7 +26,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
+import {
+  ACTION_STATE_VALUES,
+  type ActionFormValues,
+  actionFormDefaults,
+  actionFormSchema,
+} from "@/lib/validation/action"
 
 /** Поля тела POST/PATCH действия — для маппинга 422 `detail[]` по именам (Спека §4.3). */
 export type ActionFormField =
@@ -25,14 +41,6 @@ export type ActionFormField =
   | "deadline"
   | "state"
   | "task_id"
-
-const STATES: ActionState[] = [
-  "plan",
-  "in_progress",
-  "done",
-  "overdue",
-  "cancelled",
-]
 
 interface ActionFormProps {
   initialData?: ActionCreate | ActionUpdate
@@ -49,6 +57,31 @@ interface ActionFormProps {
   fieldErrors?: Partial<Record<ActionFormField, string>>
 }
 
+/**
+ * Контрол поля: `aria-invalid`/`aria-describedby` учитывают и ошибку zod
+ * (RHF), и ошибку поля от сервера (422) — как в ручных формах до RHF.
+ */
+function FieldControl({
+  serverError,
+  children,
+}: {
+  serverError?: string
+  children: ReactElement
+}) {
+  const { error, formDescriptionId, formMessageId } = useFormField()
+  const hasError = Boolean(error) || Boolean(serverError)
+  return (
+    <FormControl
+      aria-invalid={hasError}
+      aria-describedby={
+        hasError ? `${formDescriptionId} ${formMessageId}` : formDescriptionId
+      }
+    >
+      {children}
+    </FormControl>
+  )
+}
+
 export function ActionForm({
   initialData,
   projectId: _projectId,
@@ -60,176 +93,131 @@ export function ActionForm({
   serverError = null,
   fieldErrors = {},
 }: ActionFormProps) {
-  const [formulation, setFormulation] = useState(
-    initialData?.formulation ?? "",
-  )
-  const [measurableResult, setMeasurableResult] = useState(
-    initialData?.measurable_result ?? "",
-  )
-  const [deadline, setDeadline] = useState(
-    initialData?.deadline ?? "",
-  )
-  const [state, setState] = useState<ActionState>(
-    initialData?.state ?? "plan",
-  )
-  const [taskId] = useState<string | null>(
-    initialData?.task_id ?? prefillTaskId ?? null,
-  )
-  const [errors, setErrors] = useState<
-    Partial<Record<ActionFormField, string>>
-  >({})
-
-  // Sync state when initialData changes (edit mode)
-  useEffect(() => {
-    if (initialData) {
-      setFormulation(initialData.formulation ?? "")
-      setMeasurableResult(initialData.measurable_result ?? "")
-      setDeadline(initialData.deadline ?? "")
-      setState(initialData.state ?? "plan")
-    }
-  }, [initialData])
-
-  const errorOf = (field: ActionFormField): string | undefined =>
-    errors[field] ?? fieldErrors[field]
-
-  const clearFieldError = (field: ActionFormField) => {
-    setErrors((prev) => {
-      if (!prev[field]) return prev
-      const next = { ...prev }
-      delete next[field]
-      return next
-    })
-  }
-
-  const inputProps = (field: ActionFormField) => ({
-    "aria-invalid": errorOf(field) ? true : undefined,
-    "aria-describedby": errorOf(field) ? `action-${field}-error` : undefined,
+  const form = useForm<ActionFormValues>({
+    resolver: zodResolver(actionFormSchema),
+    // Страница монтирует форму по `key` записи — синхронизация эффектом не нужна.
+    defaultValues: actionFormDefaults(initialData),
   })
+  const busy = submitting || form.formState.isSubmitting
+  const formulation = useWatch({ control: form.control, name: "formulation" })
+  // Связь с задачей формой не редактируется: берём из записи или предзаполнения.
+  const taskId = initialData?.task_id ?? prefillTaskId ?? null
 
-  const fieldError = (field: ActionFormField) => {
-    const message = errorOf(field)
-    if (!message) return null
-    return (
-      <p id={`action-${field}-error`} className="text-caption text-destructive">
-        {message}
-      </p>
-    )
-  }
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const handleSubmit = async (values: ActionFormValues) => {
     if (submitting) return
 
-    if (!formulation.trim()) {
-      setErrors({ formulation: "Укажите формулировку действия" })
-      return
-    }
-    setErrors({})
-
     await onSubmit({
-      formulation: formulation.trim(),
-      measurable_result: measurableResult || null,
-      deadline: deadline || null,
-      state,
+      formulation: values.formulation.trim(),
+      measurable_result: values.measurable_result || null,
+      deadline: values.deadline || null,
+      state: values.state,
       task_id: taskId,
     })
   }
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-4">
-      {serverError ? (
-        <Alert variant="destructive">
-          <AlertDescription>{serverError}</AlertDescription>
-        </Alert>
-      ) : null}
+    <Form {...form}>
+      <form
+        onSubmit={form.handleSubmit(handleSubmit)}
+        noValidate
+        className="space-y-4"
+      >
+        {serverError ? (
+          <Alert variant="destructive">
+            <AlertDescription>{serverError}</AlertDescription>
+          </Alert>
+        ) : null}
 
-      <div className="space-y-2">
-        <Label htmlFor="formulation">Формулировка (обязательно)</Label>
-        <Textarea
-          id="formulation"
-          value={formulation}
-          onChange={(e) => {
-            setFormulation(e.target.value)
-            clearFieldError("formulation")
-          }}
-          placeholder="Краткая формулировка действия"
-          required
-          className="min-h-[100px]"
-          {...inputProps("formulation")}
+        <FormField
+          control={form.control}
+          name="formulation"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Формулировка (обязательно)</FormLabel>
+              <FieldControl serverError={fieldErrors.formulation}>
+                <Textarea
+                  placeholder="Краткая формулировка действия"
+                  required
+                  className="min-h-[100px]"
+                  {...field}
+                />
+              </FieldControl>
+              <FormMessage>{fieldErrors.formulation}</FormMessage>
+            </FormItem>
+          )}
         />
-        {fieldError("formulation")}
-      </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="measurable_result">Измеримый результат</Label>
-        <Textarea
-          id="measurable_result"
-          value={measurableResult}
-          onChange={(e) => {
-            setMeasurableResult(e.target.value)
-            clearFieldError("measurable_result")
-          }}
-          placeholder="Как будет измеряться результат?"
-          className="min-h-[80px]"
-          {...inputProps("measurable_result")}
+        <FormField
+          control={form.control}
+          name="measurable_result"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Измеримый результат</FormLabel>
+              <FieldControl serverError={fieldErrors.measurable_result}>
+                <Textarea
+                  placeholder="Как будет измеряться результат?"
+                  className="min-h-[80px]"
+                  {...field}
+                />
+              </FieldControl>
+              <FormMessage>{fieldErrors.measurable_result}</FormMessage>
+            </FormItem>
+          )}
         />
-        {fieldError("measurable_result")}
-      </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="deadline">Дедлайн</Label>
-        <Input
-          id="deadline"
-          type="date"
-          value={deadline}
-          onChange={(e) => {
-            setDeadline(e.target.value)
-            clearFieldError("deadline")
-          }}
-          {...inputProps("deadline")}
+        <FormField
+          control={form.control}
+          name="deadline"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Дедлайн</FormLabel>
+              <FieldControl serverError={fieldErrors.deadline}>
+                <Input type="date" {...field} />
+              </FieldControl>
+              <FormMessage>{fieldErrors.deadline}</FormMessage>
+            </FormItem>
+          )}
         />
-        {fieldError("deadline")}
-      </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="state">Состояние</Label>
-        <Select
-          value={state}
-          onValueChange={(v) => {
-            setState(v as ActionState)
-            clearFieldError("state")
-          }}
-        >
-          <SelectTrigger id="state" className="w-full" {...inputProps("state")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {STATES.map((value) => (
-              <SelectItem key={value} value={value}>
-                {ACTION_STATE_LABELS[value]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {fieldError("state")}
-      </div>
+        <FormField
+          control={form.control}
+          name="state"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Состояние</FormLabel>
+              <Select value={field.value} onValueChange={field.onChange}>
+                <FieldControl serverError={fieldErrors.state}>
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                </FieldControl>
+                <SelectContent>
+                  {ACTION_STATE_VALUES.map((value: ActionState) => (
+                    <SelectItem key={value} value={value}>
+                      {ACTION_STATE_LABELS[value]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <FormMessage>{fieldErrors.state}</FormMessage>
+            </FormItem>
+          )}
+        />
 
-      <div className="flex justify-end gap-2 pt-2">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={onCancel}
-          disabled={submitting}
-        >
-          Отмена
-        </Button>
-        <Button
-          type="submit"
-          disabled={submitting || !formulation.trim()}
-        >
-          {submitting ? "Сохранение…" : submitLabel}
-        </Button>
-      </div>
-    </form>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onCancel}
+            disabled={busy}
+          >
+            Отмена
+          </Button>
+          <Button type="submit" disabled={busy || !formulation.trim()}>
+            {submitting ? "Сохранение…" : submitLabel}
+          </Button>
+        </div>
+      </form>
+    </Form>
   )
 }

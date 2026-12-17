@@ -1,14 +1,24 @@
-import { useState, useEffect } from "react"
+import type { ReactElement } from "react"
+import { useForm, useWatch } from "react-hook-form"
+import { zodResolver } from "@hookform/resolvers/zod"
 import {
+  type PremiseCategory,
   type PremiseCreate,
   type PremiseUpdate,
-  type PremiseCategory,
 } from "@/api/premiseApi"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import {
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+  useFormField,
+} from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import {
   Select,
   SelectContent,
@@ -17,6 +27,13 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import { parseJsonObject, toISODate } from "@/lib/validation/common"
+import {
+  PREMISE_CATEGORIES,
+  type PremiseFormValues,
+  premiseFormDefaults,
+  premiseFormSchema,
+} from "@/lib/validation/premise"
 
 /** Поля тела POST/PATCH вводной — для маппинга 422 `detail[]` по именам (Спека §4.3). */
 export type PremiseFormField =
@@ -31,16 +48,16 @@ export type PremiseFormField =
   | "data"
   | "field_schema"
 
-const CATEGORIES: { value: PremiseCategory; label: string }[] = [
-  { value: "contract", label: "Договор" },
-  { value: "tz", label: "ТЗ" },
-  { value: "customer_requirement", label: "Требование заказчика" },
-  { value: "source_data", label: "Исходные данные" },
-  { value: "norm", label: "Нормативные документы" },
-  { value: "npa", label: "НПА" },
-  { value: "bureaucracy", label: "Гос. бюрократия" },
-  { value: "internal", label: "Внутренние причины" },
-]
+const CATEGORY_LABELS: Record<PremiseCategory, string> = {
+  contract: "Договор",
+  tz: "ТЗ",
+  customer_requirement: "Требование заказчика",
+  source_data: "Исходные данные",
+  norm: "Нормативные документы",
+  npa: "НПА",
+  bureaucracy: "Гос. бюрократия",
+  internal: "Внутренние причины",
+}
 
 interface PremiseFormProps {
   initialData?: PremiseCreate | PremiseUpdate
@@ -55,27 +72,29 @@ interface PremiseFormProps {
   fieldErrors?: Partial<Record<PremiseFormField, string>>
 }
 
-function parseJsonObject(value: string): Record<string, unknown> | null {
-  try {
-    const parsed: unknown = JSON.parse(value)
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return null
-    }
-    return parsed as Record<string, unknown>
-  } catch {
-    return null
-  }
-}
-
-function toISODate(v: string): string | null {
-  if (!v) return null
-  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v
-  const m = v.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})$/)
-  if (m) {
-    const [, day, month, year] = m
-    return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`
-  }
-  return v
+/**
+ * Контрол поля: `aria-invalid`/`aria-describedby` учитывают и ошибку zod
+ * (RHF), и ошибку поля от сервера (422) — как в ручных формах до RHF.
+ */
+function FieldControl({
+  serverError,
+  children,
+}: {
+  serverError?: string
+  children: ReactElement
+}) {
+  const { error, formDescriptionId, formMessageId } = useFormField()
+  const hasError = Boolean(error) || Boolean(serverError)
+  return (
+    <FormControl
+      aria-invalid={hasError}
+      aria-describedby={
+        hasError ? `${formDescriptionId} ${formMessageId}` : formDescriptionId
+      }
+    >
+      {children}
+    </FormControl>
+  )
 }
 
 export function PremiseForm({
@@ -87,320 +106,274 @@ export function PremiseForm({
   serverError = null,
   fieldErrors = {},
 }: PremiseFormProps) {
-  const [name, setName] = useState(initialData?.name ?? "")
-  const [category, setCategory] = useState<PremiseCategory>(
-    initialData?.category ?? "contract",
-  )
-  const [source, setSource] = useState(initialData?.source ?? "")
-  const [date, setDate] = useState(initialData?.date ?? "")
-  const [actual, setActual] = useState(initialData?.actual ?? true)
-  const [mandatory, setMandatory] = useState(initialData?.mandatory ?? true)
-  const [link, setLink] = useState(initialData?.link ?? "")
-  const [validUntil, setValidUntil] = useState(initialData?.valid_until ?? "")
-  const initialDeadline = (
-    initialData?.data as Record<string, unknown> | undefined
-  )?.deadline
-  const [deadline, setDeadline] = useState<string | null>(
-    typeof initialDeadline === "string" ? initialDeadline : null,
-  )
-  const [dataJson, setDataJson] = useState(() =>
-    initialData?.data ? JSON.stringify(initialData.data, null, 2) : "",
-  )
-  const [schemaJson, setSchemaJson] = useState(() =>
-    initialData?.field_schema ? JSON.stringify(initialData.field_schema, null, 2) : "",
-  )
-  const [errors, setErrors] = useState<Partial<Record<PremiseFormField, string>>>({})
-
-  // Sync state when initialData changes (edit mode)
-  useEffect(() => {
-    if (initialData) {
-      setName(initialData.name ?? "")
-      setCategory(initialData.category ?? "contract")
-      setSource(initialData.source ?? "")
-      setDate(initialData.date ?? "")
-      setActual(initialData.actual ?? true)
-      setMandatory(initialData.mandatory ?? true)
-      setLink(initialData.link ?? "")
-      setValidUntil(initialData.valid_until ?? "")
-      setDataJson(initialData.data ? JSON.stringify(initialData.data, null, 2) : "")
-      setSchemaJson(
-        initialData.field_schema ? JSON.stringify(initialData.field_schema, null, 2) : "",
-      )
-      const d = (initialData.data as Record<string, unknown>)?.deadline
-      setDeadline(typeof d === "string" ? d : null)
-    }
-  }, [initialData])
-
-  const errorOf = (field: PremiseFormField): string | undefined =>
-    errors[field] ?? fieldErrors[field]
-
-  const clearFieldError = (field: PremiseFormField) => {
-    setErrors((prev) => {
-      if (!prev[field]) return prev
-      const next = { ...prev }
-      delete next[field]
-      return next
-    })
-  }
-
-  const inputProps = (field: PremiseFormField) => ({
-    "aria-invalid": errorOf(field) ? true : undefined,
-    "aria-describedby": errorOf(field) ? `premise-${field}-error` : undefined,
+  const form = useForm<PremiseFormValues>({
+    resolver: zodResolver(premiseFormSchema),
+    // Страница монтирует форму по `key` записи — синхронизация эффектом не нужна.
+    defaultValues: premiseFormDefaults(initialData),
   })
+  const busy = submitting || form.formState.isSubmitting
+  const category = useWatch({ control: form.control, name: "category" })
+  const name = useWatch({ control: form.control, name: "name" })
 
-  const fieldError = (field: PremiseFormField) => {
-    const message = errorOf(field)
-    if (!message) return null
-    return (
-      <p
-        id={`premise-${field}-error`}
-        className="text-caption text-destructive"
-      >
-        {message}
-      </p>
-    )
-  }
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const handleSubmit = async (values: PremiseFormValues) => {
     if (submitting) return
 
-    const nextErrors: Partial<Record<PremiseFormField, string>> = {}
-    if (!name.trim()) {
-      nextErrors.name = "Укажите название вводной"
-    }
-
-    // Parse data JSON
-    let parsedData: Record<string, unknown> = {}
-    if (dataJson.trim()) {
-      const parsed = parseJsonObject(dataJson)
-      if (!parsed) {
-        nextErrors.data = "Невалидный JSON в поле «Данные» — ожидается объект {...}"
-      } else {
-        parsedData = parsed
-      }
-    }
-
-    // Parse schema JSON (опционально)
-    let parsedSchema: Record<string, unknown> | undefined
-    if (schemaJson.trim()) {
-      const parsed = parseJsonObject(schemaJson)
-      if (!parsed) {
-        nextErrors.field_schema =
-          "Невалидный JSON в поле «Schema» — ожидается объект {...}"
-      } else {
-        parsedSchema = parsed
-      }
-    }
-
-    setErrors(nextErrors)
-    if (Object.keys(nextErrors).length > 0) return
-
-    // Build data payload for category-specific fields
+    // JSON уже проверен схемой: пустая строка → {}, иначе объект {...}.
+    const parsedData = values.data.trim()
+      ? (parseJsonObject(values.data) ?? {})
+      : {}
     const dataPayload: Record<string, unknown> = { ...parsedData }
-    if (category === "contract" && deadline) {
-      dataPayload.deadline = toISODate(deadline)
-    } else if (category !== "contract") {
+    if (values.category === "contract" && values.deadline) {
+      dataPayload.deadline = toISODate(values.deadline)
+    } else if (values.category !== "contract") {
       delete dataPayload.deadline
     }
+    const parsedSchema = values.field_schema.trim()
+      ? (parseJsonObject(values.field_schema) ?? undefined)
+      : undefined
 
     await onSubmit({
-      category,
-      name: name.trim(),
-      source: source || null,
-      date: toISODate(date),
-      actual,
-      mandatory,
-      link: link || null,
-      valid_until: toISODate(validUntil),
+      category: values.category,
+      name: values.name.trim(),
+      source: values.source || null,
+      date: toISODate(values.date),
+      actual: values.actual,
+      mandatory: values.mandatory,
+      link: values.link || null,
+      valid_until: toISODate(values.valid_until),
       data: dataPayload,
       field_schema: parsedSchema,
     })
   }
 
   return (
-    <form onSubmit={handleSubmit} noValidate className="space-y-4">
-      {serverError ? (
-        <Alert variant="destructive">
-          <AlertDescription>{serverError}</AlertDescription>
-        </Alert>
-      ) : null}
+    <Form {...form}>
+      <form
+        onSubmit={form.handleSubmit(handleSubmit)}
+        noValidate
+        className="space-y-4"
+      >
+        {serverError ? (
+          <Alert variant="destructive">
+            <AlertDescription>{serverError}</AlertDescription>
+          </Alert>
+        ) : null}
 
-      <div className="space-y-2">
-        <Label htmlFor="category">Категория (обязательно)</Label>
-        <Select
-          value={category}
-          onValueChange={(v) => {
-            setCategory(v as PremiseCategory)
-            clearFieldError("category")
-          }}
-        >
-          <SelectTrigger id="category" className="w-full" {...inputProps("category")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {CATEGORIES.map((cat) => (
-              <SelectItem key={cat.value} value={cat.value}>
-                {cat.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {fieldError("category")}
-      </div>
-
-      <div className="space-y-2">
-        <Label htmlFor="name">Название (обязательно)</Label>
-        <Input
-          id="name"
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value)
-            clearFieldError("name")
-          }}
-          placeholder="Краткое название вводной"
-          required
-          {...inputProps("name")}
+        <FormField
+          control={form.control}
+          name="category"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Категория (обязательно)</FormLabel>
+              <Select value={field.value} onValueChange={field.onChange}>
+                <FieldControl serverError={fieldErrors.category}>
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                </FieldControl>
+                <SelectContent>
+                  {PREMISE_CATEGORIES.map((value) => (
+                    <SelectItem key={value} value={value}>
+                      {CATEGORY_LABELS[value]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <FormMessage>{fieldErrors.category}</FormMessage>
+            </FormItem>
+          )}
         />
-        {fieldError("name")}
-      </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="source">Источник</Label>
-        <Input
-          id="source"
-          value={source}
-          onChange={(e) => {
-            setSource(e.target.value)
-            clearFieldError("source")
-          }}
-          placeholder="Откуда пришла"
-          {...inputProps("source")}
+        <FormField
+          control={form.control}
+          name="name"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Название (обязательно)</FormLabel>
+              <FieldControl serverError={fieldErrors.name}>
+                <Input
+                  placeholder="Краткое название вводной"
+                  required
+                  {...field}
+                />
+              </FieldControl>
+              <FormMessage>{fieldErrors.name}</FormMessage>
+            </FormItem>
+          )}
         />
-        <p className="text-caption text-muted-foreground">
-          Если источник не указать, карточка покажет предупреждение — сохранить
-          вводную это не помешает.
-        </p>
-        {fieldError("source")}
-      </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="date">Дата вступления</Label>
-        <Input
-          id="date"
-          type="date"
-          value={date}
-          onChange={(e) => {
-            setDate(e.target.value)
-            clearFieldError("date")
-          }}
-          {...inputProps("date")}
+        <FormField
+          control={form.control}
+          name="source"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Источник</FormLabel>
+              <FieldControl serverError={fieldErrors.source}>
+                <Input placeholder="Откуда пришла" {...field} />
+              </FieldControl>
+              <p className="text-caption text-muted-foreground">
+                Если источник не указать, карточка покажет предупреждение —
+                сохранить вводную это не помешает.
+              </p>
+              <FormMessage>{fieldErrors.source}</FormMessage>
+            </FormItem>
+          )}
         />
-        {fieldError("date")}
-      </div>
 
-      <div className="flex items-center justify-between gap-2">
-        <Label htmlFor="actual">Актуальна</Label>
-        <Checkbox
-          id="actual"
-          checked={actual}
-          onCheckedChange={(checked) => setActual(checked === true)}
+        <FormField
+          control={form.control}
+          name="date"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Дата вступления</FormLabel>
+              <FieldControl serverError={fieldErrors.date}>
+                <Input type="date" {...field} />
+              </FieldControl>
+              <FormMessage>{fieldErrors.date}</FormMessage>
+            </FormItem>
+          )}
         />
-      </div>
 
-      <div className="flex items-center justify-between gap-2">
-        <Label htmlFor="mandatory">Обязательна</Label>
-        <Checkbox
-          id="mandatory"
-          checked={mandatory}
-          onCheckedChange={(checked) => setMandatory(checked === true)}
+        <FormField
+          control={form.control}
+          name="actual"
+          render={({ field }) => (
+            <FormItem>
+              <div className="flex items-center justify-between gap-2">
+                <FormLabel>Актуальна</FormLabel>
+                <FieldControl serverError={fieldErrors.actual}>
+                  <Checkbox
+                    checked={field.value}
+                    onCheckedChange={(checked) =>
+                      field.onChange(checked === true)
+                    }
+                  />
+                </FieldControl>
+              </div>
+              <FormMessage>{fieldErrors.actual}</FormMessage>
+            </FormItem>
+          )}
         />
-      </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="link">Ссылка на документ</Label>
-        <Input
-          id="link"
-          type="url"
-          value={link}
-          onChange={(e) => {
-            setLink(e.target.value)
-            clearFieldError("link")
-          }}
-          placeholder="https://..."
-          {...inputProps("link")}
+        <FormField
+          control={form.control}
+          name="mandatory"
+          render={({ field }) => (
+            <FormItem>
+              <div className="flex items-center justify-between gap-2">
+                <FormLabel>Обязательна</FormLabel>
+                <FieldControl serverError={fieldErrors.mandatory}>
+                  <Checkbox
+                    checked={field.value}
+                    onCheckedChange={(checked) =>
+                      field.onChange(checked === true)
+                    }
+                  />
+                </FieldControl>
+              </div>
+              <FormMessage>{fieldErrors.mandatory}</FormMessage>
+            </FormItem>
+          )}
         />
-        {fieldError("link")}
-      </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="validUntil">Действует до</Label>
-        <Input
-          id="validUntil"
-          type="date"
-          value={validUntil}
-          onChange={(e) => {
-            setValidUntil(e.target.value)
-            clearFieldError("valid_until")
-          }}
-          {...inputProps("valid_until")}
+        <FormField
+          control={form.control}
+          name="link"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Ссылка на документ</FormLabel>
+              <FieldControl serverError={fieldErrors.link}>
+                <Input
+                  type="url"
+                  placeholder="https://..."
+                  {...field}
+                />
+              </FieldControl>
+              <FormMessage>{fieldErrors.link}</FormMessage>
+            </FormItem>
+          )}
         />
-        {fieldError("valid_until")}
-      </div>
 
-      {category === "contract" && (
-        <div className="space-y-2">
-          <Label htmlFor="deadline">Срок сдачи</Label>
-          <Input
-            id="deadline"
-            type="date"
-            value={deadline ?? ""}
-            onChange={(e) => setDeadline(e.target.value)}
-            placeholder="2026-12-31"
+        <FormField
+          control={form.control}
+          name="valid_until"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Действует до</FormLabel>
+              <FieldControl serverError={fieldErrors.valid_until}>
+                <Input type="date" {...field} />
+              </FieldControl>
+              <FormMessage>{fieldErrors.valid_until}</FormMessage>
+            </FormItem>
+          )}
+        />
+
+        {category === "contract" && (
+          <FormField
+            control={form.control}
+            name="deadline"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Срок сдачи</FormLabel>
+                <FormControl>
+                  <Input type="date" placeholder="2026-12-31" {...field} />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
           />
+        )}
+
+        <FormField
+          control={form.control}
+          name="data"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Данные (JSON)</FormLabel>
+              <FieldControl serverError={fieldErrors.data}>
+                <Textarea
+                  placeholder='{"deadline": {"value": "2026-12-01", "owner": "contract", "source": "Договор №1"}}'
+                  className="min-h-20 font-mono"
+                  {...field}
+                />
+              </FieldControl>
+              <FormMessage>{fieldErrors.data}</FormMessage>
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name="field_schema"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Schema (JSON, опционально)</FormLabel>
+              <FieldControl serverError={fieldErrors.field_schema}>
+                <Textarea
+                  placeholder='{"deadline": "date"}'
+                  className="min-h-16 font-mono"
+                  {...field}
+                />
+              </FieldControl>
+              <FormMessage>{fieldErrors.field_schema}</FormMessage>
+            </FormItem>
+          )}
+        />
+
+        <div className="flex justify-end gap-2 pt-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onCancel}
+            disabled={busy}
+          >
+            Отмена
+          </Button>
+          <Button type="submit" disabled={busy || !name.trim()}>
+            {submitting ? "Сохранение…" : submitLabel}
+          </Button>
         </div>
-      )}
-
-      <div className="space-y-2">
-        <Label htmlFor="data">Данные (JSON)</Label>
-        <Textarea
-          id="data"
-          value={dataJson}
-          onChange={(e) => {
-            setDataJson(e.target.value)
-            clearFieldError("data")
-          }}
-          placeholder='{"deadline": {"value": "2026-12-01", "owner": "contract", "source": "Договор №1"}}'
-          className="min-h-20 font-mono"
-          {...inputProps("data")}
-        />
-        {fieldError("data")}
-      </div>
-
-      <div className="space-y-2">
-        <Label htmlFor="schema">Schema (JSON, опционально)</Label>
-        <Textarea
-          id="schema"
-          value={schemaJson}
-          onChange={(e) => {
-            setSchemaJson(e.target.value)
-            clearFieldError("field_schema")
-          }}
-          placeholder='{"deadline": "date"}'
-          className="min-h-16 font-mono"
-          {...inputProps("field_schema")}
-        />
-        {fieldError("field_schema")}
-      </div>
-
-      <div className="flex justify-end gap-2 pt-2">
-        <Button type="button" variant="outline" onClick={onCancel} disabled={submitting}>
-          Отмена
-        </Button>
-        <Button type="submit" disabled={submitting || !name.trim()}>
-          {submitting ? "Сохранение…" : submitLabel}
-        </Button>
-      </div>
-    </form>
+      </form>
+    </Form>
   )
 }

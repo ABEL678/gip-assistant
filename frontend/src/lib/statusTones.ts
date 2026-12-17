@@ -7,10 +7,12 @@
  */
 import type { ActionState } from "@/api/actionApi"
 import type { DecisionState } from "@/api/decisionApi"
+import type { LifecycleStatus } from "@/api/documentEnums"
 import type { GoalState, VerificationStatus } from "@/api/goalApi"
 import type {
   DocumentStatusCode,
   PresentationSetState,
+  ReleaseStageStatus,
 } from "@/api/releaseStageApi"
 import type { RfiState } from "@/api/rfiApi"
 import type { TaskStatus } from "@/api/tasksApi"
@@ -72,6 +74,32 @@ export const DOCUMENT_STATUS_TONE: Record<DocumentStatusCode, StatusTone> = {
   A: "done",
   B: "review",
   C: "attention",
+}
+
+/**
+ * Жизненный цикл документа ГОСТ (черновик → согласование → архив).
+ *
+ * Это не А/В/С-статус комплекта (`DOCUMENT_STATUS_TONE`): здесь — стадия
+ * существования карточки документа. «На рассмотрении» и «нормоконтроль» —
+ * один смысл «требует проверки», поэтому оба — `review`.
+ */
+export const DOCUMENT_LIFECYCLE_TONE: Record<LifecycleStatus, StatusTone> = {
+  DRAFT: "wait",
+  IN_REVIEW: "review",
+  NORMOCONTROL: "review",
+  APPROVED: "done",
+  ARCHIVED: "closed",
+  ANNULLED: "canceled",
+  REPLACED: "closed",
+}
+
+/** Статус релиз-этапа (Спека §2.3; подписи — в `spineDictionary`). */
+export const RELEASE_STAGE_STATUS_TONE: Record<ReleaseStageStatus, StatusTone> = {
+  plan: "wait",
+  in_progress: "progress",
+  accepted: "done",
+  closed: "closed",
+  cancelled: "canceled",
 }
 
 /** Состояние комплекта/тома: финальные А/В/С + промежуточные. */

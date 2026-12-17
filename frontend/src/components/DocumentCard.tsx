@@ -1,3 +1,4 @@
+import type { ReactNode } from "react"
 import { Link } from "react-router-dom"
 import { type Document } from "@/api/documentsApi"
 import { type DocumentType } from "@/api/documentTypesApi"
@@ -5,17 +6,19 @@ import { type LifecycleStatus } from "@/api/documentEnums"
 import { Card, CardHeader, CardContent, CardFooter, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Trash2, ExternalLink } from "lucide-react"
-
-const STATUS_COLORS: Record<LifecycleStatus, string> = {
-  DRAFT: "bg-gray-200 text-gray-700",
-  IN_REVIEW: "bg-blue-200 text-blue-700",
-  NORMOCONTROL: "bg-yellow-200 text-yellow-700",
-  APPROVED: "bg-green-200 text-green-700",
-  ARCHIVED: "bg-gray-200 text-gray-700",
-  ANNULLED: "bg-red-200 text-red-700",
-  REPLACED: "bg-orange-200 text-orange-700",
-}
+import { StatusBadge } from "@/components/StatusBadge"
+import { DOCUMENT_LIFECYCLE_TONE } from "@/lib/statusTones"
+import {
+  Archive,
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  ClipboardCheck,
+  ExternalLink,
+  Eye,
+  Repeat,
+  Trash2,
+} from "lucide-react"
 
 const STATUS_LABELS: Record<LifecycleStatus, string> = {
   DRAFT: "Черновик",
@@ -25,6 +28,16 @@ const STATUS_LABELS: Record<LifecycleStatus, string> = {
   ARCHIVED: "Архив",
   ANNULLED: "Аннулирован",
   REPLACED: "Заменён",
+}
+
+const STATUS_ICONS: Record<LifecycleStatus, ReactNode> = {
+  DRAFT: <CircleDashed />,
+  IN_REVIEW: <Eye />,
+  NORMOCONTROL: <ClipboardCheck />,
+  APPROVED: <CircleCheck />,
+  ARCHIVED: <Archive />,
+  ANNULLED: <CircleX />,
+  REPLACED: <Repeat />,
 }
 
 interface DocumentCardProps {
@@ -47,27 +60,30 @@ export function DocumentCard({ document, documentType, onDelete }: DocumentCardP
   const projectId = document.project_id
 
   return (
-    <Card className="hover:shadow-md transition-shadow">
+    <Card className="transition-shadow hover:shadow-2 focus-within:shadow-ring">
       <CardHeader className="pb-3">
-        <CardTitle className="text-lg leading-tight">{document_name}</CardTitle>
+        <CardTitle className="text-base leading-tight">{document_name}</CardTitle>
       </CardHeader>
 
       <CardContent className="space-y-3">
         {/* Cipher */}
         {cipher && (
           <div className="flex items-center gap-2">
-            <span className="text-xs text-muted-foreground">Шифр:</span>
-            <code className="text-xs font-mono bg-muted px-1.5 py-0.5 rounded">
+            <span className="text-caption text-muted-foreground">Шифр:</span>
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-caption">
               {cipher}
             </code>
           </div>
         )}
 
         {/* Badges row */}
-        <div className="flex flex-wrap gap-1.5">
-          <Badge variant="outline" className={STATUS_COLORS[lifecycle_status]}>
-            {STATUS_LABELS[lifecycle_status]}
-          </Badge>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <StatusBadge
+            tone={DOCUMENT_LIFECYCLE_TONE[lifecycle_status]}
+            icon={STATUS_ICONS[lifecycle_status]}
+            label={STATUS_LABELS[lifecycle_status]}
+            title={STATUS_LABELS[lifecycle_status]}
+          />
 
           <Badge variant="secondary">
             {document_kind === "ПД" ? "ПД" : "РД"}
@@ -80,7 +96,7 @@ export function DocumentCard({ document, documentType, onDelete }: DocumentCardP
 
         {/* Section / Mark */}
         {(section_code || mark) && (
-          <div className="flex flex-wrap gap-2 text-sm text-muted-foreground">
+          <div className="flex flex-wrap gap-2 text-body text-muted-foreground">
             {section_code && (
               <span>
                 Секция: <strong>{section_code}</strong>
@@ -96,12 +112,15 @@ export function DocumentCard({ document, documentType, onDelete }: DocumentCardP
       </CardContent>
 
       <CardFooter className="gap-2 pt-2">
-        <Link to={`/projects/${projectId}/documents/${id}/edit`} onClick={(e) => e.stopPropagation()}>
-          <Button variant="outline" size="sm">
-            <ExternalLink className="h-4 w-4 mr-1" />
+        <Button asChild variant="outline" size="sm">
+          <Link
+            to={`/projects/${projectId}/documents/${id}/edit`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <ExternalLink aria-hidden="true" />
             Открыть
-          </Button>
-        </Link>
+          </Link>
+        </Button>
         {onDelete && (
           <Button
             variant="destructive"
@@ -111,7 +130,7 @@ export function DocumentCard({ document, documentType, onDelete }: DocumentCardP
               onDelete(id)
             }}
           >
-            <Trash2 className="h-4 w-4 mr-1" />
+            <Trash2 aria-hidden="true" className="size-4" />
             Удалить
           </Button>
         )}

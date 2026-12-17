@@ -36,14 +36,14 @@ import { RfiPage } from "@/pages/RfiPage"
 import { AdminLLMPage } from "@/pages/AdminLLMPage"
 import { ReleaseStagePage } from "@/pages/ReleaseStagePage"
 import { NotFoundPage } from "@/pages/NotFoundPage"
-import { ToastProvider, ToastViewport } from "@/components/ui/toast"
+import { ToastHost } from "@/components/ToastHost"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
 function App() {
   return (
     <BrowserRouter>
       <TooltipProvider>
-        <ToastProvider>
+        <ToastHost>
           <Routes>
             {/* Вход/регистрация — вне Layout и вне защиты. */}
             <Route path="login" element={<LoginPage />} />
@@ -98,8 +98,7 @@ function App() {
               </Route>
             </Route>
           </Routes>
-          <ToastViewport />
-        </ToastProvider>
+        </ToastHost>
       </TooltipProvider>
     </BrowserRouter>
   )

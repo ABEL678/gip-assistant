@@ -1,9 +1,20 @@
-import { useQuery } from "@tanstack/react-query"
-import { projectsApi } from "@/api/projectsApi"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { projectsApi, type ProjectCreate } from "@/api/projectsApi"
 
 export function useProjects() {
   return useQuery({
     queryKey: ["projects"],
     queryFn: projectsApi.getAll,
+  })
+}
+
+export function useCreateProject() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (payload: ProjectCreate) => projectsApi.create(payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["projects"] })
+    },
   })
 }

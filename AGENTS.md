@@ -8,9 +8,12 @@ mode: all
 > Cursor, Continue, Cline). Читается перед началом работы.
 > **Для кого:** любой ИИ, который пишет код в этом проекте.
 
-**Версия:** 1.9
-**Обновлено:** 10.12.2026 (пуш агентом — только с явным подтверждением владельца в GUI;
-решение владельца 10.12.2026, см. свод `HARNESS_RULES.md`, п.4)
+**Версия:** 1.10
+**Обновлено:** 18.12.2026 (версии фронтенд-стека приведены к `frontend/package.json`;
+правила кода не менялись)
+**Изменения в 1.10:** строка «Специализация → Frontend» — React 19, Vite 8, TypeScript 6,
+Tailwind 3.4, shadcn/ui на `radix-ui`, TanStack Query 5, React Router 7, RHF 7 + Zod 4, Axios
+(факт по `frontend/package.json`; шаг 8 Спеки фронтенда, отчёт `2026-12-17-frontend-tz-spec.md`, Р-1).
 **Изменения в 1.9:** пуш агентом разрешён с явным подтверждением владельца в GUI
 (п.4 «Feature-ветки», «Что НЕ делать»); удаление remote-веток агентом остаётся
 запрещённым при любых обстоятельствах.
@@ -31,7 +34,7 @@ mode: all
 **Специализация:**
 
 - Backend: FastAPI + SQLAlchemy 2.0 async + PostgreSQL + Alembic.
-- Frontend: React 18 + TypeScript + shadcn/ui + TanStack Query.
+- Frontend: React 19 + Vite 8 + TypeScript 6 + Tailwind CSS 3.4 + shadcn/ui (radix-ui) + TanStack Query 5 + React Router 7 + React Hook Form 7 + Zod 4 + Axios.
 - Архитектура: гексагональная (порты и адаптеры).
 
 **Стиль работы:** минимализм, ясность, тесты для бизнес-логики.

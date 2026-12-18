@@ -4,9 +4,9 @@
 > **Главный документ — `DOMAIN.md`.** При противоречии верен он.
 > Карта документации — `docs/README.md`.
 
-**Версия:** 2.20 (27.10.2026)
-**Актуально на:** после сессии 6.14b (LLM-адаптеры)
-**Стек:** FastAPI + SQLAlchemy 2.0 async + PostgreSQL 15 + React 18 + TS
+**Версия:** 2.21 (18.12.2026)
+**Актуально на:** после шага 8 Спеки фронтенда (документация; ветка `feat/frontend-design-system`, на приёмке)
+**Стек:** FastAPI + SQLAlchemy 2.0 async + PostgreSQL 15 + React 19 + Vite 8 + TS 6 + Tailwind 3.4
 
 ---
 
@@ -57,7 +57,7 @@
 FastAPI/SQLAlchemy.
 
 - **Backend:** FastAPI + SQLAlchemy 2.0 async + Alembic.
-- **Frontend:** React 18 + Vite + TS + shadcn/ui + TanStack Query + Axios.
+- **Frontend:** React 19 + Vite 8 + TS 6 + Tailwind 3.4 + shadcn/ui (`radix-ui`) + TanStack Query 5 + React Router 7 + RHF 7 + Zod 4 + Axios.
 - **Bot:** aiogram 3.x. **Storage:** MinIO AIStor Free. **LLM:** Qwen 2.5 7B локально.
 - **Агенты:** слой поверх структуры, работают через Agent Gateway.
 
@@ -93,6 +93,8 @@ ImportLog) + пользовательские (EntityType + Entity в JSONB). П
 | 16. Зеркало К0: стадия из снимка и признаки задания (контракт спайна ред. 2.5, §3.1/§3.2/§3.4, §8 Г4/Г5) | Закрыты два дефекта зеркала. **Стадия:** `pull_sections` (К0-a) пишет `project_stage` снимка в `projects.stage` (`PP`/`PD`/`RD`, legacy `P` → `PD` на границе чтения) — факт применения виден в `stage`/`stage_changed` ответа, строке диагностики и логе; неизвестная стадия (в т.ч. исключённая `ЭП`/`EP`) отклоняет снимок **целиком до записи** (исход `rejected`, HTTP `422`, ноль записи) — не `500` и не подмена на `PD`. **Признаки задания:** `projects.object_type_source` (`sod`/`gip`) и у разделов `project_sections.origin` (`preset`/`manual`/`assigned`) + `assigned_by_label`/`assigned_at` (отображаемое имя, не UUID; спутники только у `assigned`) разбираются и сохраняются; в `SectionOrigin` добавлено `assigned`. «Не сообщили» (`null`/нет поля) известные признаки не стирает, `origin` не `assigned` обнуляет спутники (снятие признака при ручной правке в СОД, §3.7). §3.4 соблюдён: локальная правка стадии/признаков перекрывается следующим pull. Миграция `8d4b2f7c1a90` (additive, обратимая, head). 15.12.2026. |
 
 | 17. Пакет К3 на ГИП-стороне: параметр этапа и отчёт о покрытии (контракт спайна ред. 2.5, §4/§5.8/§5.8.1, шаги Г7/Г10) | **Г7:** запрос pull К3/К4/К5 несёт обязательный query-параметр `release_stage_external_id` (`SpineRequest.query` → `httpx params`), путь контракта не меняется; `call_key` по-прежнему считается из этапа и схемы, поэтому параметр не размножает вызовы (§7.1). **Г10:** ответ К3 разбирается целиком — `coverage_applied`, эхо `section_scope`, `section_coverage[]` (`code`, `section_state`, `waves_count`, `increments_count`, `accepted_count`, `has_gap`), `uncovered_sections`, `out_of_scope_waves`; снимок хранится строкой `stage_progress` с `external_id` = id этапа (образец К4), миграция `03c835e43eef`. Нарушение инварианта §5.8.1 п. 4 (`uncovered_sections` ≠ коды с `has_gap=true`) и `has_gap` ≠ (`increments_count = 0`) — `rejected` без записи фактов, ответ СОД целиком сохраняется в `spine_call_log.response_body` для разбора человеком. Отсутствие блока покрытия не отключает синхронизацию статусов (диагностика). UI: блок «Разделы в области этапа без покрытия» + счётчик `out_of_scope_waves`, при `coverage_applied=false` — явный текст «область не ограничена, покрытие не считается». 15.12.2026. |
+
+| 18. Фронтенд-редизайн по ТЗ/Спеке фронтенда (ветка `feat/frontend-design-system`, на приёмке) | Шаги 1–7 Спеки реализованы (31 коммит, диапазон `9debf3d..af31b3c`): токены СОД + Tailwind 3.4 + Geist, примитивы под v3.4 и новые (`skeleton/toast/dropdown-menu/popover/tooltip/tabs/sheet/form`), оболочка (хедер 48px, лента разделов, skip-link, live-регион, 404), ядро экранов и остальные группы (состояния загрузки/пусто/ошибки, `StatusBadge` «иконка + текст», RHF+zod, `ConfirmDialog`, `ToastHost/useToast`, ролевой гейт OBSERVER, 403/404 через `RegistryError`), демо-маршруты за флагом `VITE_ENABLE_DEMO_ROUTES`. Шаг 8 — документация: `docs/ТЗ_Фронтенд_ред1.0.md`, `docs/specs/FRONTEND_SPEC_ред1.0.md`, `docs/UX_GUIDE.md`. Проверки на `af31b3c`: `npm run build` — успешно (предупреждение о чанке 1 720 КБ — ленивые маршруты не внедрены), `npm test` — 10/10, `npm run lint` — 0 ошибок. Пуш и мерж не выполнялись. 18.12.2026. |
 
 **Текущее состояние (15.12.2026):** 1710 тестов pytest passed (0 failed, 0 errors;
 +14 новых: 5 параметра К3/К4/К5 (Г7) и 9 покрытия (Г10)),
@@ -140,6 +142,14 @@ Refresh-cookie работает и на кросс-origin топологии (`S
 ---
 
 ## 5. Что в работе / следующий шаг
+
+**Фронтенд-редизайн (18.12.2026, ветка `feat/frontend-design-system`, head
+`af31b3c`) — шаги 1–7 Спеки реализованы, шаг 8 (документация) закрыт этим
+коммитом; статус — на приёмке.** Пуш и мерж в `main` не выполнялись.
+Открытые пункты: ленивые маршруты/бюджет чанка (Спека §8.1), перенос
+`shadcn`/отказ от пакета `cn` (Р-12, требует согласования), тёмная тема
+(В-6). Подробности — `TASKS.md` §1, §2, §5 (запись 18.12.2026) и
+worklog `frontend-step8-worklog.md`.
 
 **Пакет Г9 — `section_scope` в К2 (15.12.2026, ветка `feat/section-scope-send`):**
 `ReleaseStage.section_codes` впервые уходит в СОД полем `section_scope: string[]`

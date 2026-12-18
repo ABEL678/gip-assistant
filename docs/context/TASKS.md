@@ -6,8 +6,8 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.23
-**Обновлено:** 16.12.2026
+**Версия:** 2.24
+**Обновлено:** 18.12.2026
 **Автор:** ГИП, руководитель разработки
 
 ---
@@ -478,11 +478,32 @@
     - **Синхронизация доков:** `DATABASE.md:1080-1099` — описание порядка и
       операционный рецепт (добавлен шаг 0а `DROP NOT NULL` перед обнулением).
 
+### Фронтенд-редизайн по ТЗ/Спеке фронтенда — шаги 1–8 (18.12.2026, ветка `feat/frontend-design-system`) — НА ПРИЁМКЕ
+
+Реализация — 31 коммит, диапазон `9debf3d..af31b3c` (базис `main@9debf3d`);
+документация шага 8 — коммит `docs(frontend): ТЗ и Спека 1.0, UX_GUIDE, стек и синхронизация контекста (шаг 8 Спеки)`.
+Пуш и мерж в `main` **не выполнялись**.
+
+| ✅ | Сделано | Где |
+|---|---|---|
+| ✅ | Шаг 1–2: токены СОД, Tailwind 3.4, Geist, `lang="ru"`/title, словарь ролей | `frontend/src/index.css`, `tailwind.config.js`, `index.html`, `src/main.tsx`, `src/api/authDictionary.ts`; `18cbc0e`, `5a1320f` |
+| ✅ | Шаг 3: примитивы под v3.4 + skeleton/toast/dropdown-menu/popover/tooltip/tabs/sheet/form, `cn` → `@/lib/utils` | `frontend/src/components/ui/*`; `053f841`, `19dff15`, `bebd50b` |
+| ✅ | Шаг 4: оболочка — хедер 48px, лента разделов, skip-link, live-регион, 404, провайдеры | `Layout.tsx`, `ProjectSectionNav.tsx`, `App.tsx`, `NotFoundPage.tsx`; `cc17630`, `37c948c` |
+| ✅ | Шаг 5: ядро экранов (проекты, хаб, вводные, цели, задачи/действия, RFI) — статусы, состояния, RHF+zod, подтверждения, тосты, ролевой гейт | `fc2c31a`, `b7a35b2`, `cdcb6ea`, `b4bd368`, `0488f45`, `838acb1`; ревью — `frontend-step5-review.md`, исправления `3e8fc02`, `3d5ab32`, `2b68440`, `ce1d8b1` |
+| ✅ | Шаг 6: документы/ревизии, решения, нормы/результаты/стандарты, матрица/импорт/исходники, сущности, релиз-этап/спайн, админка/вход, канвас/таймлайн | `ec472d8`, `069eb43`, `9e6e4d1`, `b375821`, `1458307`, `9425fde`, `806008d`, `1214d73`, `16e5207`, `f3fbd92` |
+| ✅ | Шаг 7: демо-маршруты за `VITE_ENABLE_DEMO_ROUTES` (по умолчанию off) | `App.tsx`, `frontend/.env.example`; `af31b3c` |
+| ✅ | Шаг 8: документация — ТЗ 1.0, Спека 1.0, `UX_GUIDE.md`, версии стека, синхронизация `TASKS`/`CONTEXT`/`README`, дополнение отчёта | `docs/*`, `AGENTS.md`; коммит шага 8 |
+| ✅ | Проверки на `af31b3c` (перепроверено 18.12.2026): `npm run build` — успешно, `npm test` — 10/10, `npm run lint` — 0 ошибок / 12 предупреждений; греп-гейт §3.2.2 — совпадения только в трёх демо-страницах | `frontend/`, worklog `frontend-step8-worklog.md` |
+| ⏳ | Открытые пункты: ленивые маршруты/бюджет чанка (Спека §8.1; чанк 1 720 КБ), `shadcn`/`cn` в зависимостях (Р-12), тёмная тема (В-6) | `docs/specs/FRONTEND_SPEC_ред1.0.md` §1.5, §8.1 |
+| ⏳ | Приёмка пакета (вердикт по диапазону `9debf3d..` после шага 8), затем пуш/мерж — владелец | — |
+
 
 
 ---
 
 ## 2. В работе (In Progress)
+
+**18.12.2026 — фронтенд-редизайн (ветка `feat/frontend-design-system`, head `af31b3c`): шаги 1–8 Спеки закрыты, пакет НА ПРИЁМКЕ.** Реализовано (шаги 1–7) и задокументировано (шаг 8: ТЗ/Спека 1.0, `UX_GUIDE.md`, стек, синхронизация контекста). Пуш и мерж в `main` не выполнялись. Открыто: ленивые маршруты/бюджет чанка, `shadcn`/`cn` в `package.json`, тёмная тема. Ждёт приёмочного вердикта и решения владельца о пуше/мерже.
 
 **15.12.2026 — пакет Г9 (`section_scope` в К2: область этапа уходит в СОД), ветка
 `feat/section-scope-send` — сделано в коде.**
@@ -4384,3 +4405,27 @@ API не проверялся нигде, кроме трёх точечных �
 накат — отдельным шагом (`alembic upgrade head` из `backend/`).
 
 Записка: `C:\Users\abelo\Stream Harness\_analysis\gip_executors_planning.md`.
+
+---
+
+### Фронтенд-редизайн: шаги 1–8 Спеки, ветка `feat/frontend-design-system` — 17–18.12.2026 (НА ПРИЁМКЕ)
+
+Основание: `docs/ТЗ_Фронтенд_ред0.2.md` и `docs/specs/FRONTEND_SPEC_ред0.2.md`
+(отчёт `docs/audit/2026-12-17-frontend-tz-spec.md`); подняты до ред. 1.0 шагом 8.
+
+| ✅ | Сделано | Где |
+|---|---|---|
+| ✅ | Шаги 1–2 (17.12.2026): токены §2, маппинг §3.1, Tailwind 3.4, Geist, `lang="ru"`, title, словарь ролей; исправления по ревью — color-mix для alpha-утилит, `--radius-md`, easing | `18cbc0e`, `5a1320f`, `6936148` (доки); `frontend/src/index.css`, `tailwind.config.js`, `main.tsx`, `index.html`, `api/authDictionary.ts` |
+| ✅ | Шаг 3 (17.12.2026): примитивы под v3.4 (`053f841`), новые skeleton/toast/меню/overlay/tabs/sheet/form (`19dff15`), правки по ревью (`bebd50b`); `cn` → `@/lib/utils` | `frontend/src/components/ui/*` |
+| ✅ | Шаг 4 (17.12.2026): оболочка — хедер 48px, `ProjectSectionNav`, skip-link, live-регион, `NotFoundPage` + catch-all, провайдеры (`cc17630`); фокус на тёмном хедере `--c-accent-on-header`, роль на `<md`, скролл ленты (`37c948c`, доки `71a7166`) | `Layout.tsx`, `App.tsx` |
+| ✅ | Шаг 5 (17.12.2026): паттерн-слой (`StatusBadge`, `EmptyState`, `ErrorState`, `RegistrySkeleton`, `CardSkeleton`, `ToastHost/useToast`, `ConfirmDialog`, `lib/permissions.ts`, `lib/apiError.ts`) + проекты/хаб/вводные/цели/действия/RFI (`fc2c31a`, `b7a35b2`, `cdcb6ea`, `b4bd368`, `0488f45`, `838acb1`). Ревью `frontend-step5-review.md` — «частично» (M1–M11); исправления: `3e8fc02` (роли, подтверждения, контраст, 403/404), `3d5ab32` (греп-гейт, тоны, хуки), `2b68440` (формы на RHF+zod), `ce1d8b1` (OBSERVER: протокол/статус задач). Повторное ревью `frontend-step5-fix-review.md` — M1–M11 закрыты, остатки R1/R2 закрыты последним коммитом | `frontend/src/**`, `frontend/src/lib/validation/*` |
+| ✅ | Шаг 6 (18.12.2026, 10 коммитов): документы (`ec472d8`), ревизии (`069eb43`), конструктор документа (`9e6e4d1`), решения (`b375821`), нормы/результаты/стандарты (`1458307`), матрица/импорт/исходники (`9425fde`), сущности (`806008d`), релиз-этап/спайн (`1214d73`), админка/вход (`16e5207`), канвас/таймлайн (`f3fbd92`) | `frontend/src/pages/**`, `components/**` |
+| ✅ | Шаг 7 (18.12.2026): демо-маршруты за `VITE_ENABLE_DEMO_ROUTES` (только строкой `"true"`), `frontend/.env.example` со значением `false`; `af31b3c` | `frontend/src/App.tsx`, `frontend/.env.example` |
+| ✅ | Шаг 8 (18.12.2026): `docs/ТЗ_Фронтенд_ред1.0.md`, `docs/specs/FRONTEND_SPEC_ред1.0.md`, `docs/UX_GUIDE.md`; пометки «Заменено ред. 1.0» в 0.2; версии стека в `AGENTS.md`/`ARCHITECTURE.md`/`CONTEXT.md`; синхронизация `TASKS.md`/`README.md`; «Дополнение по реализации» в отчёте | `docs/**`, `AGENTS.md`; коммит шага 8 |
+| ✅ | Проверки на `af31b3c` (18.12.2026): `npm run build` — успешно (чанк `index-*.js` 1 720 КБ — предупреждение Vite > 500 КБ остаётся, ленивые маршруты не внедрены); `npm test` — 10/10; `npm run lint` — 0 ошибок, 12 предупреждений; греп-гейт §3.2.2 — совпадения только в `CanvasDemoPage.tsx` (13), `SkeletonDemoPage.tsx` (29), `TimelineDemoPage.tsx` (14) | — |
+
+Статус: пакет **на приёмке**; пуш и мерж в `main` **не выполнялись**.
+Открытые пункты: ленивые маршруты/бюджет чанка (Спека §8.1);
+`shadcn`/`cn` в `dependencies` (Р-12); тёмная тема (В-6);
+браузерный прогон чек-листа §10 не выполнялся (статическая проверка).
+Worklog: `C:\Users\abelo\Stream Harness\frontend-step8-worklog.md`.

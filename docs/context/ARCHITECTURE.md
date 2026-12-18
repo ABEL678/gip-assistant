@@ -351,7 +351,7 @@ SameSite не защищает (при `none` cookie уходит с любог�
 
 ## 4. Frontend (`frontend/src/`)
 
-**Стек:** React 18 + Vite + TypeScript + shadcn/ui + TanStack Query + React Router + Axios.
+**Стек:** React 19 + Vite 8 + TypeScript 6 + Tailwind CSS 3.4 + shadcn/ui (`radix-ui`) + TanStack Query 5 + TanStack Table 9 + React Router 7 + React Hook Form 7 + Zod 4 + Axios + Recharts 3 + `@xyflow/react` 12 (факт по `frontend/package.json` на 18.12.2026; дизайн-система — `docs/specs/FRONTEND_SPEC_ред1.0.md`, паттерны — `docs/UX_GUIDE.md`).
 
 **Структура:**
 
@@ -420,16 +420,19 @@ SameSite не защищает (при `none` cookie уходит с любог�
 
 | Слой | Технология | Версия |
 |------|-----------|--------|
-| Язык | TypeScript | 5.x+ |
-| Framework | React | 18+ |
-| Сборка | Vite | 5+ |
-| UI-кит | shadcn/ui | — |
-| Стили | Tailwind CSS | 3+ |
-| Server state | TanStack Query | 5+ |
-| Формы | React Hook Form + Zod | — |
-| Роутинг | React Router | 6+ |
-| HTTP | Axios | — |
-| Тесты | Vitest | — |
+| Язык | TypeScript | ~6.0.2 |
+| Framework | React | ^19.2.8 |
+| Сборка | Vite | ^8.3.0 |
+| UI-кит | shadcn/ui на `radix-ui` | `radix-ui` ^1.7.0 |
+| Стили | Tailwind CSS | ^3.4.19 (не v4) |
+| Server state | TanStack Query | ^5.104.1 |
+| Таблицы | TanStack Table | ^9.2.8 |
+| Формы | React Hook Form + Zod | ^7.89.0 / ^4.6.5 |
+| Роутинг | React Router | ^7.18.4 |
+| HTTP | Axios | ^1.20.0 |
+| Графики | Recharts | ^3.10.1 |
+| Канвас | `@xyflow/react` | ^12.12.0 |
+| Тесты | `node --test` (`npm test`) | — |
 
 ### Инфраструктура
 

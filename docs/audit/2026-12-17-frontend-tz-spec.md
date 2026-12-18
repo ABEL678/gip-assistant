@@ -1007,3 +1007,29 @@ Label связан с полем; ошибка — `aria-describedby` + `aria-in
 ---
 
 **ИТОГ: ТРЕБУЕТ РЕШЕНИЙ ВЛАДЕЛЬЦА** — Р-7§3 (базис ред 0.2 и пакеты 1–2), Р-8§3 (toast без новой зависимости или sonner), Р-9§3 (токен рамки контролов); замечания сверки №4–15 внесены в ред 0.2, Р-1§3/Р-2§3 подтверждены сверкой технически. После утверждения Р-1§3–Р-9§3 документы поднимаются до ред. 1.0 без изменения структуры.
+
+---
+
+## 8. Дополнение по реализации (18.12.2026)
+
+> Встроенные в §4 и §5 полные тексты ТЗ и Спеки — **исторические** (ред. 0.2, состояние на 17.12.2026). Они не переписываются; действующие редакции — отдельные файлы.
+
+**Что реализовано.** Ветка `feat/frontend-design-system` (head `af31b3c`, 18.12.2026; 31 коммит от `main@9debf3d`, диапазон `9debf3d..af31b3c`) реализует шаги 1–7 Спеки:
+
+- шаги 1–2 (`18cbc0e`, исправления `5a1320f`): токены §2, color-mix для alpha-утилит, Tailwind 3.4, Geist, `lang="ru"`, словарь ролей;
+- шаг 3 (`053f841`, `19dff15`, `bebd50b`): примитивы под Tailwind 3.4 + skeleton/toast/dropdown-menu/popover/tooltip/tabs/sheet/form, `cn` → `@/lib/utils` (пакеты `shadcn`/`cn` в `package.json` остаются — Р-12);
+- шаг 4 (`cc17630`, `37c948c`): хедер 48px, `ProjectSectionNav`, skip-link, live-регион, `NotFoundPage` + catch-all, фокус на тёмном хедере `--c-accent-on-header`;
+- шаг 5 (`fc2c31a`, `b7a35b2`, `cdcb6ea`, `b4bd368`, `0488f45`, `838acb1`) и исправления по независимому ревью `frontend-step5-review.md` (M1–M11: `3e8fc02`, `3d5ab32`, `2b68440`, `ce1d8b1`): `StatusBadge` «иконка + текст», `EmptyState`/`ErrorState`/`RegistrySkeleton`/`CardSkeleton`/`ChartSkeleton`, `ConfirmDialog` с именем объекта, `ToastHost`/`useToast`, ролевой гейт OBSERVER (`lib/permissions.ts`), 403/404 через `RegistryError`/`lib/apiError.ts`, формы на RHF+zod (`lib/validation/*`), греп-гейт §3.2.2; повторное ревью `frontend-step5-fix-review.md` подтвердило закрытие M1–M11, остатки R1/R2 закрыты `ce1d8b1`;
+- шаг 6 (`ec472d8`, `069eb43`, `9e6e4d1`, `b375821`, `1458307`, `9425fde`, `806008d`, `1214d73`, `16e5207`, `f3fbd92`): остальные группы экранов — состояния, права, токены, статусы;
+- шаг 7 (`af31b3c`): демо-маршруты за `VITE_ENABLE_DEMO_ROUTES` (по умолчанию off), `frontend/.env.example`;
+- шаг 8 (коммит `docs(frontend): ТЗ и Спека 1.0, UX_GUIDE, стек и синхронизация контекста (шаг 8 Спеки)`): документация.
+
+**Сборка и тесты** (перепроверено 18.12.2026, cwd `frontend/`): `npm run build` — успешно, предупреждение Vite о чанке `index-*.js` ≈ 1 720 КБ (gzip 489 КБ) сохраняется — ленивые маршруты (§8.1 Спеки) **не внедрены**; `npm test` — 10/10 (`tests/timeline-layout.test.ts`); `npm run lint` (oxlint) — 0 ошибок, 12 предупреждений; греп-гейт §3.2.2 — совпадения только в `CanvasDemoPage.tsx` (13), `SkeletonDemoPage.tsx` (29), `TimelineDemoPage.tsx` (14).
+
+**Документы подняты до ред. 1.0** (статус — «На приёмке», формального утверждения решений §3 не заявляется):
+
+- ТЗ — [`docs/ТЗ_Фронтенд_ред1.0.md`](../ТЗ_Фронтенд_ред1.0.md); Спека — [`docs/specs/FRONTEND_SPEC_ред1.0.md`](../specs/FRONTEND_SPEC_ред1.0.md); UX-гайд — [`docs/UX_GUIDE.md`](../UX_GUIDE.md);
+- ред. 0.2 оставлены как история с пометкой «Заменено ред. 1.0» (`docs/ТЗ_Фронтенд_ред0.2.md`, `docs/specs/FRONTEND_SPEC_ред0.2.md`);
+- версии стека приведены к `frontend/package.json` в `AGENTS.md` (1.10), `docs/context/ARCHITECTURE.md`, `docs/context/CONTEXT.md`; синхронизированы `TASKS.md`, `CONTEXT.md`, `docs/README.md`.
+
+Пуш и мерж в `main` не выполнялись; пакет ждёт приёмочного вердикта.

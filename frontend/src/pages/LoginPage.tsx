@@ -1,5 +1,8 @@
-import { useState, type FormEvent } from "react"
+import { useState } from "react"
 import { Navigate, Link, useLocation, useNavigate } from "react-router-dom"
+import { useForm, useWatch } from "react-hook-form"
+import { zodResolver } from "@hookform/resolvers/zod"
+import { z } from "zod"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -7,22 +10,92 @@ import {
   CardContent,
   CardDescription,
   CardHeader,
-  CardTitle,
 } from "@/components/ui/card"
+import {
+  Form,
+  FormControl,
+  FormDescription,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { AUTH_ERRORS, AUTH_LABELS, resolveAuthError } from "@/api/authDictionary"
 import { useAuth } from "@/auth/AuthContext"
+import { toApiError } from "@/lib/apiError"
 
-type Mode = "login" | "register"
+const AUTH_MODES = ["login", "register"] as const
+
+type Mode = (typeof AUTH_MODES)[number]
 
 interface LoginLocationState {
   from?: string
 }
 
+/** Поля, у которых возможны 422-ошибки Pydantic (имена совпадают с DTO). */
+type AuthField = "name" | "email" | "password"
+
+const AUTH_FIELDS: readonly AuthField[] = ["name", "email", "password"]
+
+function isAuthField(field: string): field is AuthField {
+  return (AUTH_FIELDS as readonly string[]).includes(field)
+}
+
 /**
- * Единая страница входа и регистрации (план 6.1 §6.4).
+ * Схема формы входа/регистрации: те же правила, что и в ручной проверке
+ * (непустые email/пароль; для регистрации — имя и пароль не короче 8
+ * символов, `authDictionary.ts`). Режим — поле формы, чтобы правила
+ * пересчитывались без синхронизации значений эффектом.
+ */
+const authFormSchema = z
+  .object({
+    mode: z.enum(AUTH_MODES),
+    name: z.string(),
+    email: z.string(),
+    password: z.string(),
+  })
+  .superRefine((values, ctx) => {
+    if (!values.email.trim()) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["email"],
+        message: AUTH_ERRORS.validation,
+      })
+    }
+    if (!values.password) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["password"],
+        message: AUTH_ERRORS.validation,
+      })
+    }
+    if (values.mode !== "register") return
+    if (!values.name.trim()) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["name"],
+        message: AUTH_ERRORS.validation,
+      })
+    }
+    if (values.password && values.password.length < 8) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["password"],
+        message: AUTH_LABELS.passwordMinLength,
+      })
+    }
+  })
+
+type AuthFormValues = z.infer<typeof authFormSchema>
+
+/**
+ * Единая страница входа и регистрации (план 6.1 §6.4, ТЗ §6.1).
  * После входа/регистрации — переход на `from ?? "/"`.
+ *
+ * Форма — RHF+zod через `ui/form`: ошибки полей под полем (в т.ч. 422
+ * `detail[]` Pydantic), ошибка запроса — баннером, двойной submit
+ * заблокирован. Публичный экран — на токенах, светлая карточка по центру.
  */
 export function LoginPage() {
   const { login, register, isAuthenticated, isBootstrapping } = useAuth()
@@ -30,16 +103,22 @@ export function LoginPage() {
   const location = useLocation()
   const from = (location.state as LoginLocationState | null)?.from ?? "/"
 
-  const [mode, setMode] = useState<Mode>("login")
-  const [name, setName] = useState("")
-  const [email, setEmail] = useState("")
-  const [password, setPassword] = useState("")
-  const [error, setError] = useState<string | null>(null)
-  const [isPending, setIsPending] = useState(false)
+  const [serverError, setServerError] = useState<string | null>(null)
+
+  const form = useForm<AuthFormValues>({
+    resolver: zodResolver(authFormSchema),
+    defaultValues: { mode: "login", name: "", email: "", password: "" },
+  })
+  const mode = useWatch({ control: form.control, name: "mode" })
+  const busy = form.formState.isSubmitting
 
   if (isBootstrapping) {
     return (
-      <div className="flex min-h-screen items-center justify-center text-muted-foreground">
+      <div
+        role="status"
+        aria-busy="true"
+        className="flex min-h-screen items-center justify-center bg-background text-body text-muted-foreground"
+      >
         {AUTH_LABELS.sessionCheck}
       </div>
     )
@@ -50,141 +129,179 @@ export function LoginPage() {
   }
 
   const switchMode = (next: Mode) => {
-    setMode(next)
-    setError(null)
+    // Меняем только режим и сбрасываем ошибки — введённые данные сохраняются.
+    form.setValue("mode", next)
+    form.clearErrors()
+    setServerError(null)
   }
 
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault()
-    setError(null)
+  const handleSubmit = async (values: AuthFormValues) => {
+    // Пока запрос в полёте, кнопка disabled (`formState.isSubmitting`) —
+    // повторный submit с клавиатуры отсекается той же проверкой.
+    if (form.formState.isSubmitting) return
+    setServerError(null)
 
-    const trimmedEmail = email.trim()
-    const trimmedName = name.trim()
-
-    if (!trimmedEmail || !password) {
-      setError(AUTH_ERRORS.validation)
-      return
-    }
-    if (mode === "register" && !trimmedName) {
-      setError(AUTH_ERRORS.validation)
-      return
-    }
-    if (mode === "register" && password.length < 8) {
-      setError(AUTH_LABELS.passwordMinLength)
-      return
-    }
-
-    setIsPending(true)
     try {
-      if (mode === "register") {
-        await register(trimmedName, trimmedEmail, password)
+      if (values.mode === "register") {
+        await register(values.name.trim(), values.email.trim(), values.password)
       } else {
-        await login(trimmedEmail, password)
+        await login(values.email.trim(), values.password)
       }
       navigate(from, { replace: true })
     } catch (err) {
-      setError(resolveAuthError(err))
-    } finally {
-      setIsPending(false)
+      // 422 `detail[]` — ошибки полей по имени (Спека §4.3, §6.1).
+      for (const item of toApiError(err).fields) {
+        if (isAuthField(item.field)) {
+          form.setError(item.field, { type: "server", message: item.message })
+        }
+      }
+      setServerError(resolveAuthError(err))
     }
   }
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4 py-12">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle className="text-xl">ГИП-Ассистент</CardTitle>
-          <CardDescription>
-            {mode === "login"
-              ? AUTH_LABELS.authRequired
-              : "Создайте аккаунт для работы с проектами"}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-2 gap-2">
-            <Button
-              type="button"
-              variant={mode === "login" ? "default" : "outline"}
-              size="sm"
-              onClick={() => switchMode("login")}
+      <main className="w-full max-w-sm">
+        <Card>
+          <CardHeader>
+            <h1 className="text-display">ГИП-Ассистент</h1>
+            <CardDescription className="text-body">
+              {mode === "login"
+                ? AUTH_LABELS.authRequired
+                : "Создайте аккаунт для работы с проектами"}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div
+              role="group"
+              aria-label="Режим формы: вход или регистрация"
+              className="grid grid-cols-2 gap-2"
             >
-              {AUTH_LABELS.loginTab}
-            </Button>
-            <Button
-              type="button"
-              variant={mode === "register" ? "default" : "outline"}
-              size="sm"
-              onClick={() => switchMode("register")}
-            >
-              {AUTH_LABELS.registerTab}
-            </Button>
-          </div>
+              <Button
+                type="button"
+                variant={mode === "login" ? "default" : "outline"}
+                size="sm"
+                aria-pressed={mode === "login"}
+                onClick={() => switchMode("login")}
+              >
+                {AUTH_LABELS.loginTab}
+              </Button>
+              <Button
+                type="button"
+                variant={mode === "register" ? "default" : "outline"}
+                size="sm"
+                aria-pressed={mode === "register"}
+                onClick={() => switchMode("register")}
+              >
+                {AUTH_LABELS.registerTab}
+              </Button>
+            </div>
 
-          <form className="space-y-4" onSubmit={handleSubmit} noValidate>
-            {mode === "register" && (
-              <div className="space-y-1.5">
-                <Label htmlFor="auth-name">{AUTH_LABELS.name}</Label>
-                <Input
-                  id="auth-name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Иван Иванов"
-                  autoComplete="name"
+            <Form {...form}>
+              <form
+                className="space-y-4"
+                onSubmit={form.handleSubmit(handleSubmit)}
+                noValidate
+              >
+                {mode === "register" ? (
+                  <FormField
+                    control={form.control}
+                    name="name"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{AUTH_LABELS.name} (обязательно)</FormLabel>
+                        <FormControl>
+                          <Input
+                            autoComplete="name"
+                            placeholder="Иван Иванов"
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                ) : null}
+
+                <FormField
+                  control={form.control}
+                  name="email"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{AUTH_LABELS.email} (обязательно)</FormLabel>
+                      <FormControl>
+                        <Input
+                          type="email"
+                          autoComplete="username"
+                          placeholder="user@example.com"
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
                 />
-              </div>
-            )}
 
-            <div className="space-y-1.5">
-              <Label htmlFor="auth-email">{AUTH_LABELS.email}</Label>
-              <Input
-                id="auth-email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="user@example.com"
-                autoComplete="username"
-                required
-              />
-            </div>
+                <FormField
+                  control={form.control}
+                  name="password"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        {AUTH_LABELS.password} (обязательно)
+                      </FormLabel>
+                      <FormControl>
+                        <Input
+                          type="password"
+                          autoComplete={
+                            mode === "register"
+                              ? "new-password"
+                              : "current-password"
+                          }
+                          placeholder={
+                            mode === "register" ? "не короче 8 символов" : ""
+                          }
+                          {...field}
+                        />
+                      </FormControl>
+                      {mode === "register" ? (
+                        <FormDescription>
+                          Не короче 8 символов.
+                        </FormDescription>
+                      ) : null}
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
 
-            <div className="space-y-1.5">
-              <Label htmlFor="auth-password">{AUTH_LABELS.password}</Label>
-              <Input
-                id="auth-password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={mode === "register" ? "не короче 8 символов" : ""}
-                autoComplete={
-                  mode === "register" ? "new-password" : "current-password"
-                }
-                required
-              />
-            </div>
+                {serverError ? (
+                  <Alert variant="destructive">
+                    <AlertDescription>{serverError}</AlertDescription>
+                  </Alert>
+                ) : null}
 
-            {error && (
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
+                <Button type="submit" className="w-full" disabled={busy}>
+                  {busy
+                    ? "Отправка…"
+                    : mode === "login"
+                      ? AUTH_LABELS.loginButton
+                      : AUTH_LABELS.registerButton}
+                </Button>
 
-            <Button type="submit" className="w-full" disabled={isPending}>
-              {isPending
-                ? "Отправка..."
-                : mode === "login"
-                  ? AUTH_LABELS.loginButton
-                  : AUTH_LABELS.registerButton}
-            </Button>
-
-            {/* Код из письма вводят тут: ссылки с токеном в письме больше нет. */}
-            <p className="text-center text-sm text-muted-foreground">
-              <Link to="/verify-email" className="underline">
-                {AUTH_LABELS.verifyLink}
-              </Link>
-            </p>
-          </form>
-        </CardContent>
-      </Card>
+                {/* Код из письма вводят тут: ссылки с токеном в письме больше нет. */}
+                <p className="text-center text-body text-muted-foreground">
+                  <Link
+                    to="/verify-email"
+                    className="rounded-sm underline underline-offset-4 focus-visible:outline-none focus-visible:shadow-ring"
+                  >
+                    {AUTH_LABELS.verifyLink}
+                  </Link>
+                </p>
+              </form>
+            </Form>
+          </CardContent>
+        </Card>
+      </main>
     </div>
   )
 }

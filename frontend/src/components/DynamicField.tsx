@@ -12,7 +12,11 @@ function isEmpty(value: unknown): boolean {
 
 export function DynamicField({ field, value }: DynamicFieldProps) {
   if (isEmpty(value)) {
-    return <span className="text-muted-foreground">—</span>
+    return (
+      <span className="text-muted-foreground">
+        —<span className="sr-only">нет данных</span>
+      </span>
+    )
   }
 
   switch (field.type) {
@@ -33,14 +37,18 @@ export function DynamicField({ field, value }: DynamicFieldProps) {
     }
 
     case "select":
+      // Не статус: нейтральный бейдж на токенах (Спека §4.5).
       return <Badge variant="secondary">{String(value)}</Badge>
 
     case "multiselect": {
-      const values = value as string[]
+      // Данные приходят из JSONB: не-массив не должен ронять экран (ТЗ §8.7).
+      const values = Array.isArray(value)
+        ? value.map((item) => String(item))
+        : [String(value)]
       return (
         <div className="flex flex-wrap gap-1">
-          {values.map((v) => (
-            <Badge key={v} variant="secondary">
+          {values.map((v, index) => (
+            <Badge key={`${v}-${index}`} variant="secondary">
               {v}
             </Badge>
           ))}

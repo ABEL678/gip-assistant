@@ -16,58 +16,81 @@ interface EntityTypeCardProps {
   entityType: EntityType
   onEdit: (id: string) => void
   onDelete: (id: string) => void
+  /** Ролевой гейт: OBSERVER не видит действий записи (ТЗ §5.4, §6.6, §8.6). */
+  canWrite?: boolean
+  /** Идёт удаление этого типа — блокируем кнопки, чтобы не сработал дубль. */
+  deleting?: boolean
 }
 
-export function EntityTypeCard({ entityType, onEdit, onDelete }: EntityTypeCardProps) {
-  const { id, name, icon, description, schema, is_system, color } = entityType
+export function EntityTypeCard({
+  entityType,
+  onEdit,
+  onDelete,
+  canWrite = true,
+  deleting = false,
+}: EntityTypeCardProps) {
+  const { id, name, icon, description, schema, is_system } = entityType
+  const fieldCount = schema.fields.length
 
   return (
-    <Card
-      className="hover:shadow-md cursor-pointer transition-shadow"
-      style={{ borderColor: color || undefined }}
-    >
+    <Card className="transition-shadow hover:shadow-2 focus-within:shadow-ring">
       <CardHeader className="flex flex-row items-start gap-3">
-        <div className="flex items-center gap-2">
-          <span className="text-2xl">{icon}</span>
-          <CardTitle>{name}</CardTitle>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="text-2xl" aria-hidden="true">
+            {icon}
+          </span>
+          <CardTitle className="text-heading" role="heading" aria-level={2}>
+            {name}
+          </CardTitle>
         </div>
       </CardHeader>
 
-      <CardContent>
-        <Badge variant="secondary">
-          {schema.fields.length} {pluralize("поле", "поля", "полей", schema.fields.length)}
-        </Badge>
+      <CardContent className="space-y-2">
+        <div className="flex flex-wrap items-center gap-1">
+          {/* Счётчик полей и системность — не статусы: нейтральные бейджи. */}
+          <Badge variant="secondary">
+            {fieldCount} {pluralize("поле", "поля", "полей", fieldCount)}
+          </Badge>
+          {is_system ? <Badge variant="outline">Системный тип</Badge> : null}
+        </div>
         {description && (
-          <p className="mt-2 text-sm text-muted-foreground line-clamp-2">
+          <p className="text-body text-muted-foreground line-clamp-2">
             {description}
           </p>
         )}
       </CardContent>
 
-      <CardFooter className="gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={(e) => {
-            e.stopPropagation()
-            onEdit(id)
-          }}
-        >
-          <Pencil className="h-4 w-4" /> Редактировать
-        </Button>
-        {!is_system && (
+      {canWrite ? (
+        <CardFooter className="flex-wrap gap-2">
           <Button
-            variant="destructive"
+            type="button"
+            variant="outline"
             size="sm"
             onClick={(e) => {
               e.stopPropagation()
-              onDelete(id)
+              onEdit(id)
             }}
+            disabled={deleting}
           >
-            <Trash2 className="h-4 w-4" /> Удалить
+            <Pencil aria-hidden="true" /> Редактировать
           </Button>
-        )}
-      </CardFooter>
+          {!is_system && (
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={(e) => {
+                e.stopPropagation()
+                onDelete(id)
+              }}
+              disabled={deleting}
+            >
+              <Trash2 aria-hidden="true" />
+              {deleting ? "Удаление…" : "Удалить"}
+            </Button>
+          )}
+        </CardFooter>
+      ) : null}
     </Card>
   )
 }

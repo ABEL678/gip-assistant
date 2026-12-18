@@ -1,5 +1,6 @@
+import { useId } from "react"
 import { type FieldDefinition } from "@/api/entityApi"
-import { Card, CardHeader, CardContent, CardTitle } from "@/components/ui/card"
+import { Card, CardHeader, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
@@ -34,6 +35,8 @@ interface FieldEditorProps {
   onMoveDown: () => void
   canMoveUp: boolean
   canMoveDown: boolean
+  /** Только чтение: OBSERVER не редактирует поля типа (ТЗ §5.4, §8.6). */
+  readOnly?: boolean
 }
 
 export function FieldEditor({
@@ -45,42 +48,72 @@ export function FieldEditor({
   onMoveDown,
   canMoveUp,
   canMoveDown,
+  readOnly = false,
 }: FieldEditorProps) {
+  const baseId = useId()
+  const keyId = `${baseId}-key`
+  const labelId = `${baseId}-label`
+  const descriptionId = `${baseId}-description`
+  const typeId = `${baseId}-type`
+  const requiredId = `${baseId}-required`
+  const defaultId = `${baseId}-default`
+  const optionsId = `${baseId}-options`
+  const fieldName = field.label.trim() || field.key || `поле ${index + 1}`
+
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center justify-between">
-          <span>{index + 1}. {field.key}</span>
-          <div className="flex gap-1">
-            <Button
-              variant="ghost"
-              size="icon"
-              disabled={!canMoveUp}
-              onClick={onMoveUp}
-            >
-              <ChevronUp className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              disabled={!canMoveDown}
-              onClick={onMoveDown}
-            >
-              <ChevronDown className="h-4 w-4" />
-            </Button>
-            <Button variant="ghost" size="icon" onClick={onDelete}>
-              <Trash2 className="h-4 w-4" />
-            </Button>
-          </div>
-        </CardTitle>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-subhead">
+            {index + 1}. {field.key || "новое поле"}
+          </span>
+          {!readOnly ? (
+            <div className="flex gap-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={!canMoveUp}
+                onClick={onMoveUp}
+                aria-label={`Переместить поле «${fieldName}» выше`}
+                title="Переместить выше"
+              >
+                <ChevronUp aria-hidden="true" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={!canMoveDown}
+                onClick={onMoveDown}
+                aria-label={`Переместить поле «${fieldName}» ниже`}
+                title="Переместить ниже"
+              >
+                <ChevronDown aria-hidden="true" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={onDelete}
+                aria-label={`Удалить поле «${fieldName}»`}
+                title="Удалить поле"
+              >
+                <Trash2 aria-hidden="true" className="text-status-attention" />
+              </Button>
+            </div>
+          ) : null}
+        </div>
       </CardHeader>
 
       <CardContent className="space-y-4">
         {/* Key */}
-        <div>
-          <Label>Ключ поля (key)</Label>
+        <div className="grid gap-2">
+          <Label htmlFor={keyId}>Ключ поля (key)</Label>
           <Input
+            id={keyId}
             value={field.key}
+            disabled={readOnly}
             onChange={(e) => {
               const v = e.target.value
               if (/^[a-zA-Z0-9_]*$/.test(v)) {
@@ -92,32 +125,37 @@ export function FieldEditor({
         </div>
 
         {/* Label */}
-        <div>
-          <Label>Название поля</Label>
+        <div className="grid gap-2">
+          <Label htmlFor={labelId}>Название поля</Label>
           <Input
+            id={labelId}
             value={field.label}
+            disabled={readOnly}
             onChange={(e) => onChange({ ...field, label: e.target.value })}
           />
         </div>
 
         {/* Description */}
-        <div>
-          <Label>Описание</Label>
+        <div className="grid gap-2">
+          <Label htmlFor={descriptionId}>Описание</Label>
           <Input
+            id={descriptionId}
             value={field.description ?? ""}
+            disabled={readOnly}
             onChange={(e) => onChange({ ...field, description: e.target.value })}
             placeholder="Описание поля"
           />
         </div>
 
         {/* Type */}
-        <div>
-          <Label>Тип</Label>
+        <div className="grid gap-2">
+          <Label htmlFor={typeId}>Тип</Label>
           <Select
             value={field.type}
             onValueChange={(v) => onChange({ ...field, type: v })}
+            disabled={readOnly}
           >
-            <SelectTrigger>
+            <SelectTrigger id={typeId}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -133,20 +171,24 @@ export function FieldEditor({
         {/* Required */}
         <div className="flex items-center gap-2">
           <Checkbox
+            id={requiredId}
             checked={field.required}
+            disabled={readOnly}
             onCheckedChange={(v) =>
               onChange({ ...field, required: !!v })
             }
           />
-          <Label>Обязательное</Label>
+          <Label htmlFor={requiredId}>Обязательное</Label>
         </div>
 
         {/* Default */}
         {["text", "number", "textarea", "url", "email"].includes(field.type) && (
-          <div>
-            <Label>Значение по умолчанию</Label>
+          <div className="grid gap-2">
+            <Label htmlFor={defaultId}>Значение по умолчанию</Label>
             <Input
+              id={defaultId}
               value={field.default != null ? String(field.default) : ""}
+              disabled={readOnly}
               onChange={(e) => {
                 const v = e.target.value
                 onChange({
@@ -162,10 +204,12 @@ export function FieldEditor({
 
         {/* Options */}
         {(field.type === "select" || field.type === "multiselect") && (
-          <div>
-            <Label>Варианты (через запятую)</Label>
+          <div className="grid gap-2">
+            <Label htmlFor={optionsId}>Варианты (через запятую)</Label>
             <Input
+              id={optionsId}
               value={field.options?.join(", ")}
+              disabled={readOnly}
               onChange={(e) =>
                 onChange({
                   ...field,

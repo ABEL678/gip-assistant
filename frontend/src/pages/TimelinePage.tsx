@@ -1,8 +1,18 @@
-import { useMemo, useState } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import { Link, useParams } from "react-router-dom"
-import { AlertTriangle, ArrowLeft, CalendarRange, Flag } from "lucide-react"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { useQuery } from "@tanstack/react-query"
+import {
+  ArrowLeft,
+  CalendarRange,
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  Eye,
+  Flag,
+  LoaderCircle,
+  TriangleAlert,
+} from "lucide-react"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -11,31 +21,47 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { ChartSkeleton } from "@/components/ChartSkeleton"
+import { EmptyState } from "@/components/EmptyState"
+import { RegistryError } from "@/components/RegistryError"
+import { StatusBadge } from "@/components/StatusBadge"
 import { useTimeline } from "@/hooks/useTimeline"
+import { projectsApi } from "@/api/projectsApi"
 import { TASK_STATUS_LABELS, type TaskStatus } from "@/api/tasksApi"
+import { TASK_STATUS_TONE } from "@/lib/statusTones"
 import {
   buildTimelineView,
   overdueLabel,
   type TimelineBarView,
+  type TimelineUnscheduledView,
 } from "@/lib/timelineLayout"
 
 /**
  * «Ось времени» — план-график проекта.
  *
  * Горизонтальная шкала по датам, полоса задачи — её сроки. Просроченные
- * полосы КРАСНЫЕ; критический путь рисуется ЖИРНЫМ, но только когда он реально
- * посчитан. В модели задачи нет связей «предшественник → последователь»,
- * поэтому эндпоинт отвечает `critical_path.available=false` с причиной, и
- * страница показывает это подписью — произвольная подсветка не рисуется.
+ * полосы выделены attention-тоном и подписаны «иконка + текст»; критический
+ * путь рисуется ЖИРНЫМ, но только когда он реально посчитан. В модели задачи
+ * нет связей «предшественник → последователь», поэтому эндпоинт отвечает
+ * `critical_path.available=false` с причиной, и страница показывает это
+ * подписью — произвольная подсветка не рисуется.
+ *
+ * Экран только для чтения: мутаций у `timelineApi`/`useTimeline` нет, поэтому
+ * ролевой гейт, ConfirmDialog, тосты и разбор 422 здесь не применяются.
  */
 export function TimelinePage() {
   const { id: projectId } = useParams<{ id: string }>()
   const [dateFrom, setDateFrom] = useState("")
   const [dateTo, setDateTo] = useState("")
 
-  const { data, isLoading, isError, error } = useTimeline(projectId, {
+  const { data, isPending, isError, error, refetch } = useTimeline(projectId, {
     dateFrom: dateFrom || undefined,
     dateTo: dateTo || undefined,
+  })
+  const { data: project } = useQuery({
+    queryKey: ["project", projectId],
+    queryFn: () => projectsApi.getById(projectId!),
+    enabled: !!projectId,
   })
 
   const view = useMemo(
@@ -45,20 +71,29 @@ export function TimelinePage() {
 
   const hasFilter = Boolean(dateFrom || dateTo)
 
+  const resetFilter = () => {
+    setDateFrom("")
+    setDateTo("")
+  }
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-4">
-        <Link to={`/projects/${projectId}`}>
-          <Button variant="ghost" size="icon" aria-label="Назад к проекту">
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
+      <div className="flex flex-wrap items-center gap-3">
+        <Link
+          to={`/projects/${projectId}`}
+          aria-label="Назад к проекту"
+          className={buttonVariants({ variant: "ghost", size: "icon" })}
+        >
+          <ArrowLeft aria-hidden="true" />
         </Link>
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold">Ось времени</h1>
-          <p className="text-sm text-muted-foreground">
+          <h1 className="text-display">
+            Ось времени{project ? ` — ${project.name}` : ""}
+          </h1>
+          <p className="text-body text-muted-foreground">
             План-график задач: сроки, просрочки, критический путь.
           </p>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-body text-muted-foreground">
             Начало полосы — дата создания задачи: плановой даты начала работ в
             модели нет.
           </p>
@@ -68,7 +103,7 @@ export function TimelinePage() {
       <Card>
         <CardHeader>
           <CardTitle className="text-base flex items-center gap-2">
-            <CalendarRange className="h-4 w-4" />
+            <CalendarRange aria-hidden="true" className="h-4 w-4" />
             Окно графика
           </CardTitle>
           <CardDescription>
@@ -112,10 +147,7 @@ export function TimelinePage() {
             </div>
             <Button
               variant="outline"
-              onClick={() => {
-                setDateFrom("")
-                setDateTo("")
-              }}
+              onClick={resetFilter}
               disabled={!hasFilter}
             >
               Сбросить окно
@@ -124,17 +156,17 @@ export function TimelinePage() {
         </CardContent>
       </Card>
 
-      {isLoading && (
-        <p className="text-sm text-muted-foreground">Загрузка графика…</p>
-      )}
-
-      {isError && (
-        <p className="text-sm text-destructive">
-          Не удалось загрузить график: {String(error)}
-        </p>
-      )}
-
-      {view && (
+      {isPending ? (
+        <ChartSkeleton />
+      ) : isError ? (
+        <RegistryError
+          error={error}
+          fallbackTitle="Не удалось загрузить график"
+          onRetry={() => {
+            void refetch()
+          }}
+        />
+      ) : view ? (
         <>
           <CriticalPathNotice
             available={view.criticalPathAvailable}
@@ -143,10 +175,13 @@ export function TimelinePage() {
 
           {view.truncated && (
             <div
-              className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+              className="flex items-start gap-2 rounded-md border border-status-review bg-status-review-subtle px-4 py-3 text-body text-status-review-on"
               role="status"
             >
-              <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
+              <TriangleAlert
+                aria-hidden="true"
+                className="mt-0.5 h-4 w-4 flex-shrink-0"
+              />
               <span>
                 <span className="font-semibold">
                   Показана только часть задач.
@@ -158,37 +193,58 @@ export function TimelinePage() {
           )}
 
           {view.isEmpty ? (
-            <Card>
-              <CardContent className="py-10 text-center text-sm text-muted-foreground">
-                {hasFilter
-                  ? "В выбранном окне дат задач нет."
-                  : "В проекте нет задач — график пуст."}
-              </CardContent>
-            </Card>
+            <EmptyState
+              icon={<CalendarRange />}
+              title={
+                hasFilter
+                  ? "В выбранном окне дат задач нет"
+                  : "В проекте нет задач"
+              }
+              hint={
+                hasFilter
+                  ? "Измените границы окна или сбросьте фильтр — тогда на шкалу попадут задачи всего проекта."
+                  : "График появится, когда в проекте появятся задачи со сроками."
+              }
+              action={
+                hasFilter ? (
+                  <Button variant="outline" size="sm" onClick={resetFilter}>
+                    Сбросить окно
+                  </Button>
+                ) : undefined
+              }
+            />
           ) : (
             <>
               <Card className="overflow-hidden">
                 <CardContent className="p-0">
                   <div className="flex min-w-[720px]">
-                    <div className="w-72 flex-shrink-0 border-r bg-white p-4">
-                      <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    <div className="w-72 flex-shrink-0 border-r border-line bg-surface p-4">
+                      <h3 className="mb-3 text-caption font-semibold uppercase tracking-wider text-muted-foreground">
                         Задачи ({view.bars.length})
                       </h3>
                       <div className="space-y-1">
                         {view.bars.map((bar) => (
                           <div key={bar.id} className="px-1 py-1.5">
                             <div
-                              className={`truncate text-sm ${
+                              className={`truncate text-body ${
                                 bar.onCriticalPath ? "font-bold" : "font-medium"
-                              } ${bar.isOverdue ? "text-red-700" : ""}`}
+                              }`}
                               title={bar.title}
                             >
                               {bar.title}
                             </div>
                             {bar.sectionLabel && (
-                              <div className="text-xs text-muted-foreground">
+                              <div className="text-caption text-muted-foreground">
                                 {bar.sectionLabel}
                               </div>
+                            )}
+                            {bar.isOverdue && (
+                              <StatusBadge
+                                tone="attention"
+                                icon={<TriangleAlert />}
+                                label={overdueLabel(bar.overdueDays)}
+                                className="mt-1"
+                              />
                             )}
                           </div>
                         ))}
@@ -197,21 +253,21 @@ export function TimelinePage() {
 
                     <div className="flex-1 overflow-x-auto">
                       <div className="relative">
-                        <div className="sticky top-0 z-10 h-8 border-b bg-white">
+                        <div className="sticky top-0 z-10 h-8 border-b border-line bg-surface">
                           {view.months.map((tick) => (
                             <div
                               key={tick.key}
-                              className="absolute top-0 h-full border-l pl-1 text-xs text-muted-foreground"
+                              className="absolute top-0 h-full border-l border-hairline pl-1 text-caption text-muted-foreground"
                               style={{ left: `${tick.leftPct}%` }}
                             >
                               {tick.label}
                             </div>
                           ))}
                           <div
-                            className="absolute top-0 h-full border-l border-amber-400"
+                            className="absolute top-0 h-full border-l border-status-review"
                             style={{ left: `${view.todayPct}%` }}
                           >
-                            <span className="ml-1 text-[10px] font-bold text-amber-700">
+                            <span className="ml-1 text-caption font-semibold text-status-review-on">
                               сегодня
                             </span>
                           </div>
@@ -221,12 +277,12 @@ export function TimelinePage() {
                           {view.months.map((tick) => (
                             <div
                               key={`grid-${tick.key}`}
-                              className="pointer-events-none absolute inset-y-0 border-l border-gray-100"
+                              className="pointer-events-none absolute inset-y-0 border-l border-hairline"
                               style={{ left: `${tick.leftPct}%` }}
                             />
                           ))}
                           <div
-                            className="pointer-events-none absolute inset-y-0 border-l border-amber-300"
+                            className="pointer-events-none absolute inset-y-0 border-l border-status-review"
                             style={{ left: `${view.todayPct}%` }}
                           />
 
@@ -240,25 +296,38 @@ export function TimelinePage() {
                 </CardContent>
               </Card>
 
-              <div className="flex flex-wrap items-center gap-6 text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-6 text-caption text-muted-foreground">
                 <span className="font-semibold text-foreground">Легенда:</span>
                 <span className="flex items-center gap-2">
-                  <span className="h-3 w-4 rounded bg-red-600" />
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex h-3 w-4 items-center justify-center rounded bg-status-attention text-primary-foreground"
+                  >
+                    <TriangleAlert className="size-2.5" />
+                  </span>
                   просрочено
                 </span>
                 <span className="flex items-center gap-2">
-                  <span className="h-4 w-4 rounded border-2 border-foreground bg-slate-300" />
+                  <span
+                    aria-hidden="true"
+                    className="h-4 w-4 rounded border-2 border-foreground bg-surface-sunken"
+                  />
                   критический путь (жирным)
                 </span>
                 <span className="flex items-center gap-2">
-                  <span className="h-3 w-4 rounded bg-slate-400" />
+                  <span
+                    aria-hidden="true"
+                    className="h-3 w-4 rounded bg-status-closed"
+                  />
                   в графике
                 </span>
                 <span>
                   начало полосы — дата создания задачи (плановой даты начала
                   работ в модели нет)
                 </span>
-                <span>Диапазон: {view.rangeStartLabel} — {view.rangeEndLabel}</span>
+                <span>
+                  Диапазон: {view.rangeStartLabel} — {view.rangeEndLabel}
+                </span>
                 <span>Просрочено: {view.overdueCount}</span>
               </div>
 
@@ -272,18 +341,7 @@ export function TimelinePage() {
                   </CardHeader>
                   <CardContent className="space-y-2">
                     {view.unscheduled.map((row) => (
-                      <div
-                        key={row.id}
-                        className="flex items-center justify-between gap-3 text-sm"
-                      >
-                        <span className="truncate">{row.title}</span>
-                        <span className="flex items-center gap-2 text-xs text-muted-foreground">
-                          <span>создана {row.startLabel}</span>
-                          <Badge variant="outline">
-                            {statusLabel(row.status, row.statusRaw)}
-                          </Badge>
-                        </span>
-                      </div>
+                      <UnscheduledRow key={row.id} row={row} />
                     ))}
                   </CardContent>
                 </Card>
@@ -291,9 +349,36 @@ export function TimelinePage() {
             </>
           )}
         </>
-      )}
+      ) : null}
     </div>
   )
+}
+
+/** Полярный тон по статусу задачи: неизвестный код не роняет экран. */
+const STATUS_ICONS: Record<TaskStatus, ReactNode> = {
+  NOT_STARTED: <CircleDashed />,
+  IN_PROGRESS: <LoaderCircle />,
+  REVIEW: <Eye />,
+  REWORK: <TriangleAlert />,
+  DONE: <CircleCheck />,
+  CANCELLED: <CircleX />,
+}
+
+function statusLabel(status: string | null, statusRaw: string | null): string {
+  if (status === null) {
+    return statusRaw ? `не распознан (${statusRaw})` : "не распознан"
+  }
+  return TASK_STATUS_LABELS[status as TaskStatus] ?? status
+}
+
+function statusTone(status: string | null) {
+  if (status === null) return "wait" as const
+  return TASK_STATUS_TONE[status as TaskStatus] ?? "wait"
+}
+
+function statusIcon(status: string | null): ReactNode {
+  if (status === null) return <CircleDashed />
+  return STATUS_ICONS[status as TaskStatus] ?? <CircleDashed />
 }
 
 function CriticalPathNotice({
@@ -305,8 +390,8 @@ function CriticalPathNotice({
 }) {
   if (available) {
     return (
-      <div className="flex items-start gap-2 rounded-md border border-foreground/20 bg-muted/40 px-4 py-3 text-sm">
-        <Flag className="mt-0.5 h-4 w-4" />
+      <div className="flex items-start gap-2 rounded-md border border-foreground/20 bg-muted/40 px-4 py-3 text-body">
+        <Flag aria-hidden="true" className="mt-0.5 h-4 w-4 flex-shrink-0" />
         <span>
           Критический путь рассчитан по зависимостям задач и выделен{" "}
           <span className="font-bold">жирным</span>.
@@ -316,10 +401,13 @@ function CriticalPathNotice({
   }
   return (
     <div
-      className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+      className="flex items-start gap-2 rounded-md border border-status-review bg-status-review-subtle px-4 py-3 text-body text-status-review-on"
       role="status"
     >
-      <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
+      <TriangleAlert
+        aria-hidden="true"
+        className="mt-0.5 h-4 w-4 flex-shrink-0"
+      />
       <span>
         <span className="font-semibold">Критический путь недоступен.</span>{" "}
         {reason ??
@@ -348,7 +436,9 @@ function TimelineRow({ bar }: { bar: TimelineBarView }) {
       <div
         className={[
           "absolute top-1/2 -translate-y-1/2 rounded",
-          bar.isOverdue ? "bg-red-600 text-white" : "bg-slate-400 text-white",
+          bar.isOverdue
+            ? "bg-status-attention text-primary-foreground"
+            : "bg-status-closed text-primary-foreground",
           bar.onCriticalPath
             ? "h-5 border-2 border-foreground font-bold"
             : "h-3",
@@ -361,7 +451,8 @@ function TimelineRow({ bar }: { bar: TimelineBarView }) {
         data-overdue={bar.isOverdue ? "true" : "false"}
       >
         {bar.isOverdue && (
-          <span className="absolute -top-4 left-0 whitespace-nowrap text-[10px] font-semibold text-red-700">
+          <span className="absolute -top-5 left-0 inline-flex items-center gap-1 whitespace-nowrap text-caption font-semibold text-status-attention-on">
+            <TriangleAlert aria-hidden="true" className="size-3" />
             просрочено
           </span>
         )}
@@ -370,9 +461,25 @@ function TimelineRow({ bar }: { bar: TimelineBarView }) {
   )
 }
 
-function statusLabel(status: string | null, statusRaw: string | null): string {
-  if (status === null) {
-    return statusRaw ? `не распознан (${statusRaw})` : "не распознан"
-  }
-  return TASK_STATUS_LABELS[status as TaskStatus] ?? status
+function UnscheduledRow({ row }: { row: TimelineUnscheduledView }) {
+  return (
+    <div className="flex items-center justify-between gap-3 text-body">
+      <span className="truncate">{row.title}</span>
+      <span className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
+        <span>создана {row.startLabel}</span>
+        {row.isOverdue && (
+          <StatusBadge
+            tone="attention"
+            icon={<TriangleAlert />}
+            label="просрочено"
+          />
+        )}
+        <StatusBadge
+          tone={statusTone(row.status)}
+          icon={statusIcon(row.status)}
+          label={statusLabel(row.status, row.statusRaw)}
+        />
+      </span>
+    </div>
+  )
 }

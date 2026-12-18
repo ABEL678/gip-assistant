@@ -1,5 +1,6 @@
 import { useMemo, useCallback, useState, useEffect, useRef } from "react"
 import { useParams, Link } from "react-router-dom"
+import { useQuery } from "@tanstack/react-query"
 import {
   ReactFlow,
   Background,
@@ -14,23 +15,63 @@ import {
   MarkerType,
 } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
+import { ArrowLeft, Check, Map as MapIcon, Sparkles } from "lucide-react"
 import { useCanvas } from "@/hooks/useCanvas"
 import { useApproveProposal, useUpdateGoal, useDeleteGoal } from "@/hooks/useGoals"
 import { useDeletePremise } from "@/hooks/usePremises"
+import { projectsApi } from "@/api/projectsApi"
+import { useAuth } from "@/auth/AuthContext"
 import { PremiseNode } from "@/components/canvas/PremiseNode"
 import { GoalNode } from "@/components/canvas/GoalNode"
-import { ConfirmDialog } from "@/components/canvas/ConfirmDialog"
-import { Button } from "@/components/ui/button"
+import { ConfirmDialog } from "@/components/ConfirmDialog"
+import { ChartSkeleton } from "@/components/ChartSkeleton"
+import { EmptyState } from "@/components/EmptyState"
+import { RegistryError } from "@/components/RegistryError"
+import { StatusBadge } from "@/components/StatusBadge"
+import { useToast } from "@/components/ToastHost"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
+import { canWrite } from "@/lib/permissions"
 
 const nodeTypes = {
   premise: PremiseNode,
   goal: GoalNode,
 }
 
+/** Линия связи — токен `border-strong` (Спека §4.8), не жёсткий цвет. */
+const EDGE_STROKE = "var(--c-border-strong)"
+
+/** Человеческий текст ошибки мутации, включая разбор 422 (ТЗ §7.6). */
+function errorMessage(err: unknown): string {
+  const apiErr = toApiError(err)
+  if (apiErr.status === 422) {
+    const details = apiErr.fields
+      .map((issue) => issue.message)
+      .filter((message) => Boolean(message))
+    return details.length > 0
+      ? `${API_ERROR_MESSAGES.validation}: ${details.join("; ")}`
+      : API_ERROR_MESSAGES.validation
+  }
+  if (apiErr.detail) return apiErr.detail
+  if (apiErr.status === 403) return API_ERROR_MESSAGES.forbidden
+  if (apiErr.status === 404) return API_ERROR_MESSAGES.notFound
+  return API_ERROR_MESSAGES.unknown
+}
+
 export function ProjectCanvasPage() {
   const { id: projectId } = useParams<{ id: string }>()
-  const { data, isLoading, refetch } = useCanvas(projectId!)
+  const toast = useToast()
+  const { user } = useAuth()
+  // OBSERVER не видит действий записи (ТЗ §5.4, §6.4, §8.6).
+  const allowWrite = canWrite(user?.role)
+
+  const { data, isPending, isError, error, refetch } = useCanvas(projectId!)
+  const { data: project } = useQuery({
+    queryKey: ["project", projectId],
+    queryFn: () => projectsApi.getById(projectId!),
+    enabled: !!projectId,
+  })
   const approveProposal = useApproveProposal(projectId!)
   const updateGoal = useUpdateGoal(projectId!)
   const deleteGoal = useDeleteGoal(projectId!)
@@ -54,16 +95,20 @@ export function ProjectCanvasPage() {
       id: `premise-${p.id}`,
       type: "premise",
       position: { x: 50, y: 100 + i * 120 },
-      data: { premise: p, onDelete: handleDeletePremise },
+      // OBSERVER: кнопка удаления не передаётся — узел только для чтения.
+      data: {
+        premise: p,
+        onDelete: allowWrite ? handleDeletePremise : undefined,
+      },
     }))
     const goalNodes = data.goals.map((g, i) => ({
       id: `goal-${g.id}`,
       type: "goal",
       position: { x: 500, y: 100 + i * 150 },
-      data: { goal: g, onDelete: handleDeleteGoal },
+      data: { goal: g, onDelete: allowWrite ? handleDeleteGoal : undefined },
     }))
     return [...premiseNodes, ...goalNodes]
-  }, [data, handleDeletePremise, handleDeleteGoal])
+  }, [data, allowWrite, handleDeletePremise, handleDeleteGoal])
 
   const initialEdges: Edge[] = useMemo(() => {
     if (!data) return []
@@ -74,7 +119,7 @@ export function ProjectCanvasPage() {
         target: `goal-${g.id}`,
         type: "smoothstep",
         markerEnd: { type: MarkerType.ArrowClosed },
-        style: { stroke: "#9ca3af" },
+        style: { stroke: EDGE_STROKE },
       })),
     )
   }, [data])
@@ -105,170 +150,389 @@ export function ProjectCanvasPage() {
       prevGoalIdsRef.current = currentGoalIds
       setEdges(initialEdges)
     }
-    // else: structure не изменилась — не сбрасывать edges (пользователь
+    // else: структура не изменилась — не сбрасывать edges (пользователь
     // добавил локально, updateGoal в фоне сохранит)
   }, [initialNodes, initialEdges, setNodes, setEdges, data])
 
-  const confirmPremiseDelete = useCallback(() => {
-    if (!premiseToDelete) return
-    deletePremise.mutate(premiseToDelete)
-    setNodes((nds) => nds.filter((n) => n.id !== `premise-${premiseToDelete}`))
-    setEdges((eds) =>
-      eds.filter((e) => e.source !== `premise-${premiseToDelete}`),
-    )
-    setPremiseToDelete(null)
-  }, [premiseToDelete, deletePremise, setNodes, setEdges])
+  const confirmPremiseDelete = useCallback(async () => {
+    if (!premiseToDelete || !allowWrite || deletePremise.isPending) return
+    const premise = data?.premises.find((item) => item.id === premiseToDelete)
+    try {
+      await deletePremise.mutateAsync(premiseToDelete)
+      toast.success("Вводная удалена", premise ? `«${premise.name}»` : undefined)
+      setNodes((nds) => nds.filter((n) => n.id !== `premise-${premiseToDelete}`))
+      setEdges((eds) =>
+        eds.filter((e) => e.source !== `premise-${premiseToDelete}`),
+      )
+    } catch (err) {
+      toast.error("Вводная не удалена", errorMessage(err))
+    } finally {
+      setPremiseToDelete(null)
+    }
+  }, [
+    premiseToDelete,
+    allowWrite,
+    deletePremise,
+    data,
+    setNodes,
+    setEdges,
+    toast,
+  ])
 
-  const confirmGoalDelete = useCallback(() => {
-    if (!goalToDelete) return
-    deleteGoal.mutate(goalToDelete)
-    setNodes((nds) => nds.filter((n) => n.id !== `goal-${goalToDelete}`))
-    setEdges((eds) =>
-      eds.filter((e) => e.target !== `goal-${goalToDelete}`),
-    )
-    setGoalToDelete(null)
-  }, [goalToDelete, deleteGoal, setNodes, setEdges])
+  const confirmGoalDelete = useCallback(async () => {
+    if (!goalToDelete || !allowWrite || deleteGoal.isPending) return
+    const goal = data?.goals.find((item) => item.id === goalToDelete)
+    try {
+      await deleteGoal.mutateAsync(goalToDelete)
+      toast.success("Цель удалена", goal ? `«${goal.formulation}»` : undefined)
+      setNodes((nds) => nds.filter((n) => n.id !== `goal-${goalToDelete}`))
+      setEdges((eds) => eds.filter((e) => e.target !== `goal-${goalToDelete}`))
+    } catch (err) {
+      toast.error("Цель не удалена", errorMessage(err))
+    } finally {
+      setGoalToDelete(null)
+    }
+  }, [
+    goalToDelete,
+    allowWrite,
+    deleteGoal,
+    data,
+    setNodes,
+    setEdges,
+    toast,
+  ])
 
-  const onEdgeClick = useCallback((event: React.MouseEvent, edge: Edge) => {
-    event.stopPropagation()
-    setEdgeToDelete(edge)
-  }, [])
+  const onEdgeClick = useCallback(
+    (event: React.MouseEvent, edge: Edge) => {
+      event.stopPropagation()
+      if (!allowWrite) return
+      setEdgeToDelete(edge)
+    },
+    [allowWrite],
+  )
 
-  const confirmEdgeDelete = useCallback(() => {
-    if (!edgeToDelete || !data) return
+  const confirmEdgeDelete = useCallback(async () => {
+    if (!edgeToDelete || !data || !allowWrite || updateGoal.isPending) return
     const premiseId = edgeToDelete.source.replace("premise-", "")
     const goalId = edgeToDelete.target.replace("goal-", "")
     const goal = data.goals.find((g) => g.id === goalId)
-    if (!goal) return
-    const newPremiseIds = goal.premise_ids.filter((id) => id !== premiseId)
-    updateGoal.mutate({ goalId, payload: { premise_ids: newPremiseIds } })
-    setEdges((eds) => eds.filter((e) => e.id !== edgeToDelete.id))
-    setEdgeToDelete(null)
-  }, [edgeToDelete, data, updateGoal, setEdges])
-
-  const onConnect = useCallback(
-  (connection: Connection) => {
-    const premiseNodeId = connection.source
-    const goalNodeId = connection.target
-    if (!premiseNodeId?.startsWith("premise-") || !goalNodeId?.startsWith("goal-")) {
+    if (!goal) {
+      setEdgeToDelete(null)
       return
     }
-    const premiseId = premiseNodeId.replace("premise-", "")
-    const goalId = goalNodeId.replace("goal-", "")
-    const goal = data?.goals.find((g) => g.id === goalId)
-    if (!goal) return
-    const newPremiseIds = [...new Set([...goal.premise_ids, premiseId])]
-    updateGoal.mutate({ goalId, payload: { premise_ids: newPremiseIds } })
-    setEdges((eds) =>
-      addEdge(
-        {
-          ...connection,
-          type: "smoothstep",
-          markerEnd: { type: MarkerType.ArrowClosed },
-          style: { stroke: "#9ca3af" },
-        },
-        eds,
-      ),
-    )
-  },
-  [data, updateGoal, setEdges],
-)
+    const premise = data.premises.find((p) => p.id === premiseId)
+    const newPremiseIds = goal.premise_ids.filter((id) => id !== premiseId)
+    try {
+      await updateGoal.mutateAsync({
+        goalId,
+        payload: { premise_ids: newPremiseIds },
+      })
+      toast.success(
+        "Связь удалена",
+        premise
+          ? `«${premise.name}» → «${goal.formulation}»`
+          : `«${goal.formulation}»`,
+      )
+      setEdges((eds) => eds.filter((e) => e.id !== edgeToDelete.id))
+    } catch (err) {
+      toast.error("Связь не удалена", errorMessage(err))
+    } finally {
+      setEdgeToDelete(null)
+    }
+  }, [edgeToDelete, data, allowWrite, updateGoal, setEdges, toast])
+
+  const onConnect = useCallback(
+    async (connection: Connection) => {
+      if (!allowWrite) return
+      const premiseNodeId = connection.source
+      const goalNodeId = connection.target
+      if (
+        !premiseNodeId?.startsWith("premise-") ||
+        !goalNodeId?.startsWith("goal-")
+      ) {
+        return
+      }
+      const premiseId = premiseNodeId.replace("premise-", "")
+      const goalId = goalNodeId.replace("goal-", "")
+      const goal = data?.goals.find((g) => g.id === goalId)
+      if (!goal) return
+      const premise = data?.premises.find((p) => p.id === premiseId)
+      const newPremiseIds = [...new Set([...goal.premise_ids, premiseId])]
+      try {
+        await updateGoal.mutateAsync({
+          goalId,
+          payload: { premise_ids: newPremiseIds },
+        })
+        toast.success(
+          "Связь добавлена",
+          premise
+            ? `«${premise.name}» → «${goal.formulation}»`
+            : `«${goal.formulation}»`,
+        )
+        setEdges((eds) =>
+          addEdge(
+            {
+              ...connection,
+              type: "smoothstep",
+              markerEnd: { type: MarkerType.ArrowClosed },
+              style: { stroke: EDGE_STROKE },
+            },
+            eds,
+          ),
+        )
+      } catch (err) {
+        toast.error("Связь не добавлена", errorMessage(err))
+      }
+    },
+    [allowWrite, data, updateGoal, setEdges, toast],
+  )
 
   const handleApprove = async (proposalId: string) => {
+    if (!allowWrite || approveProposal.isPending) return
     const proposal = data?.proposals.find((p) => p.id === proposalId)
     if (!proposal) return
-    await approveProposal.mutateAsync({
-      formulation: proposal.formulation,
-      deadline: proposal.deadline ?? null,
-      priority: proposal.priority ?? 3,
-      premise_ids: proposal.premise_ids,
-    })
-    // Обновляем канвас — новая цель должна появиться с связями
-    await refetch()
+    try {
+      await approveProposal.mutateAsync({
+        formulation: proposal.formulation,
+        deadline: proposal.deadline ?? null,
+        priority: proposal.priority ?? 3,
+        premise_ids: proposal.premise_ids,
+      })
+      toast.success(
+        "Цель утверждена",
+        `«${proposal.formulation}» добавлена в реестр`,
+      )
+      // Обновляем канвас — новая цель должна появиться со связями
+      await refetch()
+    } catch (err) {
+      toast.error("Предложение не утверждено", errorMessage(err))
+    }
   }
 
-  if (isLoading) {
-    return <div className="p-6">Загрузка канваса...</div>
-  }
+  const goalDeleteTarget = goalToDelete
+    ? data?.goals.find((g) => g.id === goalToDelete)
+    : undefined
+  const premiseDeleteTarget = premiseToDelete
+    ? data?.premises.find((p) => p.id === premiseToDelete)
+    : undefined
+  const edgeToDeleteGoalId = edgeToDelete
+    ? edgeToDelete.target.replace("goal-", "")
+    : null
+  const edgeDeletePremise = edgeToDelete
+    ? data?.premises.find((p) => `premise-${p.id}` === edgeToDelete.source)
+    : undefined
+  const edgeDeleteGoal = edgeToDelete
+    ? data?.goals.find((g) => `goal-${g.id}` === edgeToDelete.target)
+    : undefined
+
+  const premisesCount = data?.premises.length ?? 0
+  const goalsCount = data?.goals.length ?? 0
+  const hasStructure = premisesCount > 0 || goalsCount > 0
+  const proposalsCount = data?.proposals.length ?? 0
 
   return (
-    <div className="flex h-screen">
-      <div className="w-[320px] border-r bg-gray-50 p-4 overflow-y-auto">
-        <Link to={`/projects/${projectId}`}>
-          <Button variant="ghost" size="sm" className="mb-4">← Назад</Button>
+    <div>
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <Link
+          to={`/projects/${projectId}`}
+          aria-label="Назад к проекту"
+          className={buttonVariants({ variant: "ghost", size: "icon" })}
+        >
+          <ArrowLeft aria-hidden="true" />
         </Link>
-        <h2 className="text-lg font-bold mb-4">Предложенные цели</h2>
-        {!data?.proposals.length ? (
-          <p className="text-sm text-muted-foreground">Нет предложений</p>
-        ) : (
-          <div className="space-y-2">
-            {data.proposals.map((p) => (
-              <div key={p.id} className="border rounded-lg p-3 bg-yellow-50 relative">
-                {p.confidence < 1 && (
-                  <Badge className="absolute top-2 right-2 bg-orange-400 text-white hover:bg-orange-500">
-                    LLM TODO
-                  </Badge>
-                )}
-                <div className="text-xs font-semibold text-yellow-800 mb-1">
-                  {p.rule}
-                </div>
-                <div className="text-sm font-medium">{p.formulation}</div>
-                {p.deadline && (
-                  <div className="text-xs text-gray-600 mt-1">до {p.deadline}</div>
-                )}
-                <div className="flex gap-2 mt-2">
-                  <Button
-                    size="sm"
-                    onClick={() => handleApprove(p.id)}
-                  >
-                    Утвердить
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        <div className="min-w-0">
+          <h1 className="text-display">
+            Канвас{project ? ` — ${project.name}` : ""}
+          </h1>
+          <p className="text-body text-muted-foreground">
+            Структура проекта: вводные → цели и предложения системы.
+          </p>
+        </div>
       </div>
 
-      <div className="flex-1">
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onConnect={onConnect}
-          onEdgeClick={onEdgeClick}
-          nodeTypes={nodeTypes}
-          fitView
-        >
-          <Background />
-          <Controls />
-          <MiniMap />
-        </ReactFlow>
-      </div>
+      {isPending ? (
+        <ChartSkeleton />
+      ) : isError ? (
+        <RegistryError
+          error={error}
+          fallbackTitle="Не удалось загрузить канвас"
+          onRetry={() => {
+            void refetch()
+          }}
+        />
+      ) : (
+        <div className="flex flex-col overflow-hidden rounded-xl border border-line bg-surface lg:h-[calc(100vh-16rem)] lg:min-h-[480px] lg:flex-row">
+          <aside
+            aria-label="Предложенные цели"
+            className="w-full shrink-0 overflow-y-auto border-b border-line bg-surface-sunken p-4 lg:w-[320px] lg:border-b-0 lg:border-r"
+          >
+            <h2 className="mb-4 text-heading">Предложенные цели</h2>
+
+            {!allowWrite ? (
+              <p className="mb-4 rounded-md border border-line bg-surface px-3 py-2 text-caption text-muted-foreground">
+                У вашей роли только чтение: утверждение предложений, изменение
+                связей и удаление недоступны.
+              </p>
+            ) : null}
+
+            {proposalsCount === 0 ? (
+              <p className="text-body text-muted-foreground">Нет предложений</p>
+            ) : (
+              <div className="space-y-2">
+                {data?.proposals.map((p) => (
+                  <div
+                    key={p.id}
+                    className="relative rounded-lg border border-line bg-surface p-3"
+                  >
+                    <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                      <StatusBadge
+                        tone="review"
+                        icon={<Sparkles />}
+                        label="Предложено системой"
+                      />
+                      {p.confidence < 1 && (
+                        <Badge variant="outline">LLM TODO</Badge>
+                      )}
+                    </div>
+                    <div className="mb-1 text-caption font-semibold text-muted-foreground">
+                      {p.rule}
+                    </div>
+                    <div className="text-body font-medium">
+                      {p.formulation}
+                    </div>
+                    {p.deadline && (
+                      <div className="mt-1 text-caption text-muted-foreground">
+                        до {p.deadline}
+                      </div>
+                    )}
+                    {allowWrite ? (
+                      <div className="mt-2 flex gap-2">
+                        <Button
+                          size="sm"
+                          disabled={approveProposal.isPending}
+                          onClick={() => {
+                            void handleApprove(p.id)
+                          }}
+                        >
+                          <Check aria-hidden="true" />
+                          {approveProposal.isPending
+                            ? "Утверждаю…"
+                            : "Утвердить"}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            )}
+          </aside>
+
+          <div className="h-[420px] w-full lg:h-auto lg:min-h-0 lg:flex-1">
+            {!hasStructure ? (
+              <div className="flex h-full items-center justify-center p-6">
+                <EmptyState
+                  className="w-full max-w-lg"
+                  icon={<MapIcon />}
+                  title="Структура пуста"
+                  hint={
+                    proposalsCount > 0
+                      ? "Предложенные цели ждут утверждения в панели предложений — после утверждения они появятся на карте."
+                      : allowWrite
+                        ? "Создайте первую цель на экране целей — канвас покажет её связи с вводными."
+                        : "У вашей роли только чтение: структуру наполняют ГИП и руководители группы."
+                  }
+                  action={
+                    <Link
+                      to={`/projects/${projectId}/goals`}
+                      className={buttonVariants({ variant: "outline", size: "sm" })}
+                    >
+                      К целям проекта
+                    </Link>
+                  }
+                />
+              </div>
+            ) : (
+              <section
+                aria-label={`Карта связей проекта: ${goalsCount} целей, ${premisesCount} вводных`}
+                className="h-full"
+              >
+                <ReactFlow
+                  nodes={nodes}
+                  edges={edges}
+                  onNodesChange={onNodesChange}
+                  onEdgesChange={onEdgesChange}
+                  onConnect={allowWrite ? onConnect : undefined}
+                  onEdgeClick={allowWrite ? onEdgeClick : undefined}
+                  nodesDraggable={allowWrite}
+                  nodesConnectable={allowWrite}
+                  // OBSERVER: клавиатурное удаление (по умолчанию Backspace)
+                  // локально меняло бы граф без права записи.
+                  deleteKeyCode={allowWrite ? undefined : null}
+                  nodeTypes={nodeTypes}
+                  fitView
+                >
+                  <Background />
+                  <Controls />
+                  <MiniMap />
+                </ReactFlow>
+              </section>
+            )}
+          </div>
+        </div>
+      )}
 
       <ConfirmDialog
         open={!!edgeToDelete}
-        title="Удалить связь?"
+        title={
+          edgeDeletePremise && edgeDeleteGoal
+            ? `Удалить связь „${edgeDeletePremise.name}“ → „${edgeDeleteGoal.formulation}“?`
+            : "Удалить связь?"
+        }
         description="Связь между вводной и целью будет удалена."
-        onConfirm={confirmEdgeDelete}
-        onCancel={() => setEdgeToDelete(null)}
+        pending={
+          updateGoal.isPending &&
+          updateGoal.variables?.goalId === edgeToDeleteGoalId
+        }
+        onConfirm={() => {
+          void confirmEdgeDelete()
+        }}
+        onCancel={() => {
+          if (!updateGoal.isPending) setEdgeToDelete(null)
+        }}
       />
 
       <ConfirmDialog
         open={!!goalToDelete}
-        title="Удалить цель?"
+        title={
+          goalDeleteTarget
+            ? `Удалить цель „${goalDeleteTarget.formulation}“?`
+            : "Удалить цель?"
+        }
         description="Цель будет удалена. Связи с вводными — тоже."
-        onConfirm={confirmGoalDelete}
-        onCancel={() => setGoalToDelete(null)}
+        pending={deleteGoal.isPending}
+        onConfirm={() => {
+          void confirmGoalDelete()
+        }}
+        onCancel={() => {
+          if (!deleteGoal.isPending) setGoalToDelete(null)
+        }}
       />
 
       <ConfirmDialog
         open={!!premiseToDelete}
-        title="Удалить вводную?"
+        title={
+          premiseDeleteTarget
+            ? `Удалить вводную „${premiseDeleteTarget.name}“?`
+            : "Удалить вводную?"
+        }
         description="Вводная будет удалена. Связи с целями — тоже."
-        onConfirm={confirmPremiseDelete}
-        onCancel={() => setPremiseToDelete(null)}
+        pending={deletePremise.isPending}
+        onConfirm={() => {
+          void confirmPremiseDelete()
+        }}
+        onCancel={() => {
+          if (!deletePremise.isPending) setPremiseToDelete(null)
+        }}
       />
     </div>
   )

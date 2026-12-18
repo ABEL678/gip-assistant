@@ -113,7 +113,7 @@ Focus-ring: двухслойный `0 0 0 2px <подложка>, 0 0 0 4px <а�
 - Инвариант: **иконка + текст**, никогда только цвет. Иконка декоративна (`aria-hidden`), подпись — видимый текст.
 - Размер — `h-5`, `text-caption`, `rounded-pill`, subtle-фон + on-текст + solid-иконка.
 - Подписи и тоны берутся из словарей (`lib/statusTones.ts`, `api/*.ts`). Неизвестный код статуса не роняет экран: подпись остаётся как пришла (`status_raw`), тон — `wait`.
-- Самодельные цветные `<span>`/`bg-<color>-100` запрещены (греп-гейт Спеки §3.2.2). Легаси-карты тонов в `api/spineDictionary.ts` помечены `LEGACY_` и новыми экранами не используются.
+- Самодельные цветные `<span>`/`bg-<color>-100` запрещены (греп-гейт Спеки §3.2.2). Легаси-карты тонов удалены (шаг 6.8); новые экраны берут тоны только из `lib/statusTones.ts`, а `api/spineDictionary.ts` содержит только подписи.
 - Обычный бейдж без статуса — `Badge` (`ui/badge.tsx`): категории, счётчики, «предложено системой» (тоном `review` через `StatusBadge`, а не цветом).
 
 Где смотреть примеры: `GoalCard.tsx`, `PremiseCard.tsx`, `ActionCard.tsx`, `RfiCard.tsx`, `TaskList.tsx`, `PresentationOutcomesPanel.tsx`, `StatusBadge` в `ChangeRow.tsx`/`RevisionCard.tsx`.

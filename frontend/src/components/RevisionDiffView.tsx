@@ -1,11 +1,22 @@
+import { GitCompareArrows } from "lucide-react"
 import { type Change } from "@/api/revisionApi"
 import { Card, CardHeader, CardContent, CardTitle } from "@/components/ui/card"
-import { Table, TableHeader, TableBody, TableRow, TableHead } from "@/components/ui/table"
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { EmptyState } from "@/components/EmptyState"
+import { RegistrySkeleton } from "@/components/RegistrySkeleton"
 import { ChangeRow } from "./ChangeRow"
 
 interface RevisionDiffViewProps {
   changes: Change[]
   isLoading: boolean
+  /** Передаётся только при праве записи: OBSERVER кнопок решения не видит. */
   onDecideChange?: (change: Change) => void
 }
 
@@ -15,14 +26,16 @@ export function RevisionDiffView({
   onDecideChange,
 }: RevisionDiffViewProps) {
   if (isLoading) {
-    return <div className="text-muted-foreground">Загрузка изменений...</div>
+    return <RegistrySkeleton rows={4} cols={5} />
   }
 
-  if (!changes || changes.length === 0) {
+  if (changes.length === 0) {
     return (
-      <div className="text-center py-8 text-muted-foreground">
-        Изменений нет
-      </div>
+      <EmptyState
+        icon={<GitCompareArrows />}
+        title="Изменений нет"
+        hint="В этой ревизии не зафиксировано расхождений «было/стало»."
+      />
     )
   }
 
@@ -33,6 +46,9 @@ export function RevisionDiffView({
       </CardHeader>
       <CardContent>
         <Table>
+          <TableCaption className="sr-only">
+            Изменения ревизии: поле, было, стало, статус и решение
+          </TableCaption>
           <TableHeader>
             <TableRow>
               <TableHead className="w-[200px]">Поле</TableHead>

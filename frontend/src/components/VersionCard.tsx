@@ -1,8 +1,17 @@
+import { CircleCheck, Trash2 } from "lucide-react"
 import { type DocumentVersion } from "@/api/documentVersionsApi"
-import { Card, CardHeader, CardContent, CardFooter, CardTitle } from "@/components/ui/card"
+import { formatIsoDate } from "@/api/rfiApi"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Trash2, Upload } from "lucide-react"
+import {
+  Card,
+  CardContent,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import { StatusBadge } from "@/components/StatusBadge"
+import { cn } from "@/lib/utils"
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return bytes + " B"
@@ -10,14 +19,11 @@ function formatBytes(bytes: number): string {
   return (bytes / (1024 * 1024)).toFixed(1) + " MB"
 }
 
-function formatDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString("ru-RU", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  })
+/** ISO-дата/время → «ДД.ММ.ГГГГ, ЧЧ:ММ» без TZ-сдвигов (ТЗ §8.5). */
+function formatUploadedAt(value: string): string {
+  const date = formatIsoDate(value.slice(0, 10))
+  const time = value.slice(11, 16)
+  return time ? `${date}, ${time}` : date
 }
 
 interface VersionCardProps {
@@ -27,61 +33,73 @@ interface VersionCardProps {
   onDelete?: (id: string) => void
 }
 
-export function VersionCard({ version, isCurrent, onSetCurrent, onDelete }: VersionCardProps) {
-  const { id, version: ver, size_bytes, format_original, file_name, hash_sha256, uploaded_at } = version
+export function VersionCard({
+  version,
+  isCurrent,
+  onSetCurrent,
+  onDelete,
+}: VersionCardProps) {
+  const {
+    id,
+    version: ver,
+    size_bytes,
+    format_original,
+    file_name,
+    hash_sha256,
+    uploaded_at,
+  } = version
 
   return (
     <Card
-      className={`hover:shadow-md transition-shadow ${isCurrent ? "border-green-500 border-2" : ""}`}
+      className={cn(
+        "transition-shadow hover:shadow-2",
+        isCurrent && "border-2 border-status-done",
+      )}
     >
       <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-lg">{ver}</CardTitle>
-          {isCurrent && (
-            <Badge variant="default">Текущая</Badge>
-          )}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="text-base leading-tight">
+            Версия {ver}
+          </CardTitle>
+          {isCurrent ? (
+            <StatusBadge
+              tone="done"
+              icon={<CircleCheck />}
+              label="Текущая"
+              title="Текущая версия документа"
+            />
+          ) : null}
         </div>
       </CardHeader>
 
-      <CardContent className="space-y-2">
-        {/* Размер */}
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Upload className="h-3 w-3" />
-          <span>{formatBytes(size_bytes)}</span>
-        </div>
-
-        {/* Формат */}
-        <div className="text-sm">
-          <span className="text-muted-foreground">Формат: </span>
+      <CardContent className="space-y-3">
+        {/* Формат и имя файла */}
+        <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant="secondary">{format_original}</Badge>
-        </div>
-
-        {/* Имя файла */}
-        {file_name && (
-          <div className="text-sm">
-            <span className="text-muted-foreground">Файл: </span>
-            <code className="text-xs font-mono bg-muted px-1.5 py-0.5 rounded">
+          {file_name ? (
+            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-caption">
               {file_name}
             </code>
-          </div>
-        )}
-
-        {/* Хэш */}
-        <div className="text-sm">
-          <span className="text-muted-foreground">Хэш: </span>
-          <code className="text-xs font-mono bg-muted px-1.5 py-0.5 rounded">
-            {hash_sha256.slice(0, 8)}...
-          </code>
+          ) : null}
         </div>
 
-        {/* Дата */}
-        <div className="text-xs text-muted-foreground">
-          Загружен: {formatDate(uploaded_at)}
+        {/* Размер и дата загрузки */}
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-body text-muted-foreground">
+          <span className="tabular-nums">Размер: {formatBytes(size_bytes)}</span>
+          <span>Загружена: {formatUploadedAt(uploaded_at)}</span>
+        </div>
+
+        {/* Хэш */}
+        <div className="flex flex-wrap items-center gap-2 text-body">
+          <span className="text-muted-foreground">SHA-256:</span>
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-caption">
+            {hash_sha256.slice(0, 8)}…
+          </code>
         </div>
       </CardContent>
 
       <CardFooter className="gap-2 pt-2">
-        {!isCurrent && onSetCurrent && (
+        {!isCurrent && onSetCurrent ? (
           <Button
             variant="outline"
             size="sm"
@@ -92,8 +110,8 @@ export function VersionCard({ version, isCurrent, onSetCurrent, onDelete }: Vers
           >
             Сделать текущей
           </Button>
-        )}
-        {onDelete && (
+        ) : null}
+        {onDelete ? (
           <Button
             variant="destructive"
             size="sm"
@@ -102,10 +120,10 @@ export function VersionCard({ version, isCurrent, onSetCurrent, onDelete }: Vers
               onDelete(id)
             }}
           >
-            <Trash2 className="h-4 w-4 mr-1" />
+            <Trash2 aria-hidden="true" />
             Удалить
           </Button>
-        )}
+        ) : null}
       </CardFooter>
     </Card>
   )

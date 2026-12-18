@@ -39,6 +39,11 @@ import { NotFoundPage } from "@/pages/NotFoundPage"
 import { ToastHost } from "@/components/ToastHost"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
+// Шаг 7 Спеки: демо-маршруты (timeline-demo, canvas-demo, skeleton-demo) —
+// только за флагом; без флага не регистрируются и уходят в catch-all 404.
+// Включает только явное "true"; по умолчанию выключено.
+const ENABLE_DEMO_ROUTES = import.meta.env.VITE_ENABLE_DEMO_ROUTES === "true"
+
 function App() {
   return (
     <BrowserRouter>
@@ -83,9 +88,13 @@ function App() {
                 <Route path="projects/:id/upload" element={<UploadSourcesPage />} />
                 <Route path="projects/:id/canvas" element={<ProjectCanvasPage />} />
                 <Route path="projects/:id/timeline" element={<TimelinePage />} />
-                <Route path="projects/:id/timeline-demo" element={<TimelineDemoPage />} />
-                <Route path="projects/:id/canvas-demo" element={<GoalGraph />} />
-                <Route path="projects/:id/skeleton-demo" element={<SkeletonDemoPage />} />
+                {ENABLE_DEMO_ROUTES && (
+                  <>
+                    <Route path="projects/:id/timeline-demo" element={<TimelineDemoPage />} />
+                    <Route path="projects/:id/canvas-demo" element={<GoalGraph />} />
+                    <Route path="projects/:id/skeleton-demo" element={<SkeletonDemoPage />} />
+                  </>
+                )}
                 <Route path="projects/:id/goals" element={<GoalsPage />} />
                 <Route path="projects/:id/decisions" element={<DecisionsPage />} />
                 <Route path="projects/:id/stages/:stageId" element={<ReleaseStagePage />} />

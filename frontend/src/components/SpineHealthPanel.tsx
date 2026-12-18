@@ -1,4 +1,10 @@
-import { Badge } from "@/components/ui/badge"
+import type { ReactNode } from "react"
+import {
+  CircleCheck,
+  CircleSlash,
+  CircleX,
+  Clock,
+} from "lucide-react"
 import {
   Card,
   CardContent,
@@ -15,20 +21,31 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { StatusBadge } from "@/components/StatusBadge"
 import { formatIsoDate } from "@/api/rfiApi"
-import { type SpineCallLog } from "@/api/releaseStageApi"
+import {
+  type SpineCallLog,
+  type SpineCallStatus,
+} from "@/api/releaseStageApi"
 import {
   SPINE_CALL_STATUS_LABELS,
-  SPINE_CALL_STATUS_TONE,
   SPINE_CONTRACT_LABELS,
-  LEGACY_SPINE_STATUS_CLASSES,
   dictionaryLabel,
 } from "@/api/spineDictionary"
+import { SPINE_CALL_STATUS_TONE } from "@/lib/statusTones"
 import { useSpineHealth } from "@/hooks/useReleaseStage"
 
 const DIRECTION_LABELS: Record<string, string> = {
   to_sod: "→ СОД",
   from_sod: "← СОД",
+}
+
+/** Иконка исхода вызова: «иконка + текст», а не один цвет (ТЗ §8.1.2). */
+const CALL_STATUS_ICONS: Record<SpineCallStatus, ReactNode> = {
+  ok: <CircleCheck />,
+  failed: <CircleX />,
+  timeout: <Clock />,
+  skipped: <CircleSlash />,
 }
 
 function formatDateTime(value: string | null | undefined): string {
@@ -48,15 +65,11 @@ function CallRow({ call }: { call: SpineCallLog }) {
         {DIRECTION_LABELS[call.direction] ?? call.direction}
       </TableCell>
       <TableCell>
-        <Badge
-          className={
-            LEGACY_SPINE_STATUS_CLASSES[
-              SPINE_CALL_STATUS_TONE[call.status] ?? "neutral"
-            ]
-          }
-        >
-          {dictionaryLabel(SPINE_CALL_STATUS_LABELS, call.status)}
-        </Badge>
+        <StatusBadge
+          tone={SPINE_CALL_STATUS_TONE[call.status] ?? "wait"}
+          icon={CALL_STATUS_ICONS[call.status] ?? <Clock />}
+          label={dictionaryLabel(SPINE_CALL_STATUS_LABELS, call.status)}
+        />
       </TableCell>
       <TableCell className="whitespace-nowrap">
         {formatDateTime(call.created_at)}
@@ -103,8 +116,8 @@ export function SpineHealthPanel() {
                 ] as const
               ).map(([label, value]) => (
                 <div key={label} className="rounded-lg border p-3">
-                  <p className="text-xs text-muted-foreground">{label}</p>
-                  <p className="text-xl font-semibold">{value}</p>
+                  <p className="text-caption text-muted-foreground">{label}</p>
+                  <p className="text-heading tabular-nums">{value}</p>
                 </div>
               ))}
             </div>
@@ -122,7 +135,7 @@ export function SpineHealthPanel() {
             )}
 
             {health.last_calls.length === 0 ? (
-              <p className="py-4 text-center text-sm text-muted-foreground">
+              <p className="py-4 text-center text-body text-muted-foreground">
                 Вызовов спайна пока не было
               </p>
             ) : (

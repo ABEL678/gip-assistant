@@ -1,4 +1,14 @@
-import { Badge } from "@/components/ui/badge"
+import type { ReactNode } from "react"
+import {
+  CircleCheck,
+  CircleDashed,
+  CircleSlash,
+  CircleX,
+  Clock,
+  LoaderCircle,
+  TriangleAlert,
+} from "lucide-react"
+import { StatusBadge } from "@/components/StatusBadge"
 import {
   Card,
   CardContent,
@@ -8,28 +18,69 @@ import {
 } from "@/components/ui/card"
 import { formatIsoDate } from "@/api/rfiApi"
 import {
+  type DecisionState,
+  type DocumentStatusCode,
+  type PresentationOutcomeStatus,
   type PresentationDocumentStatus,
   type PresentationOutcome,
   type PresentationRemark,
+  type PresentationSetState,
   type PresentationSetStatus,
   type PullCompleteness,
   type PullDataState,
 } from "@/api/releaseStageApi"
 import {
   DECISION_STATE_LABELS,
-  LEGACY_DECISION_STATE_TONE,
   DECISION_TYPE_LABELS,
   DOCUMENT_STATUS_LABELS,
-  LEGACY_DOCUMENT_STATUS_TONE,
-  LEGACY_SPINE_STATUS_CLASSES,
   PRESENTATION_OUTCOME_LABELS,
-  PRESENTATION_OUTCOME_TONE,
   SEVERITY_LABELS,
-  SEVERITY_TONE,
   SET_STATE_LABELS,
-  SET_STATE_TONE,
   dictionaryLabel,
 } from "@/api/spineDictionary"
+import {
+  DOCUMENT_STATUS_TONE,
+  PRESENTATION_OUTCOME_TONE,
+  PRESENTATION_SET_STATE_TONE,
+  SEVERITY_TONE,
+  SPINE_DECISION_STATE_TONE,
+} from "@/lib/statusTones"
+
+/** Иконки статусов: «иконка + текст» (ТЗ §8.1.2, Спека §4.5). */
+const SET_STATE_ICONS: Record<PresentationSetState, ReactNode> = {
+  A: <CircleCheck />,
+  B: <TriangleAlert />,
+  C: <CircleX />,
+  under_review: <LoaderCircle />,
+  annulled: <CircleSlash />,
+}
+
+const DOCUMENT_STATUS_ICONS: Record<DocumentStatusCode, ReactNode> = {
+  A: <CircleCheck />,
+  B: <TriangleAlert />,
+  C: <CircleX />,
+}
+
+const OUTCOME_ICONS: Record<PresentationOutcomeStatus, ReactNode> = {
+  accepted: <CircleCheck />,
+  accepted_with_remarks: <TriangleAlert />,
+  rejected: <CircleX />,
+}
+
+const SEVERITY_ICONS: Record<string, ReactNode> = {
+  blocking: <CircleX />,
+  major: <TriangleAlert />,
+  minor: <CircleDashed />,
+}
+
+const DECISION_ICONS: Record<DecisionState, ReactNode> = {
+  plan: <Clock />,
+  in_progress: <LoaderCircle />,
+  proposed: <Clock />,
+  accepted: <CircleCheck />,
+  cancelled: <CircleX />,
+  replaced: <CircleSlash />,
+}
 
 interface PresentationOutcomesPanelProps {
   presentations: PresentationOutcome[]
@@ -115,7 +166,7 @@ function CompletenessNotes({
   }
   if (notes.length === 0) return null
   return (
-    <div className="rounded-md border border-dashed bg-muted/40 p-2 text-xs text-muted-foreground">
+    <div className="rounded-md border border-dashed bg-muted/40 p-2 text-caption text-muted-foreground">
       {notes.map((note) => (
         <p key={note} className="mt-1 first:mt-0">
           {note}
@@ -137,12 +188,16 @@ function SetStatusBadge({ setStatus }: { setStatus: PresentationSetStatus }) {
   const label = state
     ? SET_STATE_LABELS[state]
     : `состояние не распознано: ${setStatus.raw_state || "—"}`
-  const tone = state ? SET_STATE_TONE[state] : "neutral"
+  const tone = state ? PRESENTATION_SET_STATE_TONE[state] : "wait"
   return (
     <div className="flex flex-wrap items-baseline gap-2">
-      <span className="text-xs text-muted-foreground">{scopeLabel}:</span>
-      <Badge className={LEGACY_SPINE_STATUS_CLASSES[tone]}>{label}</Badge>
-      <span className="text-xs text-muted-foreground">
+      <span className="text-caption text-muted-foreground">{scopeLabel}:</span>
+      <StatusBadge
+        tone={tone}
+        icon={state ? SET_STATE_ICONS[state] : <CircleDashed />}
+        label={label}
+      />
+      <span className="text-caption text-muted-foreground">
         статус комплекта — по наихудшему документу, расчёт СОД
       </span>
     </div>
@@ -154,15 +209,19 @@ function DocumentStatusRow({ doc }: { doc: PresentationDocumentStatus }) {
   const label = doc.status
     ? DOCUMENT_STATUS_LABELS[doc.status]
     : `статус не распознан: ${doc.raw_status || "—"}`
-  const tone = doc.status ? LEGACY_DOCUMENT_STATUS_TONE[doc.status] : "neutral"
+  const tone = doc.status ? DOCUMENT_STATUS_TONE[doc.status] : "wait"
   return (
     <li className="flex flex-wrap items-baseline gap-2">
-      <Badge className={LEGACY_SPINE_STATUS_CLASSES[tone]}>{label}</Badge>
-      <span className="text-sm">
+      <StatusBadge
+        tone={tone}
+        icon={doc.status ? DOCUMENT_STATUS_ICONS[doc.status] : <CircleDashed />}
+        label={label}
+      />
+      <span className="text-body">
         {doc.title ?? doc.external_id ?? "документ без идентификатора"}
       </span>
       {doc.title && doc.external_id ? (
-        <span className="text-xs text-muted-foreground">{doc.external_id}</span>
+        <span className="text-caption text-muted-foreground">{doc.external_id}</span>
       ) : null}
     </li>
   )
@@ -183,7 +242,7 @@ function PresentationStatusesBlock({
 }) {
   if (documentStatuses.length === 0 && setStatus === null) {
     return (
-      <p className="text-xs text-muted-foreground">
+      <p className="text-caption text-muted-foreground">
         Статусы А/В/С СОД по этому протоколу не передал — показано то, что
         есть: исход и замечания.
       </p>
@@ -207,14 +266,16 @@ function PresentationStatusesBlock({
 }
 
 function RemarkRow({ remark }: { remark: PresentationRemark }) {
-  const tone = SEVERITY_TONE[remark.severity] ?? "neutral"
+  const tone = SEVERITY_TONE[remark.severity] ?? "wait"
   return (
     <li className="flex flex-wrap items-baseline gap-2 border-b py-1 last:border-0">
-      <Badge className={LEGACY_SPINE_STATUS_CLASSES[tone]}>
-        {dictionaryLabel(SEVERITY_LABELS, remark.severity)}
-      </Badge>
-      <span className="text-sm">{remark.formulation}</span>
-      <span className="text-xs text-muted-foreground">
+      <StatusBadge
+        tone={tone}
+        icon={SEVERITY_ICONS[remark.severity] ?? <CircleDashed />}
+        label={dictionaryLabel(SEVERITY_LABELS, remark.severity)}
+      />
+      <span className="text-body">{remark.formulation}</span>
+      <span className="text-caption text-muted-foreground">
         {remark.section_code ? `раздел ${remark.section_code}` : "раздел не указан"}
         {remark.due_date ? ` · срок ${formatIsoDate(remark.due_date)}` : ""}
       </span>
@@ -244,7 +305,7 @@ export function PresentationOutcomesPanel({
           hasRows={presentations.length > 0}
         />
         {presentations.length === 0 ? (
-          <div className="py-4 text-center text-sm">
+          <div className="py-4 text-center text-body">
             <p className="font-medium">{emptyNotice.title}</p>
             {emptyNotice.reason ? (
               <p className="mt-1 text-muted-foreground">{emptyNotice.reason}</p>
@@ -259,7 +320,7 @@ export function PresentationOutcomesPanel({
                     <p className="font-medium">
                       Протокол {presentation.external_id}
                     </p>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-caption text-muted-foreground">
                       Комплект: {presentation.increment_external_id ?? "—"}
                       {presentation.presented_at
                         ? ` · предъявлен ${formatIsoDate(
@@ -268,16 +329,16 @@ export function PresentationOutcomesPanel({
                         : ""}
                     </p>
                   </div>
-                  <Badge
-                    className={
-                      LEGACY_SPINE_STATUS_CLASSES[
-                        PRESENTATION_OUTCOME_TONE[presentation.outcome] ?? "neutral"
-                      ]
+                  <StatusBadge
+                    tone={PRESENTATION_OUTCOME_TONE[presentation.outcome] ?? "wait"}
+                    icon={
+                      OUTCOME_ICONS[presentation.outcome] ?? <CircleDashed />
                     }
-                  >
-                    {PRESENTATION_OUTCOME_LABELS[presentation.outcome] ??
-                      presentation.outcome}
-                  </Badge>
+                    label={
+                      PRESENTATION_OUTCOME_LABELS[presentation.outcome] ??
+                      presentation.outcome
+                    }
+                  />
                 </div>
 
                 <PresentationStatusesBlock
@@ -287,7 +348,7 @@ export function PresentationOutcomesPanel({
 
                 {presentation.remarks.length > 0 && (
                   <div>
-                    <p className="text-xs font-medium text-muted-foreground">
+                    <p className="text-caption font-medium text-muted-foreground">
                       Замечания ({presentation.remarks.length})
                     </p>
                     <ul className="mt-1">
@@ -302,32 +363,36 @@ export function PresentationOutcomesPanel({
                 )}
 
                 {(presentation.created_tasks ?? 0) > 0 && (
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-caption text-muted-foreground">
                     Материализовано: задачи ({presentation.created_tasks})
                   </p>
                 )}
 
                 {presentation.decision && (
-                  <div className="rounded-md bg-muted/50 p-2 text-sm">
+                  <div className="rounded-md bg-muted/50 p-2 text-body">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-muted-foreground">
+                      <span className="text-caption text-muted-foreground">
                         Решение по протоколу:
                       </span>
-                      <Badge
-                        className={
-                          LEGACY_SPINE_STATUS_CLASSES[
-                            LEGACY_DECISION_STATE_TONE[
-                              presentation.decision.state
-                            ] ??
-                              "neutral"
-                          ]
+                      <StatusBadge
+                        tone={
+                          SPINE_DECISION_STATE_TONE[
+                            presentation.decision.state
+                          ] ??
+                          "wait"
                         }
-                      >
-                        {DECISION_STATE_LABELS[presentation.decision.state] ??
-                          presentation.decision.state}
-                      </Badge>
+                        icon={
+                          DECISION_ICONS[presentation.decision.state] ?? (
+                            <Clock />
+                          )
+                        }
+                        label={
+                          DECISION_STATE_LABELS[presentation.decision.state] ??
+                          presentation.decision.state
+                        }
+                      />
                       {presentation.decision.decision_type && (
-                        <span className="text-xs text-muted-foreground">
+                        <span className="text-caption text-muted-foreground">
                           {DECISION_TYPE_LABELS[presentation.decision.decision_type] ??
                             presentation.decision.decision_type}
                         </span>

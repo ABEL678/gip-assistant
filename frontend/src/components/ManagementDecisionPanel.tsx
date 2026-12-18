@@ -1,5 +1,12 @@
 import { useState } from "react"
-import { Badge } from "@/components/ui/badge"
+import type { ReactNode } from "react"
+import {
+  CircleCheck,
+  CircleDashed,
+  LoaderCircle,
+  Send,
+  ShieldCheck,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -9,6 +16,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import { StatusBadge } from "@/components/StatusBadge"
 import {
   describeApiError,
   sectionScopeRefusal,
@@ -18,9 +26,8 @@ import {
 import {
   MANAGEMENT_DECISION_STATUS_LABELS,
   MANAGEMENT_DECISION_STATUS_ORDER,
-  MANAGEMENT_DECISION_STATUS_TONE,
-  LEGACY_SPINE_STATUS_CLASSES,
 } from "@/api/spineDictionary"
+import { MANAGEMENT_DECISION_STATUS_TONE } from "@/lib/statusTones"
 import {
   useApproveDecision,
   useSendDecision,
@@ -30,25 +37,38 @@ import {
 
 interface ManagementDecisionPanelProps {
   stageId: string
+  /** Действия спайна «вниз» — только ГИП/ADMIN (API.md §21d, ТЗ §6.9). */
+  canWrite?: boolean
+}
+
+/** Иконки пяти шагов: «иконка + текст» (ТЗ §8.1.2, Спека §4.5). */
+const STATUS_ICONS: Record<ManagementDecisionStatus, ReactNode> = {
+  proposed: <CircleDashed />,
+  approved: <CircleCheck />,
+  sent: <Send />,
+  implemented: <ShieldCheck />,
+  verified: <CircleCheck />,
 }
 
 function DecisionStatusBadge({ status }: { status: ManagementDecisionStatus }) {
   return (
-    <Badge
-      className={
-        LEGACY_SPINE_STATUS_CLASSES[MANAGEMENT_DECISION_STATUS_TONE[status]]
-      }
-    >
-      {MANAGEMENT_DECISION_STATUS_LABELS[status] ?? status}
-    </Badge>
+    <StatusBadge
+      tone={MANAGEMENT_DECISION_STATUS_TONE[status] ?? "wait"}
+      icon={STATUS_ICONS[status] ?? <LoaderCircle />}
+      label={MANAGEMENT_DECISION_STATUS_LABELS[status] ?? status}
+    />
   )
 }
 
 /**
  * Панель «Решения»: пять статусов ManagementDecision и переходы 5.2.
- * Кнопки видны всем (UI-авторизация — веха 6), отказ 403 — inline Alert.
+ * Кнопки — только у ГИП/ADMIN (OBSERVER и остальные действий не видят),
+ * отказ 403 — inline Alert.
  */
-export function ManagementDecisionPanel({ stageId }: ManagementDecisionPanelProps) {
+export function ManagementDecisionPanel({
+  stageId,
+  canWrite = true,
+}: ManagementDecisionPanelProps) {
   const { data: decisions, isLoading, isError } = useStageDecisions(stageId)
   const approve = useApproveDecision(stageId)
   const send = useSendDecision(stageId)
@@ -127,6 +147,7 @@ export function ManagementDecisionPanel({ stageId }: ManagementDecisionPanelProp
   }
 
   const renderAction = (decision: ManagementDecision) => {
+    if (!canWrite) return null
     switch (decision.status) {
       case "proposed":
         return (
@@ -200,7 +221,7 @@ export function ManagementDecisionPanel({ stageId }: ManagementDecisionPanelProp
         )}
 
         {!isLoading && !isError && (!decisions || decisions.length === 0) && (
-          <p className="py-4 text-center text-sm text-muted-foreground">
+          <p className="py-4 text-center text-body text-muted-foreground">
             Решений по этапу пока нет
           </p>
         )}
@@ -212,7 +233,7 @@ export function ManagementDecisionPanel({ stageId }: ManagementDecisionPanelProp
             <div key={status} className="space-y-2">
               <div className="flex items-center gap-2">
                 <DecisionStatusBadge status={status} />
-                <span className="text-sm text-muted-foreground">
+                <span className="text-body text-muted-foreground">
                   {group.length}
                 </span>
               </div>
@@ -225,12 +246,12 @@ export function ManagementDecisionPanel({ stageId }: ManagementDecisionPanelProp
                     <div className="min-w-0 flex-1 space-y-1">
                       <p className="font-medium">{decision.formulation}</p>
                       {decision.rationale && (
-                        <p className="text-sm text-muted-foreground">
+                        <p className="text-body text-muted-foreground">
                           {decision.rationale}
                         </p>
                       )}
                       {decision.basis_ref && (
-                        <p className="text-xs text-muted-foreground">
+                        <p className="text-caption text-muted-foreground">
                           Основание: {decision.basis_ref}
                         </p>
                       )}

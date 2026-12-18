@@ -12,16 +12,23 @@ import {
 import { type StageProgress, toNumber } from "@/api/releaseStageApi"
 import { formatIsoDate } from "@/api/rfiApi"
 
-const SECTION_COLORS = [
-  "#2563eb",
-  "#16a34a",
-  "#f59e0b",
-  "#9333ea",
-  "#dc2626",
-  "#0891b2",
-  "#ca8a04",
-  "#4b5563",
+/**
+ * Цвета серий — только токены (Спека §4.8): акцент и `--s-*` статусов.
+ * Порядок фиксирован, разделы идут по коду (`section_code`), а не по цвету.
+ */
+const SERIES_COLORS = [
+  "var(--c-accent)",
+  "var(--s-done-solid)",
+  "var(--s-review-solid)",
+  "var(--s-progress-solid)",
+  "var(--s-attention-solid)",
+  "var(--s-wait-solid)",
+  "var(--s-closed-solid)",
+  "var(--s-canceled-solid)",
 ]
+
+/** Подписи осей и сетка — токены (Спека §4.8: text-second, hairline). */
+const AXIS_TICK = { fontSize: 12, fill: "var(--c-text-secondary)" }
 
 interface BurnupPoint {
   dateLabel: string
@@ -46,7 +53,7 @@ export function BurnupChart({ progress }: BurnupChartProps) {
 
   if (snapshots.length === 0) {
     return (
-      <div className="py-8 text-center text-sm text-muted-foreground">
+      <div className="py-8 text-center text-body text-muted-foreground">
         Нет снимков К4 — burn-up появится после обновления из СОД.
       </div>
     )
@@ -74,50 +81,57 @@ export function BurnupChart({ progress }: BurnupChartProps) {
   const forecastLabel = forecastDate
     ? formatIsoDate(forecastDate.slice(0, 10))
     : null
+  const chartLabel = `Burn-up приёмки: разделов ${sectionCodes.length}, снимков К4 ${snapshots.length}`
 
   if (forecastLabel && !points.some((p) => p.dateLabel === forecastLabel)) {
     points.push({ dateLabel: forecastLabel })
   }
 
   return (
-    <ResponsiveContainer width="100%" height={320}>
-      <AreaChart data={points} margin={{ top: 8, right: 24, bottom: 8, left: 0 }}>
-        <CartesianGrid strokeDasharray="3 3" vertical={false} />
-        <XAxis dataKey="dateLabel" tick={{ fontSize: 12 }} />
-        <YAxis
-          width={56}
-          tick={{ fontSize: 12 }}
-          label={{
-            value: "нормо-часы",
-            angle: -90,
-            position: "insideLeft",
-            style: { fontSize: 12 },
-          }}
-        />
-        <Tooltip />
-        <Legend />
-        {sectionCodes.map((code, index) => (
-          <Area
-            key={code}
-            type="monotone"
-            dataKey={code}
-            name={code}
-            stackId="sections"
-            stroke={SECTION_COLORS[index % SECTION_COLORS.length]}
-            fill={SECTION_COLORS[index % SECTION_COLORS.length]}
-            fillOpacity={0.5}
-            connectNulls
+    <div role="img" aria-label={chartLabel}>
+      <ResponsiveContainer width="100%" height={320}>
+        <AreaChart data={points} margin={{ top: 8, right: 24, bottom: 8, left: 0 }}>
+          <CartesianGrid
+            strokeDasharray="3 3"
+            vertical={false}
+            stroke="var(--c-border-hairline)"
           />
-        ))}
-        {forecastLabel && (
-          <ReferenceLine
-            x={forecastLabel}
-            stroke="#dc2626"
-            strokeDasharray="4 4"
-            label={{ value: "Прогноз приёмки", position: "insideTopRight", fontSize: 12 }}
+          <XAxis dataKey="dateLabel" tick={AXIS_TICK} />
+          <YAxis
+            width={56}
+            tick={AXIS_TICK}
+            label={{
+              value: "нормо-часы",
+              angle: -90,
+              position: "insideLeft",
+              style: { fontSize: 12, fill: "var(--c-text-secondary)" },
+            }}
           />
-        )}
-      </AreaChart>
-    </ResponsiveContainer>
+          <Tooltip />
+          <Legend />
+          {sectionCodes.map((code, index) => (
+            <Area
+              key={code}
+              type="monotone"
+              dataKey={code}
+              name={code}
+              stackId="sections"
+              stroke={SERIES_COLORS[index % SERIES_COLORS.length]}
+              fill={SERIES_COLORS[index % SERIES_COLORS.length]}
+              fillOpacity={0.5}
+              connectNulls
+            />
+          ))}
+          {forecastLabel && (
+            <ReferenceLine
+              x={forecastLabel}
+              stroke="var(--s-attention-solid)"
+              strokeDasharray="4 4"
+              label={{ value: "Прогноз приёмки", position: "insideTopRight", fontSize: 12 }}
+            />
+          )}
+        </AreaChart>
+      </ResponsiveContainer>
+    </div>
   )
 }

@@ -1,9 +1,19 @@
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { Link, useParams } from "react-router-dom"
 import { useQuery } from "@tanstack/react-query"
-import { ArrowLeft } from "lucide-react"
+import {
+  Archive,
+  ArrowLeft,
+  CircleCheck,
+  CircleDashed,
+  CircleSlash,
+  CircleX,
+  Clock,
+  LoaderCircle,
+  TriangleAlert,
+} from "lucide-react"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -20,17 +30,34 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { CardSkeleton } from "@/components/CardSkeleton"
+import { ChartSkeleton } from "@/components/ChartSkeleton"
+import { ConfirmDialog } from "@/components/ConfirmDialog"
+import { EmptyState } from "@/components/EmptyState"
+import { ErrorState } from "@/components/ErrorState"
+import { StatusBadge, type StatusTone } from "@/components/StatusBadge"
+import { useToast } from "@/components/ToastHost"
 import { BurnupChart } from "@/components/BurnupChart"
 import { IncrementStatusBadge } from "@/components/IncrementStatusBadge"
 import { ManagementDecisionPanel } from "@/components/ManagementDecisionPanel"
 import { PresentationOutcomesPanel } from "@/components/PresentationOutcomesPanel"
 import { SpineHealthPanel } from "@/components/SpineHealthPanel"
+import { useAuth } from "@/auth/AuthContext"
+import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
+import {
+  MILESTONE_TYPE_TONE,
+  RELEASE_STAGE_STATUS_TONE,
+  SECTION_STATE_TONE,
+  sectionIsMissing,
+  uncoveredSectionTone,
+} from "@/lib/statusTones"
 import { formatIsoDate } from "@/api/rfiApi"
 import {
   type K4CycleRow,
   type K4SpeedSummary,
   type K5Summary,
   type PullContract,
+  type ReleaseStageStatus,
   type SpinePullResult,
   describeApiError,
   hideUuids,
@@ -42,18 +69,12 @@ import {
   INCREMENT_STATUS_LABELS,
   INCREMENT_STATUS_ORDER,
   MILESTONE_TYPE_LABELS,
-  MILESTONE_TYPE_TONE,
   PRESENTATION_OUTCOME_LABELS,
   RELEASE_STAGE_STATUS_LABELS,
-  LEGACY_RELEASE_STAGE_STATUS_TONE,
   SECTION_STATE_LABELS,
-  SECTION_STATE_TONE,
   SEVERITY_LABELS,
   STAGE_TYPE_LABELS,
-  LEGACY_SPINE_STATUS_CLASSES,
   dictionaryLabel,
-  sectionIsMissing,
-  uncoveredSectionTone,
 } from "@/api/spineDictionary"
 import {
   usePullContract,
@@ -63,6 +84,38 @@ import {
 import { projectsApi } from "@/api/projectsApi"
 
 const PULL_CONTRACTS: PullContract[] = ["K3", "K4", "K5"]
+
+/** Иконки семи тонов: бейдж всегда «иконка + текст» (Спека §4.5, ТЗ §8.1.2). */
+const TONE_ICONS: Record<StatusTone, ReactNode> = {
+  wait: <CircleDashed />,
+  progress: <LoaderCircle />,
+  review: <Clock />,
+  attention: <TriangleAlert />,
+  done: <CircleCheck />,
+  closed: <CircleSlash />,
+  canceled: <CircleX />,
+}
+
+/** Иконки статуса этапа — те же, что в хабе проекта (ProjectPage). */
+const RELEASE_STAGE_STATUS_ICONS: Record<ReleaseStageStatus, ReactNode> = {
+  plan: <Clock />,
+  in_progress: <LoaderCircle />,
+  accepted: <CircleCheck />,
+  closed: <Archive />,
+  cancelled: <CircleX />,
+}
+
+/** Диагностика ошибки запроса: HTTP-код + человеческий `detail` (Спека §4.7). */
+function apiErrorDetail(error: unknown): string | undefined {
+  const apiErr = toApiError(error)
+  const detail = [
+    apiErr.status ? `Код ${apiErr.status}` : null,
+    apiErr.detail,
+  ]
+    .filter(Boolean)
+    .join(": ")
+  return detail || undefined
+}
 
 const SEVERITIES = ["blocking", "major", "minor"] as const
 
@@ -114,6 +167,29 @@ function pullNotice(result: SpinePullResult): string {
 }
 
 /**
+ * Человеческий текст ошибки мутации (ТЗ §7.6, Спека §6.1).
+ *
+ * `422` разбирается по `detail[]` (Спека §4.3): сообщения полей называются
+ * явно, иначе показывалось бы общее «ошибка запроса». Внутренние UUID
+ * скрыты, как и в остальных текстах этапа (план 5.3 §0 п. 4).
+ */
+function mutationErrorText(error: unknown): string {
+  const apiErr = toApiError(error)
+  if (apiErr.status === 422) {
+    const issues = apiErr.fields
+      .map((issue) =>
+        issue.field ? `${issue.field}: ${issue.message}` : issue.message,
+      )
+      .filter((text) => Boolean(text))
+    const tail = issues.join("; ") || apiErr.detail
+    return tail
+      ? `${API_ERROR_MESSAGES.validation}: ${hideUuids(tail)}`
+      : API_ERROR_MESSAGES.validation
+  }
+  return hideUuids(describeApiError(error))
+}
+
+/**
  * Область этапа: ограничение части разделов проекта (П5, ред. 2.5 §5.2.1).
  *
  * Пустая область — не «ничего не выпускаем», а «все разделы»: поле в СОД не
@@ -136,7 +212,7 @@ function SectionScopeCard({ sectionCodes }: { sectionCodes: string[] }) {
         {codes.length === 0 ? (
           <>
             <p className="font-medium">Все разделы проекта</p>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-body text-muted-foreground">
               Ограничение не задано — поле области в СОД не отправляется.
               Пустой выбор означает «все разделы», а не «выпускаем ничего».
             </p>
@@ -145,12 +221,12 @@ function SectionScopeCard({ sectionCodes }: { sectionCodes: string[] }) {
           <>
             <div className="flex flex-wrap items-center gap-1">
               {codes.map((code) => (
-                <Badge key={code} className={LEGACY_SPINE_STATUS_CLASSES.neutral}>
+                <Badge key={code} variant="secondary">
                   {code}
                 </Badge>
               ))}
             </div>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-body text-muted-foreground">
               Этап ограничен этими разделами ({codes.length}). Область меняется
               там, где этап создавался и ведётся: очистка области означает
               «все разделы» — пустая область в СОД не отправляется.
@@ -167,9 +243,18 @@ export function ReleaseStagePage() {
     id: string
     stageId: string
   }>()
-  const { data: overview, isLoading, isError, error } = useReleaseStageOverview(
-    stageId!,
-  )
+  const toast = useToast()
+  const { user, isAdmin } = useAuth()
+  // Действия спайна «вниз» — только ГИП/ADMIN (API.md §21d, ТЗ §6.9):
+  // OBSERVER и остальные роли изменяющих кнопок не видят.
+  const canManageSpine = isAdmin || user?.role === "GIP"
+  const {
+    data: overview,
+    isPending,
+    isError,
+    error,
+    refetch,
+  } = useReleaseStageOverview(stageId!)
   // Код проекта нужен pull-триггерам: адрес называет проект
   // (`/spine/projects/{code}/pull/k3`), по нему сервер проверяет членство.
   // Кэш общий с ProjectPage (`queryKey: ["project", id]`) — лишнего запроса нет.
@@ -181,78 +266,126 @@ export function ReleaseStagePage() {
   const syncStage = useSyncStage(stageId!)
   const pullContract = usePullContract(project?.code ?? "", stageId!)
 
-  const [errorText, setErrorText] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   // Отказ СОД по К2 — отдельный канал и отдельный тон: он не «успех» и не
   // «сбой связи» (аудит Г9, m2). В Г11 для этого класса исходов уже заведено
   // предупреждение, здесь тот же принцип.
   const [refusalText, setRefusalText] = useState<string | null>(null)
+  const [syncConfirmOpen, setSyncConfirmOpen] = useState(false)
 
-  const handleSync = () => {
-    setErrorText(null)
-    setNotice(null)
+  const backLink = (
+    <Link
+      to={`/projects/${projectId}`}
+      aria-label="Назад к проекту"
+      className={buttonVariants({ variant: "ghost", size: "icon" })}
+    >
+      <ArrowLeft aria-hidden="true" />
+    </Link>
+  )
+
+  const handleSync = async () => {
+    if (!canManageSpine || syncStage.isPending) return
     setRefusalText(null)
-    syncStage.mutate(
-      { contracts: ["K1", "K2"], goal_candidate: null, force: false },
-      {
-        onSuccess: (result) =>
-          setNotice(
-            `Синхронизация (К1/К2): ${result.status}` +
-              (result.diagnostics.length > 0
-                ? `. Диагностика: ${result.diagnostics.join("; ")}`
-                : ""),
-          ),
-        onError: (err) => {
-          // `409` по К2 — не сбой связи и не «ошибка запроса»: СОД ответил
-          // отказом, и причин у этого кода несколько (Г9, §8). Показываем
-          // текст СОД **как есть**: список кодов в нём уже полный, второй раз
-          // его дописывать не нужно (аудит Г9, m1).
-          const refusal = sectionScopeRefusal(err)
-          if (refusal) {
-            setRefusalText(refusal.message)
-            return
-          }
-          setErrorText(describeApiError(err))
-        },
-      },
+    try {
+      const result = await syncStage.mutateAsync({
+        contracts: ["K1", "K2"],
+        goal_candidate: null,
+        force: false,
+      })
+      const description =
+        `Статус: ${result.status}` +
+        (result.diagnostics.length > 0
+          ? `. Диагностика: ${result.diagnostics.join("; ")}`
+          : "")
+      if (result.status === "failed") {
+        toast.error("Синхронизация (К1/К2) не выполнена", description)
+      } else {
+        toast.success("Синхронизация (К1/К2) выполнена", description)
+      }
+    } catch (err) {
+      // `409` по К2 — не сбой связи и не «ошибка запроса»: СОД ответил
+      // отказом, и причин у этого кода несколько (Г9, §8). Показываем
+      // текст СОД **как есть**: список кодов в нём уже полный, второй раз
+      // его дописывать не нужно (аудит Г9, m1).
+      const refusal = sectionScopeRefusal(err)
+      if (refusal) {
+        setRefusalText(refusal.message)
+      } else {
+        toast.error("Синхронизация (К1/К2) не выполнена", mutationErrorText(err))
+      }
+    } finally {
+      setSyncConfirmOpen(false)
+    }
+  }
+
+  const handlePull = async (contract: PullContract) => {
+    if (!canManageSpine || pullContract.isPending) return
+    setRefusalText(null)
+    try {
+      const result = await pullContract.mutateAsync(contract)
+      // `not_ready`/`partial` — не успех: тон ошибки, причина — в тексте.
+      if (result.status === "ok" || result.status === "duplicate") {
+        toast.success(`Обновление ${contract}`, pullNotice(result))
+      } else {
+        toast.error(`Обновление ${contract}: данные неполные`, pullNotice(result))
+      }
+    } catch (err) {
+      // `422` отказа pull приходит телом с `diagnostics` (без `detail`):
+      // сообщения СОД показываются как есть.
+      const diagnostics = pullRejectionDiagnostics(err)
+      if (diagnostics) {
+        toast.error(
+          `Обновление ${contract}: отказ`,
+          diagnostics.length > 0
+            ? diagnostics.join("; ")
+            : "причина в ответе СОД",
+        )
+        return
+      }
+      toast.error(`Обновление ${contract} не выполнено`, mutationErrorText(err))
+    }
+  }
+
+  if (isPending) {
+    return (
+      <div className="space-y-4" aria-busy="true">
+        {backLink}
+        <CardSkeleton count={1} />
+        <ChartSkeleton />
+      </div>
     )
   }
 
-  const handlePull = (contract: PullContract) => {
-    setErrorText(null)
-    setNotice(null)
-    setRefusalText(null)
-    pullContract.mutate(contract, {
-      onSuccess: (result) => setNotice(pullNotice(result)),
-      onError: (err) => {
-        const diagnostics = pullRejectionDiagnostics(err)
-        if (diagnostics) {
-          setNotice(
-            `Обновление ${contract}: отказ` +
-              (diagnostics.length > 0 ? ` — ${diagnostics.join("; ")}` : ""),
-          )
-          return
-        }
-        setErrorText(describeApiError(err))
-      },
-    })
-  }
-
-  if (isLoading) {
-    return <div className="text-muted-foreground">Загрузка этапа...</div>
-  }
-
   if (isError || !overview) {
+    const stageError = isError ? toApiError(error) : null
+    const notFound = !isError || stageError?.status === 404
+    const forbidden = stageError?.status === 403
+    const message = forbidden
+      ? "Нет доступа к этапу"
+      : notFound
+        ? "Этап не найден"
+        : "Не удалось загрузить этап"
     return (
       <div className="space-y-4">
-        <Alert variant="destructive">
-          <AlertDescription>
-            {describeApiError(error ?? new Error("Этап не найден"))}
-          </AlertDescription>
-        </Alert>
-        <Link to={`/projects/${projectId}`}>
-          <Button variant="outline">← К проекту</Button>
-        </Link>
+        {backLink}
+        <ErrorState
+          message={message}
+          detail={apiErrorDetail(error)}
+          onRetry={
+            notFound || forbidden
+              ? undefined
+              : () => {
+                  void refetch()
+                }
+          }
+          action={
+            <Link
+              to={`/projects/${projectId}`}
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
+              К проекту
+            </Link>
+          }
+        />
       </div>
     )
   }
@@ -358,48 +491,42 @@ export function ReleaseStagePage() {
   }))
 
   const pullPending = pullContract.isPending
+  // Пустой этап: ни снимков, ни вех, ни состава, ни предъявлений — это не
+  // «всё хорошо», а отсутствие данных К3/К4/К5 (Спека §10, «Этап без данных»).
+  const hasStageData =
+    progress.length > 0 ||
+    milestones.length > 0 ||
+    backlog_items.length > 0 ||
+    presentations.length > 0
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
-        <Link to={`/projects/${projectId}`}>
-          <Button variant="ghost" size="icon">
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
-        <div>
-          <h1 className="text-2xl font-bold">{stage.name}</h1>
-          <p className="text-sm text-muted-foreground">
-            Этап проекта · {dictionaryLabel(STAGE_TYPE_LABELS, stage.stage)} ·
-            {` ${formatIsoDate(stage.planned_start_date)} — ${formatIsoDate(stage.planned_end_date)}`}
+      <div className="flex flex-wrap items-start gap-3">
+        {backLink}
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-display break-words">{stage.name}</h1>
+            <StatusBadge
+              tone={RELEASE_STAGE_STATUS_TONE[stage.status] ?? "wait"}
+              icon={
+                RELEASE_STAGE_STATUS_ICONS[stage.status] ?? <CircleDashed />
+              }
+              label={dictionaryLabel(RELEASE_STAGE_STATUS_LABELS, stage.status)}
+            />
+          </div>
+          <p className="text-body text-muted-foreground">
+            Этап проекта · {dictionaryLabel(STAGE_TYPE_LABELS, stage.stage)} ·{" "}
+            {formatIsoDate(stage.planned_start_date)} —{" "}
+            {formatIsoDate(stage.planned_end_date)}
           </p>
         </div>
-        <Badge
-          className={
-            LEGACY_SPINE_STATUS_CLASSES[
-              LEGACY_RELEASE_STAGE_STATUS_TONE[stage.status] ?? "neutral"
-            ]
-          }
-        >
-          {dictionaryLabel(RELEASE_STAGE_STATUS_LABELS, stage.status)}
-        </Badge>
       </div>
 
-      {errorText && (
-        <Alert variant="destructive">
-          <AlertDescription>{errorText}</AlertDescription>
-        </Alert>
-      )}
       {refusalText && (
         // Отказ СОД по К2: причина названа ответом, действие зависит от неё —
-        // поэтому не «успех» (`notice`) и не «сбой запроса» (`errorText`).
+        // поэтому не «успех» и не «сбой запроса» (они уходят тостами).
         <Alert variant="destructive">
           <AlertDescription>{refusalText}</AlertDescription>
-        </Alert>
-      )}
-      {notice && (
-        <Alert>
-          <AlertDescription>{notice}</AlertDescription>
         </Alert>
       )}
 
@@ -411,30 +538,60 @@ export function ReleaseStagePage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-2">
-          <Button onClick={handleSync} disabled={syncStage.isPending}>
-            {syncStage.isPending ? "Синхронизация..." : "Синхронизировать (К1/К2)"}
-          </Button>
-          <span className="ml-2 text-sm text-muted-foreground">
-            Обновить из СОД:
-          </span>
-          {PULL_CONTRACTS.map((contract) => (
-            <Button
-              key={contract}
-              variant="outline"
-              size="sm"
-              disabled={pullPending}
-              onClick={() => handlePull(contract)}
-            >
-              {pullPending ? "Обновление..." : contract}
-            </Button>
-          ))}
+          {canManageSpine ? (
+            <>
+              <Button
+                onClick={() => setSyncConfirmOpen(true)}
+                disabled={syncStage.isPending}
+              >
+                {syncStage.isPending
+                  ? "Синхронизация..."
+                  : "Синхронизировать (К1/К2)"}
+              </Button>
+              <span className="ml-2 text-body text-muted-foreground">
+                Обновить из СОД:
+              </span>
+              {PULL_CONTRACTS.map((contract) => (
+                <Button
+                  key={contract}
+                  variant="outline"
+                  size="sm"
+                  disabled={pullPending}
+                  onClick={() => {
+                    void handlePull(contract)
+                  }}
+                >
+                  {pullPending ? "Обновление..." : contract}
+                </Button>
+              ))}
+            </>
+          ) : (
+            <p className="text-body text-muted-foreground">
+              Действия спайна доступны только ГИПу и администратору.
+            </p>
+          )}
         </CardContent>
       </Card>
 
       <SectionScopeCard sectionCodes={stage.section_codes ?? []} />
 
+      {!hasStageData ? (
+        <EmptyState
+          icon={<CircleDashed />}
+          title="Этап без данных К3/К4/К5"
+          hint="Снимков СОД по этапу пока нет: синхронизируйте этап и запросите К3/К4/К5. До этого показывать нечего."
+          action={
+            canManageSpine ? (
+              <Button onClick={() => setSyncConfirmOpen(true)}>
+                Синхронизировать (К1/К2)
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <>
       {k4NoticeTitle ? (
-        <div className="rounded-md border border-dashed bg-muted/40 p-4 text-sm">
+        <div className="rounded-md border border-dashed bg-muted/40 p-4 text-body">
           <p className="font-medium">{k4NoticeTitle}</p>
           {k4NoticeReason ? (
             <p className="mt-1 text-muted-foreground">{k4NoticeReason}</p>
@@ -450,7 +607,7 @@ export function ReleaseStagePage() {
             </p>
           ) : null}
           {k4DataState === "partial" && k4Completeness?.missing?.length ? (
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className="mt-1 text-caption text-muted-foreground">
               Нет групп данных: {k4Completeness.missing.join(", ")}
             </p>
           ) : null}
@@ -469,7 +626,7 @@ export function ReleaseStagePage() {
                 : ""}
             </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-2 text-sm">
+          <CardContent className="space-y-2 text-body">
             <div className="flex flex-wrap gap-x-6 gap-y-1">
               <span>
                 Циклов: {k4Summary?.cycles_total ?? "—"}
@@ -493,7 +650,7 @@ export function ReleaseStagePage() {
               Нормо-часы циклов с приёмкой:{" "}
               <span className="font-medium">{formatHours(k4SpeedHours)}</span>
               {k4Approximate ? (
-                <span className="ml-2 rounded border px-1 text-xs text-muted-foreground">
+                <span className="ml-2 rounded border px-1 text-caption text-muted-foreground">
                   приближение
                 </span>
               ) : null}
@@ -502,21 +659,21 @@ export function ReleaseStagePage() {
               </span>
             </div>
             {k4Declared.length ? (
-              <p className="text-xs text-muted-foreground">
+              <p className="text-caption text-muted-foreground">
                 СОД не отдаёт: {k4Declared.join(", ")}
               </p>
             ) : null}
             {/* База расчёта обязана быть видна и у полного снимка: блок оговорки
                 рисуется только при `partial`/`empty` (§4.3 п. 4, аудит S-2). */}
             {k4Completeness?.basis ? (
-              <p className="text-xs text-muted-foreground">
+              <p className="text-caption text-muted-foreground">
                 Основание чисел: {k4Completeness.basis}
               </p>
             ) : null}
             {/* Нет не-ядерных групп данных без строки `not_implemented[]` —
                 это не «всё хорошо»: пробел назван текстом причины (аудит I-2). */}
             {k4DataState === "complete" && k4Completeness?.missing?.length ? (
-              <p className="text-xs text-muted-foreground">
+              <p className="text-caption text-muted-foreground">
                 Нет групп данных: {k4Completeness.missing.join(", ")}
               </p>
             ) : null}
@@ -541,7 +698,7 @@ export function ReleaseStagePage() {
                       <TableCell>
                         {cycle.wave_status ?? "—"}
                         {cycle.is_accepted ? (
-                          <span className="ml-2 text-xs text-muted-foreground">
+                          <span className="ml-2 text-caption text-muted-foreground">
                             принят
                           </span>
                         ) : null}
@@ -583,10 +740,10 @@ export function ReleaseStagePage() {
             <CardTitle className="text-base">Прогноз приёмки</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-xl font-semibold">
+            <p className="text-heading tabular-nums">
               {formatIsoDate(latestK4?.forecast_acceptance_date ?? null)}
             </p>
-            <p className="text-xs text-muted-foreground">источник: СОД (К4)</p>
+            <p className="text-caption text-muted-foreground">источник: СОД (К4)</p>
           </CardContent>
         </Card>
 
@@ -595,13 +752,13 @@ export function ReleaseStagePage() {
             <CardTitle className="text-base">Принято нормо-часов</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-xl font-semibold">
+            <p className="text-heading tabular-nums">
               {formatHours(normAccepted)}{" "}
-              <span className="text-sm text-muted-foreground">
+              <span className="text-body text-muted-foreground">
                 из {formatHours(normTotal)}
               </span>
             </p>
-            <p className="text-xs text-muted-foreground">факт СОД (К4)</p>
+            <p className="text-caption text-muted-foreground">факт СОД (К4)</p>
           </CardContent>
         </Card>
 
@@ -610,10 +767,10 @@ export function ReleaseStagePage() {
             <CardTitle className="text-base">Отклонение от плана</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-xl font-semibold">
+            <p className="text-heading tabular-nums">
               {formatHours(deviationHours)} ч
             </p>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-caption text-muted-foreground">
               {deviationDays === null ? "дни: —" : `дни: ${deviationDays}`}
             </p>
           </CardContent>
@@ -627,7 +784,7 @@ export function ReleaseStagePage() {
             {incrementCounts.map(({ status, count }) => (
               <div
                 key={status}
-                className="flex items-center justify-between text-sm"
+                className="flex items-center justify-between text-body"
               >
                 <span className="text-muted-foreground">
                   {INCREMENT_STATUS_LABELS[status]}
@@ -644,16 +801,16 @@ export function ReleaseStagePage() {
           <CardTitle className="text-base">Замечания предъявлений</CardTitle>
         </CardHeader>
         <CardContent className="space-y-1">
-          <p className="text-xl font-semibold">
+          <p className="text-heading tabular-nums">
             Всего: {allRemarks.length}
-            <span className="ml-2 text-sm font-normal text-muted-foreground">
+            <span className="ml-2 text-body font-normal text-muted-foreground">
               (по severity)
             </span>
           </p>
           {severityCounts.map(({ severity, count }) => (
             <div
               key={severity}
-              className="flex items-center justify-between text-sm"
+              className="flex items-center justify-between text-body"
             >
               <span className="text-muted-foreground">
                 {dictionaryLabel(SEVERITY_LABELS, severity)}
@@ -661,7 +818,7 @@ export function ReleaseStagePage() {
               <span className="font-medium">{count}</span>
             </div>
           ))}
-          <div className="mt-2 border-t pt-2 text-xs text-muted-foreground">
+          <div className="mt-2 border-t pt-2 text-caption text-muted-foreground">
             Исходы:{" "}
             {outcomeCounts
               .map(
@@ -671,7 +828,7 @@ export function ReleaseStagePage() {
               .join(" · ")}
           </div>
           {k5WithoutOutcome !== null ? (
-            <div className="mt-1 text-xs text-muted-foreground">
+            <div className="mt-1 text-caption text-muted-foreground">
               Протоколов без записанных исходов (на согласовании):{" "}
               {k5WithoutOutcome}
               {k5Summary?.presentations_total !== null &&
@@ -703,7 +860,7 @@ export function ReleaseStagePage() {
             этапе, под которые в этом выпуске не отгружается ничего
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-2 text-sm">
+        <CardContent className="space-y-2 text-body">
           {!coverageSnapshot ? (
             <p className="text-muted-foreground">
               Снимок покрытия не получен: выполните приём К3.
@@ -722,17 +879,16 @@ export function ReleaseStagePage() {
               {coverageSnapshot.uncovered_sections.map((code) => {
                 const state = sectionStateOf(code)
                 const isMissing = sectionIsMissing(state)
+                const tone = uncoveredSectionTone(state)
                 return (
                   <li key={code} className="flex items-center gap-1">
-                    <Badge
-                      className={
-                        LEGACY_SPINE_STATUS_CLASSES[uncoveredSectionTone(state)]
-                      }
-                    >
-                      {code}
-                    </Badge>
+                    <StatusBadge
+                      tone={tone}
+                      icon={TONE_ICONS[tone]}
+                      label={code}
+                    />
                     {isMissing && (
-                      <span className="text-xs text-muted-foreground">
+                      <span className="text-caption text-muted-foreground">
                         {SECTION_STATE_LABELS.missing}
                       </span>
                     )}
@@ -743,22 +899,24 @@ export function ReleaseStagePage() {
           )}
           {nonActiveStateRows.length > 0 && (
             <div className="space-y-1 border-t pt-2">
-              <p className="text-xs text-muted-foreground">
+              <p className="text-caption text-muted-foreground">
                 Состояние разделов области по снимку К3 (§5.8.1):
               </p>
               <ul className="flex flex-wrap gap-x-3 gap-y-1">
                 {nonActiveStateRows.map((row) => (
                   <li key={row.code} className="flex items-center gap-1">
-                    <Badge
-                      className={
-                        LEGACY_SPINE_STATUS_CLASSES[
-                          SECTION_STATE_TONE[row.section_state] ?? "neutral"
-                        ]
+                    <StatusBadge
+                      tone={SECTION_STATE_TONE[row.section_state] ?? "wait"}
+                      icon={
+                        TONE_ICONS[SECTION_STATE_TONE[row.section_state] ?? "wait"]
                       }
-                    >
-                      {row.code}
-                    </Badge>
-                    <span className="text-xs text-muted-foreground">
+                      label={row.code}
+                      title={
+                        SECTION_STATE_LABELS[row.section_state] ??
+                        `неизвестное состояние «${row.section_state}»`
+                      }
+                    />
+                    <span className="text-caption text-muted-foreground">
                       {SECTION_STATE_LABELS[row.section_state] ??
                         `неизвестное состояние «${row.section_state}» (сохранено как есть)`}
                     </span>
@@ -768,7 +926,7 @@ export function ReleaseStagePage() {
             </div>
           )}
           {coverageSnapshot && (coverageSnapshot.out_of_scope_waves ?? 0) > 0 && (
-            <p className="text-xs text-muted-foreground">
+            <p className="text-caption text-muted-foreground">
               Циклов этапа вне объявленной области:{" "}
               {coverageSnapshot.out_of_scope_waves} — не отвязаны, показаны
               отдельно (§5.3.1)
@@ -783,7 +941,7 @@ export function ReleaseStagePage() {
         </CardHeader>
         <CardContent>
           {milestones.length === 0 ? (
-            <p className="py-4 text-center text-sm text-muted-foreground">
+            <p className="py-4 text-center text-body text-muted-foreground">
               Вех пока нет
             </p>
           ) : (
@@ -794,21 +952,21 @@ export function ReleaseStagePage() {
                   className="flex flex-wrap items-center justify-between gap-2 py-2"
                 >
                   <div className="flex items-center gap-2">
-                    <Badge
-                      className={
-                        LEGACY_SPINE_STATUS_CLASSES[
-                          MILESTONE_TYPE_TONE[milestone.milestone_type] ?? "neutral"
+                    <StatusBadge
+                      tone={MILESTONE_TYPE_TONE[milestone.milestone_type] ?? "wait"}
+                      icon={
+                        TONE_ICONS[
+                          MILESTONE_TYPE_TONE[milestone.milestone_type] ?? "wait"
                         ]
                       }
-                    >
-                      {dictionaryLabel(
+                      label={dictionaryLabel(
                         MILESTONE_TYPE_LABELS,
                         milestone.milestone_type,
                       )}
-                    </Badge>
+                    />
                     <span>{milestone.formulation}</span>
                   </div>
-                  <span className="text-sm text-muted-foreground">
+                  <span className="text-body text-muted-foreground">
                     План: {formatIsoDate(milestone.planned_date)} · Факт:{" "}
                     {formatIsoDate(milestone.actual_date)}
                   </span>
@@ -828,7 +986,7 @@ export function ReleaseStagePage() {
         </CardHeader>
         <CardContent>
           {backlog_items.length === 0 ? (
-            <p className="py-4 text-center text-sm text-muted-foreground">
+            <p className="py-4 text-center text-body text-muted-foreground">
               Элементов состава пока нет
             </p>
           ) : (
@@ -849,7 +1007,11 @@ export function ReleaseStagePage() {
                 {backlog_items.map((item, index) => (
                   <TableRow
                     key={item.id}
-                    className={item.rfi_sla_overdue ? "bg-red-50" : undefined}
+                    className={
+                      item.rfi_sla_overdue
+                        ? "bg-status-attention-subtle"
+                        : undefined
+                    }
                   >
                     <TableCell>{index + 1}</TableCell>
                     <TableCell className="max-w-[28rem] truncate">
@@ -867,9 +1029,11 @@ export function ReleaseStagePage() {
                     </TableCell>
                     <TableCell>
                       {item.rfi_sla_overdue ? (
-                        <Badge className={LEGACY_SPINE_STATUS_CLASSES.danger}>
-                          Просрочен
-                        </Badge>
+                        <StatusBadge
+                          tone="attention"
+                          icon={<TriangleAlert />}
+                          label="Просрочен"
+                        />
                       ) : (
                         <span className="text-muted-foreground">—</span>
                       )}
@@ -890,8 +1054,10 @@ export function ReleaseStagePage() {
         dataState={k5DataState}
         completeness={k5Completeness}
       />
+        </>
+      )}
 
-      <ManagementDecisionPanel stageId={stageId!} />
+      <ManagementDecisionPanel stageId={stageId!} canWrite={canManageSpine} />
 
       <SpineHealthPanel />
 
@@ -908,10 +1074,24 @@ export function ReleaseStagePage() {
         </Alert>
       )}
 
-      <p className="text-xs text-muted-foreground">
+      <p className="text-caption text-muted-foreground">
         Снимки К3/К4/К5 — факты СОД; последний принятый снимок:{" "}
         {latestK4 ? formatDateTime(latestK4.received_at) : "—"}
       </p>
+
+      <ConfirmDialog
+        open={syncConfirmOpen}
+        title={`Синхронизировать этап «${stage.name}» (К1/К2)?`}
+        description="Состав работ (К1) и календарь этапа (К2) уйдут в СОД. Отправляются оба контракта; отказ СОД по области этапа вернёт причину на экран."
+        confirmLabel="Синхронизировать"
+        pending={syncStage.isPending}
+        onConfirm={() => {
+          void handleSync()
+        }}
+        onCancel={() => {
+          if (!syncStage.isPending) setSyncConfirmOpen(false)
+        }}
+      />
     </div>
   )
 }

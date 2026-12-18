@@ -1,16 +1,22 @@
 import { useState } from "react"
 import { useParams, Link } from "react-router-dom"
-import { ArrowLeft, Plus } from "lucide-react"
+import { ArrowLeft, Plus, Scale } from "lucide-react"
 import { useQuery } from "@tanstack/react-query"
 import { projectsApi } from "@/api/projectsApi"
-import { Button } from "@/components/ui/button"
-import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { CardSkeleton } from "@/components/CardSkeleton"
+import { ConfirmDialog } from "@/components/ConfirmDialog"
+import { EmptyState } from "@/components/EmptyState"
+import { RegistryError } from "@/components/RegistryError"
+import { useToast } from "@/components/ToastHost"
+import { useAuth } from "@/auth/AuthContext"
 import {
   useDecisions,
   useDecisionProposals,
@@ -19,20 +25,70 @@ import {
   useDeleteDecision,
   useCreateDecisionFromProposal,
 } from "@/hooks/useDecisions"
+import { usePremises } from "@/hooks/usePremises"
+import { useGoals } from "@/hooks/useGoals"
 import { DecisionCard } from "@/components/DecisionCard"
-import { DecisionForm } from "@/components/DecisionForm"
+import {
+  DecisionForm,
+  type DecisionFormField,
+} from "@/components/DecisionForm"
 import { DecisionProposalList } from "@/components/DecisionProposalList"
-import { type DecisionProposalApprove, type DecisionCreate, type DecisionUpdate } from "@/api/decisionApi"
+import {
+  type Decision,
+  type DecisionCreate,
+  type DecisionProposal,
+  type DecisionProposalApprove,
+  type DecisionUpdate,
+} from "@/api/decisionApi"
+import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
+import { canWrite } from "@/lib/permissions"
+
+const DECISION_FORM_FIELDS: DecisionFormField[] = [
+  "formulation",
+  "rationale",
+  "context",
+  "deadline",
+  "state",
+]
 
 export function DecisionsPage() {
   const { id: projectId } = useParams<{ id: string }>()
+  const toast = useToast()
+  const { user } = useAuth()
+  // OBSERVER не видит действий записи (ТЗ §5.4, §6.6, §8.6).
+  const allowWrite = canWrite(user?.role)
 
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [editingProposal, setEditingProposal] = useState<DecisionProposal | null>(
+    null,
+  )
+  const [deleteTarget, setDeleteTarget] = useState<Decision | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<
+    Partial<Record<DecisionFormField, string>>
+  >({})
+  const [saving, setSaving] = useState(false)
+  const [rejectedIds, setRejectedIds] = useState<string[]>([])
 
-  const { data: decisions, isLoading: decisionsLoading, isError: decisionsError } = useDecisions(projectId!)
-  const { data: proposals, isLoading: proposalsLoading, refetch } = useDecisionProposals(projectId!)
+  const {
+    data: decisions,
+    isPending: decisionsPending,
+    isError: decisionsError,
+    error: decisionsErrorObj,
+    refetch: refetchDecisions,
+  } = useDecisions(projectId!)
+  const {
+    data: proposals,
+    isPending: proposalsPending,
+    isError: proposalsError,
+    error: proposalsErrorObj,
+    refetch: refetchProposals,
+    isFetching: proposalsFetching,
+  } = useDecisionProposals(projectId!)
+  // Имена вводных и целей — доказательство предложения (ТЗ §5.6, §7.7).
+  const { data: allPremises } = usePremises(projectId!)
+  const { data: allGoals } = useGoals(projectId!)
   const { data: project } = useQuery({
     queryKey: ["project", projectId],
     queryFn: () => projectsApi.getById(projectId!),
@@ -41,150 +97,355 @@ export function DecisionsPage() {
   const createMutation = useCreateDecision(projectId!)
   const updateMutation = useUpdateDecision()
   const deleteMutation = useDeleteDecision(projectId!)
-  const createFromProposalMutation = useCreateDecisionFromProposal(projectId!)
+  const approveMutation = useCreateDecisionFromProposal(projectId!)
 
-  const handleCreate = (data: DecisionCreate | DecisionUpdate) => {
-    if (editingId) {
-      updateMutation.mutate(
-        { decisionId: editingId, payload: data as DecisionUpdate },
-        {
-          onError: (err: Error) => setError(err.message),
-          onSuccess: () => {
-            setEditingId(null)
-            setShowForm(false)
-          },
-        },
-      )
-    } else {
-      createMutation.mutate(data as DecisionCreate, {
-        onError: (err: Error) => setError(err.message),
-        onSuccess: () => setShowForm(false),
-      })
-    }
+  const rows = decisions ?? []
+  const count = rows.length
+
+  const premiseNameMap = new Map<string, string>()
+  allPremises?.forEach((premise) => {
+    premiseNameMap.set(premise.id, premise.name)
+  })
+  const goalNameMap = new Map<string, string>()
+  allGoals?.forEach((goal) => {
+    goalNameMap.set(goal.id, goal.formulation)
+  })
+
+  const resetFormState = () => {
+    setFormError(null)
+    setFieldErrors({})
   }
 
-  const handleDelete = (id: string) => {
-    if (window.confirm("Удалить это решение?")) {
-      deleteMutation.mutate(id)
-    }
-  }
-
-  const handleApprove = (data: DecisionProposalApprove) => {
-    createFromProposalMutation.mutate(data, {
-      onError: (err: Error) => setError(err.message),
-      onSuccess: () => refetch(),
-    })
-  }
-
-  const handleReject = (_proposalId: string) => {
-    // Remove from local list only (not saved)
-  }
-
-  const handleEditProposal = (proposal: { id: string }) => {
-    setEditingId(proposal.id)
+  const openCreate = () => {
+    setEditingId(null)
+    setEditingProposal(null)
+    resetFormState()
     setShowForm(true)
   }
 
-  if (decisionsLoading || proposalsLoading) {
-    return <div className="text-muted-foreground">Загрузка...</div>
+  const openEditDecision = (decision: Decision) => {
+    setEditingId(decision.id)
+    setEditingProposal(null)
+    resetFormState()
+    setShowForm(true)
   }
 
-  if (decisionsError) {
-    return (
-      <Alert variant="destructive">
-        <AlertDescription>Ошибка загрузки решений</AlertDescription>
-      </Alert>
+  const openEditProposal = (proposal: DecisionProposal) => {
+    setEditingProposal(proposal)
+    setEditingId(null)
+    resetFormState()
+    setShowForm(true)
+  }
+
+  const closeForm = () => {
+    setShowForm(false)
+    setEditingId(null)
+    setEditingProposal(null)
+    resetFormState()
+  }
+
+  const errorMessage = (err: unknown): string => {
+    const apiErr = toApiError(err)
+    if (apiErr.detail) return apiErr.detail
+    if (apiErr.status === 403) return API_ERROR_MESSAGES.forbidden
+    if (apiErr.status === 404) return API_ERROR_MESSAGES.notFound
+    return API_ERROR_MESSAGES.unknown
+  }
+
+  const applyFormError = (err: unknown, title: string) => {
+    const apiErr = toApiError(err)
+
+    if (apiErr.status === 422) {
+      const next: Partial<Record<DecisionFormField, string>> = {}
+      const unknown: string[] = []
+      for (const issue of apiErr.fields) {
+        if (DECISION_FORM_FIELDS.includes(issue.field as DecisionFormField)) {
+          next[issue.field as DecisionFormField] =
+            issue.message || "Проверьте значение поля"
+        } else if (issue.message) {
+          unknown.push(issue.message)
+        }
+      }
+      setFieldErrors(next)
+      const message = API_ERROR_MESSAGES.validation
+      setFormError(
+        unknown.length > 0 ? `${message}: ${unknown.join("; ")}` : message,
+      )
+      toast.error(title, message)
+      return
+    }
+
+    const message = errorMessage(err)
+    setFormError(message)
+    toast.error(title, message)
+  }
+
+  const handleSubmit = async (data: DecisionCreate | DecisionUpdate) => {
+    if (saving) return
+    setSaving(true)
+    setFormError(null)
+    setFieldErrors({})
+
+    try {
+      if (editingProposal) {
+        // «Править» у предложения: правки утверждаются как решение from-proposal.
+        const payload: DecisionProposalApprove = {
+          formulation: data.formulation?.trim() || editingProposal.formulation,
+          rationale: data.rationale ?? null,
+          premise_ids: editingProposal.premise_ids,
+          goal_ids: editingProposal.goal_ids,
+        }
+        const created = await approveMutation.mutateAsync(payload)
+        toast.success(
+          "Решение утверждено из предложения",
+          `«${created.formulation}» добавлено в реестр`,
+        )
+      } else if (editingId) {
+        const updated = await updateMutation.mutateAsync({
+          decisionId: editingId,
+          payload: data as DecisionUpdate,
+        })
+        // Хук инвалидирует карточку решения; реестр обновляем явно.
+        void refetchDecisions()
+        toast.success("Решение обновлено", `«${updated.formulation}»`)
+      } else {
+        const created = await createMutation.mutateAsync(data as DecisionCreate)
+        toast.success("Решение создано", `«${created.formulation}»`)
+      }
+      closeForm()
+    } catch (err) {
+      applyFormError(err, "Решение не сохранено")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleApprove = async (data: DecisionProposalApprove) => {
+    if (approveMutation.isPending) return
+    try {
+      const created = await approveMutation.mutateAsync(data)
+      toast.success(
+        "Решение утверждено",
+        `«${created.formulation}» добавлено в реестр`,
+      )
+    } catch (err) {
+      toast.error("Предложение не утверждено", errorMessage(err))
+    }
+  }
+
+  // Отклонение не удаляет запись: предложение остаётся в списке приглушённым.
+  // Сервер отклонение не хранит — отметка живёт до обновления данных страницы.
+  const handleReject = (proposalId: string) => {
+    setRejectedIds((prev) =>
+      prev.includes(proposalId) ? prev : [...prev, proposalId],
+    )
+    toast.success(
+      "Предложение отклонено",
+      "Решение не создано; запись осталась в списке до обновления данных",
     )
   }
 
-  return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center gap-4">
-        <Link to={`/projects/${projectId}`}>
-          <Button variant="ghost" size="icon">
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
-        <div className="flex-1">
-          <h1 className="text-2xl font-bold">
-            Решения{project ? ` — ${project.name}` : ""}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Управление решениями проекта
-          </p>
-        </div>
-        <Button onClick={() => setShowForm(true)}>
-          <Plus className="h-4 w-4 mr-2" /> Добавить решение
-        </Button>
-      </div>
+  // Удаление — через Dialog с именем объекта (ТЗ §7.4, Спека §4.6).
+  const confirmDelete = async () => {
+    const target = deleteTarget
+    if (!target || deleteMutation.isPending) return
+    try {
+      await deleteMutation.mutateAsync(target.id)
+      toast.success("Решение удалено", `«${target.formulation}»`)
+      if (editingId === target.id) closeForm()
+    } catch (err) {
+      toast.error("Решение не удалено", errorMessage(err))
+    } finally {
+      setDeleteTarget(null)
+    }
+  }
 
-      {error && (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
+  const editingDecision = editingId
+    ? rows.find((decision) => decision.id === editingId)
+    : undefined
 
-      {/* Proposed Decisions */}
-      <div className="border rounded-lg p-4">
-        <DecisionProposalList
-          proposals={proposals ?? []}
-          onApprove={handleApprove}
-          onReject={handleReject}
-          onEdit={handleEditProposal}
-          onRefresh={() => refetch()}
-        />
-      </div>
-
-      {/* Empty state */}
-      {!decisionsLoading && !decisionsError && decisions && decisions.length === 0 && (
-        <div className="text-center py-12 text-muted-foreground">
-          Пока нет решений
-        </div>
-      )}
-
-      {/* Grid */}
-      {!decisionsLoading && !decisionsError && decisions && decisions.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {decisions.map((decision) => (
-            <DecisionCard
-              key={decision.id}
-              decision={decision}
-              onEdit={(d) => {
-                setEditingId(d.id)
-                setShowForm(true)
-              }}
-              onDelete={handleDelete}
-            />
-          ))}
-        </div>
-      )}
-
-      {/* Form Modal */}
-      <Dialog open={showForm} onOpenChange={(open) => {
-        if (!open) {
-          setShowForm(false)
-          setEditingId(null)
+  const formInitialData: DecisionCreate | DecisionUpdate | undefined =
+    editingProposal
+      ? {
+          formulation: editingProposal.formulation,
+          rationale: editingProposal.rationale,
+          premise_ids: editingProposal.premise_ids,
+          goal_ids: editingProposal.goal_ids,
         }
-      }}>
-        <DialogContent className="max-w-lg">
+      : editingDecision
+        ? {
+            formulation: editingDecision.formulation,
+            rationale: editingDecision.rationale,
+            context: editingDecision.context,
+            deadline: editingDecision.deadline,
+            state: editingDecision.state,
+            premise_ids: editingDecision.premise_ids,
+            goal_ids: editingDecision.goal_ids,
+          }
+        : undefined
+
+  const dialogTitle = editingProposal
+    ? "Править предложение"
+    : editingId
+      ? "Редактировать решение"
+      : "Добавить решение"
+
+  const dialogDescription = editingProposal
+    ? "Поля подставлены из предложения системы. Сохранение утвердит предложение как решение; контекст, дедлайн и состояние можно задать после утверждения."
+    : editingId
+      ? "Измените поля решения и сохраните."
+      : "Заполните поля решения. Обязательна формулировка."
+
+  return (
+    <div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Link
+            to={`/projects/${projectId}`}
+            aria-label="Назад к проекту"
+            className={buttonVariants({ variant: "ghost", size: "icon" })}
+          >
+            <ArrowLeft aria-hidden="true" />
+          </Link>
+          <div className="flex items-baseline gap-2">
+            <h1 className="text-display">
+              Решения{project ? ` — ${project.name}` : ""}
+            </h1>
+            {!decisionsPending && !decisionsError ? (
+              <span
+                className="text-body tabular-nums text-muted-foreground"
+                aria-label={`Всего решений: ${count}`}
+              >
+                {count}
+              </span>
+            ) : null}
+          </div>
+        </div>
+        {allowWrite ? (
+          <Button onClick={openCreate}>
+            <Plus aria-hidden="true" /> Добавить решение
+          </Button>
+        ) : null}
+      </div>
+
+      <div className="space-y-6">
+        {/* Утверждённые решения — реестр карточками */}
+        {decisionsPending ? (
+          <CardSkeleton count={6} />
+        ) : decisionsError ? (
+          <RegistryError
+            error={decisionsErrorObj}
+            fallbackTitle="Не удалось загрузить решения"
+            onRetry={() => {
+              void refetchDecisions()
+            }}
+          />
+        ) : count === 0 ? (
+          <EmptyState
+            icon={<Scale />}
+            title="Решений пока нет"
+            hint="Добавьте решение вручную или утвердите предложение системы в блоке ниже."
+            action={
+              allowWrite ? (
+                <Button onClick={openCreate}>Добавить решение</Button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {rows.map((decision) => (
+              <DecisionCard
+                key={decision.id}
+                decision={decision}
+                canWrite={allowWrite}
+                onEdit={openEditDecision}
+                onDelete={() => {
+                  setDeleteTarget(decision)
+                }}
+                deleting={
+                  deleteMutation.isPending &&
+                  deleteMutation.variables === decision.id
+                }
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Предложено системой — отдельный блок, не смешивается с утверждёнными */}
+        {proposalsError ? (
+          <RegistryError
+            error={proposalsErrorObj}
+            fallbackTitle="Не удалось загрузить предложения системы"
+            onRetry={() => {
+              void refetchProposals()
+            }}
+          />
+        ) : proposalsPending ? (
+          <CardSkeleton count={2} />
+        ) : (
+          <DecisionProposalList
+            proposals={proposals ?? []}
+            premiseNames={premiseNameMap}
+            goalNames={goalNameMap}
+            canWrite={allowWrite}
+            onApprove={(data) => {
+              void handleApprove(data)
+            }}
+            onReject={handleReject}
+            onEdit={openEditProposal}
+            onRefresh={() => {
+              void refetchProposals()
+            }}
+            rejectedIds={rejectedIds}
+            approving={approveMutation.isPending}
+            refreshing={proposalsFetching}
+          />
+        )}
+      </div>
+
+      <Dialog
+        open={showForm}
+        onOpenChange={(open) => {
+          if (open) return
+          if (saving) return
+          closeForm()
+        }}
+      >
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>
-              {editingId ? "Редактировать решение" : "Добавить решение"}
-            </DialogTitle>
+            <DialogTitle>{dialogTitle}</DialogTitle>
+            <DialogDescription>{dialogDescription}</DialogDescription>
           </DialogHeader>
           <DecisionForm
             projectId={projectId!}
-            initialData={editingId ? (decisions?.find((d) => d.id === editingId)) as DecisionUpdate : undefined}
-            onSubmit={handleCreate}
-            onCancel={() => {
-              setShowForm(false)
-              setEditingId(null)
-            }}
-            submitLabel="Сохранить"
+            initialData={formInitialData}
+            proposalMode={editingProposal !== null}
+            onSubmit={handleSubmit}
+            onCancel={closeForm}
+            submitLabel={editingProposal ? "Утвердить решение" : "Сохранить"}
+            submitting={saving}
+            serverError={formError}
+            fieldErrors={fieldErrors}
           />
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title={
+          deleteTarget
+            ? `Удалить решение „${deleteTarget.formulation}“?`
+            : "Удалить решение?"
+        }
+        description="Решение и его связи исчезнут из реестра; вернуть их будет нельзя."
+        pending={deleteMutation.isPending}
+        onConfirm={() => {
+          void confirmDelete()
+        }}
+        onCancel={() => {
+          if (!deleteMutation.isPending) setDeleteTarget(null)
+        }}
+      />
     </div>
   )
 }

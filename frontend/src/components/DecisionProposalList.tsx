@@ -1,21 +1,19 @@
-import { useState } from "react"
-import { RefreshCw, Check, Pencil, X } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Check, Pencil, RefreshCw, Sparkles, X } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { StatusBadge } from "@/components/StatusBadge"
 import {
   type DecisionProposal,
   type DecisionProposalApprove,
 } from "@/api/decisionApi"
 
 const RULE_LABELS: Record<string, string> = {
-  goal_без_решения: "Goal без решения",
+  goal_без_решения: "Цель без решения",
   срок_из_вводных: "Срок из вводных",
 }
 
-const RULE_BADGE: Record<string, "default" | "secondary" | "outline"> = {
-  goal_без_решения: "default",
-  срок_из_вводных: "secondary",
-}
+const EMPTY_NAMES: ReadonlyMap<string, string> = new Map()
 
 interface DecisionProposalListProps {
   proposals: DecisionProposal[]
@@ -23,6 +21,18 @@ interface DecisionProposalListProps {
   onReject: (proposalId: string) => void
   onEdit: (proposal: DecisionProposal) => void
   onRefresh: () => void
+  /** Имена вводных по ID — для доказательства «на что опирается предложение». */
+  premiseNames?: ReadonlyMap<string, string>
+  /** Формулировки целей по ID — для доказательства предложения. */
+  goalNames?: ReadonlyMap<string, string>
+  /** Локально отклонённые предложения: остаются в списке приглушёнными, решение не создаётся. */
+  rejectedIds?: string[]
+  /** Ролевой гейт: OBSERVER не видит действий утверждения/правки/отклонения. */
+  canWrite?: boolean
+  /** Идёт утверждение — блокируем повторные действия. */
+  approving?: boolean
+  /** Идёт обновление списка предложений. */
+  refreshing?: boolean
 }
 
 export function DecisionProposalList({
@@ -31,110 +41,191 @@ export function DecisionProposalList({
   onReject,
   onEdit,
   onRefresh,
+  premiseNames = EMPTY_NAMES,
+  goalNames = EMPTY_NAMES,
+  rejectedIds = [],
+  canWrite = true,
+  approving = false,
+  refreshing = false,
 }: DecisionProposalListProps) {
-  const [editingId, setEditingId] = useState<string | null>(null)
-
-  if (proposals.length === 0) {
-    return (
-      <div className="text-center py-8 text-muted-foreground">
-        Нет предложений
-      </div>
-    )
-  }
+  const active = proposals.filter((proposal) => !rejectedIds.includes(proposal.id))
+  const rejected = proposals.filter((proposal) => rejectedIds.includes(proposal.id))
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h3 className="text-lg font-semibold">Предложенные решения</h3>
-        <Button variant="outline" size="sm" onClick={onRefresh}>
-          <RefreshCw className="h-4 w-4 mr-1" /> Обновить
+    <Card>
+      <CardHeader className="flex flex-row items-start justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-heading">Предложено системой</h2>
+            <Badge variant="outline">{active.length}</Badge>
+          </div>
+          <p className="text-caption text-muted-foreground">
+            Предложения не являются утверждёнными решениями: утвердить, поправить
+            или отклонить решает ГИП.
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onRefresh}
+          disabled={refreshing}
+        >
+          <RefreshCw aria-hidden="true" />
+          {refreshing ? "Обновляю…" : "Обновить"}
         </Button>
-      </div>
+      </CardHeader>
 
-      <div className="space-y-3">
-        {proposals.map((proposal) => {
-          const { id, formulation, rationale, rule, premise_ids, goal_ids } = proposal
-          const isEditing = editingId === id
+      <CardContent className="space-y-3">
+        {active.length === 0 && rejected.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Предложений нет — система не нашла целей или вводных, по которым
+            можно предложить решение.
+          </p>
+        ) : null}
 
-          return (
-            <div
-              key={id}
-              className="border rounded-lg p-4 space-y-3"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex-1 space-y-2">
-                  <div className="flex items-center gap-2">
-                    <Badge variant={RULE_BADGE[rule] ?? "secondary"}>
-                      {RULE_LABELS[rule] ?? rule}
-                    </Badge>
-                    <Badge variant="outline">Вводных: {premise_ids.length}</Badge>
-                    <Badge variant="outline">Целей: {goal_ids.length}</Badge>
-                  </div>
+        {active.length > 0 ? (
+          <ul className="space-y-3">
+            {active.map((proposal) => {
+              const { id, formulation, rationale, rule, premise_ids, goal_ids } =
+                proposal
+              const ruleLabel = RULE_LABELS[rule] ?? rule
 
-                  <p className="font-medium">{formulation}</p>
-
-                  {rationale && (
-                    <p className="text-sm text-muted-foreground">{rationale}</p>
-                  )}
-                </div>
-              </div>
-
-              {isEditing ? (
-                <div className="pt-2 border-t">
-                  <p className="text-sm text-muted-foreground mb-2">
-                    Режим редактирования — откройте DecisionForm для правок
-                  </p>
-                  <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      onClick={() => onEdit(proposal)}
-                    >
-                      <Pencil className="h-4 w-4 mr-1" /> Открыть форму
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setEditingId(null)}
-                    >
-                      Отмена
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex gap-2 pt-1">
-                  <Button
-                    size="sm"
-                    onClick={() =>
-                      onApprove({
-                        formulation,
-                        rationale: rationale || null,
-                        premise_ids,
-                        goal_ids,
-                      })
-                    }
+              return (
+                <li key={id}>
+                  <article
+                    aria-label={`Предложение системы: ${formulation}`}
+                    className="space-y-3 rounded-lg border border-line bg-surface p-4"
                   >
-                    <Check className="h-4 w-4 mr-1" /> Утвердить
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setEditingId(id)}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusBadge
+                        tone="review"
+                        icon={<Sparkles />}
+                        label="Предложено системой"
+                      />
+                      <Badge variant="outline">{ruleLabel}</Badge>
+                    </div>
+
+                    <h3 className="text-base font-medium">{formulation}</h3>
+
+                    {/* muted на sunken даёт 4,27:1 — ниже 4,5:1 (ТЗ §8.1.1). */}
+                    <div className="space-y-1.5 rounded-md bg-surface-sunken px-3 py-2 text-caption text-foreground">
+                      <p className="font-medium text-foreground">
+                        Основание предложения
+                      </p>
+                      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                        <dt>Правило</dt>
+                        <dd>{ruleLabel}</dd>
+                        <dt>Обоснование</dt>
+                        {/* muted на sunken ниже 4,5:1 — текст остаётся foreground. */}
+                        <dd>{rationale || "нет данных"}</dd>
+                        <dt>Вводные</dt>
+                        <dd>
+                          {premise_ids.length > 0
+                            ? premise_ids
+                                .map(
+                                  (pid) =>
+                                    premiseNames.get(pid) ?? "Вводная (нет в списке)",
+                                )
+                                .join(", ")
+                            : "нет данных"}
+                        </dd>
+                        <dt>Цели</dt>
+                        <dd>
+                          {goal_ids.length > 0
+                            ? goal_ids
+                                .map(
+                                  (gid) =>
+                                    goalNames.get(gid) ?? "Цель (нет в списке)",
+                                )
+                                .join(", ")
+                            : "нет данных"}
+                        </dd>
+                      </dl>
+                    </div>
+
+                    {canWrite ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          size="sm"
+                          disabled={approving}
+                          onClick={() =>
+                            onApprove({
+                              formulation,
+                              rationale: rationale || null,
+                              premise_ids,
+                              goal_ids,
+                            })
+                          }
+                        >
+                          <Check aria-hidden="true" />
+                          {approving ? "Утверждаю…" : "Утвердить"}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={approving}
+                          onClick={() => onEdit(proposal)}
+                        >
+                          <Pencil aria-hidden="true" /> Править
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={approving}
+                          onClick={() => onReject(id)}
+                        >
+                          <X aria-hidden="true" /> Отклонить
+                        </Button>
+                      </div>
+                    ) : null}
+                  </article>
+                </li>
+              )
+            })}
+          </ul>
+        ) : null}
+
+        {rejected.length > 0 ? (
+          <section
+            aria-label="Отклонённые предложения"
+            className="space-y-2"
+          >
+            <h3 className="text-caption font-medium text-muted-foreground">
+              Отклонено вами ({rejected.length}) — решение не создано, запись
+              остаётся в списке
+            </h3>
+            <ul className="space-y-2">
+              {rejected.map((proposal) => (
+                <li key={proposal.id}>
+                  <article
+                    aria-label={`Отклонённое предложение: ${proposal.formulation}`}
+                    className="space-y-1 rounded-lg border border-line bg-surface-sunken px-4 py-3"
                   >
-                    <Pencil className="h-4 w-4 mr-1" /> С правками
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onReject(id)}
-                  >
-                    <X className="h-4 w-4 mr-1" /> Отклонить
-                  </Button>
-                </div>
-              )}
-            </div>
-          )
-        })}
-      </div>
-    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusBadge
+                        tone="closed"
+                        icon={<X />}
+                        label="Отклонено"
+                      />
+                      <span className="text-caption text-status-closed-on">
+                        {RULE_LABELS[proposal.rule] ?? proposal.rule}
+                      </span>
+                    </div>
+                    <p className="text-sm text-status-closed-on">
+                      {proposal.formulation}
+                    </p>
+                    <p className="text-caption text-status-closed-on">
+                      Отклонено вами: решение из предложения не будет создано.
+                      Отметка действует до обновления данных страницы —
+                      сервер отклонение не сохраняет.
+                    </p>
+                  </article>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+      </CardContent>
+    </Card>
   )
 }

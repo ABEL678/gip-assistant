@@ -1,13 +1,25 @@
-import { useState, useEffect } from "react"
+import type { ReactElement } from "react"
+import { useForm, useWatch } from "react-hook-form"
+import { zodResolver } from "@hookform/resolvers/zod"
+import { z } from "zod"
 import {
   type DecisionCreate,
   type DecisionUpdate,
   type DecisionState,
   DECISION_STATE_LABELS,
 } from "@/api/decisionApi"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Label } from "@/components/ui/label"
-import { Textarea } from "@/components/ui/textarea"
+import {
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+  useFormField,
+} from "@/components/ui/form"
+import { Input } from "@/components/ui/input"
 import {
   Select,
   SelectContent,
@@ -15,14 +27,100 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
+
+/** Состояния решения в порядке отображения. */
+const DECISION_STATE_VALUES = [
+  "plan",
+  "in_progress",
+  "accepted",
+  "cancelled",
+  "replaced",
+] as const satisfies readonly DecisionState[]
+
+/**
+ * Схема формы решения (Спека §4.3): обязательна формулировка, длина — по DTO
+ * `DecisionCreate`/`DecisionUpdate` (API.md: 1–500 символов); остальные поля
+ * без серверных ограничений длины.
+ */
+const decisionFormSchema = z.object({
+  formulation: z
+    .string()
+    .trim()
+    .min(1, "Укажите формулировку решения")
+    .max(500, "Формулировка не длиннее 500 символов"),
+  rationale: z.string(),
+  context: z.string(),
+  deadline: z.string(),
+  state: z.enum(DECISION_STATE_VALUES),
+})
+
+type DecisionFormValues = z.infer<typeof decisionFormSchema>
+
+/** Начальные значения формы: create — пустая форма, edit — из `initialData`. */
+function decisionFormDefaults(
+  initialData?: DecisionCreate | DecisionUpdate,
+): DecisionFormValues {
+  return {
+    formulation: initialData?.formulation ?? "",
+    rationale: initialData?.rationale ?? "",
+    context: initialData?.context ?? "",
+    deadline: initialData?.deadline ?? "",
+    state: initialData?.state ?? "plan",
+  }
+}
+
+/** Поля тела POST/PATCH решения — для маппинга 422 `detail[]` по именам (Спека §4.3). */
+export type DecisionFormField =
+  | "formulation"
+  | "rationale"
+  | "context"
+  | "deadline"
+  | "state"
 
 interface DecisionFormProps {
   initialData?: DecisionCreate | DecisionUpdate
   projectId: string
-  onSubmit: (data: DecisionCreate | DecisionUpdate) => void
+  onSubmit: (data: DecisionCreate | DecisionUpdate) => void | Promise<void>
   onCancel: () => void
   submitLabel?: string
+  /**
+   * Правка предложения системы: утверждение идёт через `from-proposal`, в
+   * теле которого нет `context`, `deadline`, `state` — поля не показываются,
+   * чтобы не терять введённое молча (Спека §4.3, ТЗ §5.3).
+   */
+  proposalMode?: boolean
+  /** Идёт сохранение — блокируем двойной сабмит. */
+  submitting?: boolean
+  /** Ошибка уровня запроса (сеть/5xx/доменное правило). */
+  serverError?: string | null
+  /** Ошибки полей от сервера (422), ключ — имя поля API. */
+  fieldErrors?: Partial<Record<DecisionFormField, string>>
+}
+
+/**
+ * Контрол поля: `aria-invalid`/`aria-describedby` учитывают и ошибку zod
+ * (RHF), и ошибку поля от сервера (422) — как в ручных формах до RHF.
+ */
+function FieldControl({
+  serverError,
+  children,
+}: {
+  serverError?: string
+  children: ReactElement
+}) {
+  const { error, formDescriptionId, formMessageId } = useFormField()
+  const hasError = Boolean(error) || Boolean(serverError)
+  return (
+    <FormControl
+      aria-invalid={hasError}
+      aria-describedby={
+        hasError ? `${formDescriptionId} ${formMessageId}` : formDescriptionId
+      }
+    >
+      {children}
+    </FormControl>
+  )
 }
 
 export function DecisionForm({
@@ -31,114 +129,157 @@ export function DecisionForm({
   onSubmit,
   onCancel,
   submitLabel = "Сохранить",
+  proposalMode = false,
+  submitting = false,
+  serverError = null,
+  fieldErrors = {},
 }: DecisionFormProps) {
-  const [formulation, setFormulation] = useState(
-    initialData?.formulation ?? "",
-  )
-  const [rationale, setRationale] = useState(
-    initialData?.rationale ?? "",
-  )
-  const [context, setContext] = useState(
-    initialData?.context ?? "",
-  )
-  const [deadline, setDeadline] = useState(
-    initialData?.deadline ?? "",
-  )
-  const [state, setState] = useState<DecisionState>(
-    (initialData?.state as DecisionState) ?? "plan",
-  )
+  const form = useForm<DecisionFormValues>({
+    resolver: zodResolver(decisionFormSchema),
+    // Форма живёт внутри содержимого Dialog и монтируется заново на каждое
+    // открытие — синхронизация значений эффектом не нужна.
+    defaultValues: decisionFormDefaults(initialData),
+  })
+  const busy = submitting || form.formState.isSubmitting
+  const formulation = useWatch({ control: form.control, name: "formulation" })
 
-  useEffect(() => {
-    if (initialData) {
-      setFormulation(initialData.formulation ?? "")
-      setRationale(initialData.rationale ?? "")
-      setContext(initialData.context ?? "")
-      setDeadline(initialData.deadline ?? "")
-      setState((initialData.state as DecisionState) ?? "plan")
-    }
-  }, [initialData])
+  const handleSubmit = async (values: DecisionFormValues) => {
+    if (submitting) return
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!formulation.trim()) return
-
-    onSubmit({
-      formulation: formulation.trim(),
-      rationale: rationale || null,
-      context: context || null,
-      deadline: deadline || null,
-      state,
+    await onSubmit({
+      formulation: values.formulation.trim(),
+      rationale: values.rationale || null,
+      context: values.context || null,
+      deadline: values.deadline || null,
+      state: values.state,
     })
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <div className="space-y-2">
-        <Label htmlFor="formulation">Формулировка *</Label>
-        <Textarea
-          id="formulation"
-          value={formulation}
-          onChange={(e) => setFormulation(e.target.value)}
-          placeholder="Краткая формулировка решения"
-          required
-          className="min-h-[100px]"
+    <Form {...form}>
+      <form
+        onSubmit={form.handleSubmit(handleSubmit)}
+        noValidate
+        className="space-y-4"
+      >
+        {serverError ? (
+          <Alert variant="destructive">
+            <AlertDescription>{serverError}</AlertDescription>
+          </Alert>
+        ) : null}
+
+        <FormField
+          control={form.control}
+          name="formulation"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Формулировка (обязательно)</FormLabel>
+              <FieldControl serverError={fieldErrors.formulation}>
+                <Textarea
+                  placeholder="Краткая формулировка решения"
+                  required
+                  className="min-h-[100px]"
+                  {...field}
+                />
+              </FieldControl>
+              <FormMessage>{fieldErrors.formulation}</FormMessage>
+            </FormItem>
+          )}
         />
-      </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="rationale">Обоснование</Label>
-        <Textarea
-          id="rationale"
-          value={rationale}
-          onChange={(e) => setRationale(e.target.value)}
-          placeholder="Почему это решение верно?"
-          className="min-h-[80px]"
+        <FormField
+          control={form.control}
+          name="rationale"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Обоснование</FormLabel>
+              <FieldControl serverError={fieldErrors.rationale}>
+                <Textarea
+                  placeholder="Почему это решение верно?"
+                  className="min-h-[80px]"
+                  {...field}
+                />
+              </FieldControl>
+              <FormMessage>{fieldErrors.rationale}</FormMessage>
+            </FormItem>
+          )}
         />
-      </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="context">Контекст</Label>
-        <Textarea
-          id="context"
-          value={context}
-          onChange={(e) => setContext(e.target.value)}
-          placeholder="Дополнительный контекст"
-          className="min-h-[60px]"
-        />
-      </div>
+        {proposalMode ? null : (
+          <>
+            <FormField
+              control={form.control}
+              name="context"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Контекст</FormLabel>
+                  <FieldControl serverError={fieldErrors.context}>
+                    <Textarea
+                      placeholder="Дополнительный контекст"
+                      className="min-h-[60px]"
+                      {...field}
+                    />
+                  </FieldControl>
+                  <FormMessage>{fieldErrors.context}</FormMessage>
+                </FormItem>
+              )}
+            />
 
-      <div className="space-y-2">
-        <Label htmlFor="deadline">Дедлайн</Label>
-        <Input
-          id="deadline"
-          type="date"
-          value={deadline}
-          onChange={(e) => setDeadline(e.target.value)}
-        />
-      </div>
+            <FormField
+              control={form.control}
+              name="deadline"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Дедлайн</FormLabel>
+                  <FieldControl serverError={fieldErrors.deadline}>
+                    <Input type="date" {...field} />
+                  </FieldControl>
+                  <FormMessage>{fieldErrors.deadline}</FormMessage>
+                </FormItem>
+              )}
+            />
 
-      <div className="space-y-2">
-        <Label htmlFor="state">Состояние</Label>
-        <Select value={state} onValueChange={(v) => setState(v as DecisionState)}>
-          <SelectTrigger>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {Object.entries(DECISION_STATE_LABELS).map(([value, label]) => (
-              <SelectItem key={value} value={value}>{label}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+            <FormField
+              control={form.control}
+              name="state"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Состояние</FormLabel>
+                  <Select value={field.value} onValueChange={field.onChange}>
+                    <FieldControl serverError={fieldErrors.state}>
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                    </FieldControl>
+                    <SelectContent>
+                      {DECISION_STATE_VALUES.map((value: DecisionState) => (
+                        <SelectItem key={value} value={value}>
+                          {DECISION_STATE_LABELS[value]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <FormMessage>{fieldErrors.state}</FormMessage>
+                </FormItem>
+              )}
+            />
+          </>
+        )}
 
-      <div className="flex gap-2 justify-end pt-2">
-        <Button type="button" variant="outline" onClick={onCancel}>
-          Отмена
-        </Button>
-        <Button type="submit" disabled={!formulation.trim()}>
-          {submitLabel}
-        </Button>
-      </div>
-    </form>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onCancel}
+            disabled={busy}
+          >
+            Отмена
+          </Button>
+          <Button type="submit" disabled={busy || !formulation.trim()}>
+            {submitting ? "Сохранение…" : submitLabel}
+          </Button>
+        </div>
+      </form>
+    </Form>
   )
 }

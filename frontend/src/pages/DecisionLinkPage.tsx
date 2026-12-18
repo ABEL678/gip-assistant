@@ -1,16 +1,22 @@
 import { useState } from "react"
 import { useParams, Link } from "react-router-dom"
-import { ArrowLeft, Plus } from "lucide-react"
+import { ArrowLeft, Link as LinkIcon, Plus } from "lucide-react"
 import { useQuery } from "@tanstack/react-query"
 import { projectsApi } from "@/api/projectsApi"
-import { Button } from "@/components/ui/button"
-import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { CardSkeleton } from "@/components/CardSkeleton"
+import { ConfirmDialog } from "@/components/ConfirmDialog"
+import { EmptyState } from "@/components/EmptyState"
+import { RegistryError } from "@/components/RegistryError"
+import { useToast } from "@/components/ToastHost"
+import { useAuth } from "@/auth/AuthContext"
 import {
   useDecisionLinks,
   useCreateDecisionLink,
@@ -18,16 +24,45 @@ import {
 } from "@/hooks/useDecisionLinks"
 import { useDecisions } from "@/hooks/useDecisions"
 import { DecisionLinkCard } from "@/components/DecisionLinkCard"
-import { DecisionLinkForm } from "@/components/DecisionLinkForm"
-import { type DecisionLinkCreate } from "@/api/decisionLinkApi"
+import {
+  DecisionLinkForm,
+  type DecisionLinkFormField,
+} from "@/components/DecisionLinkForm"
+import {
+  type DecisionLink,
+  type DecisionLinkCreate,
+} from "@/api/decisionLinkApi"
+import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
+import { canWrite } from "@/lib/permissions"
+
+const DECISION_LINK_FORM_FIELDS: DecisionLinkFormField[] = [
+  "from_decision_id",
+  "to_decision_id",
+  "link_type",
+]
 
 export function DecisionLinkPage() {
   const { id: projectId } = useParams<{ id: string }>()
+  const toast = useToast()
+  const { user } = useAuth()
+  // OBSERVER не видит действий записи (ТЗ §5.4, §6.6, §8.6).
+  const allowWrite = canWrite(user?.role)
 
   const [showForm, setShowForm] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<DecisionLink | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<
+    Partial<Record<DecisionLinkFormField, string>>
+  >({})
+  const [saving, setSaving] = useState(false)
 
-  const { data: links, isLoading: linksLoading, isError: linksError } = useDecisionLinks(projectId!)
+  const {
+    data: links,
+    isPending: linksPending,
+    isError: linksError,
+    error: linksErrorObj,
+    refetch: refetchLinks,
+  } = useDecisionLinks(projectId!)
   const { data: decisions } = useDecisions(projectId!)
   const { data: project } = useQuery({
     queryKey: ["project", projectId],
@@ -37,18 +72,10 @@ export function DecisionLinkPage() {
   const createMutation = useCreateDecisionLink(projectId!)
   const deleteMutation = useDeleteDecisionLink(projectId!)
 
-  const handleCreate = (data: DecisionLinkCreate) => {
-    createMutation.mutate(data, {
-      onError: (err: Error) => setError(err.message),
-      onSuccess: () => setShowForm(false),
-    })
-  }
-
-  const handleDelete = (id: string) => {
-    if (window.confirm("Удалить эту связь?")) {
-      deleteMutation.mutate(id)
-    }
-  }
+  const rows = links ?? []
+  const count = rows.length
+  const decisionCount = decisions?.length ?? 0
+  const canLink = decisionCount >= 2
 
   // Build decision ID → formulation map for card display
   const decisionMap = new Map<string, string>()
@@ -56,85 +83,232 @@ export function DecisionLinkPage() {
     decisionMap.set(d.id, d.formulation)
   })
 
-  if (linksLoading) {
-    return <div className="text-muted-foreground">Загрузка...</div>
+  const errorMessage = (err: unknown): string => {
+    const apiErr = toApiError(err)
+    if (apiErr.detail) return apiErr.detail
+    if (apiErr.status === 403) return API_ERROR_MESSAGES.forbidden
+    if (apiErr.status === 404) return API_ERROR_MESSAGES.notFound
+    return API_ERROR_MESSAGES.unknown
   }
 
-  if (linksError) {
-    return (
-      <Alert variant="destructive">
-        <AlertDescription>Ошибка загрузки связей</AlertDescription>
-      </Alert>
-    )
+  const applyFormError = (err: unknown) => {
+    const apiErr = toApiError(err)
+
+    if (apiErr.status === 422) {
+      const next: Partial<Record<DecisionLinkFormField, string>> = {}
+      const unknown: string[] = []
+      for (const issue of apiErr.fields) {
+        if (
+          DECISION_LINK_FORM_FIELDS.includes(issue.field as DecisionLinkFormField)
+        ) {
+          next[issue.field as DecisionLinkFormField] =
+            issue.message || "Проверьте значение поля"
+        } else if (issue.message) {
+          unknown.push(issue.message)
+        }
+      }
+      setFieldErrors(next)
+      const message = API_ERROR_MESSAGES.validation
+      setFormError(
+        unknown.length > 0 ? `${message}: ${unknown.join("; ")}` : message,
+      )
+      toast.error("Связь не создана", message)
+      return
+    }
+
+    const message = errorMessage(err)
+    setFormError(message)
+    toast.error("Связь не создана", message)
   }
+
+  const openForm = () => {
+    setFormError(null)
+    setFieldErrors({})
+    setShowForm(true)
+  }
+
+  const closeForm = () => {
+    setShowForm(false)
+    setFormError(null)
+    setFieldErrors({})
+  }
+
+  const handleCreate = async (data: DecisionLinkCreate) => {
+    if (saving) return
+    setSaving(true)
+    setFormError(null)
+    setFieldErrors({})
+
+    try {
+      const created = await createMutation.mutateAsync(data)
+      const from = decisionMap.get(created.from_decision_id)
+      const to = decisionMap.get(created.to_decision_id)
+      toast.success(
+        "Связь создана",
+        from || to ? `«${from ?? "Решение"}» → «${to ?? "Решение"}»` : undefined,
+      )
+      closeForm()
+    } catch (err) {
+      applyFormError(err)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  // Удаление — через Dialog с именем объекта (ТЗ §7.4, Спека §4.6).
+  const confirmDelete = async () => {
+    const target = deleteTarget
+    if (!target || deleteMutation.isPending) return
+    try {
+      await deleteMutation.mutateAsync(target.id)
+      const from = decisionMap.get(target.from_decision_id)
+      const to = decisionMap.get(target.to_decision_id)
+      toast.success(
+        "Связь удалена",
+        from || to ? `«${from ?? "Решение"}» → «${to ?? "Решение"}»` : undefined,
+      )
+    } catch (err) {
+      toast.error("Связь не удалена", errorMessage(err))
+    } finally {
+      setDeleteTarget(null)
+    }
+  }
+
+  const targetFrom = deleteTarget
+    ? decisionMap.get(deleteTarget.from_decision_id)
+    : undefined
+  const targetTo = deleteTarget
+    ? decisionMap.get(deleteTarget.to_decision_id)
+    : undefined
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center gap-4">
-        <Link to={`/projects/${projectId}`}>
-          <Button variant="ghost" size="icon">
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-        </Link>
-        <div className="flex-1">
-          <h1 className="text-2xl font-bold">
-            Связи решений{project ? ` — ${project.name}` : ""}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Управление связями между решениями проекта
-          </p>
+    <div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Link
+            to={`/projects/${projectId}`}
+            aria-label="Назад к проекту"
+            className={buttonVariants({ variant: "ghost", size: "icon" })}
+          >
+            <ArrowLeft aria-hidden="true" />
+          </Link>
+          <div className="flex items-baseline gap-2">
+            <h1 className="text-display">
+              Связи решений{project ? ` — ${project.name}` : ""}
+            </h1>
+            {!linksPending && !linksError ? (
+              <span
+                className="text-body tabular-nums text-muted-foreground"
+                aria-label={`Всего связей: ${count}`}
+              >
+                {count}
+              </span>
+            ) : null}
+          </div>
         </div>
-        <Button onClick={() => setShowForm(true)}>
-          <Plus className="h-4 w-4 mr-2" /> Добавить связь
-        </Button>
+        {allowWrite && canLink ? (
+          <Button onClick={openForm}>
+            <Plus aria-hidden="true" /> Добавить связь
+          </Button>
+        ) : null}
       </div>
 
-      {error && (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
-
-      {/* Empty state */}
-      {!linksLoading && !linksError && links && links.length === 0 && (
-        <div className="text-center py-12 text-muted-foreground">
-          Пока нет связей
-        </div>
-      )}
-
-      {/* Grid */}
-      {!linksLoading && !linksError && links && links.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {links.map((link) => (
+      {linksPending ? (
+        <CardSkeleton count={6} />
+      ) : linksError ? (
+        <RegistryError
+          error={linksErrorObj}
+          fallbackTitle="Не удалось загрузить связи решений"
+          onRetry={() => {
+            void refetchLinks()
+          }}
+        />
+      ) : count === 0 ? (
+        <EmptyState
+          icon={<LinkIcon />}
+          title="Связей пока нет"
+          hint={
+            canLink
+              ? "Свяжите решения проекта — последовательно, параллельно или вложенно."
+              : "Связи создаются между двумя решениями проекта. Сначала добавьте решения — затем вернитесь сюда."
+          }
+          action={
+            allowWrite ? (
+              canLink ? (
+                <Button onClick={openForm}>Добавить связь</Button>
+              ) : (
+                <Link
+                  to={`/projects/${projectId}/decisions`}
+                  className={buttonVariants({ variant: "outline" })}
+                >
+                  К решениям
+                </Link>
+              )
+            ) : undefined
+          }
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {rows.map((link) => (
             <DecisionLinkCard
               key={link.id}
               link={link}
               fromFormulation={decisionMap.get(link.from_decision_id)}
               toFormulation={decisionMap.get(link.to_decision_id)}
-              onDelete={handleDelete}
+              canWrite={allowWrite}
+              onDelete={() => {
+                setDeleteTarget(link)
+              }}
+              deleting={
+                deleteMutation.isPending && deleteMutation.variables === link.id
+              }
             />
           ))}
         </div>
       )}
 
-      {/* Form Modal */}
-      <Dialog open={showForm} onOpenChange={(open) => {
-        if (!open) {
-          setShowForm(false)
-        }
-      }}>
-        <DialogContent className="max-w-lg">
+      <Dialog
+        open={showForm}
+        onOpenChange={(open) => {
+          if (open) return
+          if (saving) return
+          closeForm()
+        }}
+      >
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Добавить связь</DialogTitle>
+            <DialogDescription>
+              Выберите два разных решения и тип связи между ними.
+            </DialogDescription>
           </DialogHeader>
           <DecisionLinkForm
             decisions={decisions ?? []}
             onSubmit={handleCreate}
-            onCancel={() => setShowForm(false)}
+            onCancel={closeForm}
+            submitting={saving}
+            serverError={formError}
+            fieldErrors={fieldErrors}
           />
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title={
+          targetFrom || targetTo
+            ? `Удалить связь „${targetFrom ?? "Решение"}“ → „${targetTo ?? "Решение"}“?`
+            : "Удалить связь?"
+        }
+        description="Связь исчезнет из списка связей решений. Действие необратимо."
+        pending={deleteMutation.isPending}
+        onConfirm={() => {
+          void confirmDelete()
+        }}
+        onCancel={() => {
+          if (!deleteMutation.isPending) setDeleteTarget(null)
+        }}
+      />
     </div>
   )
 }

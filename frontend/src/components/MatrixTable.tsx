@@ -1,5 +1,7 @@
 import { useMemo } from "react"
+import { Grid3x3 } from "lucide-react"
 import type { CrossTask } from "@/api/matrixApi"
+import { EmptyState } from "@/components/EmptyState"
 import { MatrixCell } from "./MatrixCell"
 
 interface MatrixTableProps {
@@ -33,25 +35,34 @@ export function MatrixTable({ crossTasks, onCellClick }: MatrixTableProps) {
 
   if (sections.length === 0) {
     return (
-      <div className="text-muted-foreground py-8 text-center">
-        Матрица пуста. Импортируйте задачи с заполненными полями «Раздел (от кого)»
-        и «Получатель (кому)», затем нажмите «Сгенерировать матрицу».
-      </div>
+      <EmptyState
+        icon={<Grid3x3 />}
+        title="Матрица пуста"
+        hint="Импортируйте задачи с заполненными полями «Раздел (от кого)» и «Получатель (кому)», затем нажмите «Сгенерировать матрицу»."
+      />
     )
   }
 
   return (
     <div className="overflow-x-auto">
       <table className="border-collapse">
+        <caption className="sr-only">
+          Матрица смежников: {sections.length} разделов,{" "}
+          {crossTasks.length} пар с задачами
+        </caption>
         <thead>
           <tr>
-            <th className="sticky left-0 bg-background z-10 p-2 border-r border-b text-xs font-medium text-muted-foreground min-w-[80px] text-left">
+            <th
+              scope="col"
+              className="sticky left-0 z-10 min-w-[80px] border-r border-b bg-background p-2 text-left text-caption font-medium text-muted-foreground"
+            >
               от кого ↓ / кому →
             </th>
             {sections.map((to) => (
               <th
                 key={to}
-                className="p-2 border-r border-b text-xs font-semibold min-w-[80px] text-center bg-muted/30"
+                scope="col"
+                className="min-w-[80px] border-r border-b bg-muted/30 p-2 text-center text-caption font-semibold"
               >
                 {to}
               </th>
@@ -61,7 +72,10 @@ export function MatrixTable({ crossTasks, onCellClick }: MatrixTableProps) {
         <tbody>
           {sections.map((from) => (
             <tr key={from}>
-              <th className="sticky left-0 bg-muted/30 z-10 p-2 border-r border-b text-xs font-semibold text-left min-w-[80px]">
+              <th
+                scope="row"
+                className="sticky left-0 z-10 min-w-[80px] border-r border-b bg-muted/30 p-2 text-left text-caption font-semibold"
+              >
                 {from}
               </th>
               {sections.map((to) => {
@@ -71,13 +85,17 @@ export function MatrixTable({ crossTasks, onCellClick }: MatrixTableProps) {
                   return (
                     <td
                       key={to}
-                      className="border-r border-b bg-muted/50 w-20"
-                      title="Диагональ"
-                    />
+                      className="w-20 border-r border-b bg-muted/50"
+                      title="Диагональ — направление совпадает"
+                    >
+                      <span className="sr-only">
+                        {from} → {to}: направление совпадает
+                      </span>
+                    </td>
                   )
                 }
                 return (
-                  <td key={to} className="p-0 w-20">
+                  <td key={to} className="w-20 p-0">
                     <MatrixCell
                       crossTask={ct}
                       fromSection={from}

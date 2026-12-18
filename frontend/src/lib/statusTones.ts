@@ -8,6 +8,7 @@
 import type { ActionState } from "@/api/actionApi"
 import type { DecisionState } from "@/api/decisionApi"
 import type { LifecycleStatus } from "@/api/documentEnums"
+import type { CrossTaskStatus } from "@/api/matrixApi"
 import type { GoalState, VerificationStatus } from "@/api/goalApi"
 import type {
   DocumentStatusCode,
@@ -42,6 +43,15 @@ export const TASK_STATUS_TONE: Record<TaskStatus, StatusTone> = {
   REWORK: "attention",
   DONE: "done",
   CANCELLED: "canceled",
+}
+
+/** Статус пары разделов в матрице смежников (подписи — в `api/matrixApi.ts`). */
+export const CROSS_TASK_STATUS_TONE: Record<CrossTaskStatus, StatusTone> = {
+  NOT_STARTED: "wait",
+  IN_PROGRESS: "progress",
+  WAITING_INFO: "review",
+  DONE: "done",
+  OVERDUE: "attention",
 }
 
 export const ACTION_STATE_TONE: Record<ActionState, StatusTone> = {

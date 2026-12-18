@@ -26,16 +26,26 @@ const FIELD_LABELS: Record<keyof ColumnMappingPayload, string> = {
 
 const SKIP_VALUE = "__skip__"
 
+/** Пример значения из первой строки данных (только для чтения). */
+function sampleValue(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—"
+  const text = typeof value === "object" ? JSON.stringify(value) : String(value)
+  return text.length > 60 ? `${text.slice(0, 60)}…` : text
+}
+
 interface ColumnMappingTableProps {
   columns: string[]
   mapping: Partial<ColumnMappingPayload>
   onChange: (mapping: Partial<ColumnMappingPayload>) => void
+  /** Первая строка данных из предпросмотра — для колонки «Пример значения». */
+  previewRow?: Record<string, unknown>
 }
 
 export function ColumnMappingTable({
   columns,
   mapping,
   onChange,
+  previewRow,
 }: ColumnMappingTableProps) {
   // Обратный маппинг: колонка → поле
   const columnToField: Record<string, keyof ColumnMappingPayload | ""> = {}
@@ -60,13 +70,26 @@ export function ColumnMappingTable({
     onChange(next)
   }
 
+  if (columns.length === 0) {
+    return (
+      <p className="text-body text-muted-foreground">
+        В выбранной строке заголовков не найдено колонок. Выберите другую строку
+        заголовков.
+      </p>
+    )
+  }
+
   return (
     <Table>
       <TableHeader>
         <TableRow>
-          <TableHead className="w-1/3">Колонка Excel</TableHead>
-          <TableHead>Поле задачи</TableHead>
-          <TableHead className="w-1/3">Пример значения</TableHead>
+          <TableHead scope="col" className="w-1/3">
+            Колонка Excel
+          </TableHead>
+          <TableHead scope="col">Поле задачи</TableHead>
+          <TableHead scope="col" className="w-1/3">
+            Пример значения
+          </TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -80,7 +103,10 @@ export function ColumnMappingTable({
                   value={currentField}
                   onValueChange={(v) => handleChange(column, v)}
                 >
-                  <SelectTrigger className="w-full">
+                  <SelectTrigger
+                    className="w-full"
+                    aria-label={`Поле задачи для колонки «${column}»`}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -93,8 +119,8 @@ export function ColumnMappingTable({
                   </SelectContent>
                 </Select>
               </TableCell>
-              <TableCell className="text-sm text-muted-foreground">
-                —
+              <TableCell className="text-second text-muted-foreground">
+                {previewRow ? sampleValue(previewRow[column]) : "—"}
               </TableCell>
             </TableRow>
           )

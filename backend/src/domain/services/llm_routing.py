@@ -58,7 +58,8 @@ class LLMRoutingDecision:
     message: str | None = None
 
 
-class LLMRoutingRefusal(ValueError):
+# Имя закреплено спекой T16 (`LLMRoutingRefusal`), поэтому N818 не применяем.
+class LLMRoutingRefusal(ValueError):  # noqa: N818
     """Отказ светофора.
 
     Наследник ValueError — совместимость с существующим ожиданием теста

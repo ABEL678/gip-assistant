@@ -63,6 +63,10 @@ from backend.src.adapters.db.repositories.implementation_plan_repo import (
 from backend.src.adapters.db.repositories.import_log_repo import (
     SqlAlchemyImportLogRepository,
 )
+from backend.src.adapters.db.repositories.llm_call_log_repo import (
+    SqlAlchemyLLMCallLogRecorder,
+    SqlAlchemyLLMCallLogRepository,
+)
 from backend.src.adapters.db.repositories.llm_settings_repository import (
     SqlAlchemyLLMSettingsRepository,
 )
@@ -161,6 +165,8 @@ __all__ = [
     "SqlAlchemyGoalRepository",
     "SqlAlchemyImportLogRepository",
     "SqlAlchemyImplementationPlanRepository",
+    "SqlAlchemyLLMCallLogRecorder",
+    "SqlAlchemyLLMCallLogRepository",
     "SqlAlchemyLLMSettingsRepository",
     "SqlAlchemyManagementDecisionRepository",
     "SqlAlchemyNormRepository",

@@ -4402,5 +4402,9 @@ API не проверялся нигде, кроме трёх точечных �
 | ✅ | `LLMCallLog` (metadata-only: 9 полей, без промптов/ответов/ключей), `LLMCallOutcome`, порты `LLMCallLogRepository`/`LLMCallLogRecorder` | `domain/entities/llm_call_log.py`, `domain/ports/llm_call_log.py` |
 | ✅ | `RuntimeLLMAdapter`: `recorder` (keyword-only, `None` — только unit-тесты), запись ok/refused/error, ошибка записи журнала не маскирует исход (warning), `health_check`/`invalidate`/`aclose` не логируются | `adapters/llm/runtime.py` |
 | ✅ | Тесты A1–A6, B8, C1–C11 | `backend/tests/test_llm_mock_provider.py`, `test_runtime_llm_adapter.py` |
-| ⏳ | Модель/таблица `llm_call_log`, миграции `mock` + таблица, репозиторий/recorder (следующий шаг) | — |
+| ✅ | Модель `LLMCallLogModel` (`llm_call_log`, 9 колонок, metadata-only, 3 индекса, FK `project_id` SET NULL), регистрация в `models/__init__` | `adapters/db/models/llm_call_log.py` |
+| ✅ | `SqlAlchemyLLMCallLogRepository` (append без merge; `list_page` сортировка `created_at DESC, id DESC`; фильтры `project_id`/`outcome`; `count`) и `SqlAlchemyLLMCallLogRecorder` (своя короткоживущая сессия + commit) | `adapters/db/repositories/llm_call_log_repo.py` |
+| ✅ | Миграции: `d7e8f9a0b1c2` (enum `llm_provider` += `mock`, откат отказывает при наличии `mock`-строк), `e8f9a0b1c2d3` (таблица `llm_call_log` + тип `llm_call_outcome`); одна голова | `backend/alembic/versions/` |
+| ✅ | Тесты D1–D8 (реальный PostgreSQL, тестовая БД): roundtrip/сортировка/фильтры, отказ и ошибка переживают `rollback`, `mock` читается, metadata-only, FK SET NULL | `backend/tests/test_llm_call_log_persist.py` |
+| ✅ | Проверка миграций на отдельной тестовой БД `test_gip_assistant_r1`: `heads` → одна голова, `upgrade head → downgrade -1 → upgrade head`, `alembic check` чисто, отказ отката enum при `mock`-настройке | см. отчёт R1 |
 | ⏳ | Сервис чтения, DTO, DI, `GET /api/admin/llm/calls` (следующий шаг) | — |

@@ -666,8 +666,11 @@ psycopg2), MCP SDK `mcp==1.30.0`, FastMCP + Streamable HTTP, `GET /healthz`
   лимиты `cpus: 0.5` / `memory: 256M`.
 - **Аудит:** журнал вызовов — JSON-строка в stdout на каждый Tool (`tool`,
   `args` с маскированием token/secret/password/authorization, `status`,
-  `duration_ms`, `request_id`); бизнес-записи — в `AgentLog` (внешней доставки
-  уведомлений нет, Telegram отложен).
+  `duration_ms`, `request_id`); статусы `ok` / `error: <Type>` /
+  `rejected: unknown_tool` — отказ несуществующего Tool на живом `/mcp`
+  логируется перехватом `GatewayFastMCP.call_tool` (R2, долг 4.3(б), ответ
+  SDK `isError=true` не меняется); бизнес-записи — в `AgentLog` (внешней
+  доставки уведомлений нет, Telegram отложен).
 
 ### 7.7. Контур спайна (шаг 5.2)
 

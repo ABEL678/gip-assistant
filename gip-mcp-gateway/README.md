@@ -181,6 +181,71 @@ asyncio.run(main())
 пишет одну JSON-строку в stdout контейнера (`tool`, `args` с маскированием
 секретов, `status`, `duration_ms`, `request_id`).
 
+## JSON-лог вызовов (и отказ неизвестного Tool)
+
+Одна строка на вызов Tool (логгер `gip_mcp_gateway`, `logging_json.log_call`):
+
+```json
+{"event": "mcp_tool_call", "tool": "read_rfi_remarks", "args": {"project_id": "…"}, "status": "ok", "duration_ms": 12.3, "request_id": "…"}
+```
+
+`status`: `ok`; `error: <Type>` (исключение Tool/backend, пишет
+`run_tool_call`); `rejected: unknown_tool` — вызов **несуществующего** Tool.
+
+Неизвестное имя SDK отклоняет ещё до `run_tool_call`
+(`ToolManager.call_tool` → `ToolError("Unknown tool: …")`). Чтобы отказ
+попадал в JSON-лог и на живом `/mcp`, `mcp_server.GatewayFastMCP.call_tool`
+пишет строку `rejected: unknown_tool` и пробрасывает исключение — ответ SDK
+не меняется (`CallToolResult.isError=true`, текст `Unknown tool: <name>`).
+Тест живого пути: `backend/tests/test_gateway_unknown_tool_log.py` (MCP-клиент
+SDK → Streamable HTTP → ASGI `/mcp`, не прямой `run_tool_call`).
+
+Безопасность лога: значения ключей `token`/`secret`/`password`/
+`authorization`/`api_key` маскируются `***` (рекурсивно), строки длиннее
+500 символов укорачиваются, имя Tool — до 200 символов; сам токен агента
+(`Authorization`) и сервисный JWT в лог не попадают.
+
+## Чек-лист ревью (новый Tool / периметр / лог)
+
+**Новый Tool** (четвёртый — только через ревью ARCHITECTURE §7.6):
+
+- [ ] имя внесено в `profiles.TOOLS`/`ALLOWED_TOOLS` и осознанно разрешено
+  профилю (`agent_rfi` или новому); `/healthz` и `mcp.list_tools()` дают ровно
+  согласованный набор (`test_gateway_healthz.py`);
+- [ ] у Tool обязательный `project_id`, он уходит в backend; доступ к проекту
+  проверяет backend по клейму `projects` сервисного токена — тело запроса
+  само по себе доступа не даёт;
+- [ ] Tool ходит только через `BackendClient` (без SQL/сети напрямую), ошибки
+  backend → `ToolError` без токена в тексте; маппинг payload — 1:1
+  (`test_gateway_tools.py`);
+- [ ] вызов идёт через `run_tool_call` → одна JSON-строка лога на вызов; отказ
+  профиля не доходит до backend (`test_gateway_scope.py`).
+
+**Периметр проекта (R2):**
+
+- [ ] сервисный токен выпущен с `--projects <uuid,…>` (клейм `projects`), а
+  `GATEWAY_SERVICE_TOKEN` в `.env` gateway обновлён; токен без клейма
+  получает 403 (fail-closed);
+- [ ] каждый роут `/api/agent-gateway/*` вызывает `ensure_gateway_project`
+  **до** сервиса/БД; `GET`/`POST /api/agent-gateway/agent-log` требуют
+  `project_id` (422 без него);
+- [ ] тест «токен без нужного проекта → 403 без записи в `agent_logs`»
+  зелёный (`backend/tests/test_agent_gateway_routes.py`), клейм/CLI —
+  `test_gateway_token_projects.py`;
+- [ ] `projects` не пишется в лог; сам токен — только в env.
+
+**JSON-лог:**
+
+- [ ] на каждый вызов Tool — ровно одна строка (`event`, `tool`, `args`,
+  `status`, `duration_ms`, `request_id`);
+- [ ] статусы: `ok`, `error: <Type>`, `rejected: unknown_tool`; отказ
+  неизвестного Tool на живом `/mcp` логируется `GatewayFastMCP.call_tool`,
+  ответ SDK не подменяется;
+- [ ] секретные ключи замаскированы `***`, длинные строки/имя Tool урезаны,
+  токена агента и сервисного JWT в строке нет;
+- [ ] живой тест `test_gateway_unknown_tool_log.py` зелёный (не только прямой
+  `run_tool_call`).
+
 ## Проверка отказов
 
 ```powershell
@@ -199,5 +264,7 @@ docker compose -f docker/docker-compose.yml exec gateway id
 - внешней доставки уведомлений (Telegram) нет: `send_notification` пишет только
   `AgentLog` (решение владельца 09.12.2026);
 - планировщика и LLM внутри шлюза нет;
-- MCP-клиентского smoke-теста в CI нет: `pytest backend/tests` проверяет ядро
-  (`tools.py`) на `httpx.MockTransport`, без живого MCP-транспорта.
+- MCP-клиентского smoke внутри контейнера в CI нет; живой MCP-путь
+  (Streamable HTTP поверх ASGI, MCP-клиент SDK) проверяет
+  `backend/tests/test_gateway_unknown_tool_log.py`, ядро Tool —
+  `test_gateway_tools.py` на `httpx.MockTransport`.

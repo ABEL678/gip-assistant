@@ -23,6 +23,7 @@ _SECRET_KEY_HINTS: tuple[str, ...] = (
 )
 
 _MAX_STRING = 500
+_MAX_TOOL_NAME = 200
 
 
 def log_call(
@@ -35,7 +36,10 @@ def log_call(
     """Записать один вызов Tool одной JSON-строкой в stdout (через logging)."""
     record = {
         "event": "mcp_tool_call",
-        "tool": tool,
+        # Имя Tool приходит от клиента: неизвестное имя может быть сколь угодно
+        # длинным — в лог оно попадает укороченным (значения аргументов режет
+        # `mask_args`).
+        "tool": str(tool)[:_MAX_TOOL_NAME],
         "args": mask_args(args or {}),
         "status": status,
         "duration_ms": round(float(duration_ms), 1),

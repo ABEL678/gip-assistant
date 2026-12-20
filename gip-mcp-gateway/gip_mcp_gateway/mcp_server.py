@@ -3,6 +3,12 @@
 Слой `mcp` тонкий: обёртки зовут чистые функции из `tools.py`. Проверка
 профиля (`profiles.ensure_tool_allowed`) выполняется до вызова backend, поэтому
 запрещённый Tool не порождает HTTP-запрос и запись в журнал.
+
+Несуществующий Tool SDK отклоняет ещё до `run_tool_call`
+(`ToolManager.call_tool` → `ToolError("Unknown tool: …")`); чтобы отказ
+попадал в JSON-лог и на живом MCP-пути, `GatewayFastMCP.call_tool` пишет
+строку лога и пробрасывает исключение — ответ SDK (`CallToolResult.isError`)
+не меняется (R2, долг 4.3(б)).
 """
 
 import time
@@ -11,6 +17,7 @@ from typing import Any
 from uuid import uuid4
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 
 from gip_mcp_gateway import profiles, tools
 from gip_mcp_gateway.backend_client import BackendClient
@@ -18,6 +25,37 @@ from gip_mcp_gateway.logging_json import log_call
 from gip_mcp_gateway.settings import settings
 
 SERVER_NAME = "gip-mcp-gateway"
+_UNKNOWN_TOOL_PREFIX = "Unknown tool:"
+
+
+class GatewayFastMCP(FastMCP):
+    """FastMCP с JSON-логом отказа для несуществующего Tool.
+
+    Точка перехвата — живой путь Streamable HTTP → низкоуровневый сервер
+    SDK → `FastMCP.call_tool`. Неизвестное имя `ToolManager` отклоняет
+    `ToolError("Unknown tool: <name>")`; пишем одну JSON-строку в формате
+    `logging_json.log_call` (аргументы маскируются, секреты не логируются) и
+    пробрасываем исключение дальше: SDK сам превращает его в
+    `CallToolResult(isError=True)`, семантика ответа прежняя.
+
+    Ошибки зарегистрированных Tool сюда не относятся: их ловит
+    `run_tool_call` и тоже пишет ровно одну строку лога.
+    """
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        started = time.perf_counter()
+        try:
+            return await super().call_tool(name, arguments)
+        except ToolError as err:
+            if str(err).startswith(_UNKNOWN_TOOL_PREFIX):
+                log_call(
+                    name,
+                    arguments,
+                    "rejected: unknown_tool",
+                    _elapsed_ms(started),
+                    uuid4().hex,
+                )
+            raise
 
 
 def build_mcp_server(
@@ -33,7 +71,7 @@ def build_mcp_server(
     backend = client if client is not None else BackendClient.from_settings()
     active_profile = profile or settings.GATEWAY_AGENT_PROFILE
 
-    server = FastMCP(SERVER_NAME)
+    server = GatewayFastMCP(SERVER_NAME)
 
     @server.tool()
     async def read_rfi_remarks(

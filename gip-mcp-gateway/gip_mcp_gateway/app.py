@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+from mcp.server.fastmcp import FastMCP
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from gip_mcp_gateway import profiles
@@ -90,28 +91,46 @@ async def _lifespan(app: FastAPI):
         await backend_client.aclose()
 
 
-app = FastAPI(
-    title="gip-mcp-gateway",
-    version="0.1.0",
-    description="MCP-шлюз агентов ГИП-Ассистента (три фиксированных Tool)",
-    docs_url=None,
-    redoc_url=None,
-    openapi_url=None,
-    lifespan=_lifespan,
-)
+def create_app(
+    *,
+    agent_token: str | None = None,
+    mcp_server: FastMCP | None = None,
+) -> FastAPI:
+    """Собрать FastAPI-обёртку шлюза.
 
-app.add_middleware(
-    AgentTokenMiddleware,
-    expected_token=settings.GATEWAY_AGENT_TOKEN,
-    protected_prefix=MCP_PROTECTED_PREFIX,
-)
+    `agent_token` — явный токен агента для тестов живого `/mcp`; `None` —
+    значение из env (`settings.GATEWAY_AGENT_TOKEN`).
+    `mcp_server` — свой MCP-сервер (тесты живого `/mcp` с изолированным
+    session manager); `None` — общий `mcp` процесса.
+    """
+    expected_token = (
+        settings.GATEWAY_AGENT_TOKEN if agent_token is None else agent_token
+    )
+    server = mcp if mcp_server is None else mcp_server
+    application = FastAPI(
+        title="gip-mcp-gateway",
+        version="0.1.0",
+        description="MCP-шлюз агентов ГИП-Ассистента (три фиксированных Tool)",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=_lifespan,
+    )
+
+    application.add_middleware(
+        AgentTokenMiddleware,
+        expected_token=expected_token,
+        protected_prefix=MCP_PROTECTED_PREFIX,
+    )
+
+    @application.get(HEALTH_PATH, tags=["system"])
+    async def healthz() -> dict:
+        """Health-check контейнера: статус и фиксированный список Tool."""
+        return {"status": "ok", "tools": list(profiles.TOOLS)}
+
+    # MCP доступен по `/mcp`: под-приложение SDK содержит маршрут `/mcp`.
+    application.mount(MCP_MOUNT_PATH, server.streamable_http_app())
+    return application
 
 
-@app.get(HEALTH_PATH, tags=["system"])
-async def healthz() -> dict:
-    """Health-check контейнера: статус и фиксированный список Tool."""
-    return {"status": "ok", "tools": list(profiles.TOOLS)}
-
-
-# MCP доступен по `/mcp`: под-приложение SDK содержит маршрут `/mcp`.
-app.mount(MCP_MOUNT_PATH, mcp.streamable_http_app())
+app = create_app()

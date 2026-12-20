@@ -6,6 +6,11 @@
 Так доказывается, что JSON-строка отказа пишется именно там, куда приходит
 реальный вызов, а не только в unit-обёртке.
 
+Lifespan — штатный, приложения (`app.router.lifespan_context(app)`): он сам
+запускает/останавливает `session_manager` **переданного** сервера и закрывает
+его backend-клиент (R2, MINOR-6). Ручного `server.session_manager.run()` в
+тесте нет.
+
 Ответ не подменяется: SDK по-прежнему отдаёт `CallToolResult.isError=true`
 с текстом `Unknown tool: <name>`. Секреты из аргументов в лог не попадают.
 
@@ -22,7 +27,7 @@ import httpx
 import pytest
 from gip_mcp_gateway.app import create_app
 from gip_mcp_gateway.backend_client import BackendClient
-from gip_mcp_gateway.mcp_server import build_mcp_server
+from gip_mcp_gateway.mcp_server import backend_client, build_mcp_server, mcp
 from httpx import ASGITransport
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
@@ -57,7 +62,7 @@ def _build_live_stack():
     return app, server, backend_http
 
 
-async def _call_unknown_tool(server, app, name: str, arguments: dict):
+async def _call_unknown_tool(app, name: str, arguments: dict):
     """Живой MCP-вызов: initialize → tools/call поверх Streamable HTTP."""
     http_client = httpx.AsyncClient(
         transport=ASGITransport(app=app),
@@ -78,10 +83,10 @@ async def test_unknown_tool_over_live_mcp_path_is_logged(caplog):
     """Живой `/mcp`: неизвестный Tool → одна JSON-строка отказа, ответ прежний."""
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
     app, server, backend_http = _build_live_stack()
-    try:
-        async with server.session_manager.run():
+    async with backend_http:
+        # Штатный lifespan приложения (без ручного session_manager.run()).
+        async with app.router.lifespan_context(app):
             result = await _call_unknown_tool(
-                server,
                 app,
                 "drop_everything",
                 {
@@ -90,8 +95,6 @@ async def test_unknown_tool_over_live_mcp_path_is_logged(caplog):
                     "message": "секретное тело",
                 },
             )
-    finally:
-        await backend_http.aclose()
 
     # Семантика ответа SDK не изменена: isError + текст «Unknown tool: ...».
     assert result.isError is True
@@ -132,11 +135,9 @@ async def test_unknown_tool_long_name_is_truncated_in_log(caplog):
     укороченным (иначе одна строка лога раздувается на весь payload)."""
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
     app, server, backend_http = _build_live_stack()
-    try:
-        async with server.session_manager.run():
-            result = await _call_unknown_tool(server, app, "x" * 1000, {})
-    finally:
-        await backend_http.aclose()
+    async with backend_http:
+        async with app.router.lifespan_context(app):
+            result = await _call_unknown_tool(app, "x" * 1000, {})
 
     assert result.isError is True
     records = _gateway_log_records(caplog)
@@ -144,3 +145,30 @@ async def test_unknown_tool_long_name_is_truncated_in_log(caplog):
     payload = json.loads(records[0].getMessage())
     assert payload["tool"] == "x" * 200
     assert payload["status"] == "rejected: unknown_tool"
+
+
+@pytest.mark.asyncio
+async def test_lifespan_runs_only_the_passed_server_and_closes_its_client():
+    """MINOR-6: lifespan приложения — про переданный сервер и его клиент.
+
+    Свой (не глобальный) `session_manager` запущен на время lifespan и
+    остановлен после; закрыт backend-клиент именно этого сервера; модульные
+    `mcp`/`backend_client` процесса не запускаются и не закрываются.
+    """
+    backend = BackendClient(
+        base_url="http://127.0.0.1:9", service_token="service-token-unused"
+    )
+    server = build_mcp_server(client=backend)
+    app = create_app(agent_token=AGENT_TOKEN, mcp_server=server)
+    own_http = backend._client
+    assert own_http.is_closed is False
+    assert mcp.session_manager._task_group is None
+
+    async with app.router.lifespan_context(app):
+        assert server.session_manager._task_group is not None
+        assert mcp.session_manager._task_group is None
+        assert own_http.is_closed is False
+
+    assert server.session_manager._task_group is None
+    assert own_http.is_closed is True
+    assert backend_client._client.is_closed is False

@@ -31,6 +31,9 @@ _UNKNOWN_TOOL_PREFIX = "Unknown tool:"
 class GatewayFastMCP(FastMCP):
     """FastMCP с JSON-логом отказа для несуществующего Tool.
 
+    `backend_client` — клиент backend, принадлежащий этому серверу (его
+    закрывает lifespan приложения `app.py` вместе с `session_manager`).
+
     Точка перехвата — живой путь Streamable HTTP → низкоуровневый сервер
     SDK → `FastMCP.call_tool`. Неизвестное имя `ToolManager` отклоняет
     `ToolError("Unknown tool: <name>")`; пишем одну JSON-строку в формате
@@ -41,6 +44,8 @@ class GatewayFastMCP(FastMCP):
     Ошибки зарегистрированных Tool сюда не относятся: их ловит
     `run_tool_call` и тоже пишет ровно одну строку лога.
     """
+
+    backend_client: BackendClient | None = None
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
         started = time.perf_counter()
@@ -72,6 +77,9 @@ def build_mcp_server(
     active_profile = profile or settings.GATEWAY_AGENT_PROFILE
 
     server = GatewayFastMCP(SERVER_NAME)
+    # Клиент принадлежит серверу: `create_app(mcp_server=...)` в lifespan
+    # запускает session_manager именно этого сервера и закрывает его клиент.
+    server.backend_client = backend
 
     @server.tool()
     async def read_rfi_remarks(

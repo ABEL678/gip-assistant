@@ -9,7 +9,8 @@
 """
 
 import secrets
-from contextlib import asynccontextmanager
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -17,6 +18,7 @@ from mcp.server.fastmcp import FastMCP
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from gip_mcp_gateway import profiles
+from gip_mcp_gateway.backend_client import BackendClient
 from gip_mcp_gateway.mcp_server import backend_client, mcp
 from gip_mcp_gateway.settings import settings
 
@@ -77,18 +79,33 @@ def _authorization_header(headers: list[tuple[bytes, bytes]]) -> bytes:
     return b""
 
 
-@asynccontextmanager
-async def _lifespan(app: FastAPI):
-    """Старт/останов MCP-сессий Streamable HTTP и закрытие HTTP-клиента backend."""
-    session_manager = getattr(mcp, "session_manager", None)
-    try:
-        if session_manager is None:
-            yield
-        else:
-            async with session_manager.run():
+def _build_lifespan(
+    server: FastMCP, client: BackendClient | None
+) -> Callable[[FastAPI], AbstractAsyncContextManager]:
+    """Lifespan конкретного приложения: только его MCP-сервер и его клиент.
+
+    Замыкание на `server`/`client` из `create_app`, а не на модульные `mcp` и
+    `backend_client`: `create_app(mcp_server=…)` запускает и останавливает
+    `session_manager` **переданного** сервера и закрывает **его** backend-клиент
+    (глобальные объекты в этом случае не трогаются). `server.session_manager`
+    запускается здесь один раз; вложенное приложение SDK свой lifespan в
+    смонтированном виде не исполняет, двойного запуска нет.
+    """
+
+    @asynccontextmanager
+    async def _lifespan(app: FastAPI):
+        session_manager = getattr(server, "session_manager", None)
+        try:
+            if session_manager is None:
                 yield
-    finally:
-        await backend_client.aclose()
+            else:
+                async with session_manager.run():
+                    yield
+        finally:
+            if client is not None:
+                await client.aclose()
+
+    return _lifespan
 
 
 def create_app(
@@ -101,12 +118,20 @@ def create_app(
     `agent_token` — явный токен агента для тестов живого `/mcp`; `None` —
     значение из env (`settings.GATEWAY_AGENT_TOKEN`).
     `mcp_server` — свой MCP-сервер (тесты живого `/mcp` с изолированным
-    session manager); `None` — общий `mcp` процесса.
+    session manager); `None` — общий `mcp` процесса. Lifespan приложения
+    запускает/останавливает `session_manager` именно этого сервера и закрывает
+    его backend-клиент (`server.backend_client` из `build_mcp_server`).
     """
     expected_token = (
         settings.GATEWAY_AGENT_TOKEN if agent_token is None else agent_token
     )
     server = mcp if mcp_server is None else mcp_server
+    # Свой сервер из `build_mcp_server` несёт собственный клиент backend;
+    # у общего `mcp` процесса клиент — модульный `backend_client`.
+    if mcp_server is None:
+        client: BackendClient | None = backend_client
+    else:
+        client = getattr(mcp_server, "backend_client", None)
     application = FastAPI(
         title="gip-mcp-gateway",
         version="0.1.0",
@@ -114,7 +139,7 @@ def create_app(
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
-        lifespan=_lifespan,
+        lifespan=_build_lifespan(server, client),
     )
 
     application.add_middleware(

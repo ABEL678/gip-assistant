@@ -183,7 +183,8 @@ asyncio.run(main())
 
 ## JSON-лог вызовов (и отказ неизвестного Tool)
 
-Одна строка на вызов Tool (логгер `gip_mcp_gateway`, `logging_json.log_call`):
+Одна строка на вызов Tool, **дошедший до тела Tool** (известный Tool после
+валидации аргументов) — логгер `gip_mcp_gateway`, `logging_json.log_call`:
 
 ```json
 {"event": "mcp_tool_call", "tool": "read_rfi_remarks", "args": {"project_id": "…"}, "status": "ok", "duration_ms": 12.3, "request_id": "…"}
@@ -191,6 +192,15 @@ asyncio.run(main())
 
 `status`: `ok`; `error: <Type>` (исключение Tool/backend, пишет
 `run_tool_call`); `rejected: unknown_tool` — вызов **несуществующего** Tool.
+
+**Остаточное ограничение (не регрессия R2):** если зарегистрированный Tool
+вызван с нарушением схемы аргументов (например, `send_notification` без
+обязательного `project_id`), ошибку бросает валидация FastMCP
+(`Tool.run`/`call_fn_with_arg_validation`) **до** входа в функцию Tool —
+`run_tool_call` не выполняется, и строки `mcp_tool_call` в логе нет. Ответ SDK
+при этом прежний (`isError=true`, текст ошибки валидации). Логирование таких
+отказов — отдельная задача (вне R2); здесь документация приведена к
+фактическому поведению.
 
 Неизвестное имя SDK отклоняет ещё до `run_tool_call`
 (`ToolManager.call_tool` → `ToolError("Unknown tool: …")`). Чтобы отказ
@@ -203,7 +213,11 @@ SDK → Streamable HTTP → ASGI `/mcp`, не прямой `run_tool_call`).
 Безопасность лога: значения ключей `token`/`secret`/`password`/
 `authorization`/`api_key` маскируются `***` (рекурсивно), строки длиннее
 500 символов укорачиваются, имя Tool — до 200 символов; сам токен агента
-(`Authorization`) и сервисный JWT в лог не попадают.
+(`Authorization`) и сервисный JWT в лог не попадают. `args` (в т.ч. аргументы
+неизвестного Tool) ограничены: глубина ≤ 6, ≤ 50 элементов в словаре/списке,
+строка ≤ 500 символов, общий бюджет обхода и ≤ 4096 байт сериализованного
+`args`; обрезанные места помечаются `…(truncated)` (при превышении общего
+бюджета — `{"truncated": "<превью>…(truncated)"}`).
 
 ## Чек-лист ревью (новый Tool / периметр / лог)
 
@@ -218,8 +232,10 @@ SDK → Streamable HTTP → ASGI `/mcp`, не прямой `run_tool_call`).
 - [ ] Tool ходит только через `BackendClient` (без SQL/сети напрямую), ошибки
   backend → `ToolError` без токена в тексте; маппинг payload — 1:1
   (`test_gateway_tools.py`);
-- [ ] вызов идёт через `run_tool_call` → одна JSON-строка лога на вызов; отказ
-  профиля не доходит до backend (`test_gateway_scope.py`).
+- [ ] вызов идёт через `run_tool_call` → одна JSON-строка лога на вызов,
+  дошедший до тела Tool; отказ профиля не доходит до backend
+  (`test_gateway_scope.py`); отказы валидации аргументов известного Tool до
+  входа в функцию сейчас не логируются (остаточное ограничение, см. выше);
 
 **Периметр проекта (R2):**
 
@@ -230,19 +246,22 @@ SDK → Streamable HTTP → ASGI `/mcp`, не прямой `run_tool_call`).
   **до** сервиса/БД; `GET`/`POST /api/agent-gateway/agent-log` требуют
   `project_id` (422 без него);
 - [ ] тест «токен без нужного проекта → 403 без записи в `agent_logs`»
-  зелёный (`backend/tests/test_agent_gateway_routes.py`), клейм/CLI —
+  зелёный: unit — `backend/tests/test_agent_gateway_routes.py`, интеграционный
+  на реальной тестовой PostgreSQL (счётчики `agent_logs`/RFI до/после) —
+  `test_agent_gateway_project_perimeter_db.py`; клейм/CLI —
   `test_gateway_token_projects.py`;
 - [ ] `projects` не пишется в лог; сам токен — только в env.
 
 **JSON-лог:**
 
-- [ ] на каждый вызов Tool — ровно одна строка (`event`, `tool`, `args`,
-  `status`, `duration_ms`, `request_id`);
+- [ ] на каждый вызов Tool, дошедший до тела Tool, — ровно одна строка
+  (`event`, `tool`, `args`, `status`, `duration_ms`, `request_id`);
 - [ ] статусы: `ok`, `error: <Type>`, `rejected: unknown_tool`; отказ
   неизвестного Tool на живом `/mcp` логируется `GatewayFastMCP.call_tool`,
   ответ SDK не подменяется;
-- [ ] секретные ключи замаскированы `***`, длинные строки/имя Tool урезаны,
-  токена агента и сервисного JWT в строке нет;
+- [ ] секретные ключи замаскированы `***`; длина строки, глубина, число
+  элементов и общий размер `args` ограничены (`test_gateway_logging_json.py`),
+  имя Tool урезано; токена агента и сервисного JWT в строке нет;
 - [ ] живой тест `test_gateway_unknown_tool_log.py` зелёный (не только прямой
   `run_tool_call`).
 
@@ -266,5 +285,7 @@ docker compose -f docker/docker-compose.yml exec gateway id
 - планировщика и LLM внутри шлюза нет;
 - MCP-клиентского smoke внутри контейнера в CI нет; живой MCP-путь
   (Streamable HTTP поверх ASGI, MCP-клиент SDK) проверяет
-  `backend/tests/test_gateway_unknown_tool_log.py`, ядро Tool —
-  `test_gateway_tools.py` на `httpx.MockTransport`.
+  `backend/tests/test_gateway_unknown_tool_log.py` (через штатный lifespan
+  приложения), ядро Tool — `test_gateway_tools.py` на `httpx.MockTransport`;
+- отказ валидации аргументов зарегистрированного Tool (до входа в функцию
+  Tool) в JSON-лог не пишется — остаточное ограничение, отдельная задача.

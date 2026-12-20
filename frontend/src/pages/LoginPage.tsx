@@ -1,8 +1,7 @@
 import { useState } from "react"
 import { Navigate, Link, useLocation, useNavigate } from "react-router-dom"
-import { useForm, useWatch } from "react-hook-form"
+import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { z } from "zod"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -21,13 +20,16 @@ import {
   FormMessage,
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
-import { AUTH_ERRORS, AUTH_LABELS, resolveAuthError } from "@/api/authDictionary"
+import { AUTH_LABELS, resolveAuthError } from "@/api/authDictionary"
 import { useAuth } from "@/auth/AuthContext"
+import {
+  loginSchema,
+  registerSchema,
+  toAuthSubmission,
+  type AuthFormValues,
+  type AuthMode,
+} from "@/lib/authForm"
 import { toApiError } from "@/lib/apiError"
-
-const AUTH_MODES = ["login", "register"] as const
-
-type Mode = (typeof AUTH_MODES)[number]
 
 interface LoginLocationState {
   from?: string
@@ -43,59 +45,14 @@ function isAuthField(field: string): field is AuthField {
 }
 
 /**
- * Схема формы входа/регистрации: те же правила, что и в ручной проверке
- * (непустые email/пароль; для регистрации — имя и пароль не короче 8
- * символов, `authDictionary.ts`). Режим — поле формы, чтобы правила
- * пересчитывались без синхронизации значений эффектом.
- */
-const authFormSchema = z
-  .object({
-    mode: z.enum(AUTH_MODES),
-    name: z.string(),
-    email: z.string(),
-    password: z.string(),
-  })
-  .superRefine((values, ctx) => {
-    if (!values.email.trim()) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["email"],
-        message: AUTH_ERRORS.validation,
-      })
-    }
-    if (!values.password) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["password"],
-        message: AUTH_ERRORS.validation,
-      })
-    }
-    if (values.mode !== "register") return
-    if (!values.name.trim()) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["name"],
-        message: AUTH_ERRORS.validation,
-      })
-    }
-    if (values.password && values.password.length < 8) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["password"],
-        message: AUTH_LABELS.passwordMinLength,
-      })
-    }
-  })
-
-type AuthFormValues = z.infer<typeof authFormSchema>
-
-/**
  * Единая страница входа и регистрации (план 6.1 §6.4, ТЗ §6.1).
  * После входа/регистрации — переход на `from ?? "/"`.
  *
  * Форма — RHF+zod через `ui/form`: ошибки полей под полем (в т.ч. 422
  * `detail[]` Pydantic), ошибка запроса — баннером, двойной submit
- * заблокирован. Публичный экран — на токенах, светлая карточка по центру.
+ * заблокирован. Режим (вход/регистрация) — отдельное состояние страницы,
+ * а не поле формы: он выбирает схему валидации и ветку submit. Публичный
+ * экран — на токенах, светлая карточка по центру.
  */
 export function LoginPage() {
   const { login, register, isAuthenticated, isBootstrapping } = useAuth()
@@ -104,12 +61,12 @@ export function LoginPage() {
   const from = (location.state as LoginLocationState | null)?.from ?? "/"
 
   const [serverError, setServerError] = useState<string | null>(null)
+  const [mode, setMode] = useState<AuthMode>("login")
 
   const form = useForm<AuthFormValues>({
-    resolver: zodResolver(authFormSchema),
-    defaultValues: { mode: "login", name: "", email: "", password: "" },
+    resolver: zodResolver(mode === "register" ? registerSchema : loginSchema),
+    defaultValues: { name: "", email: "", password: "" },
   })
-  const mode = useWatch({ control: form.control, name: "mode" })
   const busy = form.formState.isSubmitting
 
   if (isBootstrapping) {
@@ -128,24 +85,26 @@ export function LoginPage() {
     return <Navigate to="/" replace />
   }
 
-  const switchMode = (next: Mode) => {
+  const switchMode = (next: AuthMode) => {
+    if (next === mode) return
     // Меняем только режим и сбрасываем ошибки — введённые данные сохраняются.
-    form.setValue("mode", next)
+    setMode(next)
     form.clearErrors()
     setServerError(null)
   }
 
   const handleSubmit = async (values: AuthFormValues) => {
-    // Пока запрос в полёте, кнопка disabled (`formState.isSubmitting`) —
-    // повторный submit с клавиатуры отсекается той же проверкой.
-    if (form.formState.isSubmitting) return
+    // Пока запрос в полёте, кнопка disabled (`formState.isSubmitting`).
+    // Проверять isSubmitting внутри обработчика нельзя: RHF выставляет его
+    // до вызова onValid, и валидный submit молча прервётся.
     setServerError(null)
+    const submission = toAuthSubmission(mode, values)
 
     try {
-      if (values.mode === "register") {
-        await register(values.name.trim(), values.email.trim(), values.password)
+      if (submission.mode === "register") {
+        await register(submission.name, submission.email, submission.password)
       } else {
-        await login(values.email.trim(), values.password)
+        await login(submission.email, submission.password)
       }
       navigate(from, { replace: true })
     } catch (err) {

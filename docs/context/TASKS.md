@@ -4463,3 +4463,12 @@ Worklog: `C:\Users\abelo\Stream Harness\frontend-step8-worklog.md`.
 **Интеграция (20.12.2026):** backend T16/R1 и фронтенд-редизайн сведены в `feat/mvp3-t16-site` (worktree `gip-assistant-r1-ui`) от `feat/frontend-design-system` `327b965`; UI-фаза журнала вызовов LLM выполнена отдельным коммитом в этой же ветке (см. запись ниже).
 
 **UI-фаза T16 (20.12.2026, ветка `feat/mvp3-t16-site`, worktree `gip-assistant-r1-ui`):** секция «Журнал вызовов LLM» — карточка в конце `AdminLLMPage` (доступ только ADMIN, как вся страница); подписи и причины по спеке §9, неизвестные коды показываются как есть, `null` → «—»; загрузка/ошибка (`Alert` + «Повторить»)/пусто без демо-строк. Проверки frontend: `npx tsc -b`, `npm run lint`, `npm test`, `npm run build` — зелёные. Пакет R1 остаётся **на проверке/не принят**; браузерный прогон выполняет владелец/координатор при запуске сайта.
+
+---
+
+### Багфикс UI входа (21.12.2026, ветка `feat/mvp3-t16-site`, worktree `gip-assistant-r1-ui`) — исправлено
+
+- ✅ **Причина:** в `LoginPage.handleSubmit` стоял guard `if (form.formState.isSubmitting) return`; RHF (7.89.0) выставляет `isSubmitting = true` до вызова `onValid`, поэтому обработчик прерывался всегда: `POST /api/auth/login` не уходил, ошибок не показывалось. Гипотеза о незарегистрированном поле `mode` не подтвердилась: `mode` берётся из `defaultValues`/`setValue`, zod-схема проходит (в headless Chrome register-правила срабатывают, пустой submit показывает ошибки полей).
+- ✅ **Исправление:** режим вынесен из RHF-полей в `useState<AuthMode>`; схемы `loginSchema`/`registerSchema` и `toAuthSubmission` — в `frontend/src/lib/authForm.ts`; схема и ветка submit выбираются по режиму, правила регистрации (имя, пароль ≥ 8) сохранены; guard `isSubmitting` удалён, защита от дубля — disabled-кнопка (`formState.isSubmitting`).
+- ✅ **Тесты:** `frontend/tests/auth-form.test.ts` (11 `node:test`: login без `mode`/`name`, register требует имя и пароль ≥ 8, path ошибок, payload); `npm test` — 30/30; `npx tsc -b`, `npm run lint` (12 warnings / 0 errors — baseline), `npm run build` — зелёные. Headless Chrome на живом Vite: «Войти» шлёт `POST /api/auth/login` (401 → баннер «Неверный email или пароль»), переключение вкладок не ломает submit, двойной клик — один POST.
+- ⏳ Пуш не выполнялся.

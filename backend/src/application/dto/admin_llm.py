@@ -11,7 +11,11 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.src.domain.value_objects.enums import LLMProvider
+from backend.src.domain.value_objects.enums import (
+    DataSecurityLevel,
+    LLMCallOutcome,
+    LLMProvider,
+)
 
 
 class LLMSettingsCreate(BaseModel):
@@ -64,3 +68,27 @@ class LLMSwitchRequest(BaseModel):
     """Активировать настройку по ID."""
 
     settings_id: uuid.UUID
+
+
+class LLMCallLogRead(BaseModel):
+    """Запись журнала вызовов LLM: только метаданные, без промптов/ответов/ключей."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    project_id: uuid.UUID | None = None
+    provider: LLMProvider | None = None
+    model_name: str | None = None
+    sensitivity: DataSecurityLevel | None = None
+    outcome: LLMCallOutcome
+    reason: str | None = None
+    created_at: datetime
+
+
+class LLMCallLogPage(BaseModel):
+    """Страница журнала: items + total по фильтру + эхо limit/offset."""
+
+    items: list[LLMCallLogRead]
+    total: int
+    limit: int
+    offset: int

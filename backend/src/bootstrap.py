@@ -4,6 +4,7 @@ from functools import lru_cache
 from uuid import UUID
 
 from backend.src.adapters.db.repositories import (
+    SqlAlchemyLLMCallLogRecorder,
     SqlAlchemyLLMSettingsRepository,
     SqlAlchemyProjectRepository,
 )
@@ -17,6 +18,7 @@ from backend.src.domain.entities.llm_settings import LLMSettings
 from backend.src.domain.entities.project import Project
 from backend.src.domain.ports.ai_port import AIPort
 from backend.src.domain.ports.ai_stub import AIStub
+from backend.src.domain.ports.llm_call_log import LLMCallLogRecorder
 from backend.src.domain.ports.llm_provider import LLMProviderPort
 from backend.src.domain.ports.spine_port import SpinePort
 from backend.src.domain.ports.storage_port import StoragePort
@@ -71,10 +73,14 @@ class Container:
             backoff_max_seconds=app_settings.SPINE_BACKOFF_MAX_SECONDS,
             backoff_jitter=app_settings.SPINE_BACKOFF_JITTER,
         )
+        self._llm_call_log_recorder: LLMCallLogRecorder = (
+            SqlAlchemyLLMCallLogRecorder()
+        )
         self._llm_provider: LLMProviderPort = RuntimeLLMAdapter(
             load_active_settings=load_active_llm_settings,
             load_api_key=load_llm_api_key,
             load_project=load_project_for_llm,
+            recorder=self._llm_call_log_recorder,
         )
 
     @property
@@ -95,6 +101,11 @@ class Container:
     def llm_provider(self) -> LLMProviderPort:
         """RuntimeLLMAdapter: активный провайдер, TTL-кэш, светофор."""
         return self._llm_provider
+
+    @property
+    def llm_call_log_recorder(self) -> LLMCallLogRecorder:
+        """Приёмник журнала вызовов LLM (собственная транзакция записи)."""
+        return self._llm_call_log_recorder
 
 
 @lru_cache

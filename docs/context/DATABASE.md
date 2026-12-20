@@ -1171,8 +1171,9 @@ UPDATE tasks SET status = NULL WHERE id = '<id из шага 1>';
 | LifecycleStatus | DRAFT, IN_REVIEW, NORMOCONTROL, APPROVED, ARCHIVED, ANNULLED, REPLACED | домен (value_objects/document.py) |
 | DocumentLinkType | appendix, reference, replaces, version_of | домен (value_objects/document.py) |
 | RfiState | open, sent, answered, registered, closed, escalated | tasks.rfi_state |
-| LLMProvider | qwen, openai_compatible | llm_settings.provider |
+| LLMProvider | qwen, openai_compatible, mock | llm_settings.provider, llm_call_log.provider |
 | DataSecurityLevel | green, yellow, red | projects.data_security_level |
+| LLMCallOutcome | ok, refused, error | llm_call_log.outcome |
 | ReleaseStageStatus | plan, in_progress, accepted, closed, cancelled | release_stages.status |
 | MilestoneType | acceptance, expertise | release_stage_milestones.milestone_type |
 | BacklogItemState | draft, ready, in_progress, done, cancelled | backlog_items.state |
@@ -1280,8 +1281,15 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `7c1d9e3a5b02` | `spine_assignment` (пакет Г11, правки по аудиту): новая таблица замороженного факта задания + PG-типы `assignment_kind`/`assignment_outcome` | 2026-12-14 |
 | `8d4b2f7c1a90` | признаки задания (зеркало К0, §3.1/§3.2): PG-типы `object_type_source` (`sod`/`gip`), `section_origin` (`preset`/`manual`/`assigned`) + nullable `projects.object_type_source`, `project_sections.origin`/`assigned_by_label`/`assigned_at`. Данные не заполняются (СОД пришлёт pull'ом). Откат снимает колонки и типы | 2026-12-15 |
 | `a7c1e9d4b2f8` | enum `verification_status` += `changed_silently` (агент-валидатор, DOMAIN.md §4.4.1, §2.45): пятый статус проверки — «изменено молча». `ALTER TYPE ... ADD VALUE IF NOT EXISTS` в autocommit-блоке, идемпотентно. Откат переводит данные в `requires_check` (значение enum PostgreSQL удалить не умеет, тип остаётся пятизначным) | 2026-12-16 |
+| `b8d2f0a1c3e7` | `premises.notified` (boolean NOT NULL DEFAULT true): признак «изменение доказательства доведено до исполнителя» (DOMAIN §4.4.1) | 2026-12-17 |
+| `e4b7c1a9d2f6` | частичный unique-индекс: один открытый RFI на причину (И-4 аудита RFI-предложения) | 2026-12-17 |
+| `c7d3e5f9a1b2` | `section_executor_plans`, `section_executor_plan_history` (планирование исполнителей по разделам, пакет `feat/executors-planning`) | 2026-12-16 |
+| `d7e8f9a0b1c2` | enum `llm_provider` += `mock` (T16, R1): `ALTER TYPE ... ADD VALUE IF NOT EXISTS 'mock'`. Откат пересоздаёт тип без `mock` и **отказывает**, если есть строки с `mock` в `llm_settings` или `llm_call_log` | 2026-12-20 |
+| `e8f9a0b1c2d3` | таблица `llm_call_log` (T16, R1): metadata-only журнал вызовов LLM; PG-тип `llm_call_outcome` (`ok`/`refused`/`error`); FK `project_id → projects.id ON DELETE SET NULL`; 3 индекса. Откат удаляет таблицу и тип | 2026-12-20 |
 
-**Голова:** `a7c1e9d4b2f8` (агент-валидатор, 16.12.2026: `verification_status`
+**Голова:** `e8f9a0b1c2d3` (T16/R1, 20.12.2026: `llm_call_log` + enum `llm_provider` += `mock`;
+до неё `d7e8f9a0b1c2` (enum), `c7d3e5f9a1b2` (планирование исполнителей)).
+Историческая запись до T16: `a7c1e9d4b2f8` (агент-валидатор, 16.12.2026: `verification_status`
 += `changed_silently`). До неё — `e2f3a4b5c6d7` (`k4_data_state_in_stage_progress`),
 далее `b8d1c6a4e2f7` (задача 6.1a; до неё `a4d5e6f7b8c9`, `03c835e43eef`,
 `848492512dbf` — в таблицу выше не внесены). Ревизия переноса старых кодов `c4e6a8b0d2f4`
@@ -1949,4 +1957,46 @@ Append-only история решений — по образцу `task_status_h
 нигде не кешируется — см. `docs/context/API.md` §25. `required_executors` и
 `norm_hours_volume` — снимки на момент решения, а не текущий расчёт.
 
+## 2.47. llm_call_log (T16, R1)
 
+Журнал вызовов LLM: **только метаданные**, append-only. Текстов промпта,
+системного промпта, ответа и ключей в таблице нет by design (инвариант
+зафиксирован тестами `test_llm_call_log_persist.py`, D5/D6).
+
+Миграции: `d7e8f9a0b1c2_add_mock_llm_provider.py` (enum `llm_provider` +=
+`mock`, revises `c7d3e5f9a1b2`) и `e8f9a0b1c2d3_add_llm_call_log.py`
+(revision `e8f9a0b1c2d3`, revises `d7e8f9a0b1c2` — голова). Накат — из
+`backend/`: `alembic upgrade head`.
+
+| Колонка | Тип | Null | Смысл |
+|---|---|---|---|
+| `id` | uuid PK | нет | default `uuid4` |
+| `project_id` | uuid → `projects.id` ON DELETE SET NULL | да | проект на момент вызова; журнал переживает удаление проекта (`NULL`) |
+| `provider` | `llm_provider` enum | да | снимок провайдера активной настройки; `NULL` — настройка не загрузилась |
+| `model_name` | varchar(100) | да | снимок `llm_settings.model_name` (не FK) |
+| `sensitivity` | `data_security_level` enum | да | снимок `projects.data_security_level` на момент вызова |
+| `outcome` | `llm_call_outcome` enum (`ok`/`refused`/`error`) | нет | исход вызова |
+| `reason` | varchar(64) | да | код причины `LLMCallReason` (строка, не enum); `NULL` для `ok` |
+| `created_at` | timestamptz, server_default `now()` | нет | время записи |
+| `updated_at` | timestamptz, server_default `now()` | нет | `TimestampMixin`; для append-only строки равен `created_at` |
+
+**Индекс-порядок работы:**
+
+- `llm_call_log_pkey` — PK (`id`);
+- `idx_llm_call_log_created_at` — `(created_at, id)` (сортировка страницы
+  `created_at DESC, id DESC`);
+- `idx_llm_call_log_project_created` — `(project_id, created_at)`;
+- `idx_llm_call_log_outcome_created` — `(outcome, created_at)`.
+
+CHECK-ограничений нет (инвариант «`ok` ⇒ `reason IS NULL`» держит домен/рантайм;
+набор кодов причин расширяется без `ALTER TYPE`). Retention/партиционирование
+в R1 не вводятся (срок хранения не утверждён).
+
+**Запись.** Строку пишет `SqlAlchemyLLMCallLogRecorder` (порт
+`LLMCallLogRecorder`) **собственной короткоживущей сессией** `AsyncSessionLocal`
+с `commit`: отказ/ошибка LLM завершается исключением, а `get_db_session` на
+исключении делает rollback транзакции запроса — запись в сессии запроса была бы
+потеряна (прецедент — `email_verification_repo.register_failed_attempt`, аудит
+B-1). Приложение строки журнала не обновляет и не удаляет (append-only).
+Чтение для админ-API — `SqlAlchemyLLMCallLogRepository` в обычной сессии
+запроса (`GET /api/admin/llm/calls`, см. `API.md` §21a).

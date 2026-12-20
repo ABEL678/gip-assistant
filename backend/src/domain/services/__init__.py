@@ -26,6 +26,7 @@ from backend.src.domain.services.entity_type_service import EntityTypeService
 from backend.src.domain.services.goal_proposal_service import GoalProposalService
 from backend.src.domain.services.goal_service import GoalService
 from backend.src.domain.services.import_service import ImportService
+from backend.src.domain.services.llm_call_log_service import LLMCallLogService
 from backend.src.domain.services.llm_settings_service import LLMSettingsService
 from backend.src.domain.services.management_decision_service import (
     ManagementDecisionService,
@@ -96,6 +97,7 @@ __all__ = [
     "GoalProposalService",
     "GoalService",
     "ImportService",
+    "LLMCallLogService",
     "LLMSettingsService",
     "ManagementDecisionService",
     "MatrixService",

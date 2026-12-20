@@ -5,14 +5,26 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
+from backend.src.adapters.llm.mock import MockProvider
 from backend.src.adapters.llm.openai_compatible import OpenAICompatibleAdapter
 from backend.src.adapters.llm.qwen import QwenAdapter
+from backend.src.domain.entities.llm_call_log import LLMCallLog
 from backend.src.domain.entities.llm_settings import LLMSettings
 from backend.src.domain.entities.project import Project
+from backend.src.domain.ports.llm_call_log import LLMCallLogRecorder
 from backend.src.domain.ports.llm_provider import LLMProviderError, LLMProviderPort
-from backend.src.domain.value_objects.enums import DataSecurityLevel, LLMProvider
+from backend.src.domain.services.llm_routing import (
+    LLMCallReason,
+    LLMRoutingRefusal,
+    route_llm,
+)
+from backend.src.domain.value_objects.enums import (
+    DataSecurityLevel,
+    LLMCallOutcome,
+    LLMProvider,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -36,13 +48,18 @@ class RuntimeLLMAdapter(LLMProviderPort):
         ttl_seconds: float = TTL_SECONDS,
         clock: Callable[[], float] = time.monotonic,
         adapter_factory: AdapterFactory | None = None,
+        recorder: LLMCallLogRecorder | None = None,
     ) -> None:
+        """`recorder=None` допустим только для изолированных unit-тестов:
+        без него журнал вызовов не пишется. Боевая сборка — `bootstrap.Container`,
+        который передаёт `SqlAlchemyLLMCallLogRecorder`."""
         self._load_active_settings = load_active_settings
         self._load_api_key = load_api_key
         self._load_project = load_project
         self._ttl_seconds = ttl_seconds
         self._clock = clock
         self._adapter_factory = adapter_factory or self._build_adapter
+        self._recorder = recorder
 
         self._adapter: LLMProviderPort | None = None
         self._cache_key: tuple[UUID, datetime | None] | None = None
@@ -63,20 +80,57 @@ class RuntimeLLMAdapter(LLMProviderPort):
         if project is None:
             raise ValueError(f"Проект {project_id} не найден")
 
-        settings = await self._load_active_settings_safe()
+        level = project.data_security_level
+        try:
+            settings = await self._load_active_settings_safe()
+        except LLMProviderError:
+            await self._record(
+                project_id=project.id,
+                provider=None,
+                model_name=None,
+                sensitivity=level,
+                outcome=LLMCallOutcome.ERROR,
+                reason=LLMCallReason.SETTINGS_UNAVAILABLE,
+            )
+            raise
         if settings is None:
             await self._retire_current()
+            await self._record(
+                project_id=project.id,
+                provider=None,
+                model_name=None,
+                sensitivity=level,
+                outcome=LLMCallOutcome.ERROR,
+                reason=LLMCallReason.SETTINGS_UNAVAILABLE,
+            )
             raise LLMProviderError("LLM не настроена: нет активного провайдера")
 
-        if (
-            project.data_security_level is DataSecurityLevel.RED
-            and settings.provider is LLMProvider.OPENAI_COMPATIBLE
-        ):
-            raise ValueError(
-                "LLM запрещён: проект в красной зоне (data_security_level=red)"
+        decision = route_llm(level, settings.provider)
+        if not decision.allowed:
+            # ОВ-1: отказ ДО чтения ключа, сборки адаптера и без фолбэка.
+            await self._record(
+                project_id=project.id,
+                provider=settings.provider,
+                model_name=settings.model_name,
+                sensitivity=level,
+                outcome=LLMCallOutcome.REFUSED,
+                reason=decision.reason,
             )
+            raise LLMRoutingRefusal(decision.reason, decision.message)
 
-        adapter = await self._acquire_adapter(settings)
+        try:
+            adapter = await self._acquire_adapter(settings)
+        except LLMProviderError:
+            await self._record(
+                project_id=project.id,
+                provider=settings.provider,
+                model_name=settings.model_name,
+                sensitivity=level,
+                outcome=LLMCallOutcome.ERROR,
+                reason=LLMCallReason.ADAPTER_UNAVAILABLE,
+            )
+            raise
+
         try:
             logger.info(
                 "llm_request provider=%s model=%s project_id=%s",
@@ -84,13 +138,65 @@ class RuntimeLLMAdapter(LLMProviderPort):
                 settings.model_name,
                 project_id,
             )
-            return await adapter.generate(
+            answer = await adapter.generate(
                 prompt,
                 system_prompt,
                 project_id=project_id,
             )
+        except Exception:
+            await self._record(
+                project_id=project.id,
+                provider=settings.provider,
+                model_name=settings.model_name,
+                sensitivity=level,
+                outcome=LLMCallOutcome.ERROR,
+                reason=LLMCallReason.PROVIDER_ERROR,
+            )
+            raise
         finally:
             await self._release_adapter()
+
+        await self._record(
+            project_id=project.id,
+            provider=settings.provider,
+            model_name=settings.model_name,
+            sensitivity=level,
+            outcome=LLMCallOutcome.OK,
+            reason=None,
+        )
+        return answer
+
+    async def _record(
+        self,
+        *,
+        project_id: UUID,
+        provider: LLMProvider | None,
+        model_name: str | None,
+        sensitivity: DataSecurityLevel | None,
+        outcome: LLMCallOutcome,
+        reason: LLMCallReason | None,
+    ) -> None:
+        """Записать исход вызова в журнал; сбой записи не маскирует исход."""
+        if self._recorder is None:
+            return
+        entry = LLMCallLog(
+            project_id=project_id,
+            provider=provider,
+            model_name=model_name,
+            sensitivity=sensitivity,
+            outcome=outcome,
+            reason=reason.value if reason is not None else None,
+            id=uuid4(),
+        )
+        try:
+            await self._recorder.record(entry)
+        except Exception:
+            logger.warning(
+                "llm_call_log_write_failed outcome=%s reason=%s project_id=%s",
+                outcome.value,
+                entry.reason,
+                project_id,
+            )
 
     async def health_check(self) -> bool:
         """Проверить доступность активного провайдера. Никогда не бросает."""
@@ -234,6 +340,9 @@ class RuntimeLLMAdapter(LLMProviderPort):
                 api_key=api_key,
                 params=params,
             )
+
+        if settings.provider is LLMProvider.MOCK:
+            return MockProvider(model_name=settings.model_name)
 
         if settings.provider is LLMProvider.OPENAI_COMPATIBLE:
             if not settings.base_url:

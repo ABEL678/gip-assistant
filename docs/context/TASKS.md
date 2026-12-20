@@ -7,7 +7,7 @@
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
 **Версия:** 2.24
-**Обновлено:** 18.12.2026
+**Обновлено:** 20.12.2026
 **Автор:** ГИП, руководитель разработки
 
 ---
@@ -4429,3 +4429,35 @@ API не проверялся нигде, кроме трёх точечных �
 `shadcn`/`cn` в `dependencies` (Р-12); тёмная тема (В-6);
 браузерный прогон чек-листа §10 не выполнялся (статическая проверка).
 Worklog: `C:\Users\abelo\Stream Harness\frontend-step8-worklog.md`.
+
+---
+
+### T16 (R1) — журнал вызовов LLM и MockProvider, backend (ветка `feat/mvp3-t16-llm-journal`)
+
+Спека: `docs/specs/spec_t16_llm_provider_journal.md` (коммит `c208e15`); решение владельца **ОВ-1**:
+`yellow × внешний LLM` запрещён — отказ без фолбэка. База — `origin/main` `9debf3d`.
+
+**Статус пакета R1: backend реализован (шаги 1–5); пакет НЕ принят; UI-секция журнала НЕ сделана (отдельная frontend-фаза после W0).**
+
+| ✅ | Сделано (backend) | Где |
+|---|---|---|
+| ✅ | Чистая политика `route_llm` (матрица 3×3; ОВ-1: `yellow × внешний` → `yellow_external_forbidden`), `LLMRoutingDecision`, `LLMRoutingRefusal(ValueError)`, коды `LLMCallReason` | `domain/services/llm_routing.py` |
+| ✅ | `RuntimeLLMAdapter.generate`: проверка политики **до** чтения ключа/сборки адаптера; отказ без фолбэка, не обёртнут в `LLMProviderError` | `adapters/llm/runtime.py` |
+| ✅ | `LLMProvider.MOCK = "mock"` в доменном enum | `domain/value_objects/enums.py` |
+| ✅ | Тесты B1–B7: `test_llm_routing.py`; `test_yellow_cloud_allowed` осознанно заменён на `test_yellow_cloud_refused_before_key_and_factory` (ОВ-1) | `backend/tests/test_llm_routing.py`, `test_runtime_llm_adapter.py` |
+| ✅ | `MockProvider` (детерминированный sha256-ответ `mock:<16 hex>`, без сети, `health_check=True`), ветка `MOCK` в `_build_adapter` | `adapters/llm/mock.py`, `runtime.py` |
+| ✅ | `LLMCallLog` (metadata-only: 9 полей, без промптов/ответов/ключей), `LLMCallOutcome`, порты `LLMCallLogRepository`/`LLMCallLogRecorder` | `domain/entities/llm_call_log.py`, `domain/ports/llm_call_log.py` |
+| ✅ | `RuntimeLLMAdapter`: `recorder` (keyword-only, `None` — только unit-тесты), запись ok/refused/error, ошибка записи журнала не маскирует исход (warning), `health_check`/`invalidate`/`aclose` не логируются | `adapters/llm/runtime.py` |
+| ✅ | Тесты A1–A6, B8, C1–C11 | `backend/tests/test_llm_mock_provider.py`, `test_runtime_llm_adapter.py` |
+| ✅ | Модель `LLMCallLogModel` (`llm_call_log`, 9 колонок, metadata-only, 3 индекса, FK `project_id` SET NULL), регистрация в `models/__init__` | `adapters/db/models/llm_call_log.py` |
+| ✅ | `SqlAlchemyLLMCallLogRepository` (append без merge; `list_page` сортировка `created_at DESC, id DESC`; фильтры `project_id`/`outcome`; `count`) и `SqlAlchemyLLMCallLogRecorder` (своя короткоживущая сессия + commit) | `adapters/db/repositories/llm_call_log_repo.py` |
+| ✅ | Миграции: `d7e8f9a0b1c2` (enum `llm_provider` += `mock`, откат отказывает при наличии `mock`-строк), `e8f9a0b1c2d3` (таблица `llm_call_log` + тип `llm_call_outcome`); одна голова | `backend/alembic/versions/` |
+| ✅ | Тесты D1–D8 (реальный PostgreSQL, тестовая БД): roundtrip/сортировка/фильтры, отказ и ошибка переживают `rollback`, `mock` читается, metadata-only, FK SET NULL | `backend/tests/test_llm_call_log_persist.py` |
+| ✅ | Проверка миграций на отдельной тестовой БД `test_gip_assistant_r1`: `heads` → одна голова, `upgrade head → downgrade -1 → upgrade head`, `alembic check` чисто, отказ отката enum при `mock`-настройке | см. отчёт R1 |
+| ✅ | `LLMCallLogService` (read-only: `list_page` + `count`), DTO `LLMCallLogRead`/`LLMCallLogPage`, DI `get_llm_call_log_repo/service/recorder` (+`*Dep`), `GET /api/admin/llm/calls` (admin-only; 401/403/422; фильтры `project_id`/`outcome`; `limit` 1…200 default 50, `offset` ≥ 0; сортировка `created_at DESC, id DESC`) | `domain/services/llm_call_log_service.py`, `application/dto/admin_llm.py`, `adapters/api/dependencies.py`, `adapters/api/routes/admin_llm.py` |
+| ✅ | `Container`: `SqlAlchemyLLMCallLogRecorder` создаётся и передаётся в `RuntimeLLMAdapter`; property `llm_call_log_recorder` | `bootstrap.py` |
+| ✅ | Тесты E1–E7, F1 | `backend/tests/test_llm_call_log_service.py`, `test_admin_llm_routes.py`, `test_llm_call_log_wiring.py` |
+| ⏳ | **UI-фаза не сделана:** секция «Журнал вызовов LLM» на `AdminLLMPage`, `LLMProviderName` += `"mock"` | — |
+| ⏳ | Независимая приёмка ветки, приёмочный аудит пакета, push/merge — владелец | — |
+
+**Интеграция (20.12.2026):** backend T16/R1 и фронтенд-редизайн сведены в `feat/mvp3-t16-site` (worktree `gip-assistant-r1-ui`) от `feat/frontend-design-system` `327b965`; UI-секция журнала вызовов LLM по-прежнему не сделана — отдельная frontend-фаза.

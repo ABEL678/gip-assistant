@@ -37,6 +37,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyGoalRepository,
     SqlAlchemyImplementationPlanRepository,
     SqlAlchemyImportLogRepository,
+    SqlAlchemyLLMCallLogRepository,
     SqlAlchemyLLMSettingsRepository,
     SqlAlchemyManagementDecisionRepository,
     SqlAlchemyNormRepository,
@@ -83,6 +84,10 @@ from backend.src.domain.ports.external_structure_resolver import (
     ExternalStructureResolverPort,
 )
 from backend.src.domain.ports.goal_validator import GoalValidatorService
+from backend.src.domain.ports.llm_call_log import (
+    LLMCallLogRecorder,
+    LLMCallLogRepository,
+)
 from backend.src.domain.ports.llm_provider import LLMProviderPort
 from backend.src.domain.ports.password_hasher_port import PasswordHasherPort
 from backend.src.domain.ports.repositories import (
@@ -160,6 +165,7 @@ from backend.src.domain.services import (
     GoalProposalService,
     GoalService,
     ImportService,
+    LLMCallLogService,
     LLMSettingsService,
     ManagementDecisionService,
     MatrixService,
@@ -405,6 +411,35 @@ LLMSettingsRepoDep = Annotated[
 ]
 SecretCipherDep = Annotated[SecretCipherPort, Depends(get_secret_cipher)]
 LLMProviderDep = Annotated[LLMProviderPort, Depends(get_llm_provider)]
+
+
+def get_llm_call_log_repo(session: DbSession) -> LLMCallLogRepository:
+    """Журнал вызовов LLM (чтение в обычной сессии запроса, только SELECT)."""
+    return SqlAlchemyLLMCallLogRepository(session)
+
+
+LLMCallLogRepoDep = Annotated[
+    LLMCallLogRepository, Depends(get_llm_call_log_repo)
+]
+
+
+def get_llm_call_log_service(repo: LLMCallLogRepoDep) -> LLMCallLogService:
+    return LLMCallLogService(repo=repo)
+
+
+LLMCallLogServiceDep = Annotated[
+    LLMCallLogService, Depends(get_llm_call_log_service)
+]
+
+
+def get_llm_call_log_recorder() -> LLMCallLogRecorder:
+    """Приёмник записи журнала из Composition Root (собственная транзакция)."""
+    return get_container().llm_call_log_recorder
+
+
+LLMCallLogRecorderDep = Annotated[
+    LLMCallLogRecorder, Depends(get_llm_call_log_recorder)
+]
 
 
 # ---------- Storage (M4) ----------

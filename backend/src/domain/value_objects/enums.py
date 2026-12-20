@@ -526,6 +526,7 @@ class LLMProvider(StrEnum):
 
     QWEN = "qwen"  # Локальная Qwen
     OPENAI_COMPATIBLE = "openai_compatible"  # provod.ai, Cloud.ru
+    MOCK = "mock"  # Детерминированный провайдер dev/CI (T16), без сети
 
 
 class DataSecurityLevel(StrEnum):
@@ -534,6 +535,14 @@ class DataSecurityLevel(StrEnum):
     GREEN = "green"  # Обезличенные/открытые данные
     YELLOW = "yellow"  # Спецификации/ВОР/сметы после обезличивания
     RED = "red"  # Полные комплекты ПД, ПДн, договоры с суммами
+
+
+class LLMCallOutcome(StrEnum):
+    """Исход вызова LLM в журнале (T16)."""
+
+    OK = "ok"  # ответ получен
+    REFUSED = "refused"  # отказ политики светофора (адаптер/ключ не запрашивались)
+    ERROR = "error"  # настройки/ключ/адаптер/вызов провайдера завершились ошибкой
 
 
 class ReleaseStageStatus(StrEnum):

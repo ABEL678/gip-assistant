@@ -458,7 +458,7 @@
 - Провайдер/модель/ключ — в `llm_settings` (админка `/admin/llm`), **не** в `.env` (кроме `LLM_ENCRYPTION_KEY`).
 - `api_key` — **шифруется** (Fernet) перед записью в БД. В БД — `api_key_encrypted` (ciphertext) + `api_key_last4`. Plaintext — только в памяти `RuntimeLLMAdapter`. **Не логировать.**
 - Смена провайдера — **без перезапуска** backend (TTL 60s).
-- Светофор: перед облачным вызовом — проверить `Project.data_security_level`. Если `red` — `ValueError`. **Не** regex на текст.
+- Светофор: перед вызовом провайдера — чистая политика `route_llm(Project.data_security_level, provider)`. `red × внешний` и `yellow × внешний` (ОВ-1, до утверждения механики обезличивания) — отказ `LLMRoutingRefusal` (подкласс `ValueError`) **до** чтения ключа/сборки адаптера, без фолбэка. Локальные (`qwen`, `mock`) разрешены на любом уровне. **Не** regex на текст.
 
 ## 13. Работа с документами (ГОСТ Р 21.101-2026)
 

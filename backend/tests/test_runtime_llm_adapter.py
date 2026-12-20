@@ -3,7 +3,7 @@
 import asyncio
 from datetime import UTC, datetime
 from typing import cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
@@ -15,6 +15,7 @@ from backend.src.adapters.llm.runtime import RuntimeLLMAdapter
 from backend.src.domain.entities.llm_settings import LLMSettings
 from backend.src.domain.entities.project import Project
 from backend.src.domain.ports.llm_provider import LLMProviderError, LLMProviderPort
+from backend.src.domain.services.llm_routing import LLMCallReason, LLMRoutingRefusal
 from backend.src.domain.value_objects.enums import DataSecurityLevel, LLMProvider
 
 
@@ -136,15 +137,134 @@ async def test_green_cloud_allowed():
 
 
 @pytest.mark.asyncio
-async def test_yellow_cloud_allowed():
-    fake = FakeAdapter()
-    runtime, _, _, _ = _runtime(
+async def test_yellow_cloud_refused_before_key_and_factory():
+    """ОВ-1: yellow × внешний LLM — отказ до ключа/фабрики, без фолбэка.
+
+    Осознанная замена прежнего `test_yellow_cloud_allowed` (тот разрешал
+    yellow × cloud): решение владельца ОВ-1 запрещает связку до отдельной
+    спецификации обезличивания. Остальные тесты файла не менялись.
+    """
+    factory = AsyncMock()
+    runtime, _, key_loader, _ = _runtime(
         settings=_settings(LLMProvider.OPENAI_COMPATIBLE, base_url="https://x"),
         project=_project(DataSecurityLevel.YELLOW),
+        factory=factory,
+    )
+
+    with pytest.raises(LLMRoutingRefusal, match="жёлтой зоне") as exc_info:
+        await runtime.generate("prompt", project_id=uuid4())
+
+    assert exc_info.value.reason is LLMCallReason.YELLOW_EXTERNAL_FORBIDDEN
+    key_loader.assert_not_awaited()
+    factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("level", "provider", "allowed", "reason"),
+    [
+        (DataSecurityLevel.GREEN, LLMProvider.QWEN, True, None),
+        (DataSecurityLevel.GREEN, LLMProvider.OPENAI_COMPATIBLE, True, None),
+        (DataSecurityLevel.YELLOW, LLMProvider.QWEN, True, None),
+        (
+            DataSecurityLevel.YELLOW,
+            LLMProvider.OPENAI_COMPATIBLE,
+            False,
+            LLMCallReason.YELLOW_EXTERNAL_FORBIDDEN,
+        ),
+        (DataSecurityLevel.RED, LLMProvider.QWEN, True, None),
+        (
+            DataSecurityLevel.RED,
+            LLMProvider.OPENAI_COMPATIBLE,
+            False,
+            LLMCallReason.RED_EXTERNAL_FORBIDDEN,
+        ),
+    ],
+)
+async def test_runtime_traffic_light_matrix(level, provider, allowed, reason):
+    """B2: рантайм 3×2 — разрешённые дают ответ, запрещённые — отказ политики."""
+    fake = FakeAdapter("answer-ok")
+    factory = MagicMock(return_value=fake)
+    runtime, _, _, _ = _runtime(
+        settings=_settings(provider, base_url="https://x"),
+        project=_project(level),
+        factory=factory,
+    )
+
+    if allowed:
+        assert await runtime.generate("prompt", project_id=uuid4()) == "answer-ok"
+        assert factory.call_count == 1
+    else:
+        with pytest.raises(LLMRoutingRefusal) as exc_info:
+            await runtime.generate("prompt", project_id=uuid4())
+        assert exc_info.value.reason is reason
+        factory.assert_not_called()
+        assert fake.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("level", "reason", "message_part"),
+    [
+        (
+            DataSecurityLevel.YELLOW,
+            LLMCallReason.YELLOW_EXTERNAL_FORBIDDEN,
+            "жёлтой зоне",
+        ),
+        (
+            DataSecurityLevel.RED,
+            LLMCallReason.RED_EXTERNAL_FORBIDDEN,
+            "красной зоне",
+        ),
+    ],
+)
+async def test_external_refusal_no_fallback_and_no_wrapping(
+    level, reason, message_part
+):
+    """B3/B4: отказ — до ключа и фабрики, без фолбэка, не обёрнут в LLMProviderError."""
+    factory = AsyncMock()
+    runtime, _, key_loader, _ = _runtime(
+        settings=_settings(
+            LLMProvider.OPENAI_COMPATIBLE,
+            base_url="https://x",
+            model_name="cloud-model",
+        ),
+        project=_project(level),
+        factory=factory,
+    )
+
+    with pytest.raises(LLMRoutingRefusal, match=message_part) as exc_info:
+        await runtime.generate("prompt", project_id=uuid4())
+
+    assert exc_info.value.reason is reason
+    assert not isinstance(exc_info.value, LLMProviderError)
+    key_loader.assert_not_awaited()
+    factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_refusal_does_not_bypass_or_close_warm_cache():
+    """B5: green×cloud прогрел кэш → yellow×cloud отказ, адаптер не тронут."""
+    fake = FakeAdapter()
+    load_key = AsyncMock(return_value="secret-key")
+    runtime, _, _, load_project = _runtime(
+        settings=_settings(LLMProvider.OPENAI_COMPATIBLE, base_url="https://x"),
+        project=_project(DataSecurityLevel.GREEN),
+        key_loader=load_key,
         factory=lambda _s, _k: fake,
     )
 
-    assert await runtime.generate("prompt", project_id=uuid4()) == "ok"
+    assert await runtime.generate("green", project_id=uuid4()) == "ok"
+    assert len(fake.calls) == 1
+    assert load_key.await_count == 1
+
+    load_project.return_value = _project(DataSecurityLevel.YELLOW)
+    with pytest.raises(LLMRoutingRefusal, match="жёлтой зоне"):
+        await runtime.generate("yellow", project_id=uuid4())
+
+    assert len(fake.calls) == 1
+    assert load_key.await_count == 1
+    assert fake.closed is False
 
 
 @pytest.mark.asyncio

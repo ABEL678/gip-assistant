@@ -12,7 +12,11 @@ from backend.src.adapters.llm.qwen import QwenAdapter
 from backend.src.domain.entities.llm_settings import LLMSettings
 from backend.src.domain.entities.project import Project
 from backend.src.domain.ports.llm_provider import LLMProviderError, LLMProviderPort
-from backend.src.domain.value_objects.enums import DataSecurityLevel, LLMProvider
+from backend.src.domain.services.llm_routing import (
+    LLMRoutingRefusal,
+    route_llm,
+)
+from backend.src.domain.value_objects.enums import LLMProvider
 
 logger = logging.getLogger(__name__)
 
@@ -63,18 +67,16 @@ class RuntimeLLMAdapter(LLMProviderPort):
         if project is None:
             raise ValueError(f"Проект {project_id} не найден")
 
+        level = project.data_security_level
         settings = await self._load_active_settings_safe()
         if settings is None:
             await self._retire_current()
             raise LLMProviderError("LLM не настроена: нет активного провайдера")
 
-        if (
-            project.data_security_level is DataSecurityLevel.RED
-            and settings.provider is LLMProvider.OPENAI_COMPATIBLE
-        ):
-            raise ValueError(
-                "LLM запрещён: проект в красной зоне (data_security_level=red)"
-            )
+        decision = route_llm(level, settings.provider)
+        if not decision.allowed:
+            # ОВ-1: отказ ДО чтения ключа, сборки адаптера и без фолбэка.
+            raise LLMRoutingRefusal(decision.reason, decision.message)
 
         adapter = await self._acquire_adapter(settings)
         try:

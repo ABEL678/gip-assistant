@@ -4384,3 +4384,17 @@ API не проверялся нигде, кроме трёх точечных �
 накат — отдельным шагом (`alembic upgrade head` из `backend/`).
 
 Записка: `C:\Users\abelo\Stream Harness\_analysis\gip_executors_planning.md`.
+
+### T16 (R1) — журнал вызовов LLM и MockProvider, backend (ветка `feat/mvp3-t16-llm-journal`)
+
+Спека: `docs/specs/spec_t16_llm_provider_journal.md` (коммит `c208e15`); решение владельца **ОВ-1**:
+`yellow × внешний LLM` запрещён — отказ без фолбэка. База — `origin/main` `9debf3d`.
+
+**Статус пакета R1: backend в реализации; пакет НЕ принят; UI-секция журнала НЕ сделана (отдельная frontend-фаза после W0).**
+
+| ✅ | Сделано (backend) | Где |
+|---|---|---|
+| ✅ | Чистая политика `route_llm` (матрица 3×3; ОВ-1: `yellow × внешний` → `yellow_external_forbidden`), `LLMRoutingDecision`, `LLMRoutingRefusal(ValueError)`, коды `LLMCallReason` | `domain/services/llm_routing.py` |
+| ✅ | `RuntimeLLMAdapter.generate`: проверка политики **до** чтения ключа/сборки адаптера; отказ без фолбэка, не обёртнут в `LLMProviderError` | `adapters/llm/runtime.py` |
+| ✅ | `LLMProvider.MOCK = "mock"` в доменном enum | `domain/value_objects/enums.py` |
+| ✅ | Тесты B1–B7: `test_llm_routing.py`; `test_yellow_cloud_allowed` осознанно заменён на `test_yellow_cloud_refused_before_key_and_factory` (ОВ-1) | `backend/tests/test_llm_routing.py`, `test_runtime_llm_adapter.py` |

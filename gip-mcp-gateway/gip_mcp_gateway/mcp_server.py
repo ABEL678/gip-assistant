@@ -101,7 +101,7 @@ def build_mcp_server(
 
     @server.tool()
     async def send_notification(
-        project_id: str | None = None,
+        project_id: str,
         entity_type: str | None = None,
         entity_id: str | None = None,
         message: str = "",

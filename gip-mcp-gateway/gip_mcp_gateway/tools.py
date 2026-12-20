@@ -75,7 +75,7 @@ async def create_rfi(
 
 async def send_notification(
     client: BackendClient,
-    project_id: str | None = None,
+    project_id: str,
     entity_type: str | None = None,
     entity_id: str | None = None,
     message: str = "",
@@ -83,10 +83,12 @@ async def send_notification(
     """Записать уведомление агента в журнал (AgentLog, action="notify").
 
     Внешней доставки нет (решение владельца 09.12.2026): backend пишет
-    `AgentLog` и возвращает запись.
+    `AgentLog` и возвращает запись. `project_id` обязателен (R2, долг
+    4.3(а)): без проекта журнальная запись не создаётся, а проект обязан
+    входить в проекты-периметр сервисного токена (иначе backend → 403).
     """
     payload: dict[str, Any] = {
-        "project_id": _as_optional_uuid(project_id, "project_id"),
+        "project_id": _as_uuid(project_id, "project_id"),
         "entity_type": entity_type,
         "entity_id": _as_optional_uuid(entity_id, "entity_id"),
         "message": message,

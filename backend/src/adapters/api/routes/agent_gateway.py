@@ -2,16 +2,19 @@
 
 Отдельный, явно защищённый набор эндпоинтов `/api/agent-gateway/*` для
 MCP-шлюза `gip-mcp-gateway`. Пользовательские JWT здесь не действуют:
-аутентификация — сервисный токен (`GATEWAY_TOKEN_SECRET`, JWT HS256) и
-проверка scope (`require_gateway_scope`).
+аутентификация — сервисный токен (`GATEWAY_TOKEN_SECRET`, JWT HS256),
+проверка scope (`require_gateway_scope`) и периметра проекта
+(`ensure_gateway_project`): проект из запроса обязан входить в клейм
+`projects` токена, иначе 403 **до** обращения к сервису/БД. Токен без
+клейма `projects` (старый выпуск) прав на проектные операции не имеет.
 
 Роуты только проксируют в существующие сервисы (`RfiService`,
 `RfiAgentService`, `AgentLogService`): SQL и бизнес-логики здесь нет.
 
-GET  /api/agent-gateway/rfis/overdue  — scope rfi:read       — просрочка (проекция)
-GET  /api/agent-gateway/agent-log     — scope agentlog:read  — журнал AgentLog
-POST /api/agent-gateway/rfis          — scope rfi:write      — создать RFI
-POST /api/agent-gateway/agent-log     — scope agentlog:write — уведомление в AgentLog
+GET  /api/agent-gateway/rfis/overdue  — scope rfi:read       — просрочка (проект обязателен)
+GET  /api/agent-gateway/agent-log     — scope agentlog:read  — журнал AgentLog (проект обязателен)
+POST /api/agent-gateway/rfis          — scope rfi:write      — создать RFI (проект в теле)
+POST /api/agent-gateway/agent-log     — scope agentlog:write — уведомление в AgentLog (проект в теле)
 """
 
 from typing import Annotated
@@ -22,8 +25,10 @@ from sqlalchemy.exc import IntegrityError
 
 from backend.src.adapters.api.dependencies import (
     AgentLogServiceDep,
+    GatewayPrincipalDep,
     RfiAgentServiceDep,
     RfiServiceDep,
+    ensure_gateway_project,
     require_gateway_scope,
 )
 from backend.src.application.dto.agent import (
@@ -47,8 +52,10 @@ router = APIRouter(prefix="/api/agent-gateway", tags=["agent-gateway"])
 )
 async def list_overdue_rfis(
     project_id: Annotated[UUID, Query(description="Проект-периметр агента")],
+    principal: GatewayPrincipalDep,
     service: RfiAgentServiceDep,
 ) -> list[RfiOverdueRead]:
+    ensure_gateway_project(principal, project_id)
     try:
         rfis = await service.list_overdue(project_id)
     except ValueError as err:
@@ -68,12 +75,14 @@ async def list_overdue_rfis(
     summary="Журнал AgentLog (для агента)",
 )
 async def list_agent_log(
+    principal: GatewayPrincipalDep,
     service: RfiAgentServiceDep,
     project_id: Annotated[
-        UUID | None, Query(description="Проект (по умолчанию — все)")
-    ] = None,
+        UUID, Query(description="Проект-периметр агента (обязателен)")
+    ],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[AgentLogRead]:
+    ensure_gateway_project(principal, project_id)
     entries = await service.list_log(project_id=project_id, limit=limit)
     return [
         AgentLogRead.model_validate(entry, from_attributes=True)
@@ -90,8 +99,10 @@ async def list_agent_log(
 )
 async def create_rfi(
     payload: GatewayRfiCreate,
+    principal: GatewayPrincipalDep,
     service: RfiServiceDep,
 ) -> RfiRead:
+    ensure_gateway_project(principal, payload.project_id)
     try:
         task = await service.create(
             project_id=payload.project_id,
@@ -124,8 +135,10 @@ async def create_rfi(
 )
 async def write_agent_log(
     payload: GatewayNotificationCreate,
+    principal: GatewayPrincipalDep,
     service: AgentLogServiceDep,
 ) -> AgentLogRead:
+    ensure_gateway_project(principal, payload.project_id)
     evidence = {"message": payload.message} if payload.message else None
     try:
         entry = await service.record(

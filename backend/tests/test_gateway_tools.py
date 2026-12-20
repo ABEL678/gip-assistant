@@ -259,6 +259,29 @@ async def test_send_notification_invalid_entity_id_without_backend():
 
     async with _backend(handler, calls) as client:
         with pytest.raises(ToolInputError):
-            await send_notification(client, entity_id="bad-uuid")
+            await send_notification(
+                client, project_id=str(uuid4()), entity_id="bad-uuid"
+            )
+
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_send_notification_invalid_project_id_without_backend():
+    """Невалидный/отсутствующий project_id — ошибка до backend.
+
+    R2 (долг 4.3(а)): уведомление без проекта не пишется — `project_id`
+    обязательный аргумент Tool.
+    """
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        return httpx.Response(201, json={})
+
+    async with _backend(handler, calls) as client:
+        with pytest.raises(ToolInputError):
+            await send_notification(client, project_id="not-a-uuid")
+        with pytest.raises(TypeError):
+            await send_notification(client)  # type: ignore[call-arg]
 
     assert calls == []

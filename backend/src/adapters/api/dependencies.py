@@ -10,6 +10,7 @@
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -689,6 +690,23 @@ def require_gateway_scope(
         return principal
 
     return _dependency
+
+
+def ensure_gateway_project(
+    principal: GatewayPrincipal, project_id: UUID
+) -> None:
+    """Периметр проекта сервисного токена (R2, долг 4.3(а)).
+
+    Проект обязан входить в клейм `projects` токена. Токен без клейма
+    (старый выпуск) прав на проектные операции не имеет — fail-closed.
+    Вызывается в роуте **до** обращения к сервису/БД: отказа получает 403
+    `detail="project not allowed: <uuid>"` без записи в БД.
+    """
+    if project_id not in principal.projects:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"project not allowed: {project_id}",
+        )
 
 
 # ---------- Domain services ----------

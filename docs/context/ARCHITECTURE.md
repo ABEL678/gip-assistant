@@ -654,9 +654,12 @@ psycopg2), MCP SDK `mcp==1.30.0`, FastMCP + Streamable HTTP, `GET /healthz`
   профиль `agent_rfi` (`GATEWAY_AGENT_PROFILE`) разрешает все три, вызов вне
   профиля/несуществующий Tool отклоняется без обращения к backend.
 - **Канал к данным — только HTTP:** сервисный JWT HS256 (`GATEWAY_TOKEN_SECRET`,
-  scope `rfi:read`/`rfi:write`/`agentlog:read`/`agentlog:write`) на новую
-  внутреннюю поверхность `backend /api/agent-gateway/*` (`require_gateway_scope`:
-  401 без токена, 403 без scope); SQL и новых репозиториев нет.
+  scope `rfi:read`/`rfi:write`/`agentlog:read`/`agentlog:write` + клейм
+  `projects: [uuid…]` — периметр проекта, R2) на внутреннюю поверхность
+  `backend /api/agent-gateway/*` (`require_gateway_scope`: 401 без токена,
+  403 без scope; `ensure_gateway_project`: 403 без нужного проекта **до**
+  записи в БД, токен без клейма `projects` — fail-closed; `project_id`
+  обязателен в обоих agent-log роутах); SQL и новых репозиториев нет.
 - **Изоляция:** compose-сеть `agent_net` (`internal: true`) только для
   `backend` + `gateway`; host-порт не публикуется; `read_only: true`,
   `tmpfs /tmp`, `cap_drop: [ALL]`, `no-new-privileges`, `user 10001:10001`,

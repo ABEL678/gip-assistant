@@ -76,14 +76,19 @@ class BackendClient:
 
     async def list_agent_log(
         self,
-        project_id: str | None,
+        project_id: str,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
-        """`GET /api/agent-gateway/agent-log` (scope agentlog:read)."""
-        params: dict[str, Any] = {"limit": limit}
-        if project_id is not None:
-            params["project_id"] = project_id
-        return await self._request("GET", _AGENT_LOG_PATH, params=params)
+        """`GET /api/agent-gateway/agent-log` (scope agentlog:read).
+
+        `project_id` обязателен: журнал без проекта (по всем проектам)
+        сервисной поверхностью не отдаётся (R2, долг 4.3(а)).
+        """
+        return await self._request(
+            "GET",
+            _AGENT_LOG_PATH,
+            params={"project_id": project_id, "limit": limit},
+        )
 
     async def create_rfi(self, payload: dict[str, Any]) -> dict[str, Any]:
         """`POST /api/agent-gateway/rfis` (scope rfi:write)."""

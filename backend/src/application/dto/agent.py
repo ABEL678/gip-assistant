@@ -81,9 +81,14 @@ class GatewayRfiCreate(RfiCreate):
 
 
 class GatewayNotificationCreate(BaseModel):
-    """Тело `POST /api/agent-gateway/agent-log` (tool `send_notification`)."""
+    """Тело `POST /api/agent-gateway/agent-log` (tool `send_notification`).
 
-    project_id: UUID | None = None
+    `project_id` обязателен (R2, долг 4.3(а)): запись `AgentLog` без проекта
+    не создаётся, а проект обязан входить в проекты-периметр сервисного
+    токена (клейм `projects`) — иначе 403 до записи в БД.
+    """
+
+    project_id: UUID
     entity_type: str | None = None
     entity_id: UUID | None = None
     message: str = ""

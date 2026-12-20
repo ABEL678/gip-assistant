@@ -35,11 +35,36 @@ gip-mcp-gateway/
 |---|---|---|---|
 | `read_rfi_remarks(project_id, include_log=False)` | просроченные RFI (и — по флагу — последние записи журнала) | `GET /api/agent-gateway/rfis/overdue`, `GET /api/agent-gateway/agent-log` | `rfi:read`, `agentlog:read` |
 | `create_rfi(project_id, title, ...)` | создать RFI в проекте | `POST /api/agent-gateway/rfis` | `rfi:write` |
-| `send_notification(project_id=None, entity_type=None, entity_id=None, message="")` | записать уведомление в `AgentLog` (`action="notify"`); внешней доставки нет | `POST /api/agent-gateway/agent-log` | `agentlog:write` |
+| `send_notification(project_id, entity_type=None, entity_id=None, message="")` | записать уведомление в `AgentLog` (`action="notify"`); `project_id` обязателен; внешней доставки нет | `POST /api/agent-gateway/agent-log` | `agentlog:write` |
 
 Профиль агента — `GATEWAY_AGENT_PROFILE`; в шаге 4.3 единственный профиль
 `agent_rfi` (доступны все три Tool). Вызов Tool вне профиля или несуществующего
 Tool отклоняется **до** обращения к backend.
+
+## Периметр проекта (R2, долг 4.3(а))
+
+Сервисный токен gateway→backend ограничен проектами — клеймом `projects`
+(JSON-список UUID). Backend проверяет его на каждом роуте
+`/api/agent-gateway/*` **до** обращения к сервису/БД:
+
+- `project_id` из запроса (query у `GET`, тело у `POST`) входит в `projects`
+  токена → запрос обрабатывается;
+- проекта нет в `projects` → `403 {"detail": "project not allowed: <uuid>"}`,
+  в `agent_logs`/`rfi` ничего не пишется;
+- у токена **нет** клейма `projects` (токен старого выпуска) → `projects`
+  пуст, любой проектный роут получает `403`: fail-closed, режима «без клейма =
+  все проекты» нет. Старые токены перевыпускаются с `--projects` (см. ниже) и
+  заменяются в `GATEWAY_SERVICE_TOKEN` у gateway (и в backend, если он
+  используется как эталон);
+- `project_id` обязателен: `GET /api/agent-gateway/agent-log` без него — `422`
+  (журнал «по всем проектам» больше не отдаётся), `POST /api/agent-gateway/agent-log`
+  без него — `422` (запись `AgentLog` без проекта не создаётся). В Tool
+  `send_notification` `project_id` — обязательный аргумент; `read_rfi_remarks`
+  и `create_rfi` уже требовали его.
+
+Имя проекта не является секретом: `project_id` и так адресует запрос. Состав
+`projects` виден только из подписанного токена; сам токен gateway — только в
+env, в JSON-лог не попадает (маскируется по ключу `authorization`/`token`).
 
 ## Переменные окружения
 
@@ -67,9 +92,19 @@ python -c "import secrets; print(secrets.token_hex(32))"
 ```powershell
 $env:GATEWAY_TOKEN_SECRET = "<секрет>"
 .venv\Scripts\python.exe backend/scripts/issue_gateway_token.py `
-    --scopes rfi:read,rfi:write,agentlog:read,agentlog:write
+    --scopes rfi:read,rfi:write,agentlog:read,agentlog:write `
+    --projects <uuid-проекта>[,<uuid-проекта>...]
 # → GATEWAY_SERVICE_TOKEN в .env
 ```
+
+`--projects` обязателен (минимум один UUID через запятую); негодный UUID или
+пустой список — код возврата 2, токен не печатается. Значения нормализуются к
+каноничным строкам UUID, дубли убираются, порядок детерминированный.
+
+> **Миграция после R2:** токен, выпущенный до появления `--projects`, не
+> содержит клейма `projects` и на любой проектный роут получит `403
+> project not allowed: ...`. Перевыпустите токен с `--projects` и обновите
+> `GATEWAY_SERVICE_TOKEN` в `.env` (и перезапустите gateway).
 
 Токен агента (opaque, ≥32 байта):
 

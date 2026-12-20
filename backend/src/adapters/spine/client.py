@@ -27,12 +27,13 @@ from backend.src.domain.value_objects.enums import (
 
 logger = logging.getLogger(__name__)
 
-# PROVISIONAL: scope'ы К1/К2 вниз в действующем протоколе СПАЙНА отсутствуют.
-# До Ф3/прод-интеграции СОД значения временные (блокер-долг TASKS.md §4).
-# `K6` — не временный: scope `project:assign` согласован с С14 как часть
-# контракта (§3.7), поэтому предпроверка для задания работает и не тратит
-# сетевой вызов на гарантированный 403 (аудит Г11, S7).
-PROVISIONAL_CONTRACT_SCOPES: dict[SpineContract, str] = {
+#: Ожидаемые scope'ы токена по контрактам спайна (предпроверка до сети).
+#: Финальные значения по SPINE_CONTRACTS_K1_K5 ред. 2.7: сводка путей и
+#: схем — §4 (`backlog:sync` — К1 вниз, `release-stage:sync` — К2; оба
+#: входящие write-scope'ы СОД, В12 от 12.12.2026), `project:assign` — К6,
+#: согласован пакетом С14 (§3.7). Предпроверка не тратит сетевой вызов на
+#: гарантированный 403 (аудит Г11, S7).
+CONTRACT_SCOPES: dict[SpineContract, str] = {
     SpineContract.K1: "backlog:sync",
     SpineContract.K2: "release-stage:sync",
     SpineContract.K6: "project:assign",
@@ -132,7 +133,7 @@ class SpineClient(SpinePort):
         """Вернуть причину пропуска, если scope отсутствует (пусто = off)."""
         if self._scopes is None:
             return None
-        required = PROVISIONAL_CONTRACT_SCOPES.get(contract)
+        required = CONTRACT_SCOPES.get(contract)
         if required is None:
             return None
         if required not in self._scopes:

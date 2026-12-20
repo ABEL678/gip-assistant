@@ -1951,9 +1951,11 @@ JSONB-вхождение). Доступно любому аутентифици�
 ## 21e. Контракты вверх К3/К4/К5 и страница релиз-этапа (шаг 5.3)
 
 **Направление — PULL** (решение владельца 09.12.2026): Ассистент читает
-СОД через `SpinePort` (`GET`-пути PROVISIONAL до спеки Ф3.2:
-`/projects/{code}/increments/`, `/speed/`, `/presentations/`; схемы
-`k3-sets-v1`/`k4-speed-v1`/`k5-presentations-v1`). Входящего приёма нет:
+СОД через `SpinePort` (`GET`-пути и схемы финальные по SPINE_CONTRACTS
+ред. 2.7 §4: `/projects/{code}/increments/`, `/speed/`, `/presentations/`;
+схемы `k3-sets-v1`/`k4-speed-v1`/`k5-presentations-v1`; рабочий режим
+К4/К5 — частичный `200` с `not_implemented[]`, `501` — «источника нет»,
+§4.3; `404`/`400` СОД — маппинг `502`/`400` ниже). Входящего приёма нет:
 `/api/spine/ingest/*`, `SpineIngestTokenDep`, `SPINE_INGEST_TOKEN` не
 вводятся. Факты хранятся append-only (`stage_progress`,
 `presentation_outcomes`), замечания К5 не редактируются — из них создаются

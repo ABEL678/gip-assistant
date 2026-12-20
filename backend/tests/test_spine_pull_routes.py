@@ -56,7 +56,11 @@ from backend.src.adapters.api.dependencies import (
 from backend.src.adapters.api.errors import register_spine_exception_handlers
 from backend.src.adapters.api.routes.spine import router
 from backend.src.domain.entities.user import User
-from backend.src.domain.ports.spine_port import SpineUnavailableError
+from backend.src.domain.ports.spine_port import (
+    SpineNotFoundError,
+    SpinePayloadRejectedError,
+    SpineUnavailableError,
+)
 from backend.src.domain.value_objects.enums import UserRole
 from backend.src.domain.value_objects.spine_pull import (
     PULL_STATUS_OK,
@@ -545,6 +549,40 @@ async def test_pull_sod_unavailable_503():
         )
     assert response.status_code == 503
     assert response.status_code != 202
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize("contract", ["k3", "k4", "k5"])
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        # §2.3: 404 СОД (неизвестный этап) -> SpineNotFoundError -> общий
+        # нейтральный маппинг SpineError (502), не 200 и не 202.
+        (SpineNotFoundError("HTTP 404 not_found: token=leak-me"), 502),
+        # §2.3: 400 СОД (негодный release_stage_external_id) -> 400.
+        (
+            SpinePayloadRejectedError(
+                "HTTP 400 validation_error: token=leak-me"
+            ),
+            400,
+        ),
+    ],
+    ids=["sod-404-unknown-stage", "sod-400-bad-param"],
+)
+async def test_pull_sod_404_400_mapped_not_success(contract, exc, expected):
+    """404/400 на pull К3–К5: отказ, а не «данных нет»; текст ошибки не течёт."""
+    service = _PullStub(exc=exc)
+    stage_id = uuid4()
+    app = _app(_user(UserRole.GIP), service)
+    async with _client(app) as client:
+        response = await client.post(
+            _path(contract), json={"release_stage_id": str(stage_id)}
+        )
+    assert response.status_code == expected, response.text
+    # Инвариант §6.2: `str(exc)` (и токен в нём) в тело ответа не попадает.
+    assert "leak-me" not in response.text
+    assert response.json() == {"detail": "ошибка контура спайна"}
+    assert service.calls == [stage_id]
 
 
 @pytest.mark.asyncio(loop_scope="function")

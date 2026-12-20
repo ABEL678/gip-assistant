@@ -127,8 +127,9 @@ class Settings(BaseSettings):
     S3_SECRET_KEY: str = ""
 
     # --- Спайн: контур интеграции со Стрим-КАД (шаг 5.2) ---
-    # PROVISIONAL: пути/scopes К1/К2 вниз будут определены СОД (Ф3);
-    # до этого значения временные (блокер-долг в TASKS.md §4).
+    # Пути, схемы и scope'ы К1–К6 финальные по SPINE_CONTRACTS_K1_K5
+    # ред. 2.7 (§4 — сводка путей и схем, §3.7 — К6); сменить их можно
+    # только через `-v2` (ломающее изменение контракта).
     SPINE_ENABLED: bool = False
     SPINE_BASE_URL: str = ""
     SPINE_API_TOKEN: str = ""  # Bearer; только из .env, не логируется

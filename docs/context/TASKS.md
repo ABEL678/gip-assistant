@@ -1079,16 +1079,25 @@ DecisionLink), не смешиваются с 6.11a–e.
 - ✅ **Агент RFI (6.12e, закрыто 08.12.2026, шаг 4.2):** `RfiAgentService` (`list_overdue`, `run` — эскалация просроченных, журнал), единственная мутация — эскалация RFI через `RfiService.escalate`; границы автономии — константа `ALLOWED_ACTIONS = {list_overdue, escalate_rfi}` (расширение — только решением владельца); `AgentLog` (`agent_logs`, миграция `4a2e7c9f1b63`); 3 эндпоинта `/api/agents/rfi/*` под `get_current_user`; UI-секция `RfiAgentPanel`. Идемпотентность — по фактическому состоянию RFI (повторный запуск не эскалирует `escalated`).
 - ⚠️ **UI агента RFI требует Bearer-токен (шаг 4.2, 08.12.2026):** 3 эндпоинта защищены `get_current_user` (требование шага), а UI логина появится только в вехе 6. До этого секция «Агент RFI» в браузере получит 401, пока в `localStorage` нет валидного `gip_token` (как временная форма входа в `AdminLLMPage`). Не блокер: smoke-проверка — через Swagger/токен.
 - ⚠️ **Планировщика у агента RFI нет (шаг 4.2):** запуск только ручной (`POST /api/agents/rfi/run`). Автозапуск/cron и Telegram-напоминания — решение владельца после вехи 6 (`TASKS.md` §3, план §6).
-- ⚠️ **PROVISIONAL: пути/scopes К1/К2 вниз (шаг 5.2).** `SPINE_CONTRACTS_K1_K5.md`
-  фиксирует К1/К2 вниз как «планируемое (Ф3.1)». В коде используются временные
-  константы `k1-backlog-v1`/`k2-frame-v1` и пути
-  `…/backlog/sync/`, `…/release-stage/sync/`, scopes
-  `K1→backlog:sync`, `K2→release-stage:sync`. **До прод-интеграции СОД
-  определяет пути/scopes; `SPINE_CONTRACTS_K1_K5.md` правит только владелец.**
-- ⚠️ **PROVISIONAL: пути/схемы К3/К4/К5 (pull, шаг 5.3).** Схемы
-  `k3-sets-v1`/`k4-speed-v1`/`k5-presentations-v1`; GET-пути
-  `/projects/{code}/increments/`, `/speed/`, `/presentations/` — временные
-  до спеки Ф3.2/Ф3.3 СОД. Направление — **pull** (решение владельца
+- ✅ **Пути/scopes К1/К2 вниз — финальные (закрыто R2, 21.12.2026).**
+  SPINE_CONTRACTS_K1_K5 ред. 2.7 (источник истины — `sod-project`) §4:
+  `k1-backlog-v1` `POST /projects/{code}/backlog/sync/` scope `backlog:sync`
+  (К1 вниз), `k2-stage-v1` `POST /projects/{code}/release-stage/sync/` scope
+  `release-stage:sync` (К2), `project:assign` — К6 (§3.7). Комментарии
+  `PROVISIONAL` в `backend/src` сняты; константа предпроверки переименована
+  `PROVISIONAL_CONTRACT_SCOPES` → `CONTRACT_SCOPES` (`adapters/spine/client.py`,
+  публичный реэкспорт в `adapters/spine/__init__.py`); поведение не менялось.
+- ✅ **Пути/схемы К3/К4/К5 (pull) — финальные (закрыто R2, 21.12.2026).**
+  Ред. 2.7 §4: `k3-sets-v1` `/projects/{code}/increments/`, `k4-speed-v1`
+  `/speed/`, `k5-presentations-v1` `/presentations/`; обязательный
+  `release_stage_external_id`; рабочий режим К4/К5 — частичный `200` с
+  `not_implemented[]`, `501` — «источника нет» (§4.3); `payload_version` —
+  весь конверт, кроме `generated_at` и самого `payload_version` (дополнение
+  к ред. 2.7). Сторожа: `test_spine_pull_contract_guards.py` (версия, 404/400
+  СОД), `test_spine_pull_routes.py` (маппинг 404→502/400→400 без утечки
+  текста ошибки), существующие `test_new_contract_k4_k5.py`,
+  `test_k4_no_silent_empty.py`, `test_k5_no_silent_empty.py`,
+  `test_spine_pull_query_param.py`. Направление — **pull** (решение владельца
   09.12.2026); push-ingest и входящий ApiToken не вводились.
 - ⚠️ **Циклы (Wave) К3 не моделируются (шаг 5.3):** `stage_progress`
   принимает `increments`; статусы циклов — после фиксации payload Ф3.2.
@@ -4482,3 +4491,10 @@ Worklog: `C:\Users\abelo\Stream Harness\frontend-step8-worklog.md`.
 - ✅ **Проверки:** `ruff check` новых модулей и теста — чисто; `pytest backend/tests/test_seed_demo_content.py` — 9 passed; живой API под demo-админом — 147 проверок, 0 ошибок (списки, карточки, `/timeline` 24 строки, `/matrix` 10, версии документов скачиваются, LLM-настройки mock и журнал не изменены: 1 запись до/после).
 - ℹ️ **Не заполнено осознанно:** исполнители задач/RFI (`assignee_id` → `executors`, доменного сервиса/сущности наполнения нет; фиктивных пользователей и сырого SQL нет); приоритет задач и RFI в модели отсутствует; управления решениями «со следом» (`management_decisions`), ревизии и состав работ — вне объёма. Отчёт: `C:\Users\abelo\Stream Harness\R1_DEMO_DATA_REPORT.md`.
 - ⏳ Пуш не выполнялся.
+
+### 21.12.2026 — R2, T2-остаток: сняты `PROVISIONAL`-пометки, сторожа ред. 2.7
+
+- ✅ **Код (только комментарии/имена):** `adapters/spine/client.py`, `adapters/spine/__init__.py`, `config/settings.py`, `domain/services/spine_sync_service.py` — `# PROVISIONAL` заменены ссылками на SPINE_CONTRACTS_K1_K5 ред. 2.7 (§4, §5.1–§5.3, §3.7); `PROVISIONAL_CONTRACT_SCOPES` → `CONTRACT_SCOPES` (все ссылки в репозитории обновлены, внешних потребителей нет). Поведение контрактов не менялось. Открытые места §14.2 в `backend/src` не найдены (ГИП-4 `coverage_applied=true` + пустой `section_scope` уже отклоняется в `parse_k3_coverage`).
+- ✅ **Уже было (перепроверено, не переписывалось):** `release_stage_external_id` во всех трёх pull (`test_spine_pull_query_param.py`); `payload_version` = весь конверт без `generated_at`/`payload_version` (`fact_payload_version`, `VOLATILE_PAYLOAD_KEYS`); приём частичного `200` с `not_implemented[]` и `501` (`test_new_contract_k4_k5.py`, `test_k4_no_silent_empty.py`, `test_k5_no_silent_empty.py`).
+- ✅ **Добавлены сторожа:** `backend/tests/test_spine_pull_contract_guards.py` — (1) `VOLATILE_PAYLOAD_KEYS` ровно `{generated_at, payload_version}`, версия = `<schema>.<sha256[:12]>` канонического JSON всего конверта, любой другой ключ (и незнакомый) меняет версию; (2) 404/400 СОД на pull К3/К4/К5 — ошибка поднимается, `stage_progress`/`presentation_outcomes` пусты, в журнале только `to_sod`-попытка с кодом; запрос несёт `release_stage_external_id`. `test_spine_pull_routes.py` +6: 404 СОД → 502 (нейтральный `SpineError`), 400 → 400, текст исключения/токен в тело не попадает.
+- ✅ **Проверки:** целевой набор 11 файлов — **158 passed**; `ruff check` изменённых/новых файлов — чисто, `backend/` — 23 (дельта 0 от baseline); тестовая БД `test_gip_assistant_r2` (префикс `test_`, создана/удалена), dev/demo не трогались.

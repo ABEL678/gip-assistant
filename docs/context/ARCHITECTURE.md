@@ -343,6 +343,11 @@ SameSite не защищает (при `none` cookie уходит с любог�
 - `llm_provider` → `RuntimeLLMAdapter` с тремя loader-колбэками (активная настройка,
   расшифрованный API-ключ через `FernetCipher`, проект для светофора). Загрузчики
   открывают короткоживущую сессию `AsyncSessionLocal` только на чтение.
+- `llm_call_log_recorder` → `SqlAlchemyLLMCallLogRecorder` (T16): пишет журнал
+  вызовов LLM собственной короткоживущей сессией (`AsyncSessionLocal` + commit) —
+  запись переживает rollback транзакции запроса. `Container` передаёт его в
+  `RuntimeLLMAdapter(recorder=…)`; `recorder=None` — только для изолированных
+  unit-тестов.
 
 Роуты получают адаптеры через DI (`dependencies.py`: `get_storage_port`,
 `get_llm_provider`), а не создают их сами.
@@ -558,12 +563,23 @@ SameSite не защищает (при `none` cookie уходит с любог�
 ### 7.5. LLM-адаптеры и админка
 
 **Порт:** `LLMProviderPort` (ABC) — `generate(prompt, system_prompt, *, project_id)`, `health_check()`. `project_id` обязателен: по нему проверяется светофор.
-**Адаптеры:** `QwenAdapter` (локальная Qwen), `OpenAICompatibleAdapter` (provod.ai, Cloud.ru).
-**Диспетчер:** `RuntimeLLMAdapter` — читает `llm_settings.is_active` (TTL 60s кэш клиентов), создаёт нужный адаптер, проверяет светофор (`Project.data_security_level`).
+**Адаптеры:** `QwenAdapter` (локальная Qwen), `OpenAICompatibleAdapter` (provod.ai, Cloud.ru),
+`MockProvider` (T16: детерминированный sha256-ответ `mock:<16 hex>`, без сети, `health_check=True`;
+провайдер `mock` — локальный для светофора, разрешён на любом уровне).
+**Диспетчер:** `RuntimeLLMAdapter` — читает `llm_settings.is_active` (TTL 60s кэш клиентов), создаёт нужный адаптер, проверяет светофор (`Project.data_security_level`) **чистой политикой** `domain/services/llm_routing.py` (`route_llm`) **до** чтения ключа/сборки адаптера: `yellow × внешний` и `red × внешний` — отказ `LLMRoutingRefusal(ValueError)` без фолбэка (ОВ-1). TTL-кэш, `invalidate`, `aclose`, `health_check` политикой не обходятся и в журнал не пишутся.
+
+**Журнал вызовов LLM (T16):** `llm_call_log` — append-only, только метаданные
+(`provider`, `model_name`, `sensitivity`, `outcome` `ok|refused|error`, `reason`,
+`project_id`, `created_at`); без промптов, ответов и ключей. Запись —
+`SqlAlchemyLLMCallLogRecorder` (своя транзакция, прецедент — аудит B-1 у
+`email_verification_repo`), порты — `domain/ports/llm_call_log.py`; сбой записи
+журнала логируется warning'ом и не маскирует исход вызова. Чтение —
+`LLMCallLogService` (read-only) поверх `SqlAlchemyLLMCallLogRepository` в сессии
+запроса.
 
 **Ключи:** `api_key` — Fernet (ключ `LLM_ENCRYPTION_KEY` в `.env`). В БД — `api_key_encrypted` (ciphertext) + `api_key_last4`. Plaintext — только в памяти `LLMSettingsService` (при create/update) и `RuntimeLLMAdapter`. Порт шифрования — `SecretCipherPort`, адаптер — `adapters/security/fernet_cipher.py`.
 
-**Админка:** `/api/admin/llm/status|switch|providers|settings`. UI — `AdminLLMPage`. Смена — без перезапуска backend.
+**Админка:** `/api/admin/llm/status|switch|providers|settings|calls`. UI — `AdminLLMPage`. Смена — без перезапуска backend. `GET /api/admin/llm/calls` (T16) — admin-only, read-only, фильтры `project_id`/`outcome`, `limit` 1…200 (default 50), `offset` ≥ 0; UI-секция журнала — отдельная frontend-фаза.
 
 ### 7.6. Слой изоляции агентов (Agent Gateway + MCP)
 

@@ -1665,6 +1665,9 @@ SMTP, окно не запускает (пользователь может по
 из контракта — отдельный шаг вместе с фронтом. Plaintext API-ключ не
 возвращается никогда: только `api_key_last4`.
 
+Провайдер в настройках (`provider`): `qwen`, `openai_compatible`, `mock`
+(T16: детерминированный провайдер dev/CI, без `base_url` и ключа).
+
 ### GET /api/admin/llm/status
 
 **Описание:** активная настройка LLM + результат `health_check()` адаптера.
@@ -1711,6 +1714,28 @@ api_key_last4, params, is_active, created_at, updated_at`.
 **Body:** `{provider?, model_name?, base_url?, params?, api_key?}`.
 **Ответ 200:** `LLMSettingsRead`. **404:** настройка не найдена.
 **Ошибка 400:** невалидные данные / `openai_compatible` без `base_url`.
+
+### GET /api/admin/llm/calls
+
+**Описание:** журнал вызовов LLM (T16, R1) — только метаданные, без промптов,
+ответов и ключей. Read-only; строку пишет `RuntimeLLMAdapter` через
+`SqlAlchemyLLMCallLogRecorder` (собственная транзакция). Доступ — только `ADMIN`
+(401 без токена, 403 для не-админа).
+
+**Query:** `project_id` (UUID, необязательный), `outcome` (`ok|refused|error`,
+необязательный), `limit` (1…200, по умолчанию 50), `offset` (≥ 0, по
+умолчанию 0). Фильтры комбинируются по AND; невалидные значения → 422.
+Фильтра по провайдеру/датам в R1 нет.
+
+**Ответ 200:** `LLMCallLogPage` — `{items, total, limit, offset}`; элемент
+`LLMCallLogRead`: `{id, project_id, provider, model_name, sensitivity, outcome,
+reason, created_at}`. Пустой журнал → `{"items": [], "total": 0, "limit": 50,
+"offset": 0}` (200, не 404). Сортировка: `created_at DESC, id DESC`.
+`provider` — `qwen | openai_compatible | mock`; `sensitivity` —
+`green | yellow | red`; `outcome` — `ok | refused | error`; `reason` — код
+причины (`yellow_external_forbidden`, `red_external_forbidden`,
+`settings_unavailable`, `adapter_unavailable`, `provider_error`) или `null`
+для `ok`.
 
 ---
 

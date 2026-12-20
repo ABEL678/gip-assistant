@@ -6,8 +6,8 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.23
-**Обновлено:** 16.12.2026
+**Версия:** 2.24
+**Обновлено:** 20.12.2026
 **Автор:** ГИП, руководитель разработки
 
 ---
@@ -4390,7 +4390,7 @@ API не проверялся нигде, кроме трёх точечных �
 Спека: `docs/specs/spec_t16_llm_provider_journal.md` (коммит `c208e15`); решение владельца **ОВ-1**:
 `yellow × внешний LLM` запрещён — отказ без фолбэка. База — `origin/main` `9debf3d`.
 
-**Статус пакета R1: backend в реализации; пакет НЕ принят; UI-секция журнала НЕ сделана (отдельная frontend-фаза после W0).**
+**Статус пакета R1: backend реализован (шаги 1–5); пакет НЕ принят; UI-секция журнала НЕ сделана (отдельная frontend-фаза после W0).**
 
 | ✅ | Сделано (backend) | Где |
 |---|---|---|
@@ -4407,4 +4407,8 @@ API не проверялся нигде, кроме трёх точечных �
 | ✅ | Миграции: `d7e8f9a0b1c2` (enum `llm_provider` += `mock`, откат отказывает при наличии `mock`-строк), `e8f9a0b1c2d3` (таблица `llm_call_log` + тип `llm_call_outcome`); одна голова | `backend/alembic/versions/` |
 | ✅ | Тесты D1–D8 (реальный PostgreSQL, тестовая БД): roundtrip/сортировка/фильтры, отказ и ошибка переживают `rollback`, `mock` читается, metadata-only, FK SET NULL | `backend/tests/test_llm_call_log_persist.py` |
 | ✅ | Проверка миграций на отдельной тестовой БД `test_gip_assistant_r1`: `heads` → одна голова, `upgrade head → downgrade -1 → upgrade head`, `alembic check` чисто, отказ отката enum при `mock`-настройке | см. отчёт R1 |
-| ⏳ | Сервис чтения, DTO, DI, `GET /api/admin/llm/calls` (следующий шаг) | — |
+| ✅ | `LLMCallLogService` (read-only: `list_page` + `count`), DTO `LLMCallLogRead`/`LLMCallLogPage`, DI `get_llm_call_log_repo/service/recorder` (+`*Dep`), `GET /api/admin/llm/calls` (admin-only; 401/403/422; фильтры `project_id`/`outcome`; `limit` 1…200 default 50, `offset` ≥ 0; сортировка `created_at DESC, id DESC`) | `domain/services/llm_call_log_service.py`, `application/dto/admin_llm.py`, `adapters/api/dependencies.py`, `adapters/api/routes/admin_llm.py` |
+| ✅ | `Container`: `SqlAlchemyLLMCallLogRecorder` создаётся и передаётся в `RuntimeLLMAdapter`; property `llm_call_log_recorder` | `bootstrap.py` |
+| ✅ | Тесты E1–E7, F1 | `backend/tests/test_llm_call_log_service.py`, `test_admin_llm_routes.py`, `test_llm_call_log_wiring.py` |
+| ⏳ | **UI-фаза не сделана:** секция «Журнал вызовов LLM» на `AdminLLMPage`, `LLMProviderName` += `"mock"` | — |
+| ⏳ | Независимая приёмка ветки, приёмочный аудит пакета, push/merge — владелец | — |

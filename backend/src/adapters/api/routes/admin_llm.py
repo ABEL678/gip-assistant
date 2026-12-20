@@ -7,14 +7,17 @@ Plaintext API-ключ никогда не возвращается: тольк�
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from backend.src.adapters.api.dependencies import (
+    LLMCallLogServiceDep,
     LLMProviderDep,
     LLMSettingsServiceDep,
     require_admin,
 )
 from backend.src.application.dto.admin_llm import (
+    LLMCallLogPage,
+    LLMCallLogRead,
     LLMSettingsCreate,
     LLMSettingsRead,
     LLMSettingsUpdate,
@@ -22,6 +25,7 @@ from backend.src.application.dto.admin_llm import (
     LLMSwitchRequest,
 )
 from backend.src.domain.entities.llm_settings import LLMSettings
+from backend.src.domain.value_objects.enums import LLMCallOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -190,3 +194,34 @@ async def update_llm_settings(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)
         ) from err
     return _to_read(updated)
+
+
+# ---------- Журнал вызовов LLM (T16) ----------
+
+
+@router.get(
+    "/calls",
+    response_model=LLMCallLogPage,
+    summary="Журнал вызовов LLM (метаданные, постранично)",
+)
+async def list_llm_calls(
+    log_service: LLMCallLogServiceDep,
+    project_id: UUID | None = None,
+    outcome: LLMCallOutcome | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> LLMCallLogPage:
+    page = await log_service.list_calls(
+        project_id=project_id,
+        outcome=outcome,
+        limit=limit,
+        offset=offset,
+    )
+    return LLMCallLogPage(
+        items=[
+            LLMCallLogRead.model_validate(e, from_attributes=True) for e in page.items
+        ],
+        total=page.total,
+        limit=page.limit,
+        offset=page.offset,
+    )

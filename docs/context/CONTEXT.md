@@ -137,9 +137,23 @@ Refresh-cookie работает и на кросс-origin топологии (`S
 жирных полос. Шкала и «жирным» готовы к данным зависимостей, когда они
 появятся в модели. Детали — журнал `TASKS.md` §5.
 
+**T16 / R1 — backend журнала вызовов LLM (20.12.2026, ветка `feat/mvp3-t16-llm-journal`; пакет НЕ принят):**
+`MockProvider` (детерминированный `mock:<16 hex>`, без сети), чистая политика `route_llm` (`yellow × внешний` и
+`red × внешний` — отказ `LLMRoutingRefusal(ValueError)` до чтения ключа/сборки адаптера, без фолбэка — ОВ-1),
+metadata-only журнал `llm_call_log` (миграции `d7e8f9a0b1c2` enum `llm_provider` += `mock`,
+`e8f9a0b1c2d3` таблица + тип `llm_call_outcome`; голова `e8f9a0b1c2d3`), запись ok/refused/error
+собственной транзакцией (переживает rollback запроса), read-only `GET /api/admin/llm/calls` (admin-only,
+фильтры `project_id`/`outcome`, пагинация). **UI-секции «Журнал вызовов LLM» на `AdminLLMPage` нет** —
+отдельная frontend-фаза после W0.
+
 ---
 
 ## 5. Что в работе / следующий шаг
+
+**T16 / R1 — backend реализован, пакет не принят (20.12.2026, ветка `feat/mvp3-t16-llm-journal`):**
+остаток — frontend-фаза (секция «Журнал вызовов LLM» на `AdminLLMPage`, `mock` в типах/подписях),
+независимая приёмка ветки и приёмочный аудит пакета; push/merge — владелец. Спека —
+`docs/specs/spec_t16_llm_provider_journal.md`, детали — журнал `TASKS.md`.
 
 **Пакет Г9 — `section_scope` в К2 (15.12.2026, ветка `feat/section-scope-send`):**
 `ReleaseStage.section_codes` впервые уходит в СОД полем `section_scope: string[]`

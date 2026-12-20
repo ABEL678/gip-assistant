@@ -4437,7 +4437,7 @@ Worklog: `C:\Users\abelo\Stream Harness\frontend-step8-worklog.md`.
 Спека: `docs/specs/spec_t16_llm_provider_journal.md` (коммит `c208e15`); решение владельца **ОВ-1**:
 `yellow × внешний LLM` запрещён — отказ без фолбэка. База — `origin/main` `9debf3d`.
 
-**Статус пакета R1: backend реализован (шаги 1–5); пакет НЕ принят; UI-секция журнала НЕ сделана (отдельная frontend-фаза после W0).**
+**Статус пакета R1: backend реализован (шаги 1–5), UI-секция журнала реализована (frontend-фаза, 20.12.2026); пакет НЕ принят — на проверке/приёмке.**
 
 | ✅ | Сделано (backend) | Где |
 |---|---|---|
@@ -4457,7 +4457,9 @@ Worklog: `C:\Users\abelo\Stream Harness\frontend-step8-worklog.md`.
 | ✅ | `LLMCallLogService` (read-only: `list_page` + `count`), DTO `LLMCallLogRead`/`LLMCallLogPage`, DI `get_llm_call_log_repo/service/recorder` (+`*Dep`), `GET /api/admin/llm/calls` (admin-only; 401/403/422; фильтры `project_id`/`outcome`; `limit` 1…200 default 50, `offset` ≥ 0; сортировка `created_at DESC, id DESC`) | `domain/services/llm_call_log_service.py`, `application/dto/admin_llm.py`, `adapters/api/dependencies.py`, `adapters/api/routes/admin_llm.py` |
 | ✅ | `Container`: `SqlAlchemyLLMCallLogRecorder` создаётся и передаётся в `RuntimeLLMAdapter`; property `llm_call_log_recorder` | `bootstrap.py` |
 | ✅ | Тесты E1–E7, F1 | `backend/tests/test_llm_call_log_service.py`, `test_admin_llm_routes.py`, `test_llm_call_log_wiring.py` |
-| ⏳ | **UI-фаза не сделана:** секция «Журнал вызовов LLM» на `AdminLLMPage`, `LLMProviderName` += `"mock"` | — |
+| ✅ | UI-фаза: секция «Журнал вызовов LLM» на `AdminLLMPage` (таблица, фильтры `outcome`/`project_id`, пагинация limit=50, «Обновить», состояния загрузка/ошибка/пусто, 401 молча); `LLMProviderName` += `"mock"`, `mock` в форме настроек («Mock (dev/CI)»); `getLlmCallLog`/`useLlmCallLog` (ключ `["admin-llm","calls",params]`); чистые подписи/форматирование/пагинация в `lib/llmCallLog.ts` + `node:test` | `frontend/src/components/admin/LlmCallLogSection.tsx`, `frontend/src/lib/llmCallLog.ts`, `frontend/src/api/adminLlmApi.ts`, `frontend/src/hooks/useAdminLlm.ts`, `frontend/src/pages/AdminLLMPage.tsx`, `frontend/tests/llm-call-log.test.ts` |
 | ⏳ | Независимая приёмка ветки, приёмочный аудит пакета, push/merge — владелец | — |
 
-**Интеграция (20.12.2026):** backend T16/R1 и фронтенд-редизайн сведены в `feat/mvp3-t16-site` (worktree `gip-assistant-r1-ui`) от `feat/frontend-design-system` `327b965`; UI-секция журнала вызовов LLM по-прежнему не сделана — отдельная frontend-фаза.
+**Интеграция (20.12.2026):** backend T16/R1 и фронтенд-редизайн сведены в `feat/mvp3-t16-site` (worktree `gip-assistant-r1-ui`) от `feat/frontend-design-system` `327b965`; UI-фаза журнала вызовов LLM выполнена отдельным коммитом в этой же ветке (см. запись ниже).
+
+**UI-фаза T16 (20.12.2026, ветка `feat/mvp3-t16-site`, worktree `gip-assistant-r1-ui`):** секция «Журнал вызовов LLM» — карточка в конце `AdminLLMPage` (доступ только ADMIN, как вся страница); подписи и причины по спеке §9, неизвестные коды показываются как есть, `null` → «—»; загрузка/ошибка (`Alert` + «Повторить»)/пусто без демо-строк. Проверки frontend: `npx tsc -b`, `npm run lint`, `npm test`, `npm run build` — зелёные. Пакет R1 остаётся **на проверке/не принят**; браузерный прогон выполняет владелец/координатор при запуске сайта.

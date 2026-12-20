@@ -1,8 +1,45 @@
 import { apiClient } from "./client"
+import { normalizeCallLogParams } from "@/lib/llmCallLog"
 
 // ====== Типы ======
 
-export type LLMProviderName = "qwen" | "openai_compatible"
+export type LLMProviderName = "qwen" | "openai_compatible" | "mock"
+
+/** Исход вызова LLM в журнале (T16). */
+export type LLMCallOutcome = "ok" | "refused" | "error"
+
+/** Уровень чувствительности проекта на момент вызова. */
+export type LLMSensitivityLevel = "green" | "yellow" | "red"
+
+/**
+ * Запись журнала вызовов LLM (`GET /admin/llm/calls`): только метаданные.
+ * `provider`/`model_name`/`sensitivity`/`project_id` могут быть `null`
+ * (например, при `settings_unavailable` или после удаления проекта).
+ */
+export interface LLMCallLogRead {
+  id: string
+  project_id: string | null
+  provider: LLMProviderName | null
+  model_name: string | null
+  sensitivity: LLMSensitivityLevel | null
+  outcome: LLMCallOutcome
+  reason: string | null
+  created_at: string
+}
+
+export interface LLMCallLogPage {
+  items: LLMCallLogRead[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface LLMCallLogParams {
+  project_id?: string
+  outcome?: LLMCallOutcome
+  limit?: number
+  offset?: number
+}
 
 export interface LLMSettingsRead {
   id: string
@@ -85,5 +122,15 @@ export async function updateLlmSettings(
     `/admin/llm/settings/${settingsId}`,
     payload,
   )
+  return data
+}
+
+export async function getLlmCallLog(
+  params: LLMCallLogParams = {},
+): Promise<LLMCallLogPage> {
+  const { data } = await apiClient.get<LLMCallLogPage>("/admin/llm/calls", {
+    // undefined/пустые значения не уходят в query (offset=0 — default backend).
+    params: normalizeCallLogParams(params),
+  })
   return data
 }

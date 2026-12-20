@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
+  type LLMCallLogParams,
   type LLMSettingsCreate,
   type LLMSettingsUpdate,
   createLlmSettings,
+  getLlmCallLog,
   getLlmProviders,
   getLlmSettings,
   getLlmStatus,
@@ -37,12 +39,20 @@ export function useLlmSettings() {
   })
 }
 
+/** Журнал вызовов LLM (T16): страница по фильтрам `project_id`/`outcome`. */
+export function useLlmCallLog(params: LLMCallLogParams) {
+  return useQuery({
+    queryKey: ["admin-llm", "calls", params] as const,
+    queryFn: () => getLlmCallLog(params),
+  })
+}
+
 export function useSwitchLlmProvider() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (settingsId: string) => switchLlmProvider(settingsId),
     onSuccess: () => {
-      // Смена активного провайдера меняет статус и список настроек.
+      // Префикс `admin-llm` обновляет статус, настройки и журнал вызовов.
       queryClient.invalidateQueries({ queryKey: ["admin-llm"] })
     },
   })

@@ -145,8 +145,8 @@ Refresh-cookie работает и на кросс-origin топологии (`S
 metadata-only журнал `llm_call_log` (миграции `d7e8f9a0b1c2` enum `llm_provider` += `mock`,
 `e8f9a0b1c2d3` таблица + тип `llm_call_outcome`; голова `e8f9a0b1c2d3`), запись ok/refused/error
 собственной транзакцией (переживает rollback запроса), read-only `GET /api/admin/llm/calls` (admin-only,
-фильтры `project_id`/`outcome`, пагинация). **UI-секции «Журнал вызовов LLM» на `AdminLLMPage` нет** —
-отдельная frontend-фаза после W0.
+фильтры `project_id`/`outcome`, пагинация). UI-секция «Журнал вызовов LLM» на `AdminLLMPage`
+реализована в frontend-фазе (20.12.2026, ветка `feat/mvp3-t16-site`) — см. раздел 5.
 
 ---
 
@@ -161,10 +161,12 @@ metadata-only журнал `llm_call_log` (миграции `d7e8f9a0b1c2` enum 
 worklog `frontend-step8-worklog.md`.
 (20.12.2026: ветка дизайна интегрирована в `feat/mvp3-t16-site` вместе с backend T16/R1 — см. запись ниже.)
 
-**T16 / R1 — backend реализован, пакет не принят (20.12.2026, ветка `feat/mvp3-t16-llm-journal`):**
-остаток — frontend-фаза (секция «Журнал вызовов LLM» на `AdminLLMPage`, `mock` в типах/подписях),
-независимая приёмка ветки и приёмочный аудит пакета; push/merge — владелец. Спека —
-`docs/specs/spec_t16_llm_provider_journal.md`, детали — журнал `TASKS.md`.
+**T16 / R1 — backend реализован, UI-фаза выполнена, пакет не принят (20.12.2026):**
+frontend-фаза (секция «Журнал вызовов LLM» на `AdminLLMPage` — таблица, фильтры исхода/проекта,
+пагинация, состояния загрузка/ошибка/пусто; `mock` в типах, подписях и форме настроек) сделана
+в ветке `feat/mvp3-t16-site` (worktree `gip-assistant-r1-ui`); статус пакета R1 — на проверке,
+официально не принят. Остаток — независимая приёмка ветки и приёмочный аудит пакета;
+push/merge — владелец. Спека — `docs/specs/spec_t16_llm_provider_journal.md`, детали — журнал `TASKS.md`.
 
 **Пакет Г9 — `section_scope` в К2 (15.12.2026, ветка `feat/section-scope-send`):**
 `ReleaseStage.section_codes` впервые уходит в СОД полем `section_scope: string[]`

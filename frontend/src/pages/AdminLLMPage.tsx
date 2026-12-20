@@ -54,7 +54,8 @@ import { RegistryError } from "@/components/RegistryError"
 import { RegistrySkeleton } from "@/components/RegistrySkeleton"
 import { StatusBadge } from "@/components/StatusBadge"
 import { useToast } from "@/components/ToastHost"
-import { type LLMProviderName, type LLMSettingsRead } from "@/api/adminLlmApi"
+import { LlmCallLogSection } from "@/components/admin/LlmCallLogSection"
+import { type LLMSettingsRead } from "@/api/adminLlmApi"
 import { AUTH_LABELS } from "@/api/authDictionary"
 import { useAuth } from "@/auth/AuthContext"
 import {
@@ -65,18 +66,11 @@ import {
   useUpdateLlmSettings,
 } from "@/hooks/useAdminLlm"
 import { toApiError } from "@/lib/apiError"
+import {
+  LLM_PROVIDER_LABELS,
+  LLM_PROVIDER_VALUES,
+} from "@/lib/llmCallLog"
 import { jsonObjectField, parseJsonObject } from "@/lib/validation/common"
-
-const PROVIDER_LABELS: Record<LLMProviderName, string> = {
-  qwen: "Qwen (локальная)",
-  openai_compatible: "OpenAI-совместимый",
-}
-
-/** Значения `LLMProviderName` в порядке отображения. */
-const PROVIDER_VALUES = [
-  "qwen",
-  "openai_compatible",
-] as const satisfies readonly LLMProviderName[]
 
 function formatDate(value: string | null): string {
   if (!value) return "—"
@@ -151,7 +145,7 @@ function StatusCard() {
             <div>
               <span className="text-muted-foreground">Провайдер: </span>
               <Badge variant="secondary">
-                {PROVIDER_LABELS[status.provider] ?? status.provider}
+                {LLM_PROVIDER_LABELS[status.provider] ?? status.provider}
               </Badge>
             </div>
             <div>
@@ -181,7 +175,7 @@ function StatusCard() {
  * base URL необязательны (пустой ключ = «не менять ключ»).
  */
 const settingsFormSchema = z.object({
-  provider: z.enum(PROVIDER_VALUES),
+  provider: z.enum(LLM_PROVIDER_VALUES),
   modelName: z.string().trim().min(1, "Укажите модель"),
   baseUrl: z.string(),
   apiKey: z.string(),
@@ -260,7 +254,7 @@ function SettingsForm({ editing, onDone }: SettingsFormProps) {
       // Пустой ключ = «не менять ключ».
       api_key: values.apiKey.trim() || null,
     }
-    const description = `${PROVIDER_LABELS[payload.provider]} · ${payload.model_name}`
+    const description = `${LLM_PROVIDER_LABELS[payload.provider]} · ${payload.model_name}`
 
     try {
       if (editing) {
@@ -321,9 +315,9 @@ function SettingsForm({ editing, onDone }: SettingsFormProps) {
                       </SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      {PROVIDER_VALUES.map((value) => (
+                      {LLM_PROVIDER_VALUES.map((value) => (
                         <SelectItem key={value} value={value}>
-                          {PROVIDER_LABELS[value]}
+                          {LLM_PROVIDER_LABELS[value]}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -470,7 +464,7 @@ function ProvidersTable({ rows, onEdit, onSwitch }: ProvidersTableProps) {
       <TableBody>
         {rows.map((row) => (
           <TableRow key={row.id}>
-            <TableCell>{PROVIDER_LABELS[row.provider] ?? row.provider}</TableCell>
+            <TableCell>{LLM_PROVIDER_LABELS[row.provider] ?? row.provider}</TableCell>
             <TableCell>
               <code className="font-mono text-caption">{row.model_name}</code>
             </TableCell>
@@ -536,7 +530,7 @@ function AdminLlmContent() {
       await switchMutation.mutateAsync(target.id)
       toast.success(
         "Активный провайдер изменён",
-        `${PROVIDER_LABELS[target.provider]} · ${target.model_name}`,
+        `${LLM_PROVIDER_LABELS[target.provider]} · ${target.model_name}`,
       )
     } catch (err) {
       toast.error(
@@ -594,6 +588,8 @@ function AdminLlmContent() {
         editing={editing}
         onDone={() => setEditing(null)}
       />
+
+      <LlmCallLogSection />
 
       <ConfirmDialog
         open={switchTarget !== null}

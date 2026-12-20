@@ -58,7 +58,9 @@ async def test_k3_request_url_has_release_stage_external_id(spine_session):
 
 @pytest.mark.asyncio(loop_scope="function")
 async def test_k4_and_k5_requests_carry_the_same_param(spine_session):
-    """К4/К5 пока `501`, но форма запроса — по контракту (§4)."""
+    """К4/К5 (ред. 2.7 §4.3): рабочий режим — частичный `200` с
+    `not_implemented[]`; `501` — только когда источника данных нет.
+    Форма запроса — по контракту §4."""
     sod = SodMock()
     bundle = make_pull_bundle(spine_session, sod)
     project, stage = await _setup(bundle)

@@ -4398,3 +4398,9 @@ API не проверялся нигде, кроме трёх точечных �
 | ✅ | `RuntimeLLMAdapter.generate`: проверка политики **до** чтения ключа/сборки адаптера; отказ без фолбэка, не обёртнут в `LLMProviderError` | `adapters/llm/runtime.py` |
 | ✅ | `LLMProvider.MOCK = "mock"` в доменном enum | `domain/value_objects/enums.py` |
 | ✅ | Тесты B1–B7: `test_llm_routing.py`; `test_yellow_cloud_allowed` осознанно заменён на `test_yellow_cloud_refused_before_key_and_factory` (ОВ-1) | `backend/tests/test_llm_routing.py`, `test_runtime_llm_adapter.py` |
+| ✅ | `MockProvider` (детерминированный sha256-ответ `mock:<16 hex>`, без сети, `health_check=True`), ветка `MOCK` в `_build_adapter` | `adapters/llm/mock.py`, `runtime.py` |
+| ✅ | `LLMCallLog` (metadata-only: 9 полей, без промптов/ответов/ключей), `LLMCallOutcome`, порты `LLMCallLogRepository`/`LLMCallLogRecorder` | `domain/entities/llm_call_log.py`, `domain/ports/llm_call_log.py` |
+| ✅ | `RuntimeLLMAdapter`: `recorder` (keyword-only, `None` — только unit-тесты), запись ok/refused/error, ошибка записи журнала не маскирует исход (warning), `health_check`/`invalidate`/`aclose` не логируются | `adapters/llm/runtime.py` |
+| ✅ | Тесты A1–A6, B8, C1–C11 | `backend/tests/test_llm_mock_provider.py`, `test_runtime_llm_adapter.py` |
+| ⏳ | Модель/таблица `llm_call_log`, миграции `mock` + таблица, репозиторий/recorder (следующий шаг) | — |
+| ⏳ | Сервис чтения, DTO, DI, `GET /api/admin/llm/calls` (следующий шаг) | — |

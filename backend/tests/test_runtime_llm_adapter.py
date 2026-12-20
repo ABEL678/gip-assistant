@@ -1,6 +1,7 @@
-"""Тесты RuntimeLLMAdapter: TTL, светофор, выбор провайдера (6.14b)."""
+"""Тесты RuntimeLLMAdapter: TTL, светофор, выбор провайдера (6.14b), журнал (T16)."""
 
 import asyncio
+import logging
 from datetime import UTC, datetime
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock
@@ -9,14 +10,21 @@ from uuid import uuid4
 import pytest
 from cryptography.fernet import InvalidToken
 
+from backend.src.adapters.llm.mock import MockProvider
 from backend.src.adapters.llm.openai_compatible import OpenAICompatibleAdapter
 from backend.src.adapters.llm.qwen import QwenAdapter
 from backend.src.adapters.llm.runtime import RuntimeLLMAdapter
+from backend.src.domain.entities.llm_call_log import LLMCallLog
 from backend.src.domain.entities.llm_settings import LLMSettings
 from backend.src.domain.entities.project import Project
+from backend.src.domain.ports.llm_call_log import LLMCallLogRecorder
 from backend.src.domain.ports.llm_provider import LLMProviderError, LLMProviderPort
 from backend.src.domain.services.llm_routing import LLMCallReason, LLMRoutingRefusal
-from backend.src.domain.value_objects.enums import DataSecurityLevel, LLMProvider
+from backend.src.domain.value_objects.enums import (
+    DataSecurityLevel,
+    LLMCallOutcome,
+    LLMProvider,
+)
 
 
 class FakeAdapter(LLMProviderPort):
@@ -53,6 +61,19 @@ class BlockingAdapter(FakeAdapter):
         return "ok"
 
 
+class FakeRecorder(LLMCallLogRecorder):
+    """Фейковый приёмник журнала; опционально падает после фиксации записи."""
+
+    def __init__(self, error: Exception | None = None) -> None:
+        self.entries: list[LLMCallLog] = []
+        self.error = error
+
+    async def record(self, entry: LLMCallLog) -> None:
+        self.entries.append(entry)
+        if self.error is not None:
+            raise self.error
+
+
 def _settings(
     provider: LLMProvider = LLMProvider.QWEN,
     *,
@@ -83,6 +104,7 @@ def _runtime(
     key_loader=None,
     factory=None,
     clock=None,
+    recorder=None,
 ):
     load_settings = settings_loader or AsyncMock(return_value=settings)
     load_key = key_loader or AsyncMock(return_value="secret-key")
@@ -94,6 +116,7 @@ def _runtime(
         ttl_seconds=60.0,
         clock=clock or (lambda: 0.0),
         adapter_factory=factory,
+        recorder=recorder,
     )
     return runtime, load_settings, load_key, load_project
 
@@ -605,3 +628,349 @@ async def test_unknown_provider_raises():
 
     with pytest.raises(LLMProviderError, match="Неизвестный"):
         runtime._build_adapter(settings, None)
+
+
+# ---------- B8: MOCK в рантайме (T16) ----------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("level", list(DataSecurityLevel))
+async def test_mock_provider_runtime_allowed_on_every_level(level):
+    """B8: MOCK в рантайме — на green/yellow/red ok, детерминированный ответ, без сети."""
+    settings = _settings(LLMProvider.MOCK, model_name="mock-1")
+    runtime, _, _, _ = _runtime(
+        settings=settings,
+        project=_project(level),
+    )
+
+    assert isinstance(runtime._build_adapter(settings, None), MockProvider)
+    assert await runtime.generate("ping", project_id=uuid4()) == "mock:4616533c3b295d8a"
+    assert await runtime.health_check() is True
+
+
+# ---------- C1–C11: запись журнала в рантайме (T16) ----------
+
+
+@pytest.mark.asyncio
+async def test_c1_success_records_ok_after_adapter_answer():
+    """C1: успех — одна запись ok, reason=None, снимок полей; запись после ответа."""
+    order: list[str] = []
+
+    class OrderedAdapter(FakeAdapter):
+        async def generate(self, prompt, system_prompt=None, *, project_id) -> str:
+            order.append("generate")
+            return await super().generate(prompt, system_prompt, project_id=project_id)
+
+    class OrderedRecorder(FakeRecorder):
+        async def record(self, entry: LLMCallLog) -> None:
+            order.append("record")
+            await super().record(entry)
+
+    recorder = OrderedRecorder()
+    project = _project(DataSecurityLevel.GREEN)
+    runtime, _, _, _ = _runtime(
+        settings=_settings(LLMProvider.QWEN, model_name="qwen-model"),
+        project=project,
+        factory=lambda _s, _k: OrderedAdapter("answer"),
+        recorder=recorder,
+    )
+
+    result = await runtime.generate("prompt", project_id=uuid4())
+
+    assert result == "answer"
+    assert order == ["generate", "record"]
+    assert len(recorder.entries) == 1
+    entry = recorder.entries[0]
+    assert entry.outcome is LLMCallOutcome.OK
+    assert entry.reason is None
+    assert entry.provider is LLMProvider.QWEN
+    assert entry.model_name == "qwen-model"
+    assert entry.sensitivity is DataSecurityLevel.GREEN
+    assert entry.project_id == project.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("level", "reason"),
+    [
+        (DataSecurityLevel.YELLOW, LLMCallReason.YELLOW_EXTERNAL_FORBIDDEN),
+        (DataSecurityLevel.RED, LLMCallReason.RED_EXTERNAL_FORBIDDEN),
+    ],
+)
+async def test_c2_refusal_records_refused(level, reason):
+    """C2: отказ yellow/red × cloud — одна запись refused с причиной уровня."""
+    recorder = FakeRecorder()
+    project = _project(level)
+    runtime, _, _, _ = _runtime(
+        settings=_settings(
+            LLMProvider.OPENAI_COMPATIBLE,
+            base_url="https://x",
+            model_name="cloud-model",
+        ),
+        project=project,
+        factory=AsyncMock(),
+        recorder=recorder,
+    )
+
+    with pytest.raises(LLMRoutingRefusal):
+        await runtime.generate("prompt", project_id=uuid4())
+
+    assert len(recorder.entries) == 1
+    entry = recorder.entries[0]
+    assert entry.outcome is LLMCallOutcome.REFUSED
+    assert entry.reason == reason.value
+    assert entry.provider is LLMProvider.OPENAI_COMPATIBLE
+    assert entry.model_name == "cloud-model"
+    assert entry.sensitivity is level
+    assert entry.project_id == project.id
+
+
+@pytest.mark.asyncio
+async def test_c3_no_active_settings_records_error():
+    """C3: нет активной настройки — error/settings_unavailable, provider/model None."""
+    recorder = FakeRecorder()
+    project = _project(DataSecurityLevel.YELLOW)
+    runtime, _, _, _ = _runtime(
+        settings_loader=AsyncMock(return_value=None),
+        project=project,
+        recorder=recorder,
+    )
+
+    with pytest.raises(LLMProviderError, match="не настроена"):
+        await runtime.generate("prompt", project_id=uuid4())
+
+    assert len(recorder.entries) == 1
+    entry = recorder.entries[0]
+    assert entry.outcome is LLMCallOutcome.ERROR
+    assert entry.reason == LLMCallReason.SETTINGS_UNAVAILABLE.value
+    assert entry.provider is None
+    assert entry.model_name is None
+    assert entry.sensitivity is DataSecurityLevel.YELLOW
+    assert entry.project_id == project.id
+
+
+@pytest.mark.asyncio
+async def test_c4_settings_loader_error_records_settings_unavailable():
+    """C4: ошибка загрузчика настроек — запись error/settings_unavailable + проброс."""
+    recorder = FakeRecorder()
+    runtime, _, _, _ = _runtime(
+        settings_loader=AsyncMock(side_effect=LLMProviderError("db down")),
+        project=_project(),
+        recorder=recorder,
+    )
+
+    with pytest.raises(LLMProviderError, match="db down"):
+        await runtime.generate("prompt", project_id=uuid4())
+
+    assert len(recorder.entries) == 1
+    entry = recorder.entries[0]
+    assert entry.outcome is LLMCallOutcome.ERROR
+    assert entry.reason == LLMCallReason.SETTINGS_UNAVAILABLE.value
+    assert entry.provider is None
+    assert entry.model_name is None
+
+
+@pytest.mark.asyncio
+async def test_c5_key_or_factory_error_records_adapter_unavailable():
+    """C5: ошибка ключа или фабрики — error/adapter_unavailable + проброс LLMProviderError."""
+    recorder = FakeRecorder()
+    runtime, _, _, _ = _runtime(
+        settings=_settings(LLMProvider.QWEN, model_name="qwen-model"),
+        project=_project(),
+        key_loader=AsyncMock(side_effect=InvalidToken()),
+        factory=lambda _s, _k: FakeAdapter(),
+        recorder=recorder,
+    )
+
+    with pytest.raises(LLMProviderError, match="ключ"):
+        await runtime.generate("prompt", project_id=uuid4())
+
+    assert len(recorder.entries) == 1
+    assert recorder.entries[0].outcome is LLMCallOutcome.ERROR
+    assert recorder.entries[0].reason == LLMCallReason.ADAPTER_UNAVAILABLE.value
+    assert recorder.entries[0].provider is LLMProvider.QWEN
+
+    recorder2 = FakeRecorder()
+
+    def broken_factory(_settings, _key):
+        raise LLMProviderError("boom factory")
+
+    runtime2, _, _, _ = _runtime(
+        settings=_settings(LLMProvider.QWEN, model_name="qwen-model"),
+        project=_project(),
+        factory=broken_factory,
+        recorder=recorder2,
+    )
+
+    with pytest.raises(LLMProviderError, match="boom factory"):
+        await runtime2.generate("prompt", project_id=uuid4())
+
+    assert len(recorder2.entries) == 1
+    assert recorder2.entries[0].outcome is LLMCallOutcome.ERROR
+    assert recorder2.entries[0].reason == LLMCallReason.ADAPTER_UNAVAILABLE.value
+    assert recorder2.entries[0].model_name == "qwen-model"
+
+
+class RaisingAdapter(FakeAdapter):
+    def __init__(self, exc: Exception) -> None:
+        super().__init__()
+        self._exc = exc
+
+    async def generate(self, prompt, system_prompt=None, *, project_id) -> str:
+        raise self._exc
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "exc",
+    [
+        LLMProviderError("provider boom"),
+        TimeoutError("timeout"),
+        ValueError("bad format"),
+    ],
+)
+async def test_c6_adapter_generate_error_records_provider_error(exc):
+    """C6: исключение adapter.generate — error/provider_error + тот же тип исключения."""
+    recorder = FakeRecorder()
+    runtime, _, _, _ = _runtime(
+        settings=_settings(LLMProvider.QWEN, model_name="qwen-model"),
+        project=_project(),
+        factory=lambda _s, _k: RaisingAdapter(exc),
+        recorder=recorder,
+    )
+
+    with pytest.raises(type(exc)) as exc_info:
+        await runtime.generate("prompt", project_id=uuid4())
+
+    assert exc_info.value is exc
+    assert len(recorder.entries) == 1
+    entry = recorder.entries[0]
+    assert entry.outcome is LLMCallOutcome.ERROR
+    assert entry.reason == LLMCallReason.PROVIDER_ERROR.value
+    assert entry.provider is LLMProvider.QWEN
+    assert entry.model_name == "qwen-model"
+
+
+@pytest.mark.asyncio
+async def test_c7_project_not_found_or_load_error_records_nothing():
+    """C7: проект не найден / ошибка загрузки проекта — журнал не пишется."""
+    recorder = FakeRecorder()
+    runtime, _, _, _ = _runtime(
+        project=None,
+        settings_loader=AsyncMock(),
+        recorder=recorder,
+    )
+    with pytest.raises(ValueError, match="не найден"):
+        await runtime.generate("prompt", project_id=uuid4())
+    assert recorder.entries == []
+
+    recorder2 = FakeRecorder()
+    runtime2, _, _, load_project = _runtime(
+        project=_project(),
+        settings_loader=AsyncMock(),
+        recorder=recorder2,
+    )
+    load_project.side_effect = LLMProviderError("project load failed")
+    with pytest.raises(LLMProviderError, match="project load failed"):
+        await runtime2.generate("prompt", project_id=uuid4())
+    assert recorder2.entries == []
+
+
+@pytest.mark.asyncio
+async def test_c8_health_check_never_records():
+    """C8: health_check (успех/неудача/без настроек) журнал не пишет."""
+    recorder = FakeRecorder()
+    runtime, _, _, _ = _runtime(
+        settings=_settings(),
+        project=_project(),
+        factory=lambda _s, _k: FakeAdapter(health=True),
+        recorder=recorder,
+    )
+    assert await runtime.health_check() is True
+
+    fake = FakeAdapter(health=False)
+    runtime2, _, _, _ = _runtime(
+        settings=_settings(),
+        project=_project(),
+        factory=lambda _s, _k: fake,
+        recorder=recorder,
+    )
+    assert await runtime2.health_check() is False
+
+    runtime3, _, _, _ = _runtime(
+        settings_loader=AsyncMock(return_value=None),
+        project=_project(),
+        recorder=recorder,
+    )
+    assert await runtime3.health_check() is False
+    assert recorder.entries == []
+
+
+@pytest.mark.asyncio
+async def test_c9_recorder_failure_on_success_returns_answer_and_warns(caplog):
+    """C9: сбой recorder на успехе — ответ возвращается, warning без prompt/response."""
+    recorder = FakeRecorder(error=RuntimeError("journal down"))
+    runtime, _, _, _ = _runtime(
+        settings=_settings(),
+        project=_project(),
+        factory=lambda _s, _k: FakeAdapter("SECRET_ANSWER"),
+        recorder=recorder,
+    )
+
+    with caplog.at_level(logging.WARNING, logger="backend.src.adapters.llm.runtime"):
+        result = await runtime.generate(
+            "SECRET_PROMPT", "SECRET_SYSTEM", project_id=uuid4()
+        )
+
+    assert result == "SECRET_ANSWER"
+    assert any("llm_call_log_write_failed" in m for m in caplog.messages)
+    logged = " ".join(caplog.messages)
+    assert "SECRET_PROMPT" not in logged
+    assert "SECRET_SYSTEM" not in logged
+    assert "SECRET_ANSWER" not in logged
+
+
+@pytest.mark.asyncio
+async def test_c10_recorder_failure_does_not_mask_refusal_or_error():
+    """C10: сбой recorder на отказе/ошибке — исходное исключение сохраняется."""
+    recorder = FakeRecorder(error=RuntimeError("journal down"))
+    runtime, _, _, _ = _runtime(
+        settings=_settings(LLMProvider.OPENAI_COMPATIBLE, base_url="https://x"),
+        project=_project(DataSecurityLevel.RED),
+        factory=AsyncMock(),
+        recorder=recorder,
+    )
+    with pytest.raises(LLMRoutingRefusal, match="красной зоне"):
+        await runtime.generate("prompt", project_id=uuid4())
+
+    recorder2 = FakeRecorder(error=RuntimeError("journal down"))
+    runtime2, _, _, _ = _runtime(
+        settings=_settings(),
+        project=_project(),
+        factory=lambda _s, _k: RaisingAdapter(LLMProviderError("provider boom")),
+        recorder=recorder2,
+    )
+    with pytest.raises(LLMProviderError, match="provider boom"):
+        await runtime2.generate("prompt", project_id=uuid4())
+    assert len(recorder2.entries) == 1
+
+
+@pytest.mark.asyncio
+async def test_c11_entry_contains_no_prompt_or_response_texts():
+    """C11: в записи журнала нет текстов промпта/системного промпта/ответа."""
+    recorder = FakeRecorder()
+    runtime, _, _, _ = _runtime(
+        settings=_settings(),
+        project=_project(),
+        factory=lambda _s, _k: FakeAdapter("SECRET_ANSWER"),
+        recorder=recorder,
+    )
+
+    answer = await runtime.generate(
+        "SECRET_PROMPT", "SECRET_SYSTEM", project_id=uuid4()
+    )
+
+    assert answer == "SECRET_ANSWER"
+    rendered = repr(recorder.entries[0])
+    for sentinel in ("SECRET_PROMPT", "SECRET_SYSTEM", "SECRET_ANSWER", "secret-key"):
+        assert sentinel not in rendered

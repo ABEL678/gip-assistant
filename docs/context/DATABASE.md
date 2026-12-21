@@ -2029,3 +2029,42 @@ prompt, ответ провайдера, API-ключи и текст ошибо
   Стоимость считается отдельно, по таблице цен `LLM_PRICE_TABLE`: без
   тарифа/цены — `cost_est=NULL`, `cost_status='unknown'`, записанные токены
   не обнуляются.
+
+---
+
+### 2.48. G-B05/G-B06 (волна 0): `decision_journal`, `rfi_escalation_proposals`, след утверждения
+
+Миграция `d9e0f1a2b3c4` (revises `b7c1d2e3f4a5`), обратима (downgrade проверен на
+тестовой БД). На dev-базе не применялась.
+
+**Таблица `decision_journal`** — единый append-only журнал решений/предложений:
+`id` PK, `project_id` FK projects CASCADE, `action` String(50) (`propose_escalation`,
+`confirm_escalation`, `reject_escalation`, `reject_proposal`, `approve_from_proposal`,
+`status_transition`), `entity_type` String(50) (`goal|decision|rfi|goal_proposal|
+decision_proposal|rfi_proposal|rfi_escalation_proposal|management_decision`),
+`entity_id` UUID (nullable, без FK — журнал переживает удаление объекта),
+`proposal_id` UUID (nullable), `actor_user_id` FK users SET NULL, `actor_role`
+String(30) (значение enum роли на момент действия), `reason` Text, `from_status`/
+`to_status` String(50), `details` JSONB, `created_at`/`updated_at` timestamptz.
+Индексы: `idx_decision_journal_project_created (project_id, created_at)`,
+`idx_decision_journal_entity (entity_type, entity_id)`, `idx_decision_journal_proposal
+(proposal_id)`, `idx_decision_journal_action (action)`. `created_at` пишется из Python
+(микросекунды) — `now()` PostgreSQL одинаков для всей транзакции и терял бы порядок
+истории переходов.
+
+**Таблица `rfi_escalation_proposals`** — предложения эскалации просроченных RFI:
+`id` PK, `project_id` FK projects CASCADE, `status` PG enum
+`rfi_escalation_proposal_status` (`proposed`/`confirmed`/`rejected`, `create_type=False`),
+`items` JSONB (список `{rfi_id, title, rfi_state, rfi_due_date, days_overdue, basis,
+consequence, cause_type, cause_id}`), `created_by`/`decided_by` FK users SET NULL,
+`decided_at` timestamptz, `reason` Text, `outcome` JSONB (`{escalated: [...],
+escalated_count}` у confirmed), `created_at`/`updated_at`.
+Индексы: `idx_rfi_escalation_proposals_project_created`, `idx_..._status`.
+
+**Колонки следа «утверждено из предложения»** (nullable, у обычных сущностей NULL)
+в `goals`, `decisions`, `tasks`: `source_proposal_id` UUID, `proposal_approved_by`
+UUID FK users SET NULL, `proposal_approved_at` timestamptz.
+
+**Поведение:** `RfiAgentService.run` только создаёт строку предложения и пишет
+`AgentLog`/`decision_journal` — `tasks.rfi_state` не меняется; эскалацию применяет
+`confirm` (ГИП/ADMIN) в одной транзакции запроса (откат при ошибке — `get_db_session`).

@@ -108,8 +108,44 @@ def _runtime(
         adapter_factory=factory,
         external_allowed_hosts=external_hosts,
         local_allowed_hosts=local_hosts,
+        # Эти unit-тесты не проверяют журнал (G-B02) — тестовый режим
+        # «без журнала» задан явно (MINOR-5), а не молчаливым пропуском.
+        allow_no_journal=True,
     )
     return runtime, load_settings, load_key, load_project
+
+
+@pytest.mark.asyncio
+async def test_no_recorder_without_explicit_flag_is_configuration_error():
+    """MINOR-5: без recorder и без allow_no_journal вызов не уходит провайдеру."""
+    factory = AsyncMock()
+    runtime = RuntimeLLMAdapter(
+        AsyncMock(return_value=_settings()),
+        AsyncMock(return_value="secret-key"),
+        AsyncMock(return_value=_project()),
+        adapter_factory=factory,
+    )
+
+    with pytest.raises(LLMProviderError) as excinfo:
+        await runtime.generate("prompt", project_id=uuid4())
+
+    assert excinfo.value.code == "call_log_not_configured"
+    factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_explicit_allow_no_journal_keeps_test_mode():
+    fake = FakeAdapter("answer")
+    runtime = RuntimeLLMAdapter(
+        AsyncMock(return_value=_settings()),
+        AsyncMock(return_value="secret-key"),
+        AsyncMock(return_value=_project()),
+        adapter_factory=lambda _s, _k: fake,
+        allow_no_journal=True,
+    )
+
+    assert await runtime.generate("prompt", project_id=uuid4()) == "answer"
+    assert len(fake.calls) == 1
 
 
 @pytest.mark.asyncio

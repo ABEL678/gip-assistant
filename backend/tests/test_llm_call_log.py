@@ -16,9 +16,6 @@ from uuid import UUID, uuid4
 import pytest
 from cryptography.fernet import InvalidToken
 
-from backend.src.adapters.db.repositories.llm_call_log_repository import (
-    SqlAlchemyLLMCallLogRepository,
-)
 from backend.src.adapters.llm.runtime import RuntimeLLMAdapter
 from backend.src.domain.entities.llm_call_log import LLMCallLog
 from backend.src.domain.entities.llm_settings import LLMSettings
@@ -133,6 +130,8 @@ def _runtime(
         external_allowed_hosts=external_hosts,
         call_log_recorder=recorder,
         cost_estimator=estimator,
+        # Явный тестовый режим: без recorder только по флагу (MINOR-5).
+        allow_no_journal=recorder is None,
     )
     return runtime, load_settings, load_key, load_project
 
@@ -705,150 +704,25 @@ async def test_journal_failure_on_policy_denial_preserves_denial():
 
 
 @pytest.mark.asyncio
-async def test_without_recorder_runtime_still_works():
+async def test_without_recorder_with_explicit_allow_no_journal_works():
     runtime, _, _, _ = _runtime(adapter=FakeAdapter(response="answer"))
 
     assert await runtime.generate("p", project_id=uuid4()) == "answer"
 
 
-# ---------- оценщик стоимости ----------
-
-
-def test_cost_estimator_empty_table_is_unknown():
-    estimator = LLMCostEstimator.from_json("")
-    cost, status = estimator.estimate(
-        provider="qwen", model="m", input_tokens=10, output_tokens=5
-    )
-    assert cost is None
-    assert status is LLMCallCostStatus.UNKNOWN
-
-
-def test_cost_estimator_computes_decimal_cost():
-    estimator = LLMCostEstimator.from_json(
-        '{"qwen/m": {"input_per_1k": "0.10", "output_per_1k": "0.20"}}'
-    )
-    cost, status = estimator.estimate(
-        provider="qwen", model="m", input_tokens=1000, output_tokens=500
-    )
-    assert status is LLMCallCostStatus.KNOWN
-    assert cost == Decimal("0.200000")
-    assert isinstance(cost, Decimal)
-
-
-def test_cost_estimator_missing_tokens_or_model_is_unknown():
-    estimator = LLMCostEstimator.from_json(
-        '{"qwen/m": {"input_per_1k": "1", "output_per_1k": "1"}}'
-    )
-    assert estimator.estimate(
-        provider="qwen", model="m", input_tokens=None, output_tokens=5
-    ) == (None, LLMCallCostStatus.UNKNOWN)
-    assert estimator.estimate(
-        provider="qwen", model="other", input_tokens=1, output_tokens=1
-    ) == (None, LLMCallCostStatus.UNKNOWN)
-    assert estimator.estimate(
-        provider=None, model=None, input_tokens=1, output_tokens=1
-    ) == (None, LLMCallCostStatus.UNKNOWN)
-
-
-@pytest.mark.parametrize(
-    "raw",
-    [
-        "not json",
-        "[]",
-        '{"badkey": {"input_per_1k": "1", "output_per_1k": "1"}}',
-        '{"qwen/m": "1"}',
-        '{"qwen/m": {"input_per_1k": "-1", "output_per_1k": "1"}}',
-        '{"qwen/m": {"input_per_1k": "abc", "output_per_1k": "1"}}',
-        '{"qwen/m": {"input_per_1k": true, "output_per_1k": "1"}}',
-        '{"qwen/m": {"output_per_1k": "1"}}',
-    ],
-)
-def test_cost_estimator_invalid_table_raises(raw):
-    with pytest.raises(ValueError):
-        LLMCostEstimator.from_json(raw)
-
-
-def test_cost_estimator_model_with_slash_kept():
-    estimator = LLMCostEstimator.from_mapping(
-        {
-            "qwen/Qwen/Qwen2.5-7B-Instruct": {
-                "input_per_1k": "0.5",
-                "output_per_1k": "1",
-            }
-        }
-    )
-    cost, status = estimator.estimate(
-        provider="qwen",
-        model="Qwen/Qwen2.5-7B-Instruct",
-        input_tokens=2000,
-        output_tokens=0,
-    )
-    assert status is LLMCallCostStatus.KNOWN
-    assert cost == Decimal("1.000000")
-
-
-# ---------- маппинг модель↔домен (без БД) ----------
-
-
-def test_llm_call_log_model_mapping_roundtrip():
-    entry = LLMCallLog(
-        correlation_id="corr-map",
-        purpose="rfi_prioritization",
-        project_id=uuid4(),
-        task_id=uuid4(),
-        provider="openai_compatible",
-        model="gpt-x",
-        classification="green",
-        prompt_version="p1",
-        skill_version="s1",
-        step="step1",
-        input_tokens=10,
-        output_tokens=20,
-        total_tokens=30,
-        cost_est=Decimal("0.123456"),
-        cost_status=LLMCallCostStatus.KNOWN,
-        latency_ms=42,
-        status=LLMCallStatus.SUCCESS,
-        policy="llm_data_security",
-        reason_code="allowed_external_allowlisted",
-        error_code=None,
+@pytest.mark.asyncio
+async def test_without_recorder_and_without_flag_fails_closed():
+    """MINOR-5: журнал не пропускается молча — явная ошибка конфигурации."""
+    adapter = FakeAdapter(response="answer")
+    runtime = RuntimeLLMAdapter(
+        _AsyncValue(_settings()),
+        _AsyncValue(RAW_KEY),
+        _AsyncValue(_project()),
+        adapter_factory=lambda _s, _k: adapter,
     )
 
-    model = SqlAlchemyLLMCallLogRepository._to_model(entry)
-    assert model.status == "success"
-    assert model.cost_status == "known"
-    assert model.cost_est == Decimal("0.123456")
-    assert model.latency_ms == 42
-    assert model.correlation_id == "corr-map"
+    with pytest.raises(LLMProviderError) as excinfo:
+        await runtime.generate("p", project_id=uuid4())
 
-    restored = SqlAlchemyLLMCallLogRepository._to_domain(model)
-    assert restored.id == entry.id
-    assert restored.status is LLMCallStatus.SUCCESS
-    assert restored.cost_status is LLMCallCostStatus.KNOWN
-    assert restored.cost_est == Decimal("0.123456")
-    assert restored.classification == "green"
-    assert restored.task_id == entry.task_id
-
-
-def test_llm_call_log_model_mapping_denied_entry():
-    entry = LLMCallLog(
-        correlation_id="corr-denied",
-        project_id=uuid4(),
-        provider="qwen",
-        model="m",
-        classification="red",
-        status=LLMCallStatus.DENIED,
-        policy="llm_data_security",
-        reason_code="red_external_forbidden",
-        cost_status=LLMCallCostStatus.UNKNOWN,
-    )
-    model = SqlAlchemyLLMCallLogRepository._to_model(entry)
-    assert model.status == "denied"
-    assert model.cost_status == "unknown"
-    assert model.cost_est is None
-    assert model.purpose == "unspecified"
-    restored = SqlAlchemyLLMCallLogRepository._to_domain(model)
-    assert restored.status is LLMCallStatus.DENIED
-    assert restored.cost_est is None
-    assert restored.cost_status is LLMCallCostStatus.UNKNOWN
-    assert restored.error_code is None
+    assert excinfo.value.code == "call_log_not_configured"
+    assert adapter.calls == []

@@ -110,6 +110,9 @@ class Container:
             local_allowed_hosts=app_settings.llm_local_allowed_hosts,
             call_log_recorder=persist_llm_call_log,
             cost_estimator=build_llm_cost_estimator(app_settings),
+            # MINOR-5: прод-контур всегда журналирует вызовы; запись
+            # обязательна даже при сбое — см. RuntimeLLMAdapter._write_call_log.
+            allow_no_journal=False,
         )
 
     @property

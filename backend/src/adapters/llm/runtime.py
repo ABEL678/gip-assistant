@@ -87,6 +87,7 @@ class RuntimeLLMAdapter(LLMProviderPort):
         local_allowed_hosts: frozenset[str] = frozenset(),
         call_log_recorder: CallLogRecorder | None = None,
         cost_estimator: LLMCostEstimator | None = None,
+        allow_no_journal: bool = False,
     ) -> None:
         self._load_active_settings = load_active_settings
         self._load_api_key = load_api_key
@@ -102,6 +103,9 @@ class RuntimeLLMAdapter(LLMProviderPort):
         # G-B02: журнал вызовов и оценка стоимости.
         self._call_log_recorder = call_log_recorder
         self._cost_estimator = cost_estimator
+        # MINOR-5: отсутствие журнала допустимо только явным флагом (тесты).
+        # Прод-сборка (bootstrap) всегда передаёт recorder и флаг False.
+        self._allow_no_journal = allow_no_journal
 
         self._adapter: LLMProviderPort | None = None
         self._cache_key: tuple[UUID, datetime | None] | None = None
@@ -134,6 +138,14 @@ class RuntimeLLMAdapter(LLMProviderPort):
         При отказе светофора ключ не расшифровывается, адаптер не создаётся,
         сети нет — но запись `denied` в журнале остаётся.
         """
+        if self._call_log_recorder is None and not self._allow_no_journal:
+            # MINOR-5: молчаливый пропуск журнала запрещён — явная ошибка
+            # конфигурации до обращения к проекту/провайдеру.
+            raise LLMProviderError(
+                "Журнал вызовов LLM не настроен: передайте call_log_recorder "
+                "или явный allow_no_journal=True для тестового режима",
+                code="call_log_not_configured",
+            )
         started = time.monotonic()
         ctx = _CallContext(
             correlation_id=(
@@ -378,7 +390,19 @@ class RuntimeLLMAdapter(LLMProviderPort):
         """
         recorder = self._call_log_recorder
         if recorder is None:
-            return
+            if self._allow_no_journal:
+                return
+            if call_failed:
+                logger.error(
+                    "llm_call_log_not_configured correlation_id=%s status=%s",
+                    entry.correlation_id,
+                    entry.status.value,
+                )
+                return
+            raise LLMProviderError(
+                "Журнал вызовов LLM не настроен",
+                code="call_log_not_configured",
+            )
         try:
             await recorder(entry)
         except Exception as exc:

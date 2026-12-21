@@ -659,3 +659,16 @@ async def test_mcp_create_rfi_open_state_success_sends_open(extra):
     assert data_call.method == "POST"
     assert data_call.url.path == "/api/agent-gateway/rfis"
     assert json.loads(data_call.content)["rfi_state"] == "open"
+
+
+@pytest.mark.asyncio
+async def test_mcp_create_rfi_schema_allows_only_open_or_null():
+    """Схема Tool не предлагает агенту иных состояний, кроме open/null."""
+    server = build_mcp_server()
+    tools_list = await server.list_tools()
+    create = next(t for t in tools_list if t.name == "create_rfi")
+    rfi_state_schema = create.inputSchema["properties"]["rfi_state"]
+    variants = rfi_state_schema["anyOf"]
+    assert {"const": "open", "type": "string"} in variants
+    assert {"type": "null"} in variants
+    assert len(variants) == 2

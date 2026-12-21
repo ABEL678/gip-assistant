@@ -13,7 +13,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from mcp.server.fastmcp import FastMCP
@@ -134,7 +134,7 @@ def build_mcp_server(
         rfi_cause_decision_id: str | None = None,
         rfi_cause_goal_id: str | None = None,
         rfi_due_date: str | None = None,
-        rfi_state: str | None = None,
+        rfi_state: Literal["open"] | None = None,
         deadline: str | None = None,
         assignee_id: str | None = None,
         is_complex: bool = False,
@@ -143,7 +143,7 @@ def build_mcp_server(
 
         rfi_state необязателен и допускает только "open" (None → open):
         создать RFI сразу escalated/closed/answered/registered/sent агент не
-        может — иное значение отклоняется до обращения к backend.
+        может — иное значение отклоняется схемой Tool до обращения к backend.
         """
 
         async def handler() -> dict[str, Any]:

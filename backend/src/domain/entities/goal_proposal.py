@@ -5,7 +5,7 @@
 """
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from uuid import UUID
 
 
@@ -31,3 +31,9 @@ class GoalProposal:
     premise_ids: list[UUID] = field(default_factory=list)
     confidence: float = 1.0
     id: UUID | None = None  # генерируется в сервисе для UI key
+    #: Статус ревью (G-B06): "active" | "rejected" — отклонённое не выдаётся
+    #: как активное; след кто/когда/причина заполняется из журнала решений.
+    status: str = "active"
+    rejected_by: UUID | None = None
+    rejected_at: datetime | None = None
+    rejection_reason: str | None = None

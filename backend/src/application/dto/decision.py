@@ -55,6 +55,10 @@ class DecisionRead(DecisionBase):
     created_by: uuid.UUID | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    #: След «утверждено из предложения» (G-B06); null у обычных решений.
+    source_proposal_id: uuid.UUID | None = None
+    proposal_approved_by: uuid.UUID | None = None
+    proposal_approved_at: datetime | None = None
 
 
 class DecisionProposal(BaseModel):
@@ -73,6 +77,11 @@ class DecisionProposal(BaseModel):
     premise_ids: list[uuid.UUID] = Field(default_factory=list)
     goal_ids: list[uuid.UUID] = Field(default_factory=list)
     rule: str  # название правила: "goal_без_решения", "срок_из_вводных"
+    #: Ревью предложения (G-B06): active | rejected + след отклонения.
+    status: str = "active"
+    rejected_by: uuid.UUID | None = None
+    rejected_at: datetime | None = None
+    rejection_reason: str | None = None
 
 
 class DecisionProposalApprove(BaseModel):
@@ -85,3 +94,5 @@ class DecisionProposalApprove(BaseModel):
     rationale: str | None = None
     premise_ids: list[uuid.UUID] = Field(default_factory=list)
     goal_ids: list[uuid.UUID] = Field(default_factory=list)
+    #: Идентификатор предложения для следа «утверждено из предложения».
+    proposal_id: uuid.UUID | None = None

@@ -65,6 +65,8 @@ class ManagementDecisionStatusUpdate(BaseModel):
     """Ручной переход: implemented / verified (только вперёд)."""
 
     status: str = Field(..., pattern="^(implemented|verified)$")
+    #: Основание перехода (G-B06, необязательно).
+    reason: str | None = Field(default=None, max_length=2000)
 
 
 class ImplementationPlanItemRead(BaseModel):

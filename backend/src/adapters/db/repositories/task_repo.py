@@ -192,4 +192,7 @@ class SqlAlchemyTaskRepository(TaskRepository):
             rfi_cause_goal_id=domain.rfi_cause_goal_id,
             rfi_due_date=domain.rfi_due_date,
             rfi_state=domain.rfi_state.value if domain.rfi_state is not None else None,
+            source_proposal_id=domain.source_proposal_id,
+            proposal_approved_by=domain.proposal_approved_by,
+            proposal_approved_at=domain.proposal_approved_at,
         )

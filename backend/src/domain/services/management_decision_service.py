@@ -12,12 +12,18 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID
 
+from backend.src.domain.entities.decision_journal import (
+    ACTION_STATUS_TRANSITION,
+    ENTITY_MANAGEMENT_DECISION,
+    DecisionJournalEntry,
+)
 from backend.src.domain.entities.implementation_plan import (
     ImplementationPlan,
     ImplementationPlanItem,
 )
 from backend.src.domain.entities.management_decision import ManagementDecision
 from backend.src.domain.entities.user import User
+from backend.src.domain.ports.decision_journal import DecisionJournalRepository
 from backend.src.domain.ports.repositories import (
     BacklogItemRepository,
     ImplementationPlanRepository,
@@ -50,12 +56,14 @@ class ManagementDecisionService:
         backlog_repo: BacklogItemRepository,
         stage_repo: ReleaseStageRepository,
         sync_service: SpineSyncService,
+        journal_repo: DecisionJournalRepository | None = None,
     ) -> None:
         self._decision_repo = decision_repo
         self._plan_repo = plan_repo
         self._backlog_repo = backlog_repo
         self._stage_repo = stage_repo
         self._sync_service = sync_service
+        self._journal_repo = journal_repo
 
     # ------------------------------------------------------------------
     # Создание
@@ -89,7 +97,18 @@ class ManagementDecisionService:
             basis_ref=basis_ref,
             created_by=created_by,
         )
-        return await self._decision_repo.save(decision)
+        saved = await self._decision_repo.save(decision)
+        await self._record_transition(
+            saved,
+            from_status=None,
+            to_status=saved.status.value,
+            actor_user_id=created_by,
+            details={
+                "basis": basis.value,
+                "basis_ref": basis_ref,
+            },
+        )
+        return saved
 
     async def create_plan(
         self,
@@ -165,7 +184,11 @@ class ManagementDecisionService:
     # ------------------------------------------------------------------
 
     async def approve(
-        self, decision_id: UUID, user: User
+        self,
+        decision_id: UUID,
+        user: User,
+        *,
+        reason: str | None = None,
     ) -> ManagementDecision:
         self._require_gip(user)
         decision = await self._require_decision(decision_id)
@@ -174,13 +197,27 @@ class ManagementDecisionService:
                 f"утверждать можно только предложенное решение "
                 f"(текущий статус: {decision.status.value})"
             )
+        previous = decision.status
         decision.status = ManagementDecisionStatus.APPROVED
         decision.approved_by = user.id
         decision.approved_at = datetime.now(UTC)
-        return await self._decision_repo.save(decision)
+        saved = await self._decision_repo.save(decision)
+        await self._record_transition(
+            saved,
+            from_status=previous.value,
+            to_status=saved.status.value,
+            actor_user_id=user.id,
+            actor_role=user.role.value,
+            reason=reason,
+        )
+        return saved
 
     async def send(
-        self, decision_id: UUID, user: User
+        self,
+        decision_id: UUID,
+        user: User,
+        *,
+        reason: str | None = None,
     ) -> tuple[object, object, ManagementDecision]:
         """Передать след вниз: К1 (trace) → К2 рамка.
 
@@ -217,6 +254,14 @@ class ManagementDecisionService:
             plan.sent_at = datetime.now(UTC)
             plan = await self._plan_repo.save(plan)
             decision = await self._decision_repo.save(decision)
+            await self._record_transition(
+                decision,
+                from_status=ManagementDecisionStatus.APPROVED.value,
+                to_status=ManagementDecisionStatus.SENT.value,
+                actor_user_id=user.id,
+                actor_role=user.role.value,
+                reason=reason,
+            )
 
         k2 = await self._sync_service.push_release_stage_calendar(
             decision.release_stage_id,
@@ -226,29 +271,87 @@ class ManagementDecisionService:
         return k1, k2, decision
 
     async def mark_implemented(
-        self, decision_id: UUID, user: User
+        self,
+        decision_id: UUID,
+        user: User,
+        *,
+        reason: str | None = None,
     ) -> ManagementDecision:
         self._require_gip(user)
         decision = await self._require_decision(decision_id)
         if decision.status != ManagementDecisionStatus.SENT:
             raise ValueError("реализованным можно отметить только переданное")
+        previous = decision.status
         decision.status = ManagementDecisionStatus.IMPLEMENTED
         decision.implemented_at = datetime.now(UTC)
-        return await self._decision_repo.save(decision)
+        saved = await self._decision_repo.save(decision)
+        await self._record_transition(
+            saved,
+            from_status=previous.value,
+            to_status=saved.status.value,
+            actor_user_id=user.id,
+            actor_role=user.role.value,
+            reason=reason,
+        )
+        return saved
 
     async def mark_verified(
-        self, decision_id: UUID, user: User
+        self,
+        decision_id: UUID,
+        user: User,
+        *,
+        reason: str | None = None,
     ) -> ManagementDecision:
         self._require_gip(user)
         decision = await self._require_decision(decision_id)
         if decision.status != ManagementDecisionStatus.IMPLEMENTED:
             raise ValueError("проверенным можно отметить только реализованное")
+        previous = decision.status
         decision.status = ManagementDecisionStatus.VERIFIED
         decision.verified_at = datetime.now(UTC)
-        return await self._decision_repo.save(decision)
+        saved = await self._decision_repo.save(decision)
+        await self._record_transition(
+            saved,
+            from_status=previous.value,
+            to_status=saved.status.value,
+            actor_user_id=user.id,
+            actor_role=user.role.value,
+            reason=reason,
+        )
+        return saved
 
     async def get(self, decision_id: UUID) -> ManagementDecision | None:
         return await self._decision_repo.get(decision_id)
+
+    async def _record_transition(
+        self,
+        decision: ManagementDecision,
+        *,
+        from_status: str | None,
+        to_status: str,
+        actor_user_id: UUID | None,
+        actor_role: str | None = None,
+        reason: str | None = None,
+        details: dict | None = None,
+    ) -> None:
+        """Запись истории переходов ManagementDecision в единый журнал."""
+        if self._journal_repo is None:
+            return
+        text = (reason or "").strip() or None
+        await self._journal_repo.save(
+            DecisionJournalEntry(
+                project_id=decision.project_id,
+                action=ACTION_STATUS_TRANSITION,
+                entity_type=ENTITY_MANAGEMENT_DECISION,
+                entity_id=decision.id,
+                actor_user_id=actor_user_id,
+                actor_role=actor_role,
+                reason=text,
+                from_status=from_status,
+                to_status=to_status,
+                details=details,
+            )
+        )
 
     # ------------------------------------------------------------------
     # Проверки

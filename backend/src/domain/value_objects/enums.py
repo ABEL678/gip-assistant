@@ -774,3 +774,16 @@ class PresentationOutcomeStatus(StrEnum):
     ACCEPTED = "accepted"  # Принят
     ACCEPTED_WITH_REMARKS = "accepted_with_remarks"  # Принят с замечаниями
     REJECTED = "rejected"  # Отклонён
+
+
+class RfiEscalationProposalStatus(StrEnum):
+    """Статус предложения эскалации RFI (G-B05).
+
+    proposed — предложение создано агентом и ждёт решения человека;
+    confirmed — подтверждено ГИП/ADMIN, эскалация применена;
+    rejected — отклонено ГИП/ADMIN, состояние RFI не менялось.
+    """
+
+    PROPOSED = "proposed"
+    CONFIRMED = "confirmed"
+    REJECTED = "rejected"

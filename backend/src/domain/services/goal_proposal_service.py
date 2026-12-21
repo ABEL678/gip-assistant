@@ -5,9 +5,21 @@ from datetime import date, timedelta
 from typing import Any
 from uuid import NAMESPACE_DNS, UUID, uuid5
 
+from backend.src.domain.entities.decision_journal import (
+    ENTITY_GOAL_PROPOSAL,
+    DecisionJournalEntry,
+)
 from backend.src.domain.entities.goal_proposal import GoalProposal
 from backend.src.domain.entities.premise import Premise
+from backend.src.domain.ports.decision_journal import DecisionJournalRepository
 from backend.src.domain.ports.repositories import PremiseRepository
+from backend.src.domain.services.proposal_errors import ProposalNotFoundError
+from backend.src.domain.services.proposal_review import (
+    annotate_rejections,
+    build_rejection_entry,
+    latest_rejections_by_proposal,
+    normalize_reason,
+)
 from backend.src.domain.value_objects.enums import PremiseCategory, ProjectStandardType
 
 logger = logging.getLogger(__name__)
@@ -20,8 +32,13 @@ class GoalProposalService:
     Не сохраняет в БД — возвращает эфемерные списки предложений.
     """
 
-    def __init__(self, premise_repo: PremiseRepository) -> None:
+    def __init__(
+        self,
+        premise_repo: PremiseRepository,
+        journal_repo: DecisionJournalRepository | None = None,
+    ) -> None:
         self._premise_repo = premise_repo
+        self._journal_repo = journal_repo
 
     async def propose_goals(self, project_id: UUID) -> list[GoalProposal]:
         """Предложить цели для проекта на основе вводных.
@@ -62,6 +79,12 @@ class GoalProposalService:
                 ns = uuid5(NAMESPACE_DNS, "gip-assistant-proposals")
                 seed = f"{p.rule}:{p.formulation}"
                 p.id = uuid5(ns, seed)
+        if self._journal_repo is not None:
+            rejections = await self._journal_repo.list_rejections(
+                project_id=project_id,
+                entity_types=(ENTITY_GOAL_PROPOSAL,),
+            )
+            annotate_rejections(result, latest_rejections_by_proposal(rejections))
         logger.info("Proposals after dedup: %d", len(result))
         for r in result:
             logger.info(
@@ -70,6 +93,46 @@ class GoalProposalService:
             )
 
         return result
+
+    async def reject_proposal(
+        self,
+        project_id: UUID,
+        proposal_id: UUID,
+        *,
+        actor_user_id: UUID | None,
+        actor_role: str | None,
+        reason: str | None = None,
+    ) -> DecisionJournalEntry:
+        """Отклонить предложение цели (G-B06): сохранить отказ в журнале.
+
+        Повторное отклонение идемпотентно — возвращается первая запись,
+        дубля в журнале нет. Неизвестное (или уже неактивное) предложение —
+        `ProposalNotFoundError` (404 на границе API).
+        """
+        if self._journal_repo is None:
+            raise RuntimeError("журнал решений не подключён")
+        existing = await self._journal_repo.latest_rejection(
+            project_id=project_id, proposal_id=proposal_id
+        )
+        if existing is not None and existing.entity_type == ENTITY_GOAL_PROPOSAL:
+            return existing
+
+        proposals = await self.propose_goals(project_id)
+        target = next((p for p in proposals if p.id == proposal_id), None)
+        if target is None:
+            raise ProposalNotFoundError(
+                f"Предложение цели {proposal_id} не найдено в проекте"
+            )
+        entry = build_rejection_entry(
+            project_id=project_id,
+            entity_type=ENTITY_GOAL_PROPOSAL,
+            proposal_id=proposal_id,
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
+            reason=normalize_reason(reason),
+            details={"rule": target.rule, "formulation": target.formulation},
+        )
+        return await self._journal_repo.save(entry)
 
     async def propose_standards(
         self, project_id: UUID,

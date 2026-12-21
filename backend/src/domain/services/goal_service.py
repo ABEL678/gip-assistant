@@ -1,10 +1,20 @@
 """GoalService — бизнес-логика целей."""
 
 import logging
+from typing import Any
 from uuid import UUID
 
+from backend.src.domain.entities.decision_journal import (
+    ACTION_APPROVE_FROM_PROPOSAL,
+    ENTITY_GOAL,
+    ENTITY_GOAL_PROPOSAL,
+    DecisionJournalEntry,
+)
 from backend.src.domain.entities.goal import Goal
+from backend.src.domain.entities.user import User
+from backend.src.domain.ports.decision_journal import DecisionJournalRepository
 from backend.src.domain.ports.repositories import GoalRepository, PremiseRepository
+from backend.src.domain.services.proposal_errors import ProposalConflictError
 
 logger = logging.getLogger(__name__)
 
@@ -16,9 +26,11 @@ class GoalService:
         self,
         repo: GoalRepository,
         premise_repo: PremiseRepository,
+        journal_repo: DecisionJournalRepository | None = None,
     ) -> None:
         self._repo = repo
         self._premise_repo = premise_repo
+        self._journal_repo = journal_repo
 
     async def get(self, goal_id: UUID) -> Goal | None:
         """Найти цель по ID."""
@@ -117,3 +129,45 @@ class GoalService:
             raise ValueError(f"Цель {goal_id} не найдена")
 
         await self._repo.delete(goal_id)
+
+    # ---------- След «утверждено из предложения» (G-B06) ----------
+
+    async def ensure_proposal_approvable(
+        self, project_id: UUID, proposal_id: UUID | None
+    ) -> None:
+        """Отклонённое предложение утвердить нельзя (409 на границе API)."""
+        if self._journal_repo is None or proposal_id is None:
+            return
+        entry = await self._journal_repo.latest_rejection(
+            project_id=project_id, proposal_id=proposal_id
+        )
+        if entry is not None and entry.entity_type == ENTITY_GOAL_PROPOSAL:
+            raise ProposalConflictError(
+                "Предложение цели отклонено — утвердить его нельзя; "
+                "обновите список предложений"
+            )
+
+    async def record_proposal_approval(
+        self,
+        *,
+        project_id: UUID,
+        goal_id: UUID,
+        proposal_id: UUID | None,
+        actor: User,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        """Записать в журнал «цель утверждена из предложения»."""
+        if self._journal_repo is None:
+            return
+        await self._journal_repo.save(
+            DecisionJournalEntry(
+                project_id=project_id,
+                action=ACTION_APPROVE_FROM_PROPOSAL,
+                entity_type=ENTITY_GOAL,
+                entity_id=goal_id,
+                proposal_id=proposal_id,
+                actor_user_id=actor.id,
+                actor_role=actor.role.value,
+                details=details,
+            )
+        )

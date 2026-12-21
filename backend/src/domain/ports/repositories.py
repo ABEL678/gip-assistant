@@ -58,6 +58,13 @@ from backend.src.domain.entities.stage_progress import StageProgress
 from backend.src.domain.entities.stop_flag import StopFlag
 from backend.src.domain.entities.task import Task
 from backend.src.domain.entities.user import User
+
+# Журнал решений/предложений (G-B05/G-B06): порты вынесены в отдельный
+# модуль и реэкспортируются здесь для единой точки импорта.
+from backend.src.domain.ports.decision_journal import (  # noqa: E402,F401
+    DecisionJournalRepository,
+    RfiEscalationProposalRepository,
+)
 from backend.src.domain.value_objects.document import LifecycleStatus
 from backend.src.domain.value_objects.enums import (
     ExternalIdObjectType,

@@ -8,16 +8,32 @@
 
 import logging
 from datetime import date, timedelta
+from typing import Any
 from uuid import NAMESPACE_DNS, UUID, uuid5
 
 from backend.src.application.dto.rfi import RfiProposal
 from backend.src.domain.entities.decision import Decision
+from backend.src.domain.entities.decision_journal import (
+    ACTION_APPROVE_FROM_PROPOSAL,
+    ENTITY_RFI,
+    ENTITY_RFI_PROPOSAL,
+    DecisionJournalEntry,
+)
 from backend.src.domain.entities.goal import Goal
 from backend.src.domain.entities.task import Task
+from backend.src.domain.entities.user import User
+from backend.src.domain.ports.decision_journal import DecisionJournalRepository
 from backend.src.domain.ports.repositories import (
     DecisionRepository,
     GoalRepository,
     RfiRepository,
+)
+from backend.src.domain.services.proposal_errors import ProposalConflictError, ProposalNotFoundError
+from backend.src.domain.services.proposal_review import (
+    annotate_rejections,
+    build_rejection_entry,
+    latest_rejections_by_proposal,
+    normalize_reason,
 )
 from backend.src.domain.value_objects.enums import (
     DecisionState,
@@ -86,10 +102,12 @@ class RfiProposalService:
         decision_repo: DecisionRepository,
         rfi_repo: RfiRepository,
         goal_repo: GoalRepository,
+        journal_repo: DecisionJournalRepository | None = None,
     ) -> None:
         self._decision_repo = decision_repo
         self._rfi_repo = rfi_repo
         self._goal_repo = goal_repo
+        self._journal_repo = journal_repo
 
     async def propose_rfis(self, project_id: UUID) -> list[RfiProposal]:
         """Предложить RFI для проекта.
@@ -145,12 +163,100 @@ class RfiProposalService:
                 )
                 p.id = uuid5(ns, seed)
 
+        if self._journal_repo is not None:
+            rejections = await self._journal_repo.list_rejections(
+                project_id=project_id,
+                entity_types=(ENTITY_RFI_PROPOSAL,),
+            )
+            annotate_rejections(
+                proposals, latest_rejections_by_proposal(rejections)
+            )
+
         logger.info(
             "Proposed %d rfis for project %s",
             len(proposals),
             project_id,
         )
         return proposals
+
+    async def reject_proposal(
+        self,
+        project_id: UUID,
+        proposal_id: UUID,
+        *,
+        actor_user_id: UUID | None,
+        actor_role: str | None,
+        reason: str | None = None,
+    ) -> DecisionJournalEntry:
+        """Отклонить эфемерное предложение RFI (G-B06); повтор идемпотентен."""
+        if self._journal_repo is None:
+            raise RuntimeError("журнал решений не подключён")
+        existing = await self._journal_repo.latest_rejection(
+            project_id=project_id, proposal_id=proposal_id
+        )
+        if existing is not None and existing.entity_type == ENTITY_RFI_PROPOSAL:
+            return existing
+
+        proposals = await self.propose_rfis(project_id)
+        target = next((p for p in proposals if p.id == proposal_id), None)
+        if target is None:
+            raise ProposalNotFoundError(
+                f"Предложение RFI {proposal_id} не найдено в проекте"
+            )
+        entry = build_rejection_entry(
+            project_id=project_id,
+            entity_type=ENTITY_RFI_PROPOSAL,
+            proposal_id=proposal_id,
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
+            reason=normalize_reason(reason),
+            details={
+                "rule": target.rule,
+                "action": target.action,
+                "formulation": target.formulation,
+            },
+        )
+        return await self._journal_repo.save(entry)
+
+    async def ensure_proposal_approvable(
+        self, project_id: UUID, proposal_id: UUID | None
+    ) -> None:
+        """Отклонённое предложение RFI утвердить нельзя (409 на границе API)."""
+        if self._journal_repo is None or proposal_id is None:
+            return
+        entry = await self._journal_repo.latest_rejection(
+            project_id=project_id, proposal_id=proposal_id
+        )
+        if entry is not None and entry.entity_type == ENTITY_RFI_PROPOSAL:
+            raise ProposalConflictError(
+                "Предложение RFI отклонено — утвердить его нельзя; "
+                "обновите список предложений"
+            )
+
+    async def record_proposal_approval(
+        self,
+        *,
+        project_id: UUID,
+        rfi_id: UUID,
+        proposal_id: UUID | None,
+        actor: User,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        """Записать в журнал «RFI утверждён из предложения»."""
+        if self._journal_repo is None:
+            return
+        await self._journal_repo.save(
+            DecisionJournalEntry(
+                project_id=project_id,
+                action=ACTION_APPROVE_FROM_PROPOSAL,
+                entity_type=ENTITY_RFI,
+                entity_id=rfi_id,
+                proposal_id=proposal_id,
+                actor_user_id=actor.id,
+                actor_role=actor.role.value,
+                details=details,
+            )
+        )
 
     # ---------- Дедупликация ----------
 

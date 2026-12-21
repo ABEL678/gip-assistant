@@ -11,6 +11,10 @@ from backend.src.adapters.db.models.change import ChangeModel
 from backend.src.adapters.db.models.cross_task import CrossTask
 from backend.src.adapters.db.models.decision import DecisionModel
 from backend.src.adapters.db.models.decision_goal import DecisionGoalModel
+from backend.src.adapters.db.models.decision_journal import (
+    DecisionJournalModel,
+    RfiEscalationProposalModel,
+)
 from backend.src.adapters.db.models.decision_link import DecisionLinkModel
 from backend.src.adapters.db.models.decision_norm import DecisionNormModel
 from backend.src.adapters.db.models.decision_premise import DecisionPremiseModel
@@ -83,6 +87,7 @@ __all__ = [
     "ChangeModel",
     "CrossTask",
     "DecisionGoalModel",
+    "DecisionJournalModel",
     "DecisionLinkModel",
     "DecisionModel",
     "DecisionNormModel",
@@ -120,6 +125,7 @@ __all__ = [
     "RevisionModel",
     "ResultGoalModel",
     "ResultModel",
+    "RfiEscalationProposalModel",
     "RevokedTokenModel",
     "SectionExecutorPlanHistoryModel",
     "SectionExecutorPlanModel",

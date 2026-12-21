@@ -18,12 +18,16 @@ from backend.src.adapters.api.access import AUTH_GUARDED, require_gip_or_admin
 from backend.src.adapters.api.dependencies import (
     BacklogItemRfiLinkServiceDep,
     CurrentUserDep,
+    DecisionJournalRepoDep,
     ManagementDecisionRepoDep,
     ReleaseStageRepoDep,
     ReleaseStageViewServiceDep,
     TaskRepoDep,
 )
 from backend.src.application.dto.decision import DecisionRead
+from backend.src.application.dto.decision_journal import (
+    ManagementDecisionTransitionRead,
+)
 from backend.src.application.dto.management_decision import ManagementDecisionRead
 from backend.src.application.dto.release_stage import (
     BacklogItemOverviewRead,
@@ -38,6 +42,9 @@ from backend.src.application.dto.spine_pull import (
     PresentationOutcomeRead,
     PresentationSetStatusRead,
     StageProgressRead,
+)
+from backend.src.domain.entities.decision_journal import (
+    ENTITY_MANAGEMENT_DECISION,
 )
 from backend.src.domain.entities.presentation_outcome import PresentationOutcome
 from backend.src.domain.services.presentation_statuses import (
@@ -295,6 +302,25 @@ async def get_management_decision(
             detail=f"ManagementDecision {decision_id} not found",
         )
     return ManagementDecisionRead.model_validate(decision)
+
+
+@router.get(
+    "/management-decisions/{decision_id}/transitions",
+    response_model=list[ManagementDecisionTransitionRead],
+    summary="История переходов решения (кто/когда/из какого статуса/в какой)",
+)
+async def list_management_decision_transitions(
+    decision_id: UUID,
+    journal_repo: DecisionJournalRepoDep,
+) -> list[ManagementDecisionTransitionRead]:
+    entries = await journal_repo.list_transitions(
+        entity_type=ENTITY_MANAGEMENT_DECISION,
+        entity_id=decision_id,
+    )
+    return [
+        ManagementDecisionTransitionRead.from_entry(entry)
+        for entry in entries
+    ]
 
 
 @router.post(

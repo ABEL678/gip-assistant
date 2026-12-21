@@ -1,8 +1,15 @@
 import { apiClient } from "./client"
+import type {
+  DecisionJournalEntry,
+  ProposalRejectPayload,
+} from "./proposalReviewApi"
 
 // ====== Типы ======
 
 export type DecisionState = "plan" | "in_progress" | "accepted" | "cancelled" | "replaced"
+
+/** Статус эфемерного предложения (G-B06): `active | rejected`. */
+export type DecisionProposalReviewStatus = "active" | "rejected"
 
 export const DECISION_STATE_LABELS: Record<DecisionState, string> = {
   plan: "План",
@@ -25,6 +32,10 @@ export interface Decision {
   created_by: string | null
   created_at: string | null
   updated_at: string | null
+  /** След «утверждено из предложения» (G-B06); null у обычных решений. */
+  source_proposal_id: string | null
+  proposal_approved_by: string | null
+  proposal_approved_at: string | null
 }
 
 export interface DecisionCreate {
@@ -55,6 +66,11 @@ export interface DecisionProposal {
   premise_ids: string[]
   goal_ids: string[]
   rule: string
+  /** Ревью предложения (G-B06): отклонённое возвращается с этим следом. */
+  status: DecisionProposalReviewStatus
+  rejected_by: string | null
+  rejected_at: string | null
+  rejection_reason: string | null
 }
 
 export interface DecisionProposalApprove {
@@ -62,6 +78,8 @@ export interface DecisionProposalApprove {
   rationale?: string | null
   premise_ids?: string[]
   goal_ids?: string[]
+  /** Идентификатор предложения для следа «утверждено из предложения». */
+  proposal_id?: string | null
 }
 
 // ====== API-клиент ======
@@ -118,6 +136,18 @@ export const decisionApi = {
   ): Promise<Decision> {
     const { data } = await apiClient.post<Decision>(
       `/projects/${projectId}/decisions/from-proposal`,
+      payload,
+    )
+    return data
+  },
+
+  /** Отклонение предложения решения: сохраняется на сервере, возвращает запись журнала. */
+  async rejectDecisionProposal(
+    projectId: string,
+    payload: ProposalRejectPayload,
+  ): Promise<DecisionJournalEntry> {
+    const { data } = await apiClient.post<DecisionJournalEntry>(
+      `/projects/${projectId}/decisions/proposals/reject`,
       payload,
     )
     return data

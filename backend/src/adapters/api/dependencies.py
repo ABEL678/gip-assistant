@@ -22,6 +22,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyBacklogItemRfiLinkRepository,
     SqlAlchemyChangeRepository,
     SqlAlchemyCrossTaskRepository,
+    SqlAlchemyDecisionJournalRepository,
     SqlAlchemyDecisionLinkRepository,
     SqlAlchemyDecisionNormRepository,
     SqlAlchemyDecisionRepository,
@@ -54,6 +55,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyRevisionDecisionRepository,
     SqlAlchemyRevisionRepository,
     SqlAlchemyRevokedTokenRepository,
+    SqlAlchemyRfiEscalationProposalRepository,
     SqlAlchemyRfiRepository,
     SqlAlchemySectionExecutorPlanRepository,
     SqlAlchemySpineAssignmentRepository,
@@ -88,6 +90,7 @@ from backend.src.domain.ports.repositories import (
     BacklogItemRfiLinkRepository,
     ChangeRepository,
     CrossTaskRepository,
+    DecisionJournalRepository,
     DecisionLinkRepository,
     DecisionNormRepository,
     DecisionRepository,
@@ -119,6 +122,7 @@ from backend.src.domain.ports.repositories import (
     RevisionDecisionRepository,
     RevisionRepository,
     RevokedTokenRepository,
+    RfiEscalationProposalRepository,
     RfiRepository,
     SectionExecutorPlanRepository,
     SpineAssignmentRepository,
@@ -344,6 +348,18 @@ def get_agent_log_repo(session: DbSession) -> AgentLogRepository:
     return SqlAlchemyAgentLogRepository(session)
 
 
+def get_decision_journal_repo(session: DbSession) -> DecisionJournalRepository:
+    """Единый журнал решений/предложений (G-B05/G-B06)."""
+    return SqlAlchemyDecisionJournalRepository(session)
+
+
+def get_rfi_escalation_proposal_repo(
+    session: DbSession,
+) -> RfiEscalationProposalRepository:
+    """Предложения эскалации RFI (G-B05)."""
+    return SqlAlchemyRfiEscalationProposalRepository(session)
+
+
 ProjectRepoDep = Annotated[ProjectRepository, Depends(get_project_repo)]
 ProjectMemberRepoDep = Annotated[
     ProjectMemberRepository, Depends(get_project_member_repo)
@@ -387,6 +403,13 @@ RevokedTokenRepoDep = Annotated[
     RevokedTokenRepository, Depends(get_revoked_token_repo)
 ]
 AgentLogRepoDep = Annotated[AgentLogRepository, Depends(get_agent_log_repo)]
+DecisionJournalRepoDep = Annotated[
+    DecisionJournalRepository, Depends(get_decision_journal_repo)
+]
+RfiEscalationProposalRepoDep = Annotated[
+    RfiEscalationProposalRepository,
+    Depends(get_rfi_escalation_proposal_repo),
+]
 
 
 # ---------- LLM (M5, 6.14c-d) ----------
@@ -710,14 +733,22 @@ def get_premise_service(
 def get_goal_service(
     goal_repo: GoalRepoDep,
     premise_repo: PremiseRepoDep,
+    journal_repo: DecisionJournalRepoDep,
 ) -> GoalService:
-    return GoalService(repo=goal_repo, premise_repo=premise_repo)
+    return GoalService(
+        repo=goal_repo,
+        premise_repo=premise_repo,
+        journal_repo=journal_repo,
+    )
 
 
 def get_goal_proposal_service(
     premise_repo: PremiseRepoDep,
+    journal_repo: DecisionJournalRepoDep,
 ) -> GoalProposalService:
-    return GoalProposalService(premise_repo=premise_repo)
+    return GoalProposalService(
+        premise_repo=premise_repo, journal_repo=journal_repo
+    )
 
 
 def get_decision_service(
@@ -725,12 +756,14 @@ def get_decision_service(
     project_repo: ProjectRepoDep,
     premise_repo: PremiseRepoDep,
     goal_repo: GoalRepoDep,
+    journal_repo: DecisionJournalRepoDep,
 ) -> DecisionService:
     return DecisionService(
         repo=decision_repo,
         project_repo=project_repo,
         premise_repo=premise_repo,
         goal_repo=goal_repo,
+        journal_repo=journal_repo,
     )
 
 
@@ -763,10 +796,12 @@ def get_decision_norm_service(
 def get_decision_proposal_service(
     goal_repo: GoalRepoDep,
     decision_repo: DecisionRepoDep,
+    journal_repo: DecisionJournalRepoDep,
 ) -> DecisionProposalService:
     return DecisionProposalService(
         goal_repo=goal_repo,
         decision_repo=decision_repo,
+        journal_repo=journal_repo,
     )
 
 
@@ -869,11 +904,13 @@ def get_rfi_proposal_service(
     decision_repo: DecisionRepoDep,
     rfi_repo: RfiRepoDep,
     goal_repo: GoalRepoDep,
+    journal_repo: DecisionJournalRepoDep,
 ) -> RfiProposalService:
     return RfiProposalService(
         decision_repo=decision_repo,
         rfi_repo=rfi_repo,
         goal_repo=goal_repo,
+        journal_repo=journal_repo,
     )
 
 
@@ -887,10 +924,14 @@ def get_llm_settings_service(
 def get_rfi_agent_service(
     rfi_service: "RfiServiceDep",
     agent_log_repo: AgentLogRepoDep,
+    proposal_repo: RfiEscalationProposalRepoDep,
+    journal_repo: DecisionJournalRepoDep,
 ) -> RfiAgentService:
     return RfiAgentService(
         rfi_service=rfi_service,
         log_repo=agent_log_repo,
+        proposal_repo=proposal_repo,
+        journal_repo=journal_repo,
     )
 
 
@@ -1189,6 +1230,7 @@ def get_management_decision_service(
     backlog_repo: BacklogItemRepoDep,
     stage_repo: ReleaseStageRepoDep,
     sync_service: SpineSyncServiceDep,
+    journal_repo: DecisionJournalRepoDep,
 ) -> ManagementDecisionService:
     return ManagementDecisionService(
         decision_repo=decision_repo,
@@ -1196,6 +1238,7 @@ def get_management_decision_service(
         backlog_repo=backlog_repo,
         stage_repo=stage_repo,
         sync_service=sync_service,
+        journal_repo=journal_repo,
     )
 
 

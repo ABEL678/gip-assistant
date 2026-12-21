@@ -55,6 +55,10 @@ class RfiRead(RfiBase):
     created_at: datetime
     updated_at: datetime
     premise_ids: list[UUID] = Field(default_factory=list)
+    #: След «утверждено из предложения» (G-B06); null у обычных RFI.
+    source_proposal_id: UUID | None = None
+    proposal_approved_by: UUID | None = None
+    proposal_approved_at: datetime | None = None
 
 
 class RfiProposal(BaseModel):
@@ -71,6 +75,11 @@ class RfiProposal(BaseModel):
     reason_goal_id: UUID | None = None
     existing_rfi_id: UUID | None = None
     rfi_due_date: date | None = None
+    #: Ревью предложения (G-B06): active | rejected + след отклонения.
+    status: str = "active"
+    rejected_by: UUID | None = None
+    rejected_at: datetime | None = None
+    rejection_reason: str | None = None
 
     @model_validator(mode="after")
     def _check_action_fields(self):
@@ -102,6 +111,8 @@ class RfiProposalApprove(BaseModel):
     rfi_cause_goal_id: UUID | None = None
     rfi_due_date: date
     rfi_state: RfiState = RfiState.OPEN
+    #: Идентификатор предложения для следа «утверждено из предложения».
+    proposal_id: UUID | None = None
 
     @model_validator(mode="after")
     def _check_single_cause(self):

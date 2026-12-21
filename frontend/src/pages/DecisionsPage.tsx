@@ -24,6 +24,7 @@ import {
   useUpdateDecision,
   useDeleteDecision,
   useCreateDecisionFromProposal,
+  useRejectDecisionProposal,
 } from "@/hooks/useDecisions"
 import { usePremises } from "@/hooks/usePremises"
 import { useGoals } from "@/hooks/useGoals"
@@ -33,6 +34,7 @@ import {
   type DecisionFormField,
 } from "@/components/DecisionForm"
 import { DecisionProposalList } from "@/components/DecisionProposalList"
+import { RejectProposalDialog } from "@/components/RejectProposalDialog"
 import {
   type Decision,
   type DecisionCreate,
@@ -69,7 +71,10 @@ export function DecisionsPage() {
     Partial<Record<DecisionFormField, string>>
   >({})
   const [saving, setSaving] = useState(false)
-  const [rejectedIds, setRejectedIds] = useState<string[]>([])
+  const [rejectTarget, setRejectTarget] = useState<{
+    id: string
+    label: string
+  } | null>(null)
 
   const {
     data: decisions,
@@ -98,6 +103,7 @@ export function DecisionsPage() {
   const updateMutation = useUpdateDecision()
   const deleteMutation = useDeleteDecision(projectId!)
   const approveMutation = useCreateDecisionFromProposal(projectId!)
+  const rejectMutation = useRejectDecisionProposal(projectId!)
 
   const rows = decisions ?? []
   const count = rows.length
@@ -194,6 +200,8 @@ export function DecisionsPage() {
           rationale: data.rationale ?? null,
           premise_ids: editingProposal.premise_ids,
           goal_ids: editingProposal.goal_ids,
+          // След «утверждено из предложения» (G-B06).
+          proposal_id: editingProposal.id,
         }
         const created = await approveMutation.mutateAsync(payload)
         toast.success(
@@ -214,6 +222,11 @@ export function DecisionsPage() {
       }
       closeForm()
     } catch (err) {
+      if (editingProposal) {
+        // 409 — предложение уже отклонено или основание отпало: список в кэше
+        // устарел (например, предложение отклонено другим пользователем).
+        void refetchProposals()
+      }
       applyFormError(err, "Решение не сохранено")
     } finally {
       setSaving(false)
@@ -233,16 +246,23 @@ export function DecisionsPage() {
     }
   }
 
-  // Отклонение не удаляет запись: предложение остаётся в списке приглушённым.
-  // Сервер отклонение не хранит — отметка живёт до обновления данных страницы.
-  const handleReject = (proposalId: string) => {
-    setRejectedIds((prev) =>
-      prev.includes(proposalId) ? prev : [...prev, proposalId],
-    )
-    toast.success(
-      "Предложение отклонено",
-      "Решение не создано; запись осталась в списке до обновления данных",
-    )
+  // Отклонение сохраняется на сервере (G-B06): после успеха список
+  // предложений перечитывается, отклонённое приходит со status="rejected"
+  // и следом (кто/когда/причина). Решение не создаётся.
+  const handleReject = async (proposalId: string, reason: string | null) => {
+    if (rejectMutation.isPending) return
+    try {
+      await rejectMutation.mutateAsync({ proposal_id: proposalId, reason })
+      toast.success(
+        "Предложение отклонено",
+        "Решение не создано; отклонение сохранено на сервере и в журнале решений",
+      )
+      setRejectTarget(null)
+    } catch (err) {
+      toast.error("Предложение не отклонено", errorMessage(err))
+      // 404 — предложение уже неактивно: список в кэше устарел.
+      void refetchProposals()
+    }
   }
 
   // Удаление — через Dialog с именем объекта (ТЗ §7.4, Спека §4.6).
@@ -391,13 +411,19 @@ export function DecisionsPage() {
             onApprove={(data) => {
               void handleApprove(data)
             }}
-            onReject={handleReject}
+            onReject={(proposalId) => {
+              const proposal = proposals?.find((p) => p.id === proposalId)
+              setRejectTarget({
+                id: proposalId,
+                label: proposal?.formulation ?? proposalId,
+              })
+            }}
             onEdit={openEditProposal}
             onRefresh={() => {
               void refetchProposals()
             }}
-            rejectedIds={rejectedIds}
             approving={approveMutation.isPending}
+            rejecting={rejectMutation.isPending}
             refreshing={proposalsFetching}
           />
         )}
@@ -429,6 +455,23 @@ export function DecisionsPage() {
           />
         </DialogContent>
       </Dialog>
+
+      <RejectProposalDialog
+        open={rejectTarget !== null}
+        title={
+          rejectTarget
+            ? `Отклонить предложение решения „${rejectTarget.label}“?`
+            : "Отклонить предложение решения?"
+        }
+        description="Решение не будет создано. Отклонение сохраняется на сервере: предложение вернётся с пометкой «отклонено», а утвердить его после отклонения будет нельзя."
+        pending={rejectMutation.isPending}
+        onConfirm={(reason) => {
+          if (rejectTarget) void handleReject(rejectTarget.id, reason)
+        }}
+        onCancel={() => {
+          if (!rejectMutation.isPending) setRejectTarget(null)
+        }}
+      />
 
       <ConfirmDialog
         open={deleteTarget !== null}

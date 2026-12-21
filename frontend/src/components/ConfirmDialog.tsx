@@ -1,4 +1,4 @@
-import { useRef } from "react"
+import { useRef, type ReactNode } from "react"
 import {
   Dialog,
   DialogContent,
@@ -20,6 +20,8 @@ export interface ConfirmDialogProps {
   cancelLabel?: string
   /** Идёт действие: диалог не закрывается (Escape/оверлей игнорируются). */
   pending?: boolean
+  /** Необязательное содержимое между описанием и кнопками (например, причина). */
+  children?: ReactNode
   onConfirm: () => void
   onCancel: () => void
 }
@@ -38,6 +40,7 @@ export function ConfirmDialog({
   confirmLabel = "Удалить",
   cancelLabel = "Отмена",
   pending = false,
+  children,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -66,6 +69,7 @@ export function ConfirmDialog({
             <DialogDescription>{description}</DialogDescription>
           ) : null}
         </DialogHeader>
+        {children}
         <DialogFooter>
           <Button
             ref={cancelRef}

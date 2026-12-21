@@ -1,5 +1,6 @@
 """SQLAlchemy-реализация DecisionRepository."""
 
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import delete, select
@@ -11,6 +12,14 @@ from backend.src.adapters.db.models.decision_premise import DecisionPremiseModel
 from backend.src.domain.entities.decision import Decision
 from backend.src.domain.ports.repositories import DecisionRepository
 from backend.src.domain.value_objects.enums import DecisionState, DecisionType
+
+
+def _trace_uuid(value: object) -> UUID | None:
+    return value if isinstance(value, UUID) else None
+
+
+def _trace_dt(value: object) -> datetime | None:
+    return value if isinstance(value, datetime) else None
 
 
 class SqlAlchemyDecisionRepository(DecisionRepository):
@@ -149,6 +158,15 @@ class SqlAlchemyDecisionRepository(DecisionRepository):
             goal_ids=goal_ids or [],
             created_at=model.created_at,
             updated_at=model.updated_at,
+            source_proposal_id=_trace_uuid(
+                getattr(model, "source_proposal_id", None)
+            ),
+            proposal_approved_by=_trace_uuid(
+                getattr(model, "proposal_approved_by", None)
+            ),
+            proposal_approved_at=_trace_dt(
+                getattr(model, "proposal_approved_at", None)
+            ),
         )
 
     @staticmethod
@@ -163,4 +181,7 @@ class SqlAlchemyDecisionRepository(DecisionRepository):
             state=domain.state.value,
             decision_type=domain.decision_type,
             created_by=domain.created_by,
+            source_proposal_id=domain.source_proposal_id,
+            proposal_approved_by=domain.proposal_approved_by,
+            proposal_approved_at=domain.proposal_approved_at,
         )

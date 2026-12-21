@@ -16,3 +16,19 @@ export const CAN_WRITE_ROLES: ReadonlySet<string> = new Set(WRITE_ROLES)
 export function canWrite(role: string | null | undefined): boolean {
   return CAN_WRITE_ROLES.has(role ?? "")
 }
+
+/**
+ * Подтверждение/отклонение эскалации RFI-агентом (G-B05, D-04): только
+ * `GIP` или `ADMIN`. Сервер проверяет это же правило в домене (403 иначе);
+ * UI лишь скрывает недоступные действия. Запуск анализа (`run`) доступен
+ * шире — см. `canWrite`.
+ */
+export const RFI_ESCALATION_DECIDER_ROLES = ["GIP", "ADMIN"] as const
+
+export const CAN_DECIDE_ESCALATION_ROLES: ReadonlySet<string> = new Set(
+  RFI_ESCALATION_DECIDER_ROLES,
+)
+
+export function canDecideEscalation(role: string | null | undefined): boolean {
+  return CAN_DECIDE_ESCALATION_ROLES.has(role ?? "")
+}

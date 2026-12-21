@@ -45,3 +45,7 @@ class Decision:
     id: UUID = field(default_factory=uuid4)
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    #: След «утверждено из предложения» (G-B06).
+    source_proposal_id: UUID | None = None
+    proposal_approved_by: UUID | None = None
+    proposal_approved_at: datetime | None = None

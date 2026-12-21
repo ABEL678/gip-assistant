@@ -5,6 +5,7 @@
 """
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from uuid import UUID
 
 from backend.src.domain.value_objects.enums import DecisionState
@@ -33,3 +34,8 @@ class DecisionProposal:
     premise_ids: list[UUID] = field(default_factory=list)
     goal_ids: list[UUID] = field(default_factory=list)
     id: UUID | None = None
+    #: Статус ревью (G-B06): "active" | "rejected".
+    status: str = "active"
+    rejected_by: UUID | None = None
+    rejected_at: datetime | None = None
+    rejection_reason: str | None = None

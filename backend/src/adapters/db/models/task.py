@@ -1,12 +1,13 @@
 """Модель Task (таблица tasks)."""
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Date,
+    DateTime,
     Enum,
     ForeignKey,
     Index,
@@ -140,4 +141,16 @@ class Task(Base, TimestampMixin):
             values_callable=lambda x: [e.value for e in x],
         ),
         nullable=True,
+    )
+    # След «утверждено из предложения» (G-B06): id предложения, кто/когда.
+    source_proposal_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    proposal_approved_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    proposal_approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )

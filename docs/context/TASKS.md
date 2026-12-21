@@ -4463,3 +4463,20 @@ Worklog: `C:\Users\abelo\Stream Harness\frontend-step8-worklog.md`.
 - **Тесты:** целевой прогон 10 файлов — 106 passed (backend routes/collector/token unit, gateway MockTransport, ASGI-интеграция gateway→backend, isolation-config, agents routes); ruff по 35 изменённым/новым Python-файлам — чисто; compileall — exit 0. DB-тесты не выполнялись: тестовая PostgreSQL в окружении не настроена.
 
 Статус: на приёмке; пуш/мерж не выполнялись. Отчёт: `_analysis/mpi_wave0_mcp_report.md`.
+
+---
+
+### MPI wave 0: G-B05/G-B06 — RFI-эскалация как предложение; журнал решений и отклонений — 22.12.2026 (ветка `fix/mpi-wave0-gip-rfi-ui`, от `fix/mpi-wave0-gip` HEAD 400d6b9)
+
+Основание: план MPI G-B05/G-B06 (FR-7, И1/И5), frontend-аудит P0-01/P0-02, backend-аудит §2–4/§11.
+
+| ✅ | Сделано | Где |
+|---|---|---|
+| ✅ | **G-B05:** `RfiAgentService.run` — только предложение (`rfi_escalation_proposals`) с основанием/последствием/`proposal_id`, без мутации `rfi_state`; `AgentLog` + `decision_journal`. `confirm` (ГИП/ADMIN) валидирует актуальность всех RFI, эскалирует, идемпотентен, пишет кто/когда/основание/результат; `reject` не меняет RFI, сохраняется, идемпотентен; устаревшее/отклонённое/подтверждённое → 409 | `domain/services/rfi_agent_service.py`, `routes/agent_proposals.py`, `routes/agents.py`, DTO `application/dto/agent.py`, `decision_journal.py` |
+| ✅ | **G-B06:** отклонения предложений целей/решений/RFI сохраняются (`decision_journal`, `reject_proposal`), списки помечают отклонённые (`status="rejected"`, `rejected_by/rejected_at/rejection_reason`), повтор идемпотентен; `from-proposal` пишет `approve_from_proposal` и след `source_proposal_id/proposal_approved_by/proposal_approved_at` в `GoalRead/DecisionRead/RfiRead`; отклонённое утвердить нельзя (409) | `services/goal|decision|rfi_proposal_service.py`, `goal|decision_service.py`, `routes/goals|decisions|rfis.py` |
+| ✅ | **Единый журнал и история:** `decision_journal`, `GET /api/projects/{id}/decision-journal`; `GET /api/management-decisions/{id}/transitions`; approve/send/PATCH ManagementDecision пишут `status_transition` (кто/когда/из/в/основание) и принимают необязательный `reason`; права/статусы прежние | `management_decision_service.py`, `routes/spine.py`, `routes/release_stages.py`, `routes/decision_journal.py` |
+| ✅ | **Миграция** `d9e0f1a2b3c4` (PG enum, 2 таблицы, колонки следа в goals/decisions/tasks) — обратима, downgrade/upgrade проверены на изолированной тестовой БД | `backend/alembic/versions/d9e0f1a2b3c4_gb05_gb06_proposal_journal.py` |
+| ✅ | **Тесты:** `test_rfi_agent_service.py` переписан под новые требования; новые `test_proposal_journal_service.py`, `test_proposal_journal_routes.py`, `test_proposal_journal_persist_db.py`; обновлены `test_agents_routes.py`, `test_goals_routes.py`, `test_decisions_routes.py`, `test_permission_gate.py` (счётчики роутеров). Затронутый прогон — 565 + 37 + 239 passed (DB-тесты — на `test_mpi_wave0_rfi`, не dev-БД) | `backend/tests/` |
+| ✅ | **Контракт/отчёт:** `_analysis/mpi_wave0_rfi_api_contract.md`, `_analysis/mpi_wave0_rfi_backend_report.md` | вне репозитория |
+
+**Границы:** ИИ не подключался (правило детерминированное вне ИИ); frontend не менялся; пуш/мерж не выполнялись. Изменение поведения: `POST /api/agents/rfi/run` больше не эскалирует RFI (эскалация — только `confirm`). Миграция на dev-базе не накатывалась — накат владельцем (`alembic upgrade head` из `backend/`, после бэкапа).

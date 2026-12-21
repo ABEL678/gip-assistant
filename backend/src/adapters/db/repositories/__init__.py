@@ -18,6 +18,10 @@ from backend.src.adapters.db.repositories.change_repository import (
 from backend.src.adapters.db.repositories.cross_task_repo import (
     SqlAlchemyCrossTaskRepository,
 )
+from backend.src.adapters.db.repositories.decision_journal_repository import (
+    SqlAlchemyDecisionJournalRepository,
+    SqlAlchemyRfiEscalationProposalRepository,
+)
 from backend.src.adapters.db.repositories.decision_link_repository import (
     SqlAlchemyDecisionLinkRepository,
 )
@@ -156,6 +160,7 @@ __all__ = [
     "SqlAlchemyChangeRepository",
     "SqlAlchemyCrossTaskRepository",
     "SqlAlchemyDecisionLinkRepository",
+    "SqlAlchemyDecisionJournalRepository",
     "SqlAlchemyDecisionNormRepository",
     "SqlAlchemyDecisionRepository",
     "SqlAlchemyDocumentLinkRepository",
@@ -187,6 +192,7 @@ __all__ = [
     "SqlAlchemyReleaseStageMilestoneRepository",
     "SqlAlchemyReleaseStageRepository",
     "SqlAlchemyRfiRepository",
+    "SqlAlchemyRfiEscalationProposalRepository",
     "SqlAlchemyResultRepository",
     "SqlAlchemyRevokedTokenRepository",
     "SqlAlchemyRevisionDecisionRepository",

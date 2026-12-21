@@ -7,11 +7,23 @@
 import logging
 from uuid import NAMESPACE_DNS, UUID, uuid5
 
+from backend.src.domain.entities.decision_journal import (
+    ENTITY_DECISION_PROPOSAL,
+    DecisionJournalEntry,
+)
 from backend.src.domain.entities.decision_proposal import DecisionProposal
 from backend.src.domain.entities.goal import Goal
+from backend.src.domain.ports.decision_journal import DecisionJournalRepository
 from backend.src.domain.ports.repositories import (
     DecisionRepository,
     GoalRepository,
+)
+from backend.src.domain.services.proposal_errors import ProposalNotFoundError
+from backend.src.domain.services.proposal_review import (
+    annotate_rejections,
+    build_rejection_entry,
+    latest_rejections_by_proposal,
+    normalize_reason,
 )
 from backend.src.domain.value_objects.enums import DecisionState
 
@@ -31,9 +43,11 @@ class DecisionProposalService:
         self,
         goal_repo: GoalRepository,
         decision_repo: DecisionRepository,
+        journal_repo: DecisionJournalRepository | None = None,
     ) -> None:
         self._goal_repo = goal_repo
         self._decision_repo = decision_repo
+        self._journal_repo = journal_repo
 
     async def propose_decisions(
         self, project_id: UUID,
@@ -76,8 +90,55 @@ class DecisionProposalService:
                 seed = f"{p.rule}:{p.formulation}:{p.goal_ids}"
                 p.id = uuid5(ns, seed)
 
+        if self._journal_repo is not None:
+            rejections = await self._journal_repo.list_rejections(
+                project_id=project_id,
+                entity_types=(ENTITY_DECISION_PROPOSAL,),
+            )
+            annotate_rejections(
+                proposals, latest_rejections_by_proposal(rejections)
+            )
+
         logger.info("Proposed %d decisions for project %s", len(proposals), project_id)
         return proposals
+
+    async def reject_proposal(
+        self,
+        project_id: UUID,
+        proposal_id: UUID,
+        *,
+        actor_user_id: UUID | None,
+        actor_role: str | None,
+        reason: str | None = None,
+    ) -> DecisionJournalEntry:
+        """Отклонить предложение решения (G-B06); повтор идемпотентен."""
+        if self._journal_repo is None:
+            raise RuntimeError("журнал решений не подключён")
+        existing = await self._journal_repo.latest_rejection(
+            project_id=project_id, proposal_id=proposal_id
+        )
+        if (
+            existing is not None
+            and existing.entity_type == ENTITY_DECISION_PROPOSAL
+        ):
+            return existing
+
+        proposals = await self.propose_decisions(project_id)
+        target = next((p for p in proposals if p.id == proposal_id), None)
+        if target is None:
+            raise ProposalNotFoundError(
+                f"Предложение решения {proposal_id} не найдено в проекте"
+            )
+        entry = build_rejection_entry(
+            project_id=project_id,
+            entity_type=ENTITY_DECISION_PROPOSAL,
+            proposal_id=proposal_id,
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
+            reason=normalize_reason(reason),
+            details={"rule": target.rule, "formulation": target.formulation},
+        )
+        return await self._journal_repo.save(entry)
 
     # ---------- Правила ----------
 

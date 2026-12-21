@@ -5,8 +5,14 @@ from backend.src.adapters.api.routes.admin_llm import router as admin_llm_router
 from backend.src.adapters.api.routes.agent_gateway import (
     router as agent_gateway_router,
 )
+from backend.src.adapters.api.routes.agent_proposals import (
+    router as agent_proposals_router,
+)
 from backend.src.adapters.api.routes.agents import router as agents_router
 from backend.src.adapters.api.routes.auth import router as auth_router
+from backend.src.adapters.api.routes.decision_journal import (
+    router as decision_journal_router,
+)
 from backend.src.adapters.api.routes.decision_links import (
     router as decision_links_router,
 )
@@ -56,9 +62,11 @@ __all__ = [
     "actions_router",
     "admin_llm_router",
     "agent_gateway_router",
+    "agent_proposals_router",
     "agents_router",
     "auth_router",
     "decision_links_router",
+    "decision_journal_router",
     "decision_norms_router",
     "decisions_router",
     "document_links_router",

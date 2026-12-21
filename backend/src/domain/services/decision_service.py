@@ -1,15 +1,25 @@
 """DecisionService — бизнес-логика решений."""
 
 import logging
+from typing import Any
 from uuid import UUID
 
 from backend.src.domain.entities.decision import Decision
+from backend.src.domain.entities.decision_journal import (
+    ACTION_APPROVE_FROM_PROPOSAL,
+    ENTITY_DECISION,
+    ENTITY_DECISION_PROPOSAL,
+    DecisionJournalEntry,
+)
+from backend.src.domain.entities.user import User
+from backend.src.domain.ports.decision_journal import DecisionJournalRepository
 from backend.src.domain.ports.repositories import (
     DecisionRepository,
     GoalRepository,
     PremiseRepository,
     ProjectRepository,
 )
+from backend.src.domain.services.proposal_errors import ProposalConflictError
 from backend.src.domain.value_objects.enums import DecisionState
 
 logger = logging.getLogger(__name__)
@@ -24,11 +34,13 @@ class DecisionService:
         project_repo: ProjectRepository,
         premise_repo: PremiseRepository,
         goal_repo: GoalRepository,
+        journal_repo: DecisionJournalRepository | None = None,
     ) -> None:
         self._repo = repo
         self._project_repo = project_repo
         self._premise_repo = premise_repo
         self._goal_repo = goal_repo
+        self._journal_repo = journal_repo
 
     async def get(self, decision_id: UUID) -> Decision | None:
         """Найти решение по ID."""
@@ -129,6 +141,51 @@ class DecisionService:
             raise ValueError(f"Решение {decision_id} не найдено")
 
         await self._repo.delete(decision_id)
+
+    # ---------- След «утверждено из предложения» (G-B06) ----------
+
+    async def ensure_proposal_approvable(
+        self, project_id: UUID, proposal_id: UUID | None
+    ) -> None:
+        """Отклонённое предложение утвердить нельзя (409 на границе API)."""
+        if self._journal_repo is None or proposal_id is None:
+            return
+        entry = await self._journal_repo.latest_rejection(
+            project_id=project_id, proposal_id=proposal_id
+        )
+        if (
+            entry is not None
+            and entry.entity_type == ENTITY_DECISION_PROPOSAL
+        ):
+            raise ProposalConflictError(
+                "Предложение решения отклонено — утвердить его нельзя; "
+                "обновите список предложений"
+            )
+
+    async def record_proposal_approval(
+        self,
+        *,
+        project_id: UUID,
+        decision_id: UUID,
+        proposal_id: UUID | None,
+        actor: User,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        """Записать в журнал «решение утверждено из предложения»."""
+        if self._journal_repo is None:
+            return
+        await self._journal_repo.save(
+            DecisionJournalEntry(
+                project_id=project_id,
+                action=ACTION_APPROVE_FROM_PROPOSAL,
+                entity_type=ENTITY_DECISION,
+                entity_id=decision_id,
+                proposal_id=proposal_id,
+                actor_user_id=actor.id,
+                actor_role=actor.role.value,
+                details=details,
+            )
+        )
 
     # ---------- Валидации ----------
 

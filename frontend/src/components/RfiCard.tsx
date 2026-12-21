@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { StatusBadge } from "@/components/StatusBadge"
 import { RFI_STATE_TONE } from "@/lib/statusTones"
+import { formatActor, formatDecisionTimestamp } from "@/lib/decisionTrace"
 import {
   CircleCheck,
   CircleDashed,
@@ -148,6 +149,29 @@ export function RfiCard({
             </>
           )}
         </div>
+
+        {/* След «утверждено из предложения» (G-B06): только если сервер его отдал. */}
+        {rfi.source_proposal_id ? (
+          <section
+            aria-label="След утверждения из предложения"
+            className="space-y-1.5 rounded-md border border-line bg-surface-sunken px-3 py-2 text-caption text-foreground"
+          >
+            <StatusBadge
+              tone="done"
+              icon={<CircleCheck />}
+              label="Утверждено из предложения"
+              title="RFI создан утверждением предложения системы"
+            />
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+              <dt className="text-muted-foreground">Предложение</dt>
+              <dd className="break-all">{rfi.source_proposal_id}</dd>
+              <dt className="text-muted-foreground">Кто утвердил</dt>
+              <dd className="break-all">{formatActor(rfi.proposal_approved_by)}</dd>
+              <dt className="text-muted-foreground">Когда</dt>
+              <dd>{formatDecisionTimestamp(rfi.proposal_approved_at)}</dd>
+            </dl>
+          </section>
+        ) : null}
       </CardContent>
 
       {canWrite ? (

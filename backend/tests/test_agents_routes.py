@@ -43,6 +43,7 @@ from backend.src.adapters.api.dependencies import (
     get_rfi_agent_service,
 )
 from backend.src.adapters.api.routes.agents import router as agents_router
+from backend.src.domain.entities.decision_journal import RfiEscalationItem
 from backend.src.domain.entities.project import Project
 from backend.src.domain.entities.project_member import ProjectMember
 from backend.src.domain.entities.task import Task
@@ -203,14 +204,27 @@ async def no_auth_client():
 
 @pytest.mark.asyncio
 async def test_run_returns_result(client, mock_service, user):
-    """POST /run — 200, итог запуска и эскалированные RFI."""
+    """POST /run (G-B05) — 200: предложение эскалации, без мутаций RFI."""
     project_id = uuid4()
-    escalated = _make_task(project_id=project_id)
+    rfi = _make_task(project_id=project_id, state=RfiState.OPEN)
+    item = RfiEscalationItem(
+        rfi_id=rfi.id,
+        title=rfi.title,
+        rfi_state="open",
+        rfi_due_date="2026-12-01",
+        days_overdue=7,
+        basis="Просрочка: срок ответа 2026-12-01, просрочено на 7 дн.",
+        consequence="После подтверждения RFI переводится в состояние «escalated».",
+        cause_type="decision",
+        cause_id=rfi.rfi_cause_decision_id,
+    )
+    proposal_id = uuid4()
     mock_service.run.return_value = RfiAgentRunResult(
         project_id=project_id,
         checked=2,
-        escalated=(escalated,),
-        failed=(),
+        proposal_id=proposal_id,
+        items=(item,),
+        status="proposed",
         log_id=uuid4(),
     )
 
@@ -223,8 +237,13 @@ async def test_run_returns_result(client, mock_service, user):
     assert body["agent_name"] == "rfi_agent"
     assert body["project_id"] == str(project_id)
     assert body["checked"] == 2
-    assert [r["id"] for r in body["escalated"]] == [str(escalated.id)]
-    assert body["escalated"][0]["rfi_state"] == "escalated"
+    assert body["status"] == "proposed"
+    assert body["proposal_id"] == str(proposal_id)
+    assert [i["rfi_id"] for i in body["items"]] == [str(rfi.id)]
+    assert "Просрочка" in body["items"][0]["basis"]
+    assert "escalated" in body["items"][0]["consequence"]
+    # Устаревшие поля оставлены для совместимости формы — всегда пусты.
+    assert body["escalated"] == []
     assert body["failed"] == []
     assert body["log_id"] is not None
     # Запуск от имени пользователя-инициатора
@@ -411,8 +430,9 @@ async def test_foreign_project_agent_routes_404(mock_service):
     mock_service.run.return_value = RfiAgentRunResult(
         project_id=foreign_project_id,
         checked=0,
-        escalated=(),
-        failed=(),
+        proposal_id=None,
+        items=(),
+        status="empty",
         log_id=uuid4(),
     )
     mock_service.list_overdue.return_value = []
@@ -438,8 +458,9 @@ async def test_member_project_agent_routes_allowed(
     mock_service.run.return_value = RfiAgentRunResult(
         project_id=project_id,
         checked=0,
-        escalated=(),
-        failed=(),
+        proposal_id=None,
+        items=(),
+        status="empty",
         log_id=uuid4(),
     )
     mock_service.list_overdue.return_value = []

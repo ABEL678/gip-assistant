@@ -1,8 +1,17 @@
 """Модель Goal (таблица goals)."""
 
 import uuid
+from datetime import datetime
 
-from sqlalchemy import Date, Enum, ForeignKey, Index, Integer, String
+from sqlalchemy import (
+    Date,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -63,6 +72,18 @@ class GoalModel(Base, TimestampMixin):
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
+    )
+    # След «утверждено из предложения» (G-B06): id предложения, кто/когда.
+    source_proposal_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    proposal_approved_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    proposal_approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     premise_links: Mapped[list["GoalPremiseModel"]] = relationship(
         "GoalPremiseModel",

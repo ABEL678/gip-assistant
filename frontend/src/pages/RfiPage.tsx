@@ -25,6 +25,7 @@ import {
   useDeleteRfi,
   useEscalateRfi,
   useCreateRfiFromProposal,
+  useRejectRfiProposal,
 } from "@/hooks/useRfis"
 import { useDecisions } from "@/hooks/useDecisions"
 import { useGoals } from "@/hooks/useGoals"
@@ -33,6 +34,7 @@ import { RfiCard } from "@/components/RfiCard"
 import { RfiForm, type RfiFormField } from "@/components/RfiForm"
 import { RfiProposalList } from "@/components/RfiProposalList"
 import { RfiAgentPanel } from "@/components/RfiAgentPanel"
+import { RejectProposalDialog } from "@/components/RejectProposalDialog"
 import {
   type Rfi,
   type RfiProposal,
@@ -41,7 +43,7 @@ import {
   proposalKey,
 } from "@/api/rfiApi"
 import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
-import { canWrite } from "@/lib/permissions"
+import { canDecideEscalation, canWrite } from "@/lib/permissions"
 
 const RFI_FORM_FIELDS: RfiFormField[] = [
   "title",
@@ -57,6 +59,8 @@ export function RfiPage() {
   const { user } = useAuth()
   // OBSERVER не видит действий записи и запуска агента (ТЗ §5.4, §6.6, §8.6).
   const allowWrite = canWrite(user?.role)
+  // Подтверждать/отклонять эскалацию RFI-агента могут только ГИП и ADMIN (D-04).
+  const canDecide = canDecideEscalation(user?.role)
 
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -68,7 +72,7 @@ export function RfiPage() {
   >({})
   const [saving, setSaving] = useState(false)
   const [handledProposals, setHandledProposals] = useState<Set<string>>(new Set())
-  const [rejectedKeys, setRejectedKeys] = useState<string[]>([])
+  const [rejectTarget, setRejectTarget] = useState<RfiProposal | null>(null)
 
   const {
     data: rfis,
@@ -99,6 +103,7 @@ export function RfiPage() {
   const deleteMutation = useDeleteRfi(projectId!)
   const escalateMutation = useEscalateRfi(projectId!)
   const createFromProposalMutation = useCreateRfiFromProposal(projectId!)
+  const rejectMutation = useRejectRfiProposal(projectId!)
 
   const rows = rfis ?? []
   const count = rows.length
@@ -243,6 +248,8 @@ export function RfiPage() {
           rfi_cause_goal_id: hasGoal ? payload.rfi_cause_goal_id : null,
           rfi_due_date: dueDate,
           rfi_state: payload.rfi_state ?? "open",
+          // След «утверждено из предложения» (G-B06).
+          proposal_id: proposal.id,
         }
         const created = await createFromProposalMutation.mutateAsync(approvePayload)
         toast.success(
@@ -307,6 +314,8 @@ export function RfiPage() {
       rfi_cause_goal_id: proposal.reason_goal_id,
       rfi_due_date: proposal.rfi_due_date,
       rfi_state: "open",
+      // След «утверждено из предложения» (G-B06).
+      proposal_id: proposal.id,
     }
     try {
       const created = await createFromProposalMutation.mutateAsync(payload)
@@ -337,20 +346,38 @@ export function RfiPage() {
     }
   }
 
-  // Отклонение не удаляет запись: предложение остаётся в списке приглушённым.
-  // Сервер отклонение не хранит — отметка живёт до обновления данных страницы.
-  const handleReject = (proposal: RfiProposal) => {
-    const key = proposalKey(proposal)
-    setRejectedKeys((prev) => (prev.includes(key) ? prev : [...prev, key]))
-    toast.success(
-      "Предложение отклонено",
-      "RFI не создан; запись осталась в списке до обновления данных",
-    )
+  // Отклонение сохраняется на сервере (G-B06): POST .../rfis/proposals/reject.
+  // После успеха список перечитывается: отклонённое приходит со
+  // status="rejected" и следом (кто/когда/причина). RFI не создаётся.
+  const handleReject = async (proposal: RfiProposal, reason: string | null) => {
+    if (rejectMutation.isPending) return
+    if (!proposal.id) {
+      toast.error(
+        "Предложение не отклонено",
+        "У предложения нет идентификатора — обновите список предложений",
+      )
+      void refetchProposals()
+      return
+    }
+    try {
+      await rejectMutation.mutateAsync({
+        proposal_id: proposal.id,
+        reason,
+      })
+      toast.success(
+        "Предложение отклонено",
+        "RFI не создан; отклонение сохранено на сервере и в журнале решений",
+      )
+      setRejectTarget(null)
+    } catch (err) {
+      toast.error("Предложение не отклонено", errorMessage(err))
+      // 404 — предложение уже неактивно: список в кэше устарел.
+      void refetchProposals()
+    }
   }
 
   const handleRefreshProposals = () => {
     setHandledProposals(new Set())
-    setRejectedKeys([])
     void refetchProposals()
   }
 
@@ -469,16 +496,24 @@ export function RfiPage() {
               void handleEscalate(proposal)
             }}
             onRefresh={handleRefreshProposals}
-            onReject={handleReject}
+            onReject={(proposal) => {
+              if (!rejectMutation.isPending) setRejectTarget(proposal)
+            }}
             onEdit={openEditProposal}
             approving={approving}
+            rejecting={rejectMutation.isPending}
             refreshing={proposalsFetching}
-            rejectedKeys={rejectedKeys}
           />
         )}
 
         {/* Агент RFI (6.12e): ручной запуск, просрочка, журнал */}
-        {projectId && <RfiAgentPanel projectId={projectId} canRun={allowWrite} />}
+        {projectId && (
+          <RfiAgentPanel
+            projectId={projectId}
+            canRun={allowWrite}
+            canDecide={canDecide}
+          />
+        )}
       </div>
 
       <Dialog
@@ -512,6 +547,27 @@ export function RfiPage() {
           />
         </DialogContent>
       </Dialog>
+
+      <RejectProposalDialog
+        open={rejectTarget !== null}
+        title={
+          rejectTarget
+            ? `Отклонить предложение RFI „${rejectTarget.formulation}“?`
+            : "Отклонить предложение RFI?"
+        }
+        description={
+          rejectTarget?.action === "escalate"
+            ? "Эскалация RFI по предложению не применится. Отклонение сохраняется на сервере: предложение вернётся с пометкой «отклонено», а утвердить его после отклонения будет нельзя."
+            : "RFI не будет создан. Отклонение сохраняется на сервере: предложение вернётся с пометкой «отклонено», а утвердить его после отклонения будет нельзя."
+        }
+        pending={rejectMutation.isPending}
+        onConfirm={(reason) => {
+          if (rejectTarget) void handleReject(rejectTarget, reason)
+        }}
+        onCancel={() => {
+          if (!rejectMutation.isPending) setRejectTarget(null)
+        }}
+      />
 
       <ConfirmDialog
         open={deleteTarget !== null}

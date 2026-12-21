@@ -67,6 +67,10 @@ def _make_decision(
     decision.goal_ids = [uuid4()]
     decision.created_at = datetime.now(UTC)
     decision.updated_at = datetime.now(UTC)
+    # След «утверждено из предложения» (G-B06): у обычного решения пуст.
+    decision.source_proposal_id = None
+    decision.proposal_approved_by = None
+    decision.proposal_approved_at = None
     return decision
 
 
@@ -80,6 +84,11 @@ def _make_proposal(formulation: str = "Определить способ реа�
     proposal.premise_ids = []
     proposal.goal_ids = [uuid4()]
     proposal.rule = "goal_без_решения"
+    # Статус ревью предложения (G-B06).
+    proposal.status = "active"
+    proposal.rejected_by = None
+    proposal.rejected_at = None
+    proposal.rejection_reason = None
     return proposal
 
 

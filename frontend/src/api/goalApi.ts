@@ -1,8 +1,15 @@
 import { apiClient } from "./client"
+import type {
+  DecisionJournalEntry,
+  ProposalRejectPayload,
+} from "./proposalReviewApi"
 
 // ====== Типы ======
 
 export type GoalState = "plan" | "in_progress" | "achieved" | "cancelled"
+
+/** Статус эфемерного предложения (G-B06): `active | rejected`. */
+export type ProposalReviewStatus = "active" | "rejected"
 
 export interface Goal {
   id: string
@@ -17,6 +24,10 @@ export interface Goal {
   premise_ids: string[]
   created_at: string
   updated_at: string
+  /** След «утверждено из предложения» (G-B06); null у обычных целей. */
+  source_proposal_id: string | null
+  proposal_approved_by: string | null
+  proposal_approved_at: string | null
 }
 
 export interface GoalCreate {
@@ -66,6 +77,11 @@ export interface GoalProposal {
   rule: string
   confidence: number
   created_at: string
+  /** Ревью предложения (G-B06): отклонённое возвращается с этим следом. */
+  status: ProposalReviewStatus
+  rejected_by: string | null
+  rejected_at: string | null
+  rejection_reason: string | null
 }
 
 export interface GoalProposalApprove {
@@ -73,6 +89,8 @@ export interface GoalProposalApprove {
   deadline?: string | null
   priority?: number | null
   premise_ids: string[]
+  /** Идентификатор предложения для следа «утверждено из предложения». */
+  proposal_id?: string | null
 }
 
 export type VerificationStatus =
@@ -163,6 +181,18 @@ export const goalApi = {
   ): Promise<Goal> {
     const { data } = await apiClient.post<Goal>(
       `/projects/${projectId}/goals/from-proposal`,
+      payload,
+    )
+    return data
+  },
+
+  /** Отклонение предложения цели: сохраняется на сервере, возвращает запись журнала. */
+  async rejectGoalProposal(
+    projectId: string,
+    payload: ProposalRejectPayload,
+  ): Promise<DecisionJournalEntry> {
+    const { data } = await apiClient.post<DecisionJournalEntry>(
+      `/projects/${projectId}/goals/proposals/reject`,
       payload,
     )
     return data

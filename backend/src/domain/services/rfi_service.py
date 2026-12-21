@@ -5,6 +5,7 @@ CRUD через TaskRepository (save для создания/обновлени�
 """
 
 import logging
+from datetime import datetime
 from uuid import UUID
 
 from backend.src.domain.entities.task import Task
@@ -49,6 +50,9 @@ class RfiService:
         assignee_id: UUID | None = None,
         is_complex: bool = False,
         description: str | None = None,
+        source_proposal_id: UUID | None = None,
+        proposal_approved_by: UUID | None = None,
+        proposal_approved_at: datetime | None = None,
     ) -> Task:
         """Создать RFI (Task с is_rfi=true).
 
@@ -113,6 +117,9 @@ class RfiService:
             rfi_cause_goal_id=rfi_cause_goal_id,
             rfi_due_date=rfi_due_date,
             rfi_state=rfi_state,
+            source_proposal_id=source_proposal_id,
+            proposal_approved_by=proposal_approved_by,
+            proposal_approved_at=proposal_approved_at,
         )
         return await self._task_repo.save(task)
 

@@ -55,6 +55,10 @@ class GoalRead(GoalSchema):
     project_id: uuid.UUID
     created_at: datetime
     updated_at: datetime
+    #: След «утверждено из предложения» (G-B06); null у обычных целей.
+    source_proposal_id: uuid.UUID | None = None
+    proposal_approved_by: uuid.UUID | None = None
+    proposal_approved_at: datetime | None = None
 
 
 class GoalProposal(BaseModel):
@@ -73,6 +77,11 @@ class GoalProposal(BaseModel):
     verification_status: VerificationStatus = VerificationStatus.REQUIRES_CHECK
     rule: str  # название правила: "договор_срок", "тз_требование", ...
     confidence: float = 1.0  # 1.0 = явное правило, < 1.0 = нужен LLM
+    #: Ревью предложения (G-B06): active | rejected + след отклонения.
+    status: str = "active"
+    rejected_by: uuid.UUID | None = None
+    rejected_at: datetime | None = None
+    rejection_reason: str | None = None
 
 
 # Псевдоним для роутов — GoalProposalRead = GoalProposal
@@ -89,3 +98,5 @@ class GoalProposalApprove(BaseModel):
     deadline: date | None = None
     priority: int | None = None
     premise_ids: list[uuid.UUID] = Field(default_factory=list)
+    #: Идентификатор предложения для следа «утверждено из предложения».
+    proposal_id: uuid.UUID | None = None

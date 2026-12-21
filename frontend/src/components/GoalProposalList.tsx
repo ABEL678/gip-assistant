@@ -7,6 +7,7 @@ import {
   type GoalProposal,
   type GoalProposalApprove,
 } from "@/api/goalApi"
+import { formatActor, formatDecisionTimestamp } from "@/lib/decisionTrace"
 
 const RULE_LABELS: Record<string, string> = {
   договор_срок: "Договор + срок",
@@ -22,12 +23,12 @@ interface GoalProposalListProps {
   onReject: (proposalId: string) => void
   onEdit: (proposal: GoalProposal) => void
   onRefresh: () => void
-  /** Локально отклонённые предложения: остаются в списке приглушёнными, цель не создаётся. */
-  rejectedIds?: string[]
   /** Ролевой гейт: OBSERVER не видит действий утверждения/правки/отклонения. */
   canWrite?: boolean
   /** Идёт утверждение — блокируем повторные действия. */
   approving?: boolean
+  /** Идёт отклонение — блокируем повторные действия. */
+  rejecting?: boolean
   /** Идёт обновление списка предложений. */
   refreshing?: boolean
 }
@@ -74,13 +75,16 @@ export function GoalProposalList({
   onReject,
   onEdit,
   onRefresh,
-  rejectedIds = [],
   canWrite = true,
   approving = false,
+  rejecting = false,
   refreshing = false,
 }: GoalProposalListProps) {
-  const active = proposals.filter((proposal) => !rejectedIds.includes(proposal.id))
-  const rejected = proposals.filter((proposal) => rejectedIds.includes(proposal.id))
+  // Статус — серверный (G-B06): отклонённое возвращается со status="rejected"
+  // и следом; активные — всё остальное.
+  const active = proposals.filter((proposal) => proposal.status !== "rejected")
+  const rejected = proposals.filter((proposal) => proposal.status === "rejected")
+  const busy = approving || rejecting
 
   return (
     <Card>
@@ -220,13 +224,14 @@ export function GoalProposalList({
                       <div className="flex flex-wrap items-center gap-2">
                         <Button
                           size="sm"
-                          disabled={approving}
+                          disabled={busy}
                           onClick={() =>
                             onApprove({
                               formulation,
                               deadline: deadline || null,
                               priority: priority ?? null,
                               premise_ids,
+                              proposal_id: id,
                             })
                           }
                         >
@@ -236,7 +241,7 @@ export function GoalProposalList({
                         <Button
                           variant="outline"
                           size="sm"
-                          disabled={approving}
+                          disabled={busy}
                           onClick={() => onEdit(proposal)}
                         >
                           <Pencil aria-hidden="true" /> Править
@@ -244,7 +249,7 @@ export function GoalProposalList({
                         <Button
                           variant="ghost"
                           size="sm"
-                          disabled={approving}
+                          disabled={busy}
                           onClick={() => onReject(id)}
                         >
                           <X aria-hidden="true" /> Отклонить
@@ -264,8 +269,8 @@ export function GoalProposalList({
             className="space-y-2"
           >
             <h3 className="text-caption font-medium text-muted-foreground">
-              Отклонено вами ({rejected.length}) — цель не создана, запись
-              остаётся в списке
+              Отклонено ({rejected.length}) — цель не создана; отклонение
+              сохранено на сервере
             </h3>
             <ul className="space-y-2">
               {rejected.map((proposal) => (
@@ -288,10 +293,20 @@ export function GoalProposalList({
                       {proposal.formulation}
                     </p>
                     <p className="text-caption text-status-closed-on">
-                      Отклонено вами: цель из предложения не будет создана.
-                      Отметка действует до обновления данных страницы —
-                      сервер отклонение не сохраняет.
+                      Цель из предложения не будет создана.
                     </p>
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-caption text-status-closed-on">
+                      <dt>Кто отклонил</dt>
+                      <dd className="break-all">
+                        {formatActor(proposal.rejected_by)}
+                      </dd>
+                      <dt>Когда</dt>
+                      <dd>{formatDecisionTimestamp(proposal.rejected_at)}</dd>
+                      <dt>Причина</dt>
+                      <dd className="break-words">
+                        {proposal.rejection_reason || "причина не указана"}
+                      </dd>
+                    </dl>
                   </article>
                 </li>
               ))}

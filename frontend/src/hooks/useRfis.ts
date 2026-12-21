@@ -5,6 +5,7 @@ import {
   type RfiProposalApprove,
   type RfiUpdate,
 } from "@/api/rfiApi"
+import type { ProposalRejectPayload } from "@/api/proposalReviewApi"
 
 export function useRfis(projectId: string) {
   return useQuery({
@@ -88,6 +89,25 @@ export function useCreateRfiFromProposal(projectId: string) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["rfis", projectId] })
       queryClient.invalidateQueries({ queryKey: ["rfi-proposals", projectId] })
+      queryClient.invalidateQueries({ queryKey: ["decision-journal", projectId] })
     },
+  })
+}
+
+/**
+ * Отклонение эфемерного предложения RFI (G-B06): сохраняется на сервере.
+ * После успеха список предложений перечитывается — отклонённое приходит со
+ * `status="rejected"` и следом (кто/когда/причина).
+ */
+export function useRejectRfiProposal(projectId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: ProposalRejectPayload) =>
+      rfiApi.rejectRfiProposal(projectId, payload),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["rfi-proposals", projectId] }),
+        queryClient.invalidateQueries({ queryKey: ["decision-journal", projectId] }),
+      ]),
   })
 }

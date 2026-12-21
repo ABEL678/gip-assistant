@@ -7,6 +7,7 @@ private-члены `SqlAlchemyTaskRepository` и чтобы premise_ids груз
 
 import logging
 from collections import defaultdict
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import select
@@ -23,6 +24,15 @@ from backend.src.domain.value_objects.enums import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _trace_uuid(value: object) -> UUID | None:
+    """UUID следа или None (устойчиво к мокам без нового поля)."""
+    return value if isinstance(value, UUID) else None
+
+
+def _trace_dt(value: object) -> datetime | None:
+    return value if isinstance(value, datetime) else None
 
 
 async def fetch_premise_ids(
@@ -117,4 +127,13 @@ def to_domain(model: TaskModel, premise_ids: list[UUID] | None = None) -> Task:
         premise_ids=premise_ids if premise_ids is not None else [],
         created_at=model.created_at,
         updated_at=model.updated_at,
+        source_proposal_id=_trace_uuid(
+            getattr(model, "source_proposal_id", None)
+        ),
+        proposal_approved_by=_trace_uuid(
+            getattr(model, "proposal_approved_by", None)
+        ),
+        proposal_approved_at=_trace_dt(
+            getattr(model, "proposal_approved_at", None)
+        ),
     )

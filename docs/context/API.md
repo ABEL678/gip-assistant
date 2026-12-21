@@ -2445,6 +2445,40 @@ Query-параметры:
 
 ---
 
+### G-B05/G-B06 (волна 0): RFI-эскалация — предложение + подтверждение; журнал решений
+
+Полный контракт с payload/response/ошибками —
+`C:\Users\abelo\Stream Harness\_analysis\mpi_wave0_rfi_api_contract.md`. Кратко:
+
+* `POST /api/projects/{project_id}/agents/rfi/run` (и прежний
+  `POST /api/agents/rfi/run?project_id=`) — детерминированное правило вне ИИ:
+  создаёт предложение эскалации (`proposal_id`, `status="proposed"`, `items[]` с
+  `basis`/`consequence`), **не меняет `rfi_state`**; `escalated`/`failed` всегда `[]`.
+  Повтор по тому же набору переиспользует открытое предложение.
+* `GET /api/projects/{project_id}/agents/rfi/proposals?status=&limit=` — предложения
+  эскалации (proposed/confirmed/rejected) с решением человека (`decided_by`,
+  `decided_at`, `reason`, `outcome`).
+* `POST /api/projects/{project_id}/agents/rfi/proposals/confirm` — только `GIP`/`ADMIN`:
+  эскалирует перечисленные RFI (проверка, что каждый всё ещё требует эскалации;
+  устаревшее → 409 без мутаций), идемпотентно; журнал `decision_journal` +
+  `AgentLog` (кто/когда/основание/результат).
+* `POST /api/projects/{project_id}/agents/rfi/proposals/reject` — только `GIP`/`ADMIN`:
+  `rfi_state` не меняется, отказ сохраняется; повтор идемпотентен; подтверждённое → 409.
+* `POST /api/projects/{project_id}/goals|decisions|rfis/proposals/reject` —
+  `{proposal_id, reason?}` → запись `decision_journal` (`action="reject_proposal"`,
+  `entity_type=goal_proposal|decision_proposal|rfi_proposal`); идемпотентно;
+  списки предложений возвращают отклонённые с `status="rejected"` и следом
+  `rejected_by/rejected_at/rejection_reason`. Неизвестное → 404.
+* `from-proposal` (цели/решения/RFI): необязательное `proposal_id`; отклонённое → 409;
+  успех пишет `approve_from_proposal` (entity_type `goal|decision|rfi`). В `GoalRead`/
+  `DecisionRead`/`RfiRead` добавлены `source_proposal_id`, `proposal_approved_by`,
+  `proposal_approved_at`.
+* `GET /api/projects/{project_id}/decision-journal?entity_type=&entity_id=&action=&proposal_id=&limit=`
+  — единый журнал решений/предложений (новые первыми).
+* `GET /api/management-decisions/{decision_id}/transitions` — история переходов
+  ManagementDecision (`from_status`, `to_status`, `actor_user_id`, `actor_role`,
+  `reason`, `created_at`); `approve`/`send`/`PATCH` принимают необязательный `reason`.
+
 **Конец API.md.**
 ## 24. Приём конверта К4/К5 ред. 2.7 (ветка `feat/spine-k4-k5-new-contract`)
 

@@ -281,7 +281,7 @@ async def run_tool_call(
             decision, status, error_code, reason, started, request_id,
             f"error: {type(err).__name__}", err,
         )
-    except asyncio.TimeoutError as err:
+    except TimeoutError as err:
         status = _STATUS_ERROR
         error_code, reason = "timeout", "tool_timeout"
         await _finish_failure(

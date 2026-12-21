@@ -119,6 +119,7 @@ export const AGENT_ACTION_LABELS: Record<string, string> = {
   confirm_escalation: "Эскалация подтверждена",
   reject_escalation: "Эскалация отклонена",
   escalate_rfi: "Эскалация RFI (вручную)",
+  manual_escalation: "Эскалация RFI вручную (ГИП/ADMIN)",
 }
 
 export const AGENT_RESULT_LABELS: Record<string, string> = {
@@ -139,6 +140,7 @@ export const JOURNAL_ACTION_LABELS: Record<string, string> = {
   propose_escalation: "Агент предложил эскалацию RFI",
   confirm_escalation: "Эскалация RFI подтверждена",
   reject_escalation: "Эскалация RFI отклонена",
+  manual_escalation: "Эскалация RFI вручную",
   reject_proposal: "Предложение отклонено",
   approve_from_proposal: "Сущность утверждена из предложения",
   status_transition: "Переход статуса",

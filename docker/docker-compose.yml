@@ -80,6 +80,18 @@ services:
       GATEWAY_TOKEN_ISSUER: ${GATEWAY_TOKEN_ISSUER:-gip-assistant}
       GATEWAY_AGENT_AUDIENCE: ${GATEWAY_AGENT_AUDIENCE:-gip-mcp-gateway}
       GATEWAY_SERVICE_TOKEN: ${GATEWAY_SERVICE_TOKEN:-}
+      # Квоты/таймауты Tool (G-B04): значения по умолчанию = settings.py.
+      # Таймаут одного Tool, секунды; точечные переопределения — JSON {"tool": сек}.
+      GATEWAY_TOOL_TIMEOUT_SECONDS: ${GATEWAY_TOOL_TIMEOUT_SECONDS:-15}
+      GATEWAY_TOOL_TIMEOUT_OVERRIDES_JSON: ${GATEWAY_TOOL_TIMEOUT_OVERRIDES_JSON:-}
+      # Окно скользящей квоты, секунды (<=0 — квоты выключены).
+      GATEWAY_QUOTA_WINDOW_SECONDS: ${GATEWAY_QUOTA_WINDOW_SECONDS:-60}
+      # Лимиты окна: на субъекта / проект / Tool, вызовов за окно.
+      GATEWAY_QUOTA_PER_SUBJECT: ${GATEWAY_QUOTA_PER_SUBJECT:-120}
+      GATEWAY_QUOTA_PER_PROJECT: ${GATEWAY_QUOTA_PER_PROJECT:-300}
+      GATEWAY_QUOTA_PER_TOOL: ${GATEWAY_QUOTA_PER_TOOL:-60}
+      # Точечные лимиты Tool — JSON {"tool": вызовов за окно}.
+      GATEWAY_QUOTA_TOOL_OVERRIDES_JSON: ${GATEWAY_QUOTA_TOOL_OVERRIDES_JSON:-}
     depends_on:
       backend:
         condition: service_healthy

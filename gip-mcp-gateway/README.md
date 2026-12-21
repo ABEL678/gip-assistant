@@ -82,13 +82,18 @@ stateless (без БД): отозванный токен получит 401 на
 | `BACKEND_BASE_URL` | gateway | в compose — `http://backend:8000` |
 | `REQUEST_TIMEOUT` | gateway | таймаут HTTP-запроса к backend, сек (10) |
 | `GATEWAY_TOOL_TIMEOUT_SECONDS` | gateway | таймаут выполнения Tool, сек (15) |
-| `GATEWAY_TOOL_TIMEOUT_OVERRIDES_JSON` | gateway | точечно: `{"create_rfi": 8}` |
+| `GATEWAY_TOOL_TIMEOUT_OVERRIDES_JSON` | gateway | точечно, секунды на Tool: `{"create_rfi": 8}` |
 | `GATEWAY_QUOTA_WINDOW_SECONDS` | gateway | окно квот, сек (60) |
-| `GATEWAY_QUOTA_PER_SUBJECT` / `_PROJECT` / `_TOOL` | gateway | дефолтные лимиты окна: 120 / 300 / 60 |
-| `GATEWAY_QUOTA_TOOL_OVERRIDES_JSON` | gateway | точечно: `{"create_rfi": 20}` |
+| `GATEWAY_QUOTA_PER_SUBJECT` / `GATEWAY_QUOTA_PER_PROJECT` / `GATEWAY_QUOTA_PER_TOOL` | gateway | дефолтные лимиты окна, вызовов: 120 / 300 / 60 |
+| `GATEWAY_QUOTA_TOOL_OVERRIDES_JSON` | gateway | точечно, вызовов за окно на Tool: `{"create_rfi": 20}` |
 
 Квоты — разумные настраиваемые дефолты, не SLA. Окно process-local на реплику
 gateway; durable-журнал фиксирует фактические вызовы.
+
+Все семь переменных (таймауты и квоты) прокинуты в контейнер `gateway` из
+`docker/docker-compose.yml` как `${VAR:-default}`: значения по умолчанию
+совпадают с `settings.py` (15 c / 60 c / 120 / 300 / 60, переопределения пусты),
+менять их можно в корневом `.env` (см. `.env.example`) без правки compose.
 
 ## Выпуск и отзыв токенов
 

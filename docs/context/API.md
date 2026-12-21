@@ -1750,7 +1750,7 @@ failed: [uuid], log_id}`.
 
 **Описание:** журнал действий агента (последние записи, `created_at DESC`).
 
-**Query:** `project_id` (UUID, опционально — по умолчанию все проекты), `limit` (1–200, по умолчанию 50).
+**Query:** `project_id` (UUID, **обязателен** для сервисного контура; без него 403), `limit` (1–200, по умолчанию 50).
 **Без `project_id` — глобальный журнал:** требуется право `READ_GLOBAL_JOURNALS`
 (роли `GIP` и `ADMIN`, шаг R2.x); остальные роли получают 403, без токена — 401.
 **Ответ 200:** `[{id, agent_name, actor_user_id, project_id, action, entity_type, entity_id,
@@ -1766,16 +1766,26 @@ result, error, evidence, created_at}]`; `action` — `run` / `list_overdue` / `e
 проксируют в существующие сервисы (`RfiService`, `RfiAgentService`,
 `AgentLogService`) — SQL и дублей бизнес-логики нет.
 
-**Аутентификация:** сервисный JWT HS256 (клеймы `sub`, `scope`, `iat`, `exp`),
-подпись — `GATEWAY_TOKEN_SECRET`. Это **не** пользовательский токен из
-`/api/auth/login`: пользовательский JWT здесь не действует (и наоборот).
-Выпуск — `python backend/scripts/issue_gateway_token.py --scopes ...`.
+**Аутентификация (G-B03):** два подписанных JWT HS256 (`GATEWAY_TOKEN_SECRET`).
+`Authorization: Bearer <service token>` — транспортная идентичность gateway
+(`token_use=service`, `aud=gip-backend`, `jti`, scope `gateway:proxy`; реестр
+`gateway_service_tokens`). `X-Agent-Token: <agent token>` — проектно-привязанный
+субъект (`token_use=agent`, `aud=gip-mcp-gateway`, `sub`/`jti`/`project_id`/
+`organization_id`/`owner_user_id`/`profile=agent_rfi`/`scope`; реестры
+`mcp_service_subjects` + `mcp_agent_tokens`). Выпуск/отзыв —
+`python backend/scripts/manage_mcp_access.py issue-subject|issue-token|revoke-*`.
+Пользовательский JWT из `/api/auth/login` здесь не действует.
 
-**Коды периметра (общие для всех четырёх роутов):**
+**Проверка на каждом data-роуте:** подпись/issuer/audience/срок/jti/отзыв
+service-токена; подпись/срок/jti/отзыв/статус субъекта и совпадение клеймов
+agent-токена с БД; `project_id` (None → 403 `project_id required`; не
+привязанный → 404); профиль `agent_rfi`; требуемый scope; организация проекта;
+владелец активен и фактически состоит в проекте (для мутаций — глобальная роль
+допускает CREATE и членство не `observer`). Всё это — до бизнес-сервиса.
 
-- **401** — нет заголовка `Authorization`, битая подпись, истёкший срок или
-  `GATEWAY_TOKEN_SECRET` не задан (`WWW-Authenticate: Bearer`);
-- **403** — токен валиден, но нужного scope нет: `{"detail": "scope required: <scope>"}`.
+**Коды периметра:** 401 — нет/битый/просроченный/отозванный токен, не тот
+type/issuer/audience/секрет; 403 — нет scope/профиля/членства/полномочий или
+`agent-log` без проекта; 404 — чужой/несуществующий проект.
 
 ### GET /api/agent-gateway/rfis/overdue
 
@@ -1809,11 +1819,23 @@ result, error, evidence, created_at}]`; `action` — `run` / `list_overdue` / `e
 внешней доставки нет (Telegram — отдельное решение). **Scope:** `agentlog:write`.
 **Сервис:** `AgentLogService.record(...)` поверх `AgentLogRepository` (шаг 4.2);
 `RfiService` и `RfiAgentService` не задействованы.
-**Тело (`GatewayNotificationCreate`):** `project_id` (UUID | null), `entity_type` (str | null),
+**Тело (`GatewayNotificationCreate`):** `project_id` (UUID, обязателен и равен привязанному), `entity_type` (str | null),
 `entity_id` (UUID | null), `message` (str, по умолчанию `""`).
 **Ответ 201:** `AgentLogRead` (`agent_name="rfi_agent"`, `result="success"`,
 `evidence={"message": ...}` — только если `message` непустой).
 **Ошибка 400:** доменное правило.
+
+### POST /api/agent-gateway/tool-calls
+
+**Описание (G-B04):** доверенный приём durable-журнала `tool_call_logs` от gateway.
+**Auth:** только service-токен со scope `audit:write` (agent-токен не подходит).
+**Тело (`ToolCallLogCreate`, `extra=forbid`):** `request_id`, `correlation_id`,
+`subject_id`, `subject_name`, `token_jti`, `project_id`, `profile`, `tool`,
+`scopes`, `required_scope`, `decision` (allowed/denied), `status`
+(allowed/success/denied/error), `duration_ms`, `argument_bytes`,
+`argument_hash`, `argument_summary` (только type/length/sha256 по каждому
+аргументу), `error_code`, `reason`. Сырые `title`/`message`/текст RFI и любые
+значения аргументов отклоняются (422). **Ответ 201:** `ToolCallLogRead`.
 
 ---
 

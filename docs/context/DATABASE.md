@@ -4,7 +4,8 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически через
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
-**Версия:** 2.11
+**Версия:** 2.12
+**Изменения 2.12 (21.12.2026, MPI wave 0 — G-B03/G-B04, ветка `fix/mpi-wave0-gip-mcp`):** новые таблицы MCP-безопасности: `mcp_service_subjects`, `mcp_agent_tokens`, `gateway_service_tokens`, `tool_call_logs` (PG-типы `mcp_subject_status`, `tool_call_decision`, `tool_call_status`), ревизия `c8d1e2f3a4b5`. Миграция проверена только offline-SQL; на БД не накатывалась.
 **Изменения 2.11 (21.12.2026, MPI wave 0, ветка `fix/mpi-wave0-gip`):** уточнено разделение токенов и стоимости в §2.47: без `usage` отсутствующие токены NULL; при отсутствии тарифа/цены токены остаются записанными, `cost_est=NULL`, `cost_status='unknown'`. Схема БД не менялась.
 **Изменения 2.10 (21.12.2026, MPI wave 0 — G-B01/G-B02, ветка `fix/mpi-wave0-gip`):**
 новая таблица `llm_call_logs` (G-B02, ревизия `b7c1d2e3f4a5`: поля, PG-типы
@@ -98,6 +99,7 @@ enum'ов не добавлялось);
 | Импорт | import_logs |
 | Универсальные сущности | entity_types, entities |
 | LLM | llm_settings, **llm_call_logs** (G-B02, `b7c1d2e3f4a5`) |
+| MCP-безопасность | **mcp_service_subjects, mcp_agent_tokens, gateway_service_tokens, tool_call_logs** (G-B03/G-B04, `c8d1e2f3a4b5`) |
 | Состав работ и спайн (шаг 5.1) | release_stages, release_stage_results, release_stage_milestones, backlog_items, backlog_item_premises, external_id_links, spine_call_log |
 | Спайн вниз и решения со следом (шаг 5.2) | management_decisions, implementation_plans, implementation_plan_items, spine_outbox |
 | Контракты вверх К3/К4/К5 (шаг 5.3) | stage_progress, presentation_outcomes, backlog_item_rfi_links |
@@ -2029,3 +2031,88 @@ prompt, ответ провайдера, API-ключи и текст ошибо
   Стоимость считается отдельно, по таблице цен `LLM_PRICE_TABLE`: без
   тарифа/цены — `cost_est=NULL`, `cost_status='unknown'`, записанные токены
   не обнуляются.
+
+---
+
+## 2.48. MCP-безопасность: субъекты, токены, durable-журнал Tool (G-B03/G-B04)
+
+Ревизия `c8d1e2f3a4b5` (down `b7c1d2e3f4a5`), ветка `fix/mpi-wave0-gip-mcp`.
+Миграция только файлом; проверен offline-SQL (`alembic upgrade ... --sql`),
+на реальной БД не применялась. Downgrade удаляет индексы, таблицы и PG-типы.
+
+### mcp_service_subjects
+
+Проектно-привязанный сервисный субъект MCP.
+
+| Поле | Тип | Примечание |
+|---|---|---|
+| id | UUID PK | он же `sub` agent-токена |
+| name | varchar(100) UNIQUE | имя для CLI/ревокации |
+| project_id | UUID FK projects ON DELETE CASCADE | единственный разрешённый проект |
+| organization_id | UUID FK organizations ON DELETE SET NULL | снимок организации проекта; при запросе сверяется с проектом |
+| owner_user_id | UUID FK users ON DELETE RESTRICT | человек, чьи членство и полномочия проверяются |
+| profile | varchar(50) | CHECK `profile IN ('agent_rfi')` |
+| scopes | JSONB | выданные scopes (пересекаются с клеймами токена) |
+| status | enum `mcp_subject_status` (`active`,`revoked`) | отзыв субъекта |
+| revoked_at, revocation_reason | timestamptz / varchar(255) | причина/время отзыва |
+| created_by_user_id | UUID FK users ON DELETE SET NULL | кто выпустил |
+| created_at, updated_at | timestamptz | |
+
+Индексы: `ix_mcp_service_subjects_project_id`, `ix_mcp_service_subjects_owner_user_id`.
+
+### mcp_agent_tokens
+
+Реестр agent-токенов по `jti`: `jti` UUID PK, `subject_id` FK
+`mcp_service_subjects` ON DELETE CASCADE, `expires_at` timestamptz,
+`revoked_at` timestamptz NULL, `issued_by_user_id` FK users ON DELETE SET NULL,
+`created_at`. Индексы: `ix_mcp_agent_tokens_subject_id`,
+`ix_mcp_agent_tokens_expires_at`. Сам JWT в БД не хранится.
+
+### gateway_service_tokens
+
+Реестр служебных токенов gateway→backend по `jti`: `jti` UUID PK,
+`subject` varchar(100) (по умолчанию `gip-mcp-gateway`), `scopes` JSONB
+(`gateway:proxy`, `audit:write`), `expires_at`, `revoked_at`,
+`issued_by_user_id`, `created_at`. Индекс `ix_gateway_service_tokens_expires_at`.
+
+### tool_call_logs
+
+Append-only журнал вызовов MCP Tool. Пишет только backend-collector
+(`POST /api/agent-gateway/tool-calls`, service-токен + `audit:write`).
+
+| Поле | Тип | Примечание |
+|---|---|---|
+| id | UUID PK | |
+| request_id | varchar(64) NOT NULL | request_id вызова Tool (он же `X-Request-Id`) |
+| correlation_id | varchar(64) NULL | = request_id (совместимость с G-B02) |
+| subject_id, token_jti | UUID NULL | субъект и `jti` agent-токена (без FK — журнал переживает удаление) |
+| subject_name | varchar(100) NULL | |
+| project_id | UUID NULL | привязанный проект субъекта (без FK) |
+| profile | varchar(50) NULL | профиль из проверенного токена |
+| tool | varchar(100) NOT NULL | имя Tool; неизвестное имя санитизируется |
+| scopes | JSONB | снимок выданных scopes |
+| required_scope | varchar(64) NULL | требуемый scope (для `include_log` — оба через запятую) |
+| decision | enum `tool_call_decision` (`allowed`,`denied`) | решение политики |
+| status | enum `tool_call_status` (`allowed`,`success`,`denied`,`error`) | итог |
+| duration_ms | integer NOT NULL CHECK >= 0 | длительность |
+| argument_bytes | integer NOT NULL CHECK >= 0 | объём канонического JSON аргументов |
+| argument_hash | varchar(64) NULL | SHA-256 канонического JSON аргументов |
+| argument_summary | JSONB NULL | только `{type,length,sha256}` по каждому аргументу; значения не хранятся |
+| error_code | varchar(64) NULL | машинный код (`unknown_tool`, `project_not_bound`, `quota_exceeded`, `timeout`, `backend_403`, ...) |
+| reason | varchar(255) NULL | машинная причина без текста ошибок/ПД |
+| created_at | timestamptz NOT NULL DEFAULT now() | |
+
+Индексы: `idx_tool_call_logs_project_created`, `idx_tool_call_logs_subject_created`,
+`idx_tool_call_logs_tool_created`, `idx_tool_call_logs_correlation`,
+`idx_tool_call_logs_created`. CHECK: `duration_ms >= 0`, `argument_bytes >= 0`.
+
+### Перечисления
+
+| Enum | Значения | Где |
+|---|---|---|
+| `mcp_subject_status` | active, revoked | `mcp_service_subjects.status` |
+| `tool_call_decision` | allowed, denied | `tool_call_logs.decision` |
+| `tool_call_status` | allowed, success, denied, error | `tool_call_logs.status` |
+
+Отзыв субъекта/токена — обновление статуса/`revoked_at`; backend читает реестр
+на каждом запросе, поэтому отзыв действует со следующего запроса.

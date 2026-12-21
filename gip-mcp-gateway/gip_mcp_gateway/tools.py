@@ -21,6 +21,10 @@ class ToolInputError(ValueError):
 class ToolError(RuntimeError):
     """Ошибка выполнения Tool после обращения к backend."""
 
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
 
 async def read_rfi_remarks(
     client: BackendClient,
@@ -52,7 +56,7 @@ async def create_rfi(
     rfi_state: str | None = None,
     deadline: str | None = None,
     assignee_id: str | None = None,
-    is_complex: bool | None = None,
+    is_complex: bool = False,
 ) -> dict[str, Any]:
     """Создать RFI: тело 1:1 с полями `RfiCreate` backend (+ `project_id`)."""
     payload: dict[str, Any] = {
@@ -68,7 +72,7 @@ async def create_rfi(
         "rfi_state": rfi_state,
         "deadline": deadline,
         "assignee_id": _as_optional_uuid(assignee_id, "assignee_id"),
-        "is_complex": is_complex,
+        "is_complex": bool(is_complex) if is_complex is not None else False,
     }
     return await _call(client.create_rfi(payload), "rfis")
 
@@ -124,5 +128,8 @@ async def _call(awaitable, endpoint: str) -> Any:
 def _tool_error(err: BackendError, endpoint: str) -> ToolError:
     # 409 — конфликт: повторов не делаем (идемпотентность не гарантируется).
     if err.status == 409:
-        return ToolError(f"conflict: {err.detail}")
-    return ToolError(f"{endpoint}: backend error {err.status}: {err.detail}")
+        return ToolError(f"conflict: {err.detail}", status_code=409)
+    return ToolError(
+        f"{endpoint}: backend error {err.status}: {err.detail}",
+        status_code=err.status,
+    )

@@ -17,6 +17,8 @@ dependencies = [
     "httpx>=0.28",
     # --- Настройки из env ---
     "pydantic-settings>=2.6",
+    # --- Проверка подписанных agent-токенов (HS256), тот же стек, что backend ---
+    "python-jose[cryptography]>=3.3",
     # --- MCP SDK: точный пин, линия 1.x (решение владельца 09.12.2026) ---
     "mcp==1.30.0",
 ]

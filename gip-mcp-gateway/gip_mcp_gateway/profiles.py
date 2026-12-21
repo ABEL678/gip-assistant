@@ -27,6 +27,21 @@ PROFILES: dict[str, frozenset[str]] = {
     PROFILE_AGENT_RFI: ALLOWED_TOOLS,
 }
 
+# G-B03: минимальные scope на Tool (agentlog:read — только при include_log).
+TOOL_REQUIRED_SCOPES: dict[str, tuple[str, ...]] = {
+    TOOL_READ_RFI_REMARKS: ("rfi:read",),
+    TOOL_CREATE_RFI: ("rfi:write",),
+    TOOL_SEND_NOTIFICATION: ("agentlog:write",),
+}
+
+
+def required_scopes(tool: str, args: dict | None = None) -> tuple[str, ...]:
+    """Scope, обязательные для вызова Tool (для проверки на gateway)."""
+    scopes = TOOL_REQUIRED_SCOPES.get(tool, ())
+    if tool == TOOL_READ_RFI_REMARKS and (args or {}).get("include_log") is True:
+        return (*scopes, "agentlog:read")
+    return scopes
+
 
 class ProfileError(Exception):
     """Ошибка политики профиля агента."""

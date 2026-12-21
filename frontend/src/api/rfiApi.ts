@@ -1,5 +1,9 @@
 import { type TaskStatus } from "./tasksApi"
 import { apiClient } from "./client"
+import type {
+  DecisionJournalEntry,
+  ProposalRejectPayload,
+} from "./proposalReviewApi"
 
 // ====== Типы ======
 
@@ -37,6 +41,10 @@ export interface Rfi {
   created_at: string | null
   updated_at: string | null
   premise_ids: string[]
+  /** След «утверждено из предложения» (G-B06); null у обычных RFI. */
+  source_proposal_id: string | null
+  proposal_approved_by: string | null
+  proposal_approved_at: string | null
 }
 
 export interface RfiCreate {
@@ -65,6 +73,11 @@ export interface RfiProposal {
   reason_goal_id: string | null // «когда данных нет»: причина — Goal с вердиктом no_data
   existing_rfi_id: string | null
   rfi_due_date: string | null
+  /** Ревью предложения (G-B06): отклонённое возвращается с этим следом. */
+  status: "active" | "rejected"
+  rejected_by: string | null
+  rejected_at: string | null
+  rejection_reason: string | null
 }
 
 export function proposalKey(p: RfiProposal): string {
@@ -91,6 +104,8 @@ export interface RfiProposalApprove {
   rfi_cause_goal_id?: string | null
   rfi_due_date: string
   rfi_state?: RfiState
+  /** Идентификатор предложения для следа «утверждено из предложения». */
+  proposal_id?: string | null
 }
 
 // ====== API-клиент ======
@@ -136,6 +151,18 @@ export const rfiApi = {
   ): Promise<Rfi> {
     const { data } = await apiClient.post<Rfi>(
       `/projects/${projectId}/rfis/from-proposal`,
+      payload,
+    )
+    return data
+  },
+
+  /** Отклонение эфемерного предложения RFI: сохраняется на сервере (G-B06). */
+  async rejectRfiProposal(
+    projectId: string,
+    payload: ProposalRejectPayload,
+  ): Promise<DecisionJournalEntry> {
+    const { data } = await apiClient.post<DecisionJournalEntry>(
+      `/projects/${projectId}/rfis/proposals/reject`,
       payload,
     )
     return data

@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { StatusBadge } from "@/components/StatusBadge"
 import { type RfiProposal, proposalKey } from "@/api/rfiApi"
+import { formatActor, formatDecisionTimestamp } from "@/lib/decisionTrace"
 
 const RULE_LABELS: Record<string, string> = {
   decision_без_ид: "Решение без ИД",
@@ -28,7 +29,7 @@ interface RfiProposalListProps {
   onCreateFromProposal: (proposal: RfiProposal) => void
   onEscalate: (proposal: RfiProposal) => void
   onRefresh: () => void
-  /** «Отклонить»: локальная отметка, запись остаётся в списке приглушённой. */
+  /** «Отклонить»: серверное сохранение отказа (G-B06), запись остаётся с пометкой. */
   onReject: (proposal: RfiProposal) => void
   /** «Править»: открывает форму с подставленными полями предложения. */
   onEdit: (proposal: RfiProposal) => void
@@ -36,10 +37,10 @@ interface RfiProposalListProps {
   canWrite?: boolean
   /** Идёт утверждение/эскалация — блокируем повторные действия. */
   approving: boolean
+  /** Идёт отклонение предложения — блокируем повторные действия. */
+  rejecting?: boolean
   /** Идёт обновление списка предложений. */
   refreshing?: boolean
-  /** Ключи локально отклонённых предложений. */
-  rejectedKeys?: string[]
 }
 
 export function RfiProposalList({
@@ -54,15 +55,14 @@ export function RfiProposalList({
   onEdit,
   canWrite = true,
   approving,
+  rejecting = false,
   refreshing = false,
-  rejectedKeys = [],
 }: RfiProposalListProps) {
-  const active = proposals.filter(
-    (proposal) => !rejectedKeys.includes(proposalKey(proposal)),
-  )
-  const rejected = proposals.filter((proposal) =>
-    rejectedKeys.includes(proposalKey(proposal)),
-  )
+  // Статус — серверный (G-B06): отклонённое возвращается со status="rejected"
+  // и следом; в активных не показываем.
+  const active = proposals.filter((proposal) => proposal.status !== "rejected")
+  const rejected = proposals.filter((proposal) => proposal.status === "rejected")
+  const busy = approving || rejecting
 
   return (
     <Card>
@@ -216,7 +216,7 @@ export function RfiProposalList({
                           <Button
                             size="sm"
                             onClick={() => onCreateFromProposal(proposal)}
-                            disabled={approving || cannotCreate}
+                            disabled={busy || cannotCreate}
                           >
                             <Check aria-hidden="true" />
                             {approving ? "Утверждаю…" : "Утвердить"}
@@ -225,7 +225,7 @@ export function RfiProposalList({
                           <Button
                             size="sm"
                             onClick={() => onEscalate(proposal)}
-                            disabled={approving || cannotEscalate}
+                            disabled={busy || cannotEscalate}
                           >
                             <ArrowUp aria-hidden="true" />
                             {approving ? "Эскалирую…" : "Эскалировать"}
@@ -234,7 +234,7 @@ export function RfiProposalList({
                         <Button
                           variant="outline"
                           size="sm"
-                          disabled={approving}
+                          disabled={busy}
                           onClick={() => onEdit(proposal)}
                         >
                           <Pencil aria-hidden="true" /> Править
@@ -242,7 +242,7 @@ export function RfiProposalList({
                         <Button
                           variant="ghost"
                           size="sm"
-                          disabled={approving}
+                          disabled={busy}
                           onClick={() => onReject(proposal)}
                         >
                           <X aria-hidden="true" /> Отклонить
@@ -272,8 +272,8 @@ export function RfiProposalList({
             className="space-y-2"
           >
             <h3 className="text-caption font-medium text-muted-foreground">
-              Отклонено вами ({rejected.length}) — RFI не создан, запись
-              остаётся в списке
+              Отклонено ({rejected.length}) — RFI не создан; отклонение
+              сохранено на сервере
             </h3>
             <ul className="space-y-2">
               {rejected.map((proposal) => (
@@ -296,10 +296,22 @@ export function RfiProposalList({
                       {proposal.formulation}
                     </p>
                     <p className="text-caption text-status-closed-on">
-                      Отклонено вами: RFI из предложения не будет создан.
-                      Отметка действует до обновления данных страницы —
-                      сервер отклонение не сохраняет.
+                      {proposal.action === "create"
+                        ? "RFI из предложения не будет создан."
+                        : "Эскалация по предложению не применена."}
                     </p>
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-caption text-status-closed-on">
+                      <dt>Кто отклонил</dt>
+                      <dd className="break-all">
+                        {formatActor(proposal.rejected_by)}
+                      </dd>
+                      <dt>Когда</dt>
+                      <dd>{formatDecisionTimestamp(proposal.rejected_at)}</dd>
+                      <dt>Причина</dt>
+                      <dd className="break-words">
+                        {proposal.rejection_reason || "причина не указана"}
+                      </dd>
+                    </dl>
                   </article>
                 </li>
               ))}

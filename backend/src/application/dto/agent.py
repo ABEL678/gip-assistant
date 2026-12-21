@@ -4,14 +4,19 @@
 нужно для контроля просрочки и журнала, — без полных текстов и связей.
 """
 
+import re
 from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from backend.src.application.dto.rfi import RfiCreate
 from backend.src.domain.value_objects.enums import RfiState
+from backend.src.domain.value_objects.mcp_security import (
+    ToolCallDecision,
+    ToolCallStatus,
+)
 
 
 class AgentLogRead(BaseModel):
@@ -87,3 +92,95 @@ class GatewayNotificationCreate(BaseModel):
     entity_type: str | None = None
     entity_id: UUID | None = None
     message: str = ""
+
+
+_SAFE_CODE = r"^[A-Za-z0-9_.:-]+$"
+_SAFE_ARG_KEYS = frozenset(
+    {
+        "project_id",
+        "include_log",
+        "title",
+        "rfi_cause_decision_id",
+        "rfi_cause_goal_id",
+        "rfi_due_date",
+        "rfi_state",
+        "deadline",
+        "assignee_id",
+        "is_complex",
+        "entity_type",
+        "entity_id",
+        "message",
+    }
+)
+_SAFE_ARG_KEY_RE = re.compile(r"^arg_\d+$")
+
+
+class ArgumentSummaryItem(BaseModel):
+    """Безопасная сводка одного аргумента: тип/длина/хэш, без значения."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: str = Field(max_length=20, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    length: int | None = Field(default=None, ge=0)
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+class ToolCallLogCreate(BaseModel):
+    """Тело `POST /api/agent-gateway/tool-calls` (доверенный collector).
+
+    Сырых аргументов (`title`/`message`/текст RFI) здесь нет по контракту:
+    только объём, хэш и сводка «тип/длина/хэш». Лишние поля запрещены.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str = Field(min_length=1, max_length=64, pattern=_SAFE_CODE)
+    correlation_id: str | None = Field(
+        default=None, max_length=64, pattern=_SAFE_CODE
+    )
+    subject_id: UUID | None = None
+    subject_name: str | None = Field(default=None, max_length=100)
+    token_jti: UUID | None = None
+    project_id: UUID | None = None
+    profile: str | None = Field(
+        default=None, max_length=50, pattern=_SAFE_CODE
+    )
+    tool: str = Field(min_length=1, max_length=100, pattern=_SAFE_CODE)
+    scopes: list[str] = Field(default_factory=list, max_length=32)
+    required_scope: str | None = Field(
+        default=None, max_length=64, pattern=_SAFE_CODE
+    )
+    decision: ToolCallDecision
+    status: ToolCallStatus
+    duration_ms: int = Field(default=0, ge=0, le=86_400_000)
+    argument_bytes: int = Field(default=0, ge=0, le=10_000_000)
+    argument_hash: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$"
+    )
+    argument_summary: dict[str, ArgumentSummaryItem] | None = None
+    error_code: str | None = Field(
+        default=None, max_length=64, pattern=_SAFE_CODE
+    )
+    reason: str | None = Field(default=None, max_length=255, pattern=_SAFE_CODE)
+
+    @field_validator("argument_summary")
+    @classmethod
+    def _summary_keys_only_safe(cls, value):
+        """Имена полей сводки — только известные аргументы или arg_N."""
+        if value is None:
+            return value
+        if len(value) > 64:
+            raise ValueError("too many argument summary keys")
+        for key in value:
+            if key not in _SAFE_ARG_KEYS and not _SAFE_ARG_KEY_RE.match(key):
+                raise ValueError("unsafe argument summary key")
+        return value
+
+
+class ToolCallLogRead(ToolCallLogCreate):
+    """Запись durable-журнала Tool, сохранённая в БД."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    created_at: datetime

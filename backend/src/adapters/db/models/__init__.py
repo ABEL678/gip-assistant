@@ -37,6 +37,12 @@ from backend.src.adapters.db.models.llm_settings import LLMSettingsModel
 from backend.src.adapters.db.models.management_decision import (
     ManagementDecisionModel,
 )
+from backend.src.adapters.db.models.mcp_security import (
+    GatewayServiceTokenModel,
+    McpAgentTokenModel,
+    McpServiceSubjectModel,
+    ToolCallLogModel,
+)
 from backend.src.adapters.db.models.norm import NormModel
 from backend.src.adapters.db.models.organization import Organization
 from backend.src.adapters.db.models.premise import PremiseModel
@@ -96,6 +102,7 @@ __all__ = [
     "EntityTypeModel",
     "Executor",
     "ExternalIdLinkModel",
+    "GatewayServiceTokenModel",
     "GoalModel",
     "GoalPremiseModel",
     "ImportLog",
@@ -104,6 +111,8 @@ __all__ = [
     "LLMCallLogModel",
     "LLMSettingsModel",
     "ManagementDecisionModel",
+    "McpAgentTokenModel",
+    "McpServiceSubjectModel",
     "NormModel",
     "Organization",
     "PremiseModel",
@@ -131,5 +140,6 @@ __all__ = [
     "StopFlagModel",
     "Task",
     "TaskStatusHistory",
+    "ToolCallLogModel",
     "User",
 ]

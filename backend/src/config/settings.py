@@ -76,6 +76,12 @@ class Settings(BaseSettings):
     # HS256-секрет сервисного токена gateway→backend.
     # Пусто = сервисная поверхность /api/agent-gateway выключена (все вызовы → 401).
     GATEWAY_TOKEN_SECRET: str = ""
+    # G-B03: обязательные issuer/audience для agent- и service-токенов.
+    # Agent-токен выпускается с aud=gip-mcp-gateway (его проверяют и gateway,
+    # и backend как forwarded assertion); service-токен — с aud=gip-backend.
+    GATEWAY_TOKEN_ISSUER: str = "gip-assistant"
+    GATEWAY_AGENT_AUDIENCE: str = "gip-mcp-gateway"
+    GATEWAY_SERVICE_AUDIENCE: str = "gip-backend"
 
     # --- Telegram ---
     TELEGRAM_BOT_TOKEN: str = ""

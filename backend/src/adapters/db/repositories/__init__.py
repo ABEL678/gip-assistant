@@ -72,6 +72,12 @@ from backend.src.adapters.db.repositories.llm_settings_repository import (
 from backend.src.adapters.db.repositories.management_decision_repo import (
     SqlAlchemyManagementDecisionRepository,
 )
+from backend.src.adapters.db.repositories.mcp_security_repository import (
+    SqlAlchemyGatewayServiceTokenRepository,
+    SqlAlchemyMcpAgentTokenRepository,
+    SqlAlchemyMcpServiceSubjectRepository,
+    SqlAlchemyToolCallLogRepository,
+)
 from backend.src.adapters.db.repositories.norm_repository import (
     SqlAlchemyNormRepository,
 )
@@ -161,12 +167,15 @@ __all__ = [
     "SqlAlchemyEntityTypeRepository",
     "SqlAlchemyExternalIdLinkRepository",
     "SqlAlchemyExternalStructureResolver",
+    "SqlAlchemyGatewayServiceTokenRepository",
     "SqlAlchemyGoalRepository",
     "SqlAlchemyImportLogRepository",
     "SqlAlchemyImplementationPlanRepository",
     "SqlAlchemyLLMCallLogRepository",
     "SqlAlchemyLLMSettingsRepository",
     "SqlAlchemyManagementDecisionRepository",
+    "SqlAlchemyMcpAgentTokenRepository",
+    "SqlAlchemyMcpServiceSubjectRepository",
     "SqlAlchemyNormRepository",
     "SqlAlchemyPremiseRepository",
     "SqlAlchemyPresentationOutcomeRepository",
@@ -189,5 +198,6 @@ __all__ = [
     "SqlAlchemyStageProgressRepository",
     "SqlAlchemyStopFlagRepository",
     "SqlAlchemyTaskRepository",
+    "SqlAlchemyToolCallLogRepository",
     "SqlAlchemyUserRepository",
 ]

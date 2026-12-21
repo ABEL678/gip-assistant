@@ -297,6 +297,8 @@ export function ProjectCanvasPage() {
         deadline: proposal.deadline ?? null,
         priority: proposal.priority ?? 3,
         premise_ids: proposal.premise_ids,
+        // След «утверждено из предложения» (G-B06).
+        proposal_id: proposal.id,
       })
       toast.success(
         "Цель утверждена",
@@ -328,7 +330,12 @@ export function ProjectCanvasPage() {
   const premisesCount = data?.premises.length ?? 0
   const goalsCount = data?.goals.length ?? 0
   const hasStructure = premisesCount > 0 || goalsCount > 0
-  const proposalsCount = data?.proposals.length ?? 0
+  // Отклонённые предложения (G-B06) сервер возвращает со status="rejected":
+  // на канвасе показываем только активные.
+  const activeProposals = (data?.proposals ?? []).filter(
+    (proposal) => proposal.status !== "rejected",
+  )
+  const proposalsCount = activeProposals.length
 
   return (
     <div>
@@ -379,7 +386,7 @@ export function ProjectCanvasPage() {
               <p className="text-body text-muted-foreground">Нет предложений</p>
             ) : (
               <div className="space-y-2">
-                {data?.proposals.map((p) => (
+                {activeProposals.map((p) => (
                   <div
                     key={p.id}
                     className="relative rounded-lg border border-line bg-surface p-3"

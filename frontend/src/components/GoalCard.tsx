@@ -15,6 +15,7 @@ import { useToast } from "@/components/ToastHost"
 import { toApiError } from "@/lib/apiError"
 import { GOAL_STATE_TONE, VERIFICATION_STATUS_TONE } from "@/lib/statusTones"
 import { cn } from "@/lib/utils"
+import { formatActor, formatDecisionTimestamp } from "@/lib/decisionTrace"
 import {
   CircleCheck,
   CircleDashed,
@@ -166,6 +167,29 @@ export function GoalCard({
             {priority !== null ? priority : "нет данных"}
           </dd>
         </dl>
+
+        {/* След «утверждено из предложения» (G-B06): только если сервер его отдал. */}
+        {goal.source_proposal_id ? (
+          <section
+            aria-label="След утверждения из предложения"
+            className="space-y-1.5 rounded-md border border-line bg-surface-sunken px-3 py-2 text-caption text-foreground"
+          >
+            <StatusBadge
+              tone="done"
+              icon={<CircleCheck />}
+              label="Утверждено из предложения"
+              title="Цель создана утверждением предложения системы"
+            />
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+              <dt className="text-muted-foreground">Предложение</dt>
+              <dd className="break-all">{goal.source_proposal_id}</dd>
+              <dt className="text-muted-foreground">Кто утвердил</dt>
+              <dd className="break-all">{formatActor(goal.proposal_approved_by)}</dd>
+              <dt className="text-muted-foreground">Когда</dt>
+              <dd>{formatDecisionTimestamp(goal.proposal_approved_at)}</dd>
+            </dl>
+          </section>
+        ) : null}
 
         {premiseNames.length > 0 && (
           <div className="flex flex-wrap gap-1">

@@ -5,6 +5,7 @@ import {
   type DecisionUpdate,
   type DecisionProposalApprove,
 } from "@/api/decisionApi"
+import type { ProposalRejectPayload } from "@/api/proposalReviewApi"
 
 export function useDecisions(projectId: string) {
   return useQuery({
@@ -75,6 +76,27 @@ export function useCreateDecisionFromProposal(projectId: string) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["decisions", projectId] })
       queryClient.invalidateQueries({ queryKey: ["decision-proposals", projectId] })
+      queryClient.invalidateQueries({ queryKey: ["decision-journal", projectId] })
     },
+  })
+}
+
+/**
+ * Отклонение предложения решения (G-B06): сохраняется на сервере. После
+ * успеха список перечитывается — отклонённое приходит со `status="rejected"`
+ * и следом (кто/когда/причина).
+ */
+export function useRejectDecisionProposal(projectId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: ProposalRejectPayload) =>
+      decisionApi.rejectDecisionProposal(projectId, payload),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["decision-proposals", projectId],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["decision-journal", projectId] }),
+      ]),
   })
 }

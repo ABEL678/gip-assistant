@@ -7,6 +7,7 @@ import {
   type DecisionProposal,
   type DecisionProposalApprove,
 } from "@/api/decisionApi"
+import { formatActor, formatDecisionTimestamp } from "@/lib/decisionTrace"
 
 const RULE_LABELS: Record<string, string> = {
   goal_без_решения: "Цель без решения",
@@ -25,12 +26,12 @@ interface DecisionProposalListProps {
   premiseNames?: ReadonlyMap<string, string>
   /** Формулировки целей по ID — для доказательства предложения. */
   goalNames?: ReadonlyMap<string, string>
-  /** Локально отклонённые предложения: остаются в списке приглушёнными, решение не создаётся. */
-  rejectedIds?: string[]
   /** Ролевой гейт: OBSERVER не видит действий утверждения/правки/отклонения. */
   canWrite?: boolean
   /** Идёт утверждение — блокируем повторные действия. */
   approving?: boolean
+  /** Идёт отклонение — блокируем повторные действия. */
+  rejecting?: boolean
   /** Идёт обновление списка предложений. */
   refreshing?: boolean
 }
@@ -43,13 +44,15 @@ export function DecisionProposalList({
   onRefresh,
   premiseNames = EMPTY_NAMES,
   goalNames = EMPTY_NAMES,
-  rejectedIds = [],
   canWrite = true,
   approving = false,
+  rejecting = false,
   refreshing = false,
 }: DecisionProposalListProps) {
-  const active = proposals.filter((proposal) => !rejectedIds.includes(proposal.id))
-  const rejected = proposals.filter((proposal) => rejectedIds.includes(proposal.id))
+  // Статус — серверный (G-B06): отклонённое возвращается со status="rejected".
+  const active = proposals.filter((proposal) => proposal.status !== "rejected")
+  const rejected = proposals.filter((proposal) => proposal.status === "rejected")
+  const busy = approving || rejecting
 
   return (
     <Card>
@@ -147,13 +150,14 @@ export function DecisionProposalList({
                       <div className="flex flex-wrap items-center gap-2">
                         <Button
                           size="sm"
-                          disabled={approving}
+                          disabled={busy}
                           onClick={() =>
                             onApprove({
                               formulation,
                               rationale: rationale || null,
                               premise_ids,
                               goal_ids,
+                              proposal_id: id,
                             })
                           }
                         >
@@ -163,7 +167,7 @@ export function DecisionProposalList({
                         <Button
                           variant="outline"
                           size="sm"
-                          disabled={approving}
+                          disabled={busy}
                           onClick={() => onEdit(proposal)}
                         >
                           <Pencil aria-hidden="true" /> Править
@@ -171,7 +175,7 @@ export function DecisionProposalList({
                         <Button
                           variant="ghost"
                           size="sm"
-                          disabled={approving}
+                          disabled={busy}
                           onClick={() => onReject(id)}
                         >
                           <X aria-hidden="true" /> Отклонить
@@ -191,8 +195,8 @@ export function DecisionProposalList({
             className="space-y-2"
           >
             <h3 className="text-caption font-medium text-muted-foreground">
-              Отклонено вами ({rejected.length}) — решение не создано, запись
-              остаётся в списке
+              Отклонено ({rejected.length}) — решение не создано; отклонение
+              сохранено на сервере
             </h3>
             <ul className="space-y-2">
               {rejected.map((proposal) => (
@@ -215,10 +219,20 @@ export function DecisionProposalList({
                       {proposal.formulation}
                     </p>
                     <p className="text-caption text-status-closed-on">
-                      Отклонено вами: решение из предложения не будет создано.
-                      Отметка действует до обновления данных страницы —
-                      сервер отклонение не сохраняет.
+                      Решение из предложения не будет создано.
                     </p>
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-caption text-status-closed-on">
+                      <dt>Кто отклонил</dt>
+                      <dd className="break-all">
+                        {formatActor(proposal.rejected_by)}
+                      </dd>
+                      <dt>Когда</dt>
+                      <dd>{formatDecisionTimestamp(proposal.rejected_at)}</dd>
+                      <dt>Причина</dt>
+                      <dd className="break-words">
+                        {proposal.rejection_reason || "причина не указана"}
+                      </dd>
+                    </dl>
                   </article>
                 </li>
               ))}

@@ -9,6 +9,7 @@ import { Card, CardHeader, CardContent, CardFooter, CardTitle } from "@/componen
 import { Button } from "@/components/ui/button"
 import { StatusBadge } from "@/components/StatusBadge"
 import { DECISION_STATE_TONE } from "@/lib/statusTones"
+import { formatActor, formatDecisionTimestamp } from "@/lib/decisionTrace"
 import {
   CircleCheck,
   CircleSlash,
@@ -73,6 +74,30 @@ export function DecisionCard({
         <p className="text-caption text-muted-foreground">
           Создан: {formatIsoDate(created_at ? created_at.slice(0, 10) : null)}
         </p>
+        {/* След «утверждено из предложения» (G-B06): только если сервер его отдал. */}
+        {decision.source_proposal_id ? (
+          <section
+            aria-label="След утверждения из предложения"
+            className="space-y-1.5 rounded-md border border-line bg-surface-sunken px-3 py-2 text-caption text-foreground"
+          >
+            <StatusBadge
+              tone="done"
+              icon={<CircleCheck />}
+              label="Утверждено из предложения"
+              title="Решение создано утверждением предложения системы"
+            />
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+              <dt className="text-muted-foreground">Предложение</dt>
+              <dd className="break-all">{decision.source_proposal_id}</dd>
+              <dt className="text-muted-foreground">Кто утвердил</dt>
+              <dd className="break-all">
+                {formatActor(decision.proposal_approved_by)}
+              </dd>
+              <dt className="text-muted-foreground">Когда</dt>
+              <dd>{formatDecisionTimestamp(decision.proposal_approved_at)}</dd>
+            </dl>
+          </section>
+        ) : null}
       </CardContent>
 
       {canWrite ? (

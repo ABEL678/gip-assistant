@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { goalApi, type GoalCreate, type GoalUpdate, type GoalProposalApprove } from "@/api/goalApi"
+import type { ProposalRejectPayload } from "@/api/proposalReviewApi"
 
 export function useGoals(projectId: string) {
   return useQuery({
@@ -75,7 +76,27 @@ export function useApproveProposal(projectId: string) {
       queryClient.invalidateQueries({ queryKey: ["goals", projectId] })
       queryClient.invalidateQueries({ queryKey: ["goal-proposals", projectId] })
       queryClient.invalidateQueries({ queryKey: ["canvas", projectId] })
+      queryClient.invalidateQueries({ queryKey: ["decision-journal", projectId] })
     },
+  })
+}
+
+/**
+ * Отклонение предложения цели (G-B06): сохраняется на сервере. После успеха
+ * список предложений перечитывается — отклонённое приходит со `status="rejected"`
+ * и следом (кто/когда/причина), а не как активное.
+ */
+export function useRejectGoalProposal(projectId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: ProposalRejectPayload) =>
+      goalApi.rejectGoalProposal(projectId, payload),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["goal-proposals", projectId] }),
+        queryClient.invalidateQueries({ queryKey: ["canvas", projectId] }),
+        queryClient.invalidateQueries({ queryKey: ["decision-journal", projectId] }),
+      ]),
   })
 }
 

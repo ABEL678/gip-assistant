@@ -2498,6 +2498,13 @@ Query-параметры:
   ManagementDecision (`from_status`, `to_status`, `actor_user_id`, `actor_role`,
   `reason`, `created_at`); `approve`/`send`/`PATCH` принимают необязательный `reason`.
 
+**Доступ G-B05/G-B06:** все новые маршруты — под `AUTH_GUARDED` (JWT + членство
+в проекте; чужой проект/объект → 404, без токена → 401). Чтения предложений,
+`decision-journal` и `transitions` — любому участнику; `run` и
+`goals|decisions|rfis/proposals/reject` — по `ROLE_GUARD` (OBSERVER → 403);
+`agents/rfi/proposals/confirm|reject` и ручной `POST /api/rfis/{rfi_id}/escalate` —
+только `GIP`/`ADMIN` (остальные роли → 403).
+
 **Конец API.md.**
 ## 24. Приём конверта К4/К5 ред. 2.7 (ветка `feat/spine-k4-k5-new-contract`)
 

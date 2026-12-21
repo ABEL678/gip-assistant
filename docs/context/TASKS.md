@@ -4480,3 +4480,13 @@ Worklog: `C:\Users\abelo\Stream Harness\frontend-step8-worklog.md`.
 | ✅ | **Контракт/отчёт:** `_analysis/mpi_wave0_rfi_api_contract.md`, `_analysis/mpi_wave0_rfi_backend_report.md` | вне репозитория |
 
 **Границы:** ИИ не подключался (правило детерминированное вне ИИ); frontend не менялся; пуш/мерж не выполнялись. Изменение поведения: `POST /api/agents/rfi/run` больше не эскалирует RFI (эскалация — только `confirm`). Миграция на dev-базе не накатывалась — накат владельцем (`alembic upgrade head` из `backend/`, после бэкапа).
+
+---
+
+### MPI wave 0: интеграция веток G-B01…G-B06 + G-F01/G-F02 — 22.12.2026 (ветка `fix/mpi-wave0-gip-integrated`, на приёмке)
+
+- База `fix/mpi-wave0-gip` @`400d6b9`; merge `fix/mpi-wave0-gip-mcp` @`975917d` и `fix/mpi-wave0-gip-ui` @`e214591` (включает backend G-B05/G-B06 `0a1fbef`). Исходные ветки/worktree не изменялись, push не выполнялся.
+- Конфликты разрешены по существу: `dto/agent.py` (импорт обоих наборов), `DATABASE.md` (§2.48 MCP и §2.49 G-B05/G-B06), `TASKS.md` (обе записи). Авто-слияние `dependencies.py`, `models/__init__.py`, `repositories/__init__.py`, `API.md` сохранило изменения обеих веток.
+- Alembic: линейная цепочка `b7c1d2e3f4a5` → `c8d1e2f3a4b5` (MCP) → `d9e0f1a2b3c4` (G-B05/G-B06; `down_revision` переназначен с `b7c1d2e3f4a5`); один head `d9e0f1a2b3c4`, таблицы/типы не дублируются.
+- Проверки: ruff по изменённым Python-файлам — чисто (включая исправленный предсуществующий F821 `GoalPremiseModel` через `TYPE_CHECKING`); compileall — 0; целевые pytest (unit + PostgreSQL на `test_mpi_wave0_integrated`, БД удалена) — зелёные; frontend `tsc -b`, `npm run test` (15/15), `npm run lint` (0 ошибок, 12 предсуществующих предупреждений), `npm run build` — зелёные; `alembic upgrade/downgrade/upgrade`, `alembic check` — чисто.
+- Отчёт: `_analysis/mpi_wave0_gip_integration.md`. Push/merge в `main` не выполнялись.

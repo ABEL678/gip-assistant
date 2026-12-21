@@ -1,8 +1,14 @@
-"""Роуты агентов (6.12e): агент RFI — ручной запуск, просрочка, журнал.
+"""Роуты агентов (6.12e, G-B05): агент RFI — ручной запуск, просрочка, журнал.
 
-POST /api/agents/rfi/run       — ручной запуск (эскалация просроченных RFI)
+POST /api/agents/rfi/run       — запуск анализа: предложение эскалации
+                                 (с G-B05 НЕ меняет rfi_state; см. contract)
 GET  /api/agents/rfi/overdue   — текущая просрочка (проекция агента)
 GET  /api/agents/rfi/log       — журнал AgentLog
+
+Проектные роуты предложений эскалации (подтверждение/отклонение/список) —
+`routes/agent_proposals.py`:
+  /api/projects/{project_id}/agents/rfi/{run,proposals,proposals/confirm,
+  proposals/reject}
 
 Все эндпоинты — под `get_current_user` (без Bearer → 401).
 Планировщика нет: только ручной запуск (решение владельца — после вехи 6).
@@ -21,8 +27,8 @@ from backend.src.adapters.api.dependencies import (
 )
 from backend.src.application.dto.agent import (
     AgentLogRead,
-    RfiAgentEscalatedRead,
     RfiAgentRunRead,
+    RfiEscalationItemRead,
     RfiOverdueRead,
 )
 from backend.src.domain.services.rfi_agent_service import RfiAgentService
@@ -62,11 +68,15 @@ async def run_rfi_agent(
         project_id=result.project_id,
         agent_name=RfiAgentService.AGENT_NAME,
         checked=result.checked,
-        escalated=[
-            RfiAgentEscalatedRead.model_validate(rfi, from_attributes=True)
-            for rfi in result.escalated
+        status=result.status,
+        proposal_id=result.proposal_id,
+        items=[
+            RfiEscalationItemRead.model_validate(item, from_attributes=True)
+            for item in result.items
         ],
-        failed=list(result.failed),
+        # Устаревшие поля: запуск больше не мутирует RFI — всегда пусты.
+        escalated=[],
+        failed=[],
         log_id=result.log_id,
     )
 

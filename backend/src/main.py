@@ -14,8 +14,10 @@ from backend.src.adapters.api.routes import (
     actions_router,
     admin_llm_router,
     agent_gateway_router,
+    agent_proposals_router,
     agents_router,
     auth_router,
+    decision_journal_router,
     decision_links_router,
     decision_norms_router,
     decisions_router,
@@ -96,6 +98,7 @@ app.include_router(project_members_router)
 app.include_router(auth_router)
 app.include_router(admin_llm_router)
 app.include_router(agents_router)
+app.include_router(agent_proposals_router)
 app.include_router(agent_gateway_router)
 app.include_router(actions_router)
 app.include_router(import_excel_router)
@@ -111,6 +114,7 @@ app.include_router(document_links_router)
 app.include_router(premises_router)
 app.include_router(goals_router)
 app.include_router(decisions_router)
+app.include_router(decision_journal_router)
 app.include_router(norms_router)
 app.include_router(decision_links_router)
 app.include_router(decision_norms_router)

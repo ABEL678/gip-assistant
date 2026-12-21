@@ -9,6 +9,7 @@ PATCH  /api/decisions/{id}                        — обновить реше�
 DELETE /api/decisions/{id}                        — удалить решение
 """
 
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
@@ -16,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
 from backend.src.adapters.api.dependencies import (
+    CurrentUserDep,
     DecisionProposalServiceDep,
     DecisionServiceDep,
 )
@@ -25,6 +27,14 @@ from backend.src.application.dto.decision import (
     DecisionProposalApprove,
     DecisionRead,
     DecisionUpdate,
+)
+from backend.src.application.dto.decision_journal import (
+    DecisionJournalRead,
+    ProposalRejectIn,
+)
+from backend.src.domain.services.proposal_errors import (
+    ProposalConflictError,
+    ProposalNotFoundError,
 )
 
 router = APIRouter(
@@ -106,15 +116,40 @@ async def approve_decision_proposal(
     project_id: UUID,
     payload: DecisionProposalApprove,
     service: DecisionServiceDep,
+    current_user: CurrentUserDep,
 ) -> DecisionRead:
+    # След «утверждено из предложения» (G-B06); proposal_id необязателен.
+    proposal_id = payload.proposal_id
+    approved_at = datetime.now(UTC) if proposal_id is not None else None
     try:
+        await service.ensure_proposal_approvable(project_id, proposal_id)
         created = await service.create(
             project_id=project_id,
             formulation=payload.formulation,
             premise_ids=payload.premise_ids,
             goal_ids=payload.goal_ids,
             rationale=payload.rationale,
+            source_proposal_id=proposal_id,
+            proposal_approved_by=(
+                current_user.id if proposal_id is not None else None
+            ),
+            proposal_approved_at=approved_at,
         )
+        await service.record_proposal_approval(
+            project_id=project_id,
+            decision_id=created.id,
+            proposal_id=proposal_id,
+            actor=current_user,
+            details={"formulation": payload.formulation},
+        )
+    except ProposalNotFoundError as err:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(err)
+        ) from err
+    except ProposalConflictError as err:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(err)
+        ) from err
     except ValueError as err:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)
@@ -124,6 +159,36 @@ async def approve_decision_proposal(
             status_code=status.HTTP_409_CONFLICT, detail="conflict"
         ) from err
     return DecisionRead.model_validate(created, from_attributes=True)
+
+
+@router.post(
+    "/projects/{project_id}/decisions/proposals/reject",
+    response_model=DecisionJournalRead,
+    summary="Отклонить предложение решения (сохраняется на сервере)",
+)
+async def reject_decision_proposal(
+    project_id: UUID,
+    payload: ProposalRejectIn,
+    service: DecisionProposalServiceDep,
+    current_user: CurrentUserDep,
+) -> DecisionJournalRead:
+    try:
+        entry = await service.reject_proposal(
+            project_id,
+            payload.proposal_id,
+            actor_user_id=current_user.id,
+            actor_role=current_user.role.value,
+            reason=payload.reason,
+        )
+    except ProposalNotFoundError as err:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(err)
+        ) from err
+    except ProposalConflictError as err:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(err)
+        ) from err
+    return DecisionJournalRead.model_validate(entry, from_attributes=True)
 
 
 # ---------- Decisions (CRUD continued) ----------

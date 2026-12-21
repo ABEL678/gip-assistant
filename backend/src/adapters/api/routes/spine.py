@@ -35,6 +35,9 @@ from backend.src.adapters.api.dependencies import (
     SpineOutboxServiceDep,
     SpineSyncServiceDep,
 )
+from backend.src.application.dto.decision_journal import (
+    ManagementDecisionTransitionIn,
+)
 from backend.src.application.dto.management_decision import (
     ManagementDecisionRead,
     ManagementDecisionStatusUpdate,
@@ -353,12 +356,18 @@ async def approve_management_decision(
     decision_id: UUID,
     user: CurrentUserDep,
     service: ManagementDecisionServiceDep,
+    payload: ManagementDecisionTransitionIn | None = None,
 ) -> ManagementDecisionRead:
     require_gip_or_admin(user)
     if await service.get(decision_id) is None:
         raise _not_found(f"ManagementDecision {decision_id} not found")
     try:
-        decision = await service.approve(decision_id, user)
+        if payload is not None:
+            decision = await service.approve(
+                decision_id, user, reason=payload.reason
+            )
+        else:
+            decision = await service.approve(decision_id, user)
     except ValueError as err:
         raise _bad_request(err) from err
     return ManagementDecisionRead.model_validate(decision)
@@ -373,12 +382,18 @@ async def send_management_decision(
     decision_id: UUID,
     user: CurrentUserDep,
     service: ManagementDecisionServiceDep,
+    payload: ManagementDecisionTransitionIn | None = None,
 ) -> SpineSyncResult | JSONResponse:
     require_gip_or_admin(user)
     if await service.get(decision_id) is None:
         raise _not_found(f"ManagementDecision {decision_id} not found")
     try:
-        k1, k2, _decision = await service.send(decision_id, user)
+        if payload is not None:
+            k1, k2, _decision = await service.send(
+                decision_id, user, reason=payload.reason
+            )
+        else:
+            k1, k2, _decision = await service.send(decision_id, user)
     except ValueError as err:
         raise _bad_request(err) from err
 
@@ -417,9 +432,19 @@ async def patch_management_decision(
         raise _not_found(f"ManagementDecision {decision_id} not found")
     try:
         if payload.status == "implemented":
-            decision = await service.mark_implemented(decision_id, user)
+            if payload.reason is None:
+                decision = await service.mark_implemented(decision_id, user)
+            else:
+                decision = await service.mark_implemented(
+                    decision_id, user, reason=payload.reason
+                )
         else:
-            decision = await service.mark_verified(decision_id, user)
+            if payload.reason is None:
+                decision = await service.mark_verified(decision_id, user)
+            else:
+                decision = await service.mark_verified(
+                    decision_id, user, reason=payload.reason
+                )
     except ValueError as err:
         raise _bad_request(err) from err
     return ManagementDecisionRead.model_validate(decision)

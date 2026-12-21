@@ -10,6 +10,7 @@ PATCH  /api/goals/{id}                              — обновить цел�
 DELETE /api/goals/{id}                              — удалить цель
 """
 
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -17,12 +18,17 @@ from fastapi import APIRouter, HTTPException, status
 
 from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
 from backend.src.adapters.api.dependencies import (
+    CurrentUserDep,
     GoalProposalServiceDep,
     GoalServiceDep,
     GoalValidatorsDep,
     GoalValidatorServiceDep,
     ProposalProtocolServiceDep,
     SimilarityMatrixServiceDep,
+)
+from backend.src.application.dto.decision_journal import (
+    DecisionJournalRead,
+    ProposalRejectIn,
 )
 from backend.src.application.dto.goal import (
     GoalCreate,
@@ -34,6 +40,10 @@ from backend.src.application.dto.goal import (
 from backend.src.application.dto.protocol_summary import ProtocolSummary
 from backend.src.application.dto.similarity_link import SimilarityMatrixResponse
 from backend.src.application.dto.validation_result import ValidationResult
+from backend.src.domain.services.proposal_errors import (
+    ProposalConflictError,
+    ProposalNotFoundError,
+)
 
 router = APIRouter(
     prefix="/api",
@@ -124,18 +134,70 @@ async def approve_goal_proposal(
     project_id: UUID,
     payload: GoalProposalApprove,
     service: GoalServiceDep,
+    current_user: CurrentUserDep,
 ) -> GoalRead:
+    # След «утверждено из предложения» (G-B06): proposal_id необязателен —
+    # старые клиенты без него работают как раньше (без следа в журнале).
+    proposal_id = payload.proposal_id
+    approved_at = datetime.now(UTC) if proposal_id is not None else None
     try:
+        await service.ensure_proposal_approvable(project_id, proposal_id)
         created = await service.create(
             project_id=project_id,
             formulation=payload.formulation,
             premise_ids=payload.premise_ids,
             deadline=payload.deadline,
             priority=payload.priority,
+            source_proposal_id=proposal_id,
+            proposal_approved_by=(
+                current_user.id if proposal_id is not None else None
+            ),
+            proposal_approved_at=approved_at,
         )
+        await service.record_proposal_approval(
+            project_id=project_id,
+            goal_id=created.id,
+            proposal_id=proposal_id,
+            actor=current_user,
+            details={"formulation": payload.formulation},
+        )
+    except ProposalNotFoundError as err:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(err)
+        ) from err
+    except ProposalConflictError as err:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(err)
+        ) from err
     except ValueError as err:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)) from err
     return GoalRead.model_validate(created, from_attributes=True)
+
+
+@router.post(
+    "/projects/{project_id}/goals/proposals/reject",
+    response_model=DecisionJournalRead,
+    summary="Отклонить предложение цели (сохраняется на сервере)",
+)
+async def reject_goal_proposal(
+    project_id: UUID,
+    payload: ProposalRejectIn,
+    service: GoalProposalServiceDep,
+    current_user: CurrentUserDep,
+) -> DecisionJournalRead:
+    try:
+        entry = await service.reject_proposal(
+            project_id,
+            payload.proposal_id,
+            actor_user_id=current_user.id,
+            actor_role=current_user.role.value,
+            reason=payload.reason,
+        )
+    except ProposalNotFoundError as err:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(err)
+        ) from err
+    return DecisionJournalRead.model_validate(entry, from_attributes=True)
 
 
 # ---------- Goals (CRUD continued) ----------

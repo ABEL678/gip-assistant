@@ -10,6 +10,7 @@ DELETE /api/rfis/{id}                                  — удалить RFI
 POST   /api/rfis/{id}/escalate                         — эскалировать RFI
 """
 
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
@@ -17,9 +18,14 @@ from sqlalchemy.exc import IntegrityError
 
 from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
 from backend.src.adapters.api.dependencies import (
+    CurrentUserDep,
     GoalRepoDep,
     RfiProposalServiceDep,
     RfiServiceDep,
+)
+from backend.src.application.dto.decision_journal import (
+    DecisionJournalRead,
+    ProposalRejectIn,
 )
 from backend.src.application.dto.rfi import (
     RfiCreate,
@@ -27,6 +33,10 @@ from backend.src.application.dto.rfi import (
     RfiProposalApprove,
     RfiRead,
     RfiUpdate,
+)
+from backend.src.domain.services.proposal_errors import (
+    ProposalConflictError,
+    ProposalNotFoundError,
 )
 from backend.src.domain.services.rfi_proposal_service import (
     goal_rfi_blocked_reason,
@@ -66,6 +76,8 @@ async def create_rfi_from_proposal(
     payload: RfiProposalApprove,
     service: RfiServiceDep,
     goal_repo: GoalRepoDep,
+    proposal_service: RfiProposalServiceDep,
+    current_user: CurrentUserDep,
 ) -> RfiRead:
     # formulation → title, rationale → description; причина — ровно одна
     # (XOR проверен в DTO `RfiProposalApprove`, домен проверит ещё раз).
@@ -75,6 +87,9 @@ async def create_rfi_from_proposal(
     # измениться между показом и кликом. Создавать RFI по цели, у которой
     # вердикт уже не `no_data` или которая закрыта, нельзя — 409 и ничего
     # не создаётся.
+    # След «утверждено из предложения» (G-B06): proposal_id необязателен;
+    # отклонённое предложение утвердить нельзя (409).
+    proposal_id = payload.proposal_id
     if payload.rfi_cause_goal_id is not None:
         goal = await goal_repo.get_by_id(payload.rfi_cause_goal_id)
         if goal is None:
@@ -92,6 +107,10 @@ async def create_rfi_from_proposal(
                 detail=blocked_reason,
             )
     try:
+        await proposal_service.ensure_proposal_approvable(
+            project_id, proposal_id
+        )
+        approved_at = datetime.now(UTC) if proposal_id is not None else None
         task = await service.create(
             project_id=project_id,
             title=payload.formulation,
@@ -100,7 +119,39 @@ async def create_rfi_from_proposal(
             rfi_due_date=payload.rfi_due_date,
             rfi_state=payload.rfi_state,
             description=payload.rationale,
+            source_proposal_id=proposal_id,
+            proposal_approved_by=(
+                current_user.id if proposal_id is not None else None
+            ),
+            proposal_approved_at=approved_at,
         )
+        await proposal_service.record_proposal_approval(
+            project_id=project_id,
+            rfi_id=task.id,
+            proposal_id=proposal_id,
+            actor=current_user,
+            details={
+                "formulation": payload.formulation,
+                "rfi_cause_decision_id": (
+                    str(payload.rfi_cause_decision_id)
+                    if payload.rfi_cause_decision_id is not None
+                    else None
+                ),
+                "rfi_cause_goal_id": (
+                    str(payload.rfi_cause_goal_id)
+                    if payload.rfi_cause_goal_id is not None
+                    else None
+                ),
+            },
+        )
+    except ProposalNotFoundError as err:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(err)
+        ) from err
+    except ProposalConflictError as err:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(err)
+        ) from err
     except ValueError as err:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)
@@ -117,6 +168,36 @@ async def create_rfi_from_proposal(
             ),
         ) from err
     return RfiRead.model_validate(task, from_attributes=True)
+
+
+@router.post(
+    "/projects/{project_id}/rfis/proposals/reject",
+    response_model=DecisionJournalRead,
+    summary="Отклонить эфемерное предложение RFI (сохраняется на сервере)",
+)
+async def reject_rfi_proposal(
+    project_id: UUID,
+    payload: ProposalRejectIn,
+    service: RfiProposalServiceDep,
+    current_user: CurrentUserDep,
+) -> DecisionJournalRead:
+    try:
+        entry = await service.reject_proposal(
+            project_id,
+            payload.proposal_id,
+            actor_user_id=current_user.id,
+            actor_role=current_user.role.value,
+            reason=payload.reason,
+        )
+    except ProposalNotFoundError as err:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(err)
+        ) from err
+    except ProposalConflictError as err:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(err)
+        ) from err
+    return DecisionJournalRead.model_validate(entry, from_attributes=True)
 
 
 # ---------- RFI CRUD ----------

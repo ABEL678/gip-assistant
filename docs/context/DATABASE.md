@@ -4,7 +4,17 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически через
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
-**Версия:** 2.9
+**Версия:** 2.10
+**Изменения 2.10 (21.12.2026, MPI wave 0 — G-B01/G-B02, ветка `fix/mpi-wave0-gip`):**
+новая таблица `llm_call_logs` (G-B02, ревизия `b7c1d2e3f4a5`: поля, PG-типы
+`llm_call_status`/`llm_call_cost_status`, индексы, CHECK `latency_ms >= 0`);
+`llm_settings.placement` (PG-тип `llm_provider_placement`: `local`/`external`,
+nullable, G-B01, ревизия `8f2a4c6d1b90`); `projects.data_security_level` —
+`NOT NULL` и `server_default 'green'` сняты, существующие `green` обнулены
+(NULL = «не классифицирован» → отказ светофора), `yellow`/`red` сохранены.
+Миграции в окружении исполнителя на БД не накатывались (только файлом);
+числа сверки 15.12.2026 в шапке после этих ревизий не пересчитывались.
+**Изменения 2.9 (15.12.2026):** долг №2 «рассинхрон тип поля ↔ перечисление» —
 **Изменения 2.9 (15.12.2026):** долг №2 «рассинхрон тип поля ↔ перечисление» —
 четыре колонки переведены с `VARCHAR` на PG enum-типы: `tasks.status` →
 `task_status`, `projects.stage` → `stage_type`, `cross_tasks.status` →
@@ -86,7 +96,7 @@ enum'ов не добавлялось);
 | **Состав проекта (R1.3)** | **project_sections, project_member_sections** |
 | Импорт | import_logs |
 | Универсальные сущности | entity_types, entities |
-| LLM | llm_settings |
+| LLM | llm_settings, **llm_call_logs** (G-B02, `b7c1d2e3f4a5`) |
 | Состав работ и спайн (шаг 5.1) | release_stages, release_stage_results, release_stage_milestones, backlog_items, backlog_item_premises, external_id_links, spine_call_log |
 | Спайн вниз и решения со следом (шаг 5.2) | management_decisions, implementation_plans, implementation_plan_items, spine_outbox |
 | Контракты вверх К3/К4/К5 (шаг 5.3) | stage_progress, presentation_outcomes, backlog_item_rfi_links |
@@ -134,7 +144,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | contract_number | VARCHAR(100) | nullable | № договора |
 | owner_user_id | UUID | nullable, **deprecated**, FK → users.id ON DELETE RESTRICT | Владелец проекта; вытесняется членством `project_members(role_in_project='gip')` (решение D2), но пока продолжает писаться (П-1) |
 | organization_id | UUID | nullable, FK → organizations.id ON DELETE RESTRICT | Организация-заказчик работ (R1.2, D1); проверками прав пока не читается |
-| data_security_level | data_security_level | NOT NULL, default='green' | enum green/yellow/red (светофор для LLM) |
+| data_security_level | data_security_level | **nullable, без default** (G-B01, `8f2a4c6d1b90`) | enum green/yellow/red (светофор для LLM). `NULL` — уровень не задан → отказ `unknown_classification` (fail-closed). При накате G-B01 прежние `green` (в т.ч. явно выставленные) обнулены как недоверенный default; `yellow`/`red` сохранены. `downgrade` заполняет все NULL обратно `green` — **данные необратимы**, до наката нужен бэкап `projects(id, data_security_level)` и план переклассификации |
 | object_type | object_type | nullable | enum residential/public/industrial/linear — **тип объекта**, зеркало значения СОД (контракт спайна ред. 2.1, §3.1/§3.3, шаг Г4): вторая половина ключа пресета разделов `(стадия, тип объекта)`. Пишет только pull К0-a; `NULL` — СОД тип ещё не сообщал |
 | object_type_source | object_type_source | nullable | enum `sod`/`gip` — **кем задано** значение `object_type` (контракт ред. 2.5, §3.1, шаг Г5, миграция `8d4b2f7c1a90`): `sod` — человеком в СОД (норма), `gip` — разовым заданием ГИП (§3.7). Пишет только pull К0-a; `NULL` — признак ещё не приходил. Права менять тип повторно не даёт; ручная правка в СОД снимает признак (`sod`) следующим pull'ом |
 | created_at | TIMESTAMPTZ | NOT NULL, default=now() | Создано |
@@ -670,6 +680,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | api_key_last4 | str(4) | нет | для UI (не секрет) |
 | params | JSONB | да | server_default `'{}'::jsonb` |
 | is_active | bool | да | не более одной активной строки |
+| placement | llm_provider_placement | нет | G-B01 (`8f2a4c6d1b90`): PG enum `local` / `external` — явное размещение endpoint. `NULL` — не задано: светофор выводит локальность из фактического `base_url` (петлевой хост или `LLM_LOCAL_ALLOWED_HOSTS` → local, иначе external). Заявленное размещение, расходящееся с фактическим, → отказ `placement_mismatch`; неизвестное значение → `unknown_placement` |
 | created_at, updated_at | TIMESTAMPTZ | да | `TimestampMixin` (updated_at + onupdate) |
 
 **CHECK:**
@@ -1172,6 +1183,9 @@ UPDATE tasks SET status = NULL WHERE id = '<id из шага 1>';
 | DocumentLinkType | appendix, reference, replaces, version_of | домен (value_objects/document.py) |
 | RfiState | open, sent, answered, registered, closed, escalated | tasks.rfi_state |
 | LLMProvider | qwen, openai_compatible | llm_settings.provider |
+| LLMProviderPlacement | local, external | llm_settings.placement (G-B01) |
+| LLMCallStatus | success, error, denied, stopped | llm_call_logs.status (G-B02) |
+| LLMCallCostStatus | known, unknown | llm_call_logs.cost_status (G-B02); `unknown` = стоимость не известна (не 0 как факт) |
 | DataSecurityLevel | green, yellow, red | projects.data_security_level |
 | ReleaseStageStatus | plan, in_progress, accepted, closed, cancelled | release_stages.status |
 | MilestoneType | acceptance, expertise | release_stage_milestones.milestone_type |
@@ -1280,6 +1294,8 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `7c1d9e3a5b02` | `spine_assignment` (пакет Г11, правки по аудиту): новая таблица замороженного факта задания + PG-типы `assignment_kind`/`assignment_outcome` | 2026-12-14 |
 | `8d4b2f7c1a90` | признаки задания (зеркало К0, §3.1/§3.2): PG-типы `object_type_source` (`sod`/`gip`), `section_origin` (`preset`/`manual`/`assigned`) + nullable `projects.object_type_source`, `project_sections.origin`/`assigned_by_label`/`assigned_at`. Данные не заполняются (СОД пришлёт pull'ом). Откат снимает колонки и типы | 2026-12-15 |
 | `a7c1e9d4b2f8` | enum `verification_status` += `changed_silently` (агент-валидатор, DOMAIN.md §4.4.1, §2.45): пятый статус проверки — «изменено молча». `ALTER TYPE ... ADD VALUE IF NOT EXISTS` в autocommit-блоке, идемпотентно. Откат переводит данные в `requires_check` (значение enum PostgreSQL удалить не умеет, тип остаётся пятизначным) | 2026-12-16 |
+| `8f2a4c6d1b90` | G-B01 (MPI wave 0): тип `llm_provider_placement` (`local`/`external`, идемпотентный DO-блок) + nullable `llm_settings.placement`; `projects.data_security_level` — снять `NOT NULL`/`server_default 'green'`, `UPDATE ... SET NULL WHERE = 'green'`. Откат: NULL → `green`, вернуть `NOT NULL`/default, удалить `placement` и тип. **Данные `green` необратимы** (бэкап/переклассификация до наката). На dev-базе не применялась | 2026-12-18 |
+| `b7c1d2e3f4a5` | G-B02 (MPI wave 0): новая append-only таблица `llm_call_logs` + PG-типы `llm_call_status` (`success`/`error`/`denied`/`stopped`), `llm_call_cost_status` (`known`/`unknown`); 3 индекса + CHECK `latency_ms >= 0`. Откат: drop index ×3 → drop table → drop types. На dev-базе не применялась | 2026-12-18 |
 
 **Голова:** `a7c1e9d4b2f8` (агент-валидатор, 16.12.2026: `verification_status`
 += `changed_silently`). До неё — `e2f3a4b5c6d7` (`k4_data_state_in_stage_progress`),
@@ -1950,3 +1966,62 @@ Append-only история решений — по образцу `task_status_h
 `norm_hours_volume` — снимки на момент решения, а не текущий расчёт.
 
 
+## 2.47. llm_call_logs (G-B02, миграция `b7c1d2e3f4a5`, ветка `fix/mpi-wave0-gip`)
+
+**Назначение:** append-only журнал вызовов LLM — одна строка на каждую попытку
+`RuntimeLLMAdapter.generate` (успех, ошибка провайдера/настройки, отказ
+светофора/предусловия, остановка/отмена). Хранятся только метаданные: сырые
+prompt, ответ провайдера, API-ключи и текст ошибок **не хранятся**.
+
+| Поле | Тип | Обяз. | Комментарий |
+|---|---|---|---|
+| id | UUID | да | PK, default uuid4 |
+| correlation_id | VARCHAR(64) | да | id операции/попытки; не уникален (одна операция → N попыток) |
+| purpose | VARCHAR(100) | да | назначение вызова; default `unspecified` (server_default) |
+| project_id | UUID | нет | **без FK** осознанно: журнал переживает удаление проекта |
+| task_id | UUID | нет | **без FK** осознанно: журнал переживает удаление задачи |
+| provider | VARCHAR(50) | нет | `qwen` / `openai_compatible`; NULL, если до настроек не дошли |
+| model | VARCHAR(100) | нет | имя модели из настроек; NULL — аналогично |
+| classification | VARCHAR(20) | нет | `green`/`yellow`/`red` на момент вызова (строка); NULL — уровень не задан/неизвестен |
+| prompt_version | VARCHAR(100) | нет | версия промпта вызывающего кода |
+| skill_version | VARCHAR(100) | нет | версия скилла вызывающего кода |
+| step | VARCHAR(100) | нет | шаг/этап вызывающего кода |
+| input_tokens | INTEGER | нет | prompt_tokens из `usage`; NULL — провайдер не прислал/невалидно |
+| output_tokens | INTEGER | нет | completion_tokens из `usage`; NULL — аналогично |
+| total_tokens | INTEGER | нет | total_tokens из `usage`; если отсутствует, runtime выводит input+output при обоих известных |
+| cost_est | NUMERIC(14,6) | нет | оценка стоимости по `LLM_PRICE_TABLE` (USD); NULL при `unknown` |
+| cost_status | llm_call_cost_status | да | PG enum `known`/`unknown`; default `unknown`. `unknown` — нет цены или токенов (не 0 как факт) |
+| latency_ms | INTEGER | да | длительность попытки, мс; default 0; CHECK `latency_ms >= 0` |
+| status | llm_call_status | да | PG enum `success`/`error`/`denied`/`stopped` |
+| policy | VARCHAR(64) | нет | имя применённой политики/стража (напр. `llm_data_security`, `llm_runtime`, `llm_request`) |
+| reason_code | VARCHAR(64) | нет | машинный код исхода политики: `allowed_local`, `allowed_external_allowlisted`, `red_external_forbidden`, … |
+| error_code | VARCHAR(64) | нет | машинный код технической ошибки/остановки: `network_error`, `http_error`, `invalid_response`, `timeout`, `cancelled`, `call_log_write_error`, … |
+| created_at | TIMESTAMPTZ | да | server_default `now()` |
+
+**CHECK:** `ck_llm_call_logs_latency_nonneg`: `latency_ms >= 0`.
+
+**Индексы:**
+
+- `llm_call_logs_pkey` (PK);
+- `idx_llm_call_logs_project_created` — `(project_id, created_at)`;
+- `idx_llm_call_logs_correlation` — `(correlation_id)`;
+- `idx_llm_call_logs_created` — `(created_at)`.
+
+**Примечания:**
+
+- Поля-строки метки/коды обрезаются в runtime до длины колонки (`_clip`).
+- Enum'ы — PG-типы, `create_type=False`, `values_callable` по `.value`; типы
+  созданы идемпотентными DO-блоками миграции `b7c1d2e3f4a5`, `downgrade`
+  удаляет индексы, таблицу и оба типа.
+- Запись — отдельной короткоживущей сессией с собственным `commit`
+  (`bootstrap.persist_llm_call_log`), append-only: переживает откат
+  бизнес-транзакции вызывающего. Сбой записи на успешном вызове →
+  `LLMProviderError(code='call_log_write_error')` (успех не отдаётся);
+  на неуспешном — исходное исключение важнее.
+- Отсутствие recorder допустимо только явным тестовым флагом
+  `RuntimeLLMAdapter(..., allow_no_journal=True)`; без него вызов падает
+  `call_log_not_configured` до обращения к провайдеру (bootstrap всегда
+  передаёт `persist_llm_call_log` и `allow_no_journal=False`).
+- Токены/стоимость берутся из `usage` реального ответа провайдера
+  (OpenAI-совместимый адаптер и Qwen) и таблицы цен; без `usage` или без
+  цены — NULL/`unknown`.

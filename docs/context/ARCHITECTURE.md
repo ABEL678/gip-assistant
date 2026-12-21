@@ -3,8 +3,9 @@
 > **Назначение:** описание структуры проекта, слоёв, стека и правил.
 > Для ИИ-агентов: что где лежит, куда класть новый код, что нельзя нарушать.
 
-**Версия:** 1.4
-**Обновлено:** 10.12.2026 (шаг R3.1: слой прав «роль × операция» — §2.1, §2.4, §6; охват гейта расширен до 20 из 23 роутеров, долг записи `OBSERVER` закрыт целиком; `users.role` — `VARCHAR(20) + CHECK` вместо enum, §7.4; миграция M1 `a7b8c9d0e1f2`)
+**Версия:** 1.5
+**Обновлено:** 21.12.2026 (MPI wave 0, ветка `fix/mpi-wave0-gip`: §7.5 — LLM runtime приведён к коду G-B01/G-B02 — светофор данных `evaluate_llm_call_policy`, журнал `llm_call_logs`, `LLMResult` с usage, `allow_no_journal`)
+**Ранее (1.4, 10.12.2026):** шаг R3.1: слой прав «роль × операция» — §2.1, §2.4, §6; охват гейта расширен до 20 из 23 роутеров, долг записи `OBSERVER` закрыт целиком; `users.role` — `VARCHAR(20) + CHECK` вместо enum, §7.4; миграция M1 `a7b8c9d0e1f2`
 
 ---
 
@@ -560,9 +561,12 @@ SameSite не защищает (при `none` cookie уходит с любог�
 
 ### 7.5. LLM-адаптеры и админка
 
-**Порт:** `LLMProviderPort` (ABC) — `generate(prompt, system_prompt, *, project_id)`, `health_check()`. `project_id` обязателен: по нему проверяется светофор.
-**Адаптеры:** `QwenAdapter` (локальная Qwen), `OpenAICompatibleAdapter` (provod.ai, Cloud.ru).
-**Диспетчер:** `RuntimeLLMAdapter` — читает `llm_settings.is_active` (TTL 60s кэш клиентов), создаёт нужный адаптер, проверяет светофор (`Project.data_security_level`).
+**Порт:** `LLMProviderPort` (ABC) — `generate(prompt, system_prompt, *, project_id) -> str | LLMResult`, `health_check()`. `project_id` обязателен: по нему проверяется светофор. `LLMResult` — `content` + необязательные `input_tokens`/`output_tokens`/`total_tokens` (G-B02).
+**Адаптеры:** `QwenAdapter` (локальная Qwen), `OpenAICompatibleAdapter` (provod.ai, Cloud.ru) — возвращают `LLMResult`; `usage` ответа (`prompt_tokens`/`completion_tokens`/`total_tokens`) разбирается в базовом OpenAI-совместимом адаптере, Qwen наследует; отсутствующий/частичный/невалидный `usage` → соответствующий токен `None`.
+**Диспетчер:** `RuntimeLLMAdapter` — читает `llm_settings.is_active` (TTL 60s кэш клиентов), создаёт нужный адаптер, проверяет светофор. Возвращает вызывающему `str` (content), а токены/стоимость пишет в журнал.
+**Светофор данных (G-B01):** `evaluate_llm_call_policy` (`domain/services/llm_data_security_policy.py`) — до расшифровки ключа, создания адаптера и сети. Уровень — только `Project.data_security_level` (nullable, без default; NULL/неизвестный → `unknown_classification`). Локальный контур (петлевой хост или `LLM_LOCAL_ALLOWED_HOSTS`): `red` — только `qwen`, `yellow`/`green` — любой локальный провайдер. Внешний контур: только `green` + https + хост из `LLM_EXTERNAL_ALLOWED_HOSTS` (пустой allowlist = запрет); `yellow`/`red` наружу запрещены. `LLMSettings.placement` (`local`/`external`, nullable) — заявленное размещение: расхождение с фактическим endpoint → `placement_mismatch`, неизвестное значение → `unknown_placement`. Отказ → `LLMPolicyDeniedError`, запись `denied` в журнал, тихого фолбэка нет.
+**Журнал вызовов (G-B02):** `LLMCallLog` (`llm_call_logs`, append-only) — одна запись на каждую попытку `RuntimeLLMAdapter.generate`: `success` / `error` / `denied` / `stopped` (отмена). Пишутся только метаданные (correlation_id, purpose, project_id/task_id без FK, провайдер/модель, классификация, версии промпта/скилла/шага, токены, `cost_est`/`cost_status`, latency, `policy`/`reason_code`/`error_code`), без сырых prompt/ответа/ключей/текста ошибок. Пишет `bootstrap.persist_llm_call_log` отдельной короткоживущей сессией с `commit`; сбой записи на успехе → `LLMProviderError(code='call_log_write_error')` (успех не отдаётся), на ошибке — исходное исключение важнее. Стоимость — `LLMCostEstimator` по `LLM_PRICE_TABLE` (Decimal, USD): без `usage` или цены — `cost_est=NULL`, `cost_status=unknown` (не 0 как факт). Recorder отсутствует допустимо только при явном `allow_no_journal=True` (тесты); прод-`bootstrap` всегда передаёт recorder и `allow_no_journal=False`, иначе `call_log_not_configured`.
+**Границы:** это светофор и журнал порта LLM, не полный LLM-ассистент (прикладные сценарии/скиллы/ContextPack — вне G-B01/G-B02). Прямое создание адаптеров вне runtime минует светофор и журнал (INFO-2, будущий G-B12).
 
 **Ключи:** `api_key` — Fernet (ключ `LLM_ENCRYPTION_KEY` в `.env`). В БД — `api_key_encrypted` (ciphertext) + `api_key_last4`. Plaintext — только в памяти `LLMSettingsService` (при create/update) и `RuntimeLLMAdapter`. Порт шифрования — `SecretCipherPort`, адаптер — `adapters/security/fernet_cipher.py`.
 

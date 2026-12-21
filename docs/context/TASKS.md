@@ -6,8 +6,8 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.24
-**Обновлено:** 18.12.2026
+**Версия:** 2.25
+**Обновлено:** 21.12.2026 (MPI wave 0: G-B01/G-B02 + исправления по ревью)
 **Автор:** ГИП, руководитель разработки
 
 ---
@@ -4429,3 +4429,24 @@ API не проверялся нигде, кроме трёх точечных �
 `shadcn`/`cn` в `dependencies` (Р-12); тёмная тема (В-6);
 браузерный прогон чек-листа §10 не выполнялся (статическая проверка).
 Worklog: `C:\Users\abelo\Stream Harness\frontend-step8-worklog.md`.
+
+---
+
+### MPI wave 0: G-B01/G-B02 — светофор данных и журнал LLM — 21.12.2026 (ветка `fix/mpi-wave0-gip`, на приёмке)
+
+Основание: план MPI, пакеты P0 G-B01/G-B02 (FR-13/152-ФЗ, FR-9/FR-24);
+ревью `_analysis/mpi_wave0_review.md` (MAJOR-1/2, MINOR-4/5/7).
+
+| ✅ | Сделано | Где / коммит |
+|---|---|---|
+| ✅ | **G-B01 — fail-closed светофор данных.** `evaluate_llm_call_policy`: уровень только `DataSecurityLevel` (NULL/неизвестный → `unknown_classification`); локальный контур (петлевой хост или `LLM_LOCAL_ALLOWED_HOSTS`) — `red` только `qwen`, `yellow`/`green` любой локальный провайдер; внешний — только `green` + https + хост из `LLM_EXTERNAL_ALLOWED_HOSTS` (пустой allowlist = запрет). `placement` (`local`/`external`) явный или из endpoint; расхождение/неизвестность/невалидный endpoint → отказ. Отказ — до ключа/адаптера/сети | `backend/src/domain/services/llm_data_security_policy.py`, `runtime.py`; `4a4083f` |
+| ✅ | **G-B01 — схема:** `llm_settings.placement` (PG enum `llm_provider_placement`), `projects.data_security_level` nullable без default, существующие `green` → NULL (fail-closed; нужен бэкап/переклассификация до наката — см. DATABASE §2.1) | миграция `8f2a4c6d1b90` |
+| ✅ | **G-B02 — журнал `LLMCallLog`:** таблица `llm_call_logs` (PG enum `llm_call_status`: `success`/`error`/`denied`/`stopped`; `llm_call_cost_status`: `known`/`unknown`), append-only, только метаданные без сырых prompt/ответа/ключей/текста ошибок; запись на каждую попытку в `finally` `RuntimeLLMAdapter.generate`, отдельной сессией с commit; сбой записи на успехе → `call_log_write_error` (успех не отдаётся) | `domain/entities/llm_call_log.py`, `adapters/db/models/llm_call_log.py`, `repositories/llm_call_log_repository.py`, `bootstrap.persist_llm_call_log`; миграция `b7c1d2e3f4a5`; `a3b7bde` |
+| ✅ | **G-B02 — MAJOR-1 (ревью):** реальный `usage` ответа провайдера разбирается в `OpenAICompatibleAdapter.generate` (`prompt_tokens`/`completion_tokens`/`total_tokens`, необязательные; отсутствует/частичный/невалидный → `None`) и возвращается `LLMResult`; `QwenAdapter` наследует. Runtime пишет токены в журнал и считает `cost_est`/`cost_status` по `LLM_PRICE_TABLE`. Без usage/цены — токены NULL, `cost_status=unknown`, `cost_est=NULL` (не 0 как факт) | `adapters/llm/openai_compatible.py`, `adapters/llm/runtime.py`, `domain/ports/llm_provider.py` (`LLMResult`) |
+| ✅ | **G-B02 — MINOR-5 (ревью):** молчаливый пропуск журнала убран. `RuntimeLLMAdapter(..., allow_no_journal: bool = False)`; без recorder и без явного флага вызов падает `LLMProviderError(code='call_log_not_configured')` до обращения к провайдеру. Тестовый режим — только `allow_no_journal=True`; `bootstrap` всегда передаёт `persist_llm_call_log` и `allow_no_journal=False` | `adapters/llm/runtime.py`, `bootstrap.py` |
+| ✅ | **Тесты (MAJOR-1, MINOR-4/5):** новые `test_llm_call_log.py` (unit runtime/journal) и `test_llm_call_log_support.py` (оценщик, маппинг, реальный adapter JSON → Runtime → журнал); обновлены `test_openai_compatible_adapter.py`, `test_qwen_adapter.py`, `test_runtime_llm_adapter.py`. Целевой прогон 6 файлов — 144 passed; ruff/compileall чисты | `backend/tests/test_llm_call_log*.py`, `test_openai_compatible_adapter.py`, `test_qwen_adapter.py`, `test_runtime_llm_adapter.py` |
+| ✅ | **Доки:** `DOMAIN.md` §9.6, `DATABASE.md` §2.1/2.23/2.47/3/5, `ARCHITECTURE.md` §7.5, `CONTEXT.md`, `TASKS.md`, `docs/ai-harness-requirements.md` синхронизированы с кодом ветки | `docs/context/*`, `docs/ai-harness-requirements.md` |
+
+**Границы:** G-B01/G-B02 — это светофор и журнал вызовов уровня порта LLM, **не полный LLM-ассистент**: прикладные сценарии, скиллы, ContextPack, промпты и оркестрация — вне пакета. Журнал фиксирует факт попытки, токены и оценку стоимости; **токены/стоимость = `unknown` до получения `usage` от провайдера и задания цены в `LLM_PRICE_TABLE`** (таблица по умолчанию пуста). Прямые адаптеры вне `RuntimeLLMAdapter` минуют светофор/журнал (INFO-2, закрытие — G-B12).
+
+**Миграции только файлом** (`8f2a4c6d1b90`, `b7c1d2e3f4a5`): на dev-базе не накатывались, реальный `alembic upgrade`/DB-тесты (`test_llm_call_log_persist.py` и др.) не выполнялись — БД в окружении исполнителя недоступна. До наката G-B01 на рабочую БД обязательны бэкап `projects(id, data_security_level)` и план переклассификации: `green` → NULL необратимо (MINOR-6). Статус: пакет на приёмке, пуш/мерж в `main` не выполнялись.

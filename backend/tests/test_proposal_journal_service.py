@@ -8,6 +8,7 @@
 """
 
 from datetime import date, timedelta
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -17,7 +18,9 @@ from backend.src.application.dto.rfi import RfiProposal
 from backend.src.domain.entities.decision_journal import (
     ACTION_APPROVE_FROM_PROPOSAL,
     ACTION_REJECT_PROPOSAL,
+    ENTITY_DECISION,
     ENTITY_DECISION_PROPOSAL,
+    ENTITY_GOAL,
     ENTITY_GOAL_PROPOSAL,
     ENTITY_RFI,
     ENTITY_RFI_PROPOSAL,
@@ -29,9 +32,11 @@ from backend.src.domain.entities.user import User
 from backend.src.domain.services.decision_proposal_service import (
     DecisionProposalService,
 )
+from backend.src.domain.services.decision_service import DecisionService
 from backend.src.domain.services.goal_proposal_service import (
     GoalProposalService,
 )
+from backend.src.domain.services.goal_service import GoalService
 from backend.src.domain.services.proposal_errors import (
     ProposalConflictError,
     ProposalNotFoundError,
@@ -362,3 +367,110 @@ async def test_rfi_proposal_reject_unknown():
             project_id, uuid4(), actor_user_id=None, actor_role=None
         )
     assert journal.entries == []
+
+
+# ---------- MINOR-3: approve_from_proposal только при proposal_id ----------
+
+
+def _approval_recorder(entity_type: str):
+    """Сервис сущности + функция вызова record_proposal_approval.
+
+    Возвращает (project_id, entity_id, журнал, record(proposal_id, actor)).
+    """
+    project_id = uuid4()
+    entity_id = uuid4()
+    journal = FakeJournalRepository()
+    if entity_type == "goal":
+        goal_service = GoalService(
+            repo=AsyncMock(),
+            premise_repo=AsyncMock(),
+            journal_repo=journal,
+        )
+
+        async def record(proposal_id, actor):
+            await goal_service.record_proposal_approval(
+                project_id=project_id,
+                goal_id=entity_id,
+                proposal_id=proposal_id,
+                actor=actor,
+                details={"formulation": "F"},
+            )
+    elif entity_type == "decision":
+        decision_service = DecisionService(
+            repo=AsyncMock(),
+            project_repo=AsyncMock(),
+            premise_repo=AsyncMock(),
+            goal_repo=AsyncMock(),
+            journal_repo=journal,
+        )
+
+        async def record(proposal_id, actor):
+            await decision_service.record_proposal_approval(
+                project_id=project_id,
+                decision_id=entity_id,
+                proposal_id=proposal_id,
+                actor=actor,
+                details={"formulation": "F"},
+            )
+    else:
+        rfi_proposal_service = RfiProposalService(
+            decision_repo=_ListRepo([]),
+            rfi_repo=_RfiRepo([]),
+            goal_repo=_ListRepo([]),
+            journal_repo=journal,
+        )
+
+        async def record(proposal_id, actor):
+            await rfi_proposal_service.record_proposal_approval(
+                project_id=project_id,
+                rfi_id=entity_id,
+                proposal_id=proposal_id,
+                actor=actor,
+                details={"formulation": "F"},
+            )
+    return project_id, entity_id, journal, record
+
+
+_APPROVAL_ENTITIES = [
+    ("goal", ENTITY_GOAL),
+    ("decision", ENTITY_DECISION),
+    ("rfi", ENTITY_RFI),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("entity_type", "expected_entity"), _APPROVAL_ENTITIES)
+async def test_record_proposal_approval_without_proposal_id_writes_nothing(
+    entity_type, expected_entity
+):
+    """proposal_id=None (legacy-клиент): approve_from_proposal не пишется."""
+    _project_id, _entity_id, journal, record = _approval_recorder(entity_type)
+
+    await record(None, gip())
+
+    assert journal.entries == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("entity_type", "expected_entity"), _APPROVAL_ENTITIES)
+async def test_record_proposal_approval_with_proposal_id_writes_single_entry(
+    entity_type, expected_entity
+):
+    """proposal_id задан: ровно одна запись с тем же proposal_id и актором."""
+    project_id, entity_id, journal, record = _approval_recorder(entity_type)
+    actor = gip()
+    proposal_id = uuid4()
+
+    await record(proposal_id, actor)
+    # Повторного вызова нет; проверяем ровно одну запись.
+    assert len(journal.entries) == 1
+    entry = journal.entries[0]
+    assert entry.action == ACTION_APPROVE_FROM_PROPOSAL
+    assert entry.entity_type == expected_entity
+    assert entry.entity_id == entity_id
+    assert entry.project_id == project_id
+    assert entry.proposal_id == proposal_id
+    assert entry.actor_user_id == actor.id
+    assert entry.actor_role == actor.role.value
+    assert entry.details == {"formulation": "F"}
+    assert entry.created_at is not None

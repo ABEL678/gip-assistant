@@ -242,8 +242,13 @@ class RfiProposalService:
         actor: User,
         details: dict[str, Any] | None = None,
     ) -> None:
-        """Записать в журнал «RFI утверждён из предложения»."""
-        if self._journal_repo is None:
+        """Записать в журнал «RFI утверждён из предложения».
+
+        Без `proposal_id` (legacy-клиент) запись не создаётся: следа
+        «из предложения» нет, журнал не должен показывать несуществующее
+        утверждение из предложения (MINOR-3).
+        """
+        if self._journal_repo is None or proposal_id is None:
             return
         await self._journal_repo.save(
             DecisionJournalEntry(

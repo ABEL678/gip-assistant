@@ -120,6 +120,13 @@ class RfiEscalationProposalRead(BaseModel):
 # ---------- Gateway агента (шаг 4.3) ----------
 
 
+#: Начальные состояния RFI, допустимые для агента через gateway. Агент не
+#: может создать RFI сразу escalated/closed/answered/registered/sent: такие
+#: состояния достигаются только человеческим контуром (PATCH) или
+#: подтверждением эскалации ГИП/ADMIN (confirm).
+GATEWAY_RFI_INITIAL_STATES = frozenset({RfiState.OPEN})
+
+
 class GatewayRfiCreate(RfiCreate):
     """Тело `POST /api/agent-gateway/rfis`: `RfiCreate` + `project_id`.
 
@@ -127,9 +134,27 @@ class GatewayRfiCreate(RfiCreate):
     роута `create_rfi`). Отличие только в транспорте: у gateway-роута нет
     path-параметра `project_id` (путь `/rfis`, не `/projects/{id}/rfis`),
     поэтому проект передаётся в теле.
+
+    `rfi_state` для агента сужен: None/`open` → `open`; любое другое
+    состояние (escalated/closed/answered/registered/sent) — ошибка валидации
+    (422) до вызова сервиса. Человеческие роуты (`POST /projects/{id}/rfis`,
+    `PATCH /rfis/{id}`) это ограничение не затрагивает.
     """
 
     project_id: UUID
+
+    @field_validator("rfi_state")
+    @classmethod
+    def _only_initial_state(cls, value: RfiState | None) -> RfiState:
+        """Агент создаёт RFI только в `open`; иное состояние — ошибка 422."""
+        if value is None:
+            return RfiState.OPEN
+        if value not in GATEWAY_RFI_INITIAL_STATES:
+            raise ValueError(
+                "агент может создать RFI только в состоянии open; "
+                f"получено {value.value if isinstance(value, RfiState) else value!r}"
+            )
+        return RfiState.OPEN
 
 
 class GatewayNotificationCreate(BaseModel):

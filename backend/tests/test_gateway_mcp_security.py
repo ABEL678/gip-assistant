@@ -592,3 +592,70 @@ def test_quota_tool_override_parsed(monkeypatch):
         == "tool"
     )
     assert quota_limiter.allow(subject_id="s", project_id="p", tool="read_rfi_remarks") is None
+
+
+# ---------- MAJOR-1: MCP create_rfi не создаёт привилегированных состояний ----------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "state", ["escalated", "closed", "answered", "registered", "sent"]
+)
+async def test_mcp_create_rfi_privileged_state_rejected_without_backend(state):
+    """MCP-вызов create_rfi с привилегированным состоянием отклоняется до
+    backend: ни создания RFI, ни записи durable-журнала (backend не вызван)."""
+    project_id = uuid4()
+    backend = _MockBackend(
+        data_status=201,
+        data_json={
+            "id": str(uuid4()),
+            "project_id": str(project_id),
+            "title": "Нельзя",
+        },
+    )
+    async with _client(backend) as audit_client:
+        server = build_mcp_server(client=audit_client)
+        with pytest.raises(FastMCPToolError, match="rfi_state"):
+            await server.call_tool(
+                "create_rfi",
+                {
+                    "project_id": str(project_id),
+                    "title": "Эскалировать в обход confirm",
+                    "rfi_state": state,
+                },
+            )
+
+    assert backend.data_calls == []
+    assert backend.audits == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extra", [{}, {"rfi_state": "open"}])
+async def test_mcp_create_rfi_open_state_success_sends_open(extra):
+    """Валидный вызов (без rfi_state / open) проходит и шлёт backend ``open``."""
+    project_id = uuid4()
+    backend = _MockBackend(
+        data_status=201,
+        data_json={
+            "id": str(uuid4()),
+            "project_id": str(project_id),
+            "title": "RFI агента",
+            "rfi_state": "open",
+        },
+    )
+    async with _client(backend) as audit_client:
+        server = build_mcp_server(client=audit_client)
+        await server.call_tool(
+            "create_rfi",
+            {
+                "project_id": str(project_id),
+                "title": "RFI агента",
+                **extra,
+            },
+        )
+
+    assert len(backend.data_calls) == 1
+    data_call = backend.data_calls[0]
+    assert data_call.method == "POST"
+    assert data_call.url.path == "/api/agent-gateway/rfis"
+    assert json.loads(data_call.content)["rfi_state"] == "open"

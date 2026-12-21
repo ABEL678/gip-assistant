@@ -739,3 +739,60 @@ async def test_notify_in_bound_project_201(client, actor, log_repo):
     assert entry.project_id == actor.project.id
     assert entry.action == "notify"
     assert entry.evidence == {"message": "RFI просрочен"}
+
+
+# ---------- create_rfi: агент создаёт только open (MAJOR-1) ----------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "state", ["escalated", "closed", "answered", "registered", "sent"]
+)
+async def test_create_rfi_privileged_state_422(
+    client, actor, rfi_service, state
+):
+    """Привилегированное/терминальное состояние от агента — 422 до сервиса.
+
+    Ни создания RFI, ни эскалации, ни записи confirm не происходит.
+    """
+    response = await client.post(
+        "/api/agent-gateway/rfis",
+        headers=_headers(actor),
+        json={
+            "project_id": str(actor.project.id),
+            "title": "Эскалировать в обход confirm",
+            "rfi_state": state,
+        },
+    )
+
+    assert response.status_code == 422, response.text
+    detail = response.text
+    assert "open" in detail
+    rfi_service.create.assert_not_awaited()
+    rfi_service.escalate.assert_not_awaited()
+    rfi_service.escalate_manual.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "extra", [{}, {"rfi_state": None}, {"rfi_state": "open"}]
+)
+async def test_create_rfi_open_state_always_forces_open(
+    client, actor, rfi_service, extra
+):
+    """Отсутствует/None/open → сервис получает ровно RfiState.OPEN."""
+    rfi_service.create.return_value = _make_rfi(actor.project.id)
+    body = {
+        "project_id": str(actor.project.id),
+        "title": "RFI от агента",
+        "rfi_cause_decision_id": str(uuid4()),
+        **extra,
+    }
+
+    response = await client.post(
+        "/api/agent-gateway/rfis", headers=_headers(actor), json=body
+    )
+
+    assert response.status_code == 201, response.text
+    rfi_service.create.assert_awaited_once()
+    assert rfi_service.create.call_args.kwargs["rfi_state"] == RfiState.OPEN

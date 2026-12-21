@@ -13,6 +13,12 @@ from gip_mcp_gateway.backend_client import BackendClient, BackendError
 # Сколько последних записей журнала отдаёт read_rfi_remarks(include_log=True).
 LOG_LIMIT = 20
 
+#: Начальные состояния RFI, которые агент вправе запросить при создании.
+#: escalated/closed/answered/registered/sent достигаются только человеческим
+#: контуром (PATCH) или подтверждением эскалации ГИП/ADMIN (confirm), поэтому
+#: агенту разрешено ровно `open`.
+AGENT_CREATE_RFI_STATES = frozenset({"open"})
+
 
 class ToolInputError(ValueError):
     """Невалидный вход Tool: backend не вызывался."""
@@ -58,7 +64,12 @@ async def create_rfi(
     assignee_id: str | None = None,
     is_complex: bool = False,
 ) -> dict[str, Any]:
-    """Создать RFI: тело 1:1 с полями `RfiCreate` backend (+ `project_id`)."""
+    """Создать RFI: тело 1:1 с полями `RfiCreate` backend (+ `project_id`).
+
+    `rfi_state` — необязателен; агент может создать RFI только в состоянии
+    `open` (None/пусто → `open`). Любое иное значение отклоняется
+    `ToolInputError` до обращения к backend.
+    """
     payload: dict[str, Any] = {
         "project_id": _as_uuid(project_id, "project_id"),
         "title": title,
@@ -69,7 +80,7 @@ async def create_rfi(
             rfi_cause_goal_id, "rfi_cause_goal_id"
         ),
         "rfi_due_date": rfi_due_date,
-        "rfi_state": rfi_state,
+        "rfi_state": _as_agent_initial_rfi_state(rfi_state),
         "deadline": deadline,
         "assignee_id": _as_optional_uuid(assignee_id, "assignee_id"),
         "is_complex": bool(is_complex) if is_complex is not None else False,
@@ -115,6 +126,25 @@ def _as_optional_uuid(value: str | None, field: str) -> str | None:
     if value is None or value == "":
         return None
     return _as_uuid(value, field)
+
+
+def _as_agent_initial_rfi_state(value: str | None) -> str:
+    """Разрешённое начальное состояние RFI для агента: всегда `open`.
+
+    None/пустая строка/`open` (без учёта регистра и пробелов) → `open`.
+    Любое другое состояние (escalated/closed/answered/registered/sent/…) —
+    `ToolInputError`: агент не может создать RFI в привилегированном или
+    терминальном состоянии в обход confirm/журнала.
+    """
+    if value is None or value == "":
+        return "open"
+    normalized = str(value).strip().lower()
+    if normalized not in AGENT_CREATE_RFI_STATES:
+        raise ToolInputError(
+            "rfi_state: агент может создать RFI только в состоянии open; "
+            f"получено {value!r}"
+        )
+    return "open"
 
 
 async def _call(awaitable, endpoint: str) -> Any:

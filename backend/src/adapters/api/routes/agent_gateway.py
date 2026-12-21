@@ -15,6 +15,11 @@ GET  /api/agent-gateway/agent-log     — agentlog:read  — журнал AgentL
 POST /api/agent-gateway/rfis          — rfi:write      — создать RFI в своём проекте
 POST /api/agent-gateway/agent-log     — agentlog:write — уведомление в AgentLog проекта
 POST /api/agent-gateway/tool-calls    — audit:write    — запись tool_call_logs
+
+Агентский контур создания RFI всегда даёт `RfiState.OPEN`: `GatewayRfiCreate`
+отвергает любое иное состояние (422), роут не берёт состояние из payload.
+Escalated/closed/answered/registered/sent достигаются человеческим контуром
+(PATCH) или подтверждением эскалации ГИП/ADMIN (`confirm`).
 """
 
 from typing import Annotated
@@ -125,7 +130,9 @@ async def create_rfi(
             rfi_cause_decision_id=payload.rfi_cause_decision_id,
             rfi_cause_goal_id=payload.rfi_cause_goal_id,
             rfi_due_date=payload.rfi_due_date,
-            rfi_state=payload.rfi_state or RfiState.OPEN,
+            # Вторая линия защиты: состояние для агента не берётся из payload
+            # (DTO уже отвергает всё, кроме open/None).
+            rfi_state=RfiState.OPEN,
             deadline=payload.deadline,
             assignee_id=payload.assignee_id,
             is_complex=payload.is_complex,

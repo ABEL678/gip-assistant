@@ -208,6 +208,76 @@ async def test_create_rfi_conflict_409():
     assert len(calls) == 1
 
 
+# ---------- create_rfi: начальное состояние только open (MAJOR-1) ----------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "state",
+    [
+        "escalated",
+        "closed",
+        "answered",
+        "registered",
+        "sent",
+        "ESCALATED",
+        "unknown",
+    ],
+)
+async def test_create_rfi_rejects_non_open_state_without_backend(state):
+    """Агент не может создать RFI сразу в привилегированном/терминальном
+    состоянии: ToolInputError до обращения к backend (вызовов нет)."""
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        return httpx.Response(201, json={})
+
+    async with _backend(handler, calls) as client:
+        with pytest.raises(ToolInputError, match="rfi_state"):
+            await create_rfi(
+                client,
+                project_id=str(uuid4()),
+                title="Нельзя эскалировать сразу",
+                rfi_state=state,
+            )
+
+    assert calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", [None, "", "open", "OPEN"])
+async def test_create_rfi_forces_open_state(state):
+    """None/пусто/open → в payload backend уходит ровно ``open``."""
+    project_id = uuid4()
+    calls: list[httpx.Request] = []
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        seen.append(payload)
+        assert payload["rfi_state"] == "open"
+        return httpx.Response(
+            201,
+            json={
+                "id": str(uuid4()),
+                "project_id": str(project_id),
+                "title": "ok",
+            },
+        )
+
+    async with _backend(handler, calls) as client:
+        await create_rfi(
+            client,
+            project_id=str(project_id),
+            title="ok",
+            rfi_state=state,
+        )
+
+    assert len(calls) == 1
+    assert len(seen) == 1
+    assert seen[0]["rfi_state"] == "open"
+
+
 # ---------- send_notification ----------
 
 

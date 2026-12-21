@@ -139,7 +139,12 @@ def build_mcp_server(
         assignee_id: str | None = None,
         is_complex: bool = False,
     ) -> dict[str, Any]:
-        """Создать RFI в привязанном проекте (единственная бизнес-мутация агента)."""
+        """Создать RFI в привязанном проекте (единственная бизнес-мутация агента).
+
+        rfi_state необязателен и допускает только "open" (None → open):
+        создать RFI сразу escalated/closed/answered/registered/sent агент не
+        может — иное значение отклоняется до обращения к backend.
+        """
 
         async def handler() -> dict[str, Any]:
             return await tools.create_rfi(

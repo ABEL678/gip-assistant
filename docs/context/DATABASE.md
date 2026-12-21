@@ -716,7 +716,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | agent_name | str(100) | да | `rfi_agent` (имя агента) |
 | actor_user_id | UUID | нет | FK → `users.id` (SET NULL); пользователь, запустивший агента вручную |
 | project_id | UUID | нет | FK → `projects.id` (CASCADE); проект-периметр агента |
-| action | str(100) | да | `run` / `list_overdue` / `escalate_rfi` / `notify` (gateway, шаг 4.3) |
+| action | str(100) | да | `run` / `list_overdue` / `escalate_rfi` / `manual_escalation` (ручная эскалация ГИП/ADMIN, `agent_name="manual"`) / `notify` (gateway, шаг 4.3) |
 | entity_type | str(50) | нет | `project` / `rfi` |
 | entity_id | UUID | нет | объект действия (без FK — полиморфная ссылка) |
 | result | str(20) | да | `success` / `partial` / `failed` / `skipped`; server_default `success` |
@@ -2128,8 +2128,8 @@ Append-only журнал вызовов MCP Tool. Пишет только backen
 
 **Таблица `decision_journal`** — единый append-only журнал решений/предложений:
 `id` PK, `project_id` FK projects CASCADE, `action` String(50) (`propose_escalation`,
-`confirm_escalation`, `reject_escalation`, `reject_proposal`, `approve_from_proposal`,
-`status_transition`), `entity_type` String(50) (`goal|decision|rfi|goal_proposal|
+`confirm_escalation`, `reject_escalation`, `manual_escalation`, `reject_proposal`,
+`approve_from_proposal`, `status_transition`), `entity_type` String(50) (`goal|decision|rfi|goal_proposal|
 decision_proposal|rfi_proposal|rfi_escalation_proposal|management_decision`),
 `entity_id` UUID (nullable, без FK — журнал переживает удаление объекта),
 `proposal_id` UUID (nullable), `actor_user_id` FK users SET NULL, `actor_role`

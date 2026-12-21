@@ -1129,7 +1129,17 @@ RFI по ID. — 200: `RfiRead`; 404.
 Удалить RFI. — 204; 400 — доменное ограничение.
 
 ### POST /api/rfis/{rfi_id}/escalate
-Эскалировать RFI (перевод в `escalated`; автономное действие агента RFI — 6.12e, DOMAIN.md §9.2; ручной запуск агента — §21b). — 200: `RfiRead`; 400.
+Ручная эскалация RFI человеком (перевод в `escalated`). Доступна только `GIP`/`ADMIN`
+(явная проверка `require_gip_or_admin` + `RfiService.require_decider`); `GROUP_LEAD`,
+`ORG_HEAD`, `OBSERVER` → 403. Тело необязательно: `{reason?}` (до 2000 символов;
+без причины основание в журнале — `manual`). — 200: `RfiRead`; 400 — RFI не найден;
+403 — не ГИП/ADMIN.
+
+**Журнал (MINOR-1):** ручная эскалация пишет `decision_journal` (`action="manual_escalation"`,
+`entity_type="rfi"`, `entity_id`, `actor_user_id`, `actor_role`, `reason`, `from_status` →
+`to_status="escalated"`, `details={manual, result, reason}`) и `AgentLog`
+(`action="manual_escalation"`, `agent_name="manual"`, `actor_user_id`, `evidence` с
+previous/new state, reason, result).
 
 **Ошибки (общие для группы):** `ValueError` → 400 (доменное правило), `IntegrityError` → 409 (конфликт), не найдено → 404.
 **Примечание:** эскалация — только переход состояния RFI (`rfi_state → escalated`), Action «Эскалировать» не создаётся: спека §11 приведена к §7 решением владельца 08.12.2026 (шаг 4.1).
@@ -1810,8 +1820,13 @@ type/issuer/audience/секрет; 403 — нет scope/профиля/член�
 `rfi_due_date`, `rfi_state`, `deadline`, `assignee_id`, `is_complex`) + `project_id`
 (UUID) — у пути нет path-параметра проекта, проект передаётся в теле
 (схема `GatewayRfiCreate`).
+**`rfi_state` от агента:** только `open` или отсутствует/null (→ `open`); любое
+иное состояние (`escalated`/`closed`/`answered`/`registered`/`sent`) — 422 до
+сервиса. Роут всегда передаёт в `RfiService.create` `RfiState.OPEN`; MCP-tool
+`create_rfi` объявляет `rfi_state` как `Literal["open"] | None`. Человеческие
+`POST /api/projects/{id}/rfis` и `PATCH /api/rfis/{id}` не ограничены.
 **Ответ 201:** `RfiRead`.
-**Ошибки:** 400 — доменное правило (`ValueError`); 409 — `IntegrityError` (`{"detail": "conflict"}`).
+**Ошибки:** 400 — доменное правило (`ValueError`); 409 — `IntegrityError` (`{"detail": "conflict"}`); 422 — `rfi_state` вне `open`/null (валидация DTO).
 
 ### POST /api/agent-gateway/agent-log
 
@@ -2469,8 +2484,12 @@ Query-параметры:
   `entity_type=goal_proposal|decision_proposal|rfi_proposal`); идемпотентно;
   списки предложений возвращают отклонённые с `status="rejected"` и следом
   `rejected_by/rejected_at/rejection_reason`. Неизвестное → 404.
+* `POST /api/rfis/{rfi_id}/escalate` — ручная эскалация человеком: только `GIP`/`ADMIN`
+  (остальные роли → 403), необязательное `{reason?}`; пишет `decision_journal`
+  (`action="manual_escalation"`) и `AgentLog` с актором/временем/причиной/результатом.
 * `from-proposal` (цели/решения/RFI): необязательное `proposal_id`; отклонённое → 409;
-  успех пишет `approve_from_proposal` (entity_type `goal|decision|rfi`). В `GoalRead`/
+  успех пишет `approve_from_proposal` (entity_type `goal|decision|rfi`) **только при
+  заданном `proposal_id`**; без него (legacy-клиент) записи в журнале нет. В `GoalRead`/
   `DecisionRead`/`RfiRead` добавлены `source_proposal_id`, `proposal_approved_by`,
   `proposal_approved_at`.
 * `GET /api/projects/{project_id}/decision-journal?entity_type=&entity_id=&action=&proposal_id=&limit=`

@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from backend.src.adapters.llm.openai_compatible import OpenAICompatibleAdapter
-from backend.src.domain.ports.llm_provider import LLMProviderError
+from backend.src.domain.ports.llm_provider import LLMProviderError, LLMResult
 
 
 def _json_response(content: str = "ok") -> httpx.Response:
@@ -43,7 +43,12 @@ async def test_generate_posts_chat_completions():
     finally:
         await client.aclose()
 
-    assert result == "ok"
+    assert isinstance(result, LLMResult)
+    assert result.content == "ok"
+    # Без usage в ответе токены честно None (не выдумываем).
+    assert result.input_tokens is None
+    assert result.output_tokens is None
+    assert result.total_tokens is None
     assert requests[0].method == "POST"
     assert requests[0].url.path == "/v1/chat/completions"
     body = json.loads(requests[0].content)
@@ -71,6 +76,84 @@ async def test_generate_uses_params_and_drops_none():
     assert bodies[0]["temperature"] == 0.1
     assert bodies[0]["max_tokens"] == 32
     assert "top_p" not in bodies[0]
+
+
+@pytest.mark.asyncio
+async def test_generate_parses_usage_from_response():
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {
+                    "prompt_tokens": 1000,
+                    "completion_tokens": 500,
+                    "total_tokens": 1500,
+                },
+            },
+        )
+
+    adapter, client = _make_adapter(handler)
+    try:
+        result = await adapter.generate("hello", project_id=uuid4())
+    finally:
+        await client.aclose()
+
+    assert isinstance(result, LLMResult)
+    assert result.content == "ok"
+    assert result.input_tokens == 1000
+    assert result.output_tokens == 500
+    assert result.total_tokens == 1500
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("usage", "expected"),
+    [
+        ({}, (None, None, None)),
+        (None, (None, None, None)),
+        ("not-a-dict", (None, None, None)),
+        ([1, 2], (None, None, None)),
+        ({"prompt_tokens": 1000}, (1000, None, None)),
+        (
+            {"prompt_tokens": 10, "completion_tokens": 5},
+            (10, 5, None),  # total выведет runtime из input+output
+        ),
+        (
+            {"prompt_tokens": -1, "completion_tokens": True, "total_tokens": "many"},
+            (None, None, None),
+        ),
+        (
+            {"prompt_tokens": 1.5, "completion_tokens": 2, "total_tokens": 3.5},
+            (None, 2, None),
+        ),
+    ],
+)
+async def test_generate_partial_or_invalid_usage_does_not_break_response(
+    usage, expected
+):
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": usage,
+            },
+        )
+
+    adapter, client = _make_adapter(handler)
+    try:
+        result = await adapter.generate("hello", project_id=uuid4())
+    finally:
+        await client.aclose()
+
+    assert isinstance(result, LLMResult)
+    assert result.content == "ok"
+    assert (
+        result.input_tokens,
+        result.output_tokens,
+        result.total_tokens,
+    ) == expected
 
 
 @pytest.mark.asyncio

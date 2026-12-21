@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from backend.src.adapters.llm.qwen import QwenAdapter
+from backend.src.domain.ports.llm_provider import LLMResult
 
 
 def _client(handler) -> httpx.AsyncClient:
@@ -55,9 +56,45 @@ async def test_success_response_parsed():
     )
     adapter = QwenAdapter(client=client)
     try:
-        assert await adapter.generate("hello", project_id=uuid4()) == "qwen-ok"
+        result = await adapter.generate("hello", project_id=uuid4())
     finally:
         await client.aclose()
+
+    assert isinstance(result, LLMResult)
+    assert result.content == "qwen-ok"
+    assert result.input_tokens is None
+    assert result.output_tokens is None
+    assert result.total_tokens is None
+
+
+@pytest.mark.asyncio
+async def test_usage_parsed_inherited_from_openai_compatible():
+    client = _client(
+        lambda _: httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "qwen-ok"}}],
+                "usage": {
+                    "prompt_tokens": 120,
+                    "completion_tokens": 30,
+                    "total_tokens": 150,
+                },
+            },
+        )
+    )
+    adapter = QwenAdapter(client=client)
+    try:
+        result = await adapter.generate("hello", project_id=uuid4())
+    finally:
+        await client.aclose()
+
+    assert isinstance(result, LLMResult)
+    assert result.content == "qwen-ok"
+    assert (result.input_tokens, result.output_tokens, result.total_tokens) == (
+        120,
+        30,
+        150,
+    )
 
 
 @pytest.mark.asyncio

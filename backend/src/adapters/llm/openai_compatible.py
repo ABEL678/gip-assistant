@@ -6,7 +6,11 @@ from typing import Any
 
 import httpx
 
-from backend.src.domain.ports.llm_provider import LLMProviderError, LLMProviderPort
+from backend.src.domain.ports.llm_provider import (
+    LLMProviderError,
+    LLMProviderPort,
+    LLMResult,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -55,8 +59,13 @@ class OpenAICompatibleAdapter(LLMProviderPort):
         system_prompt: str | None = None,
         *,
         project_id,
-    ) -> str:
-        """Сгенерировать ответ через /chat/completions."""
+    ) -> LLMResult:
+        """Сгенерировать ответ через /chat/completions.
+
+        Возвращает `LLMResult`: `content` — текст ответа, токены — из блока
+        `usage` ответа провайдера (G-B02). Отсутствующее/частичное/невалидное
+        поле `usage` → соответствующий токен `None` (не выдумываем).
+        """
         messages: list[dict[str, str]] = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
@@ -122,7 +131,13 @@ class OpenAICompatibleAdapter(LLMProviderPort):
             self.provider_name,
             int((time.monotonic() - started) * 1000),
         )
-        return content
+        input_tokens, output_tokens, total_tokens = _parse_usage(data)
+        return LLMResult(
+            content=content,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            total_tokens=total_tokens,
+        )
 
     async def health_check(self) -> bool:
         """Проверить доступность провайдера. Никогда не бросает."""
@@ -170,3 +185,27 @@ class OpenAICompatibleAdapter(LLMProviderPort):
         except Exception:
             return False
         return 200 <= response.status_code < 300
+
+
+def _parse_usage(data: Any) -> tuple[int | None, int | None, int | None]:
+    """Достать токены из `usage` OpenAI-совместимого ответа.
+
+    Нет блока/поле нечисловое/отрицательное/`bool` → `None`; исключений не
+    поднимает, чтобы не ломать разбор валидного ответа модели.
+    """
+    if not isinstance(data, dict):
+        return None, None, None
+    usage = data.get("usage")
+    if not isinstance(usage, dict):
+        return None, None, None
+    return (
+        _token_count(usage.get("prompt_tokens")),
+        _token_count(usage.get("completion_tokens")),
+        _token_count(usage.get("total_tokens")),
+    )
+
+
+def _token_count(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value

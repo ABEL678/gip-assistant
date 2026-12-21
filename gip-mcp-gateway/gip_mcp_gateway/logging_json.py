@@ -22,6 +22,24 @@ _SECRET_KEY_HINTS: tuple[str, ...] = (
     "apikey",
 )
 
+# G-B04: ПД/содержательные поля не пишутся в stdout даже дословно.
+_PII_KEY_HINTS: tuple[str, ...] = (
+    "title",
+    "message",
+    "description",
+    "comment",
+    "text",
+    "body",
+    "content",
+    "email",
+    "phone",
+    "address",
+    "passport",
+    "snils",
+    "fio",
+    "name",
+)
+
 _MAX_STRING = 500
 
 
@@ -48,7 +66,11 @@ def mask_args(value: Any) -> Any:
     """Рекурсивно замаскировать секретные ключи и укоротить длинные строки."""
     if isinstance(value, dict):
         return {
-            key: MASK if _is_secret_key(str(key)) else mask_args(item)
+            key: (
+                MASK
+                if _is_secret_key(str(key)) or _is_pii_key(str(key))
+                else mask_args(item)
+            )
             for key, item in value.items()
         }
     if isinstance(value, (list, tuple)):
@@ -61,3 +83,8 @@ def mask_args(value: Any) -> Any:
 def _is_secret_key(key: str) -> bool:
     lowered = key.lower()
     return any(hint in lowered for hint in _SECRET_KEY_HINTS)
+
+
+def _is_pii_key(key: str) -> bool:
+    lowered = key.lower()
+    return any(hint in lowered for hint in _PII_KEY_HINTS)

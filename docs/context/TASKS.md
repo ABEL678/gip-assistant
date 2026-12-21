@@ -4450,3 +4450,16 @@ Worklog: `C:\Users\abelo\Stream Harness\frontend-step8-worklog.md`.
 **Границы:** G-B01/G-B02 — это светофор и журнал вызовов уровня порта LLM, **не полный LLM-ассистент**: прикладные сценарии, скиллы, ContextPack, промпты и оркестрация — вне пакета. Журнал фиксирует факт попытки, токены и оценку стоимости; **токены пишутся по факту `usage` ответа провайдера (отсутствующие поля → NULL); стоимость считается отдельно: без цены в `LLM_PRICE_TABLE` — `cost_est=NULL`, `cost_status=unknown`, записанные токены сохраняются** (таблица по умолчанию пуста). Прямые адаптеры вне `RuntimeLLMAdapter` минуют светофор/журнал (INFO-2, закрытие — G-B12).
 
 **Миграции только файлом** (`8f2a4c6d1b90`, `b7c1d2e3f4a5`): на dev-базе не накатывались, реальный `alembic upgrade`/DB-тесты (`test_llm_call_log_persist.py` и др.) не выполнялись — БД в окружении исполнителя недоступна. До наката G-B01 на рабочую БД обязательны бэкап `projects(id, data_security_level)` и план переклассификации: `green` → NULL необратимо (MINOR-6). Статус: пакет на приёмке, пуш/мерж в `main` не выполнялись.
+
+---
+
+### MPI wave 0: G-B03/G-B04 — MCP-безопасность: субъекты, отзыв, durable-журнал, лимиты — 21.12.2026 (ветка `fix/mpi-wave0-gip-mcp`, на приёмке)
+
+Основание: план MPI P0 G-B03/G-B04 (FR-8/FR-21/FR-24, И7/И8); аудит backend §4–5, §11 P0-03/P1-01.
+
+- **G-B03:** вместо static `GATEWAY_AGENT_TOKEN` — подписанные проектно-привязанные agent-токены (HS256: `jti`, `iss`, `aud`, `exp`, `project_id`, `organization_id`, `owner_user_id`, `profile=agent_rfi`, `scope`), реестры `mcp_service_subjects`/`mcp_agent_tokens`; service-токен gateway→backend — `jti`/`iss`/`aud`/`exp` + реестр `gateway_service_tokens`. Backend на каждом data-роуте проверяет оба токена, отзыв, проект, профиль, scope, организацию, фактическое членство и полномочия владельца; `agent-log` без `project_id` для сервиса — 403; `create_rfi` только в своём проекте. Выпуск/отзыв — `backend/scripts/manage_mcp_access.py`. Gateway проверяет agent JWT на `/mcp` и пробрасывает `X-Agent-Token`.
+- **G-B04:** durable `tool_call_logs` через backend-collector `POST /api/agent-gateway/tool-calls` (service-токен, `audit:write`; gateway к БД не подключён). Пишутся success/error/denied, включая неизвестный Tool (перехват до SDK), нарушение профиля/scope/проекта, backend 401/403/404, ошибки валидации SDK; аргументы — только объём/хэш/сводка type+length+sha256, stdout-диагностика маскирует ПД/секреты. Квоты (субъект/проект/Tool) и таймауты Tool настраиваются env; превышение — deny/error с записью в журнал.
+- **Схема:** миграция `c8d1e2f3a4b5` (PG enum `mcp_subject_status`, `tool_call_decision`, `tool_call_status`), обратимая; проверена offline-SQL, на реальной БД не накатывалась.
+- **Тесты:** целевой прогон 10 файлов — 106 passed (backend routes/collector/token unit, gateway MockTransport, ASGI-интеграция gateway→backend, isolation-config, agents routes); ruff по 35 изменённым/новым Python-файлам — чисто; compileall — exit 0. DB-тесты не выполнялись: тестовая PostgreSQL в окружении не настроена.
+
+Статус: на приёмке; пуш/мерж не выполнялись. Отчёт: `_analysis/mpi_wave0_mcp_report.md`.

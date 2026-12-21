@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 import httpx
@@ -17,8 +19,23 @@ import httpx
 _OVERDUE_PATH = "/api/agent-gateway/rfis/overdue"
 _AGENT_LOG_PATH = "/api/agent-gateway/agent-log"
 _RFIS_PATH = "/api/agent-gateway/rfis"
+_TOOL_CALLS_PATH = "/api/agent-gateway/tool-calls"
 
 _DETAIL_LIMIT = 300
+
+_current_request_id: ContextVar[str | None] = ContextVar(
+    "gip_mcp_request_id", default=None
+)
+
+
+@contextmanager
+def bind_request_id(request_id: str):
+    """Пробросить request_id в заголовок X-Request-Id для корреляции."""
+    token = _current_request_id.set(request_id)
+    try:
+        yield
+    finally:
+        _current_request_id.reset(token)
 
 
 class BackendError(Exception):
@@ -40,8 +57,10 @@ class BackendClient:
         timeout: float = 10.0,
         *,
         client: httpx.AsyncClient | None = None,
+        agent_token: str | None = None,
     ) -> None:
         self._service_token = service_token
+        self._agent_token = agent_token
         self._owns_client = client is None
         if client is not None:
             self._client = client
@@ -95,15 +114,41 @@ class BackendClient:
         """`POST /api/agent-gateway/agent-log` (scope agentlog:write)."""
         return await self._request("POST", _AGENT_LOG_PATH, json=payload)
 
+    async def record_tool_call(self, payload: dict[str, Any]) -> Any:
+        """`POST /api/agent-gateway/tool-calls` — durable-журнал (audit:write).
+
+        Использует только service-токен: запись должна проходить и для
+        отклонённого/отозванного agent-токена.
+        """
+        return await self._request(
+            "POST", _TOOL_CALLS_PATH, json=payload, include_agent=False
+        )
+
     # ---------- Транспорт ----------
 
     async def _request(
         self,
         method: str,
         path: str,
+        *,
+        include_agent: bool = True,
         **kwargs: Any,
     ) -> Any:
-        headers = {"Authorization": f"Bearer {self._service_token}"}
+        headers: dict[str, str] = {}
+        if self._service_token:
+            headers["Authorization"] = f"Bearer {self._service_token}"
+        if include_agent:
+            agent_token = self._agent_token
+            if agent_token is None:
+                from gip_mcp_gateway.auth import current_agent
+
+                context = current_agent()
+                agent_token = context.raw_token if context is not None else None
+            if agent_token:
+                headers["X-Agent-Token"] = agent_token
+        request_id = _current_request_id.get()
+        if request_id:
+            headers["X-Request-Id"] = request_id
         try:
             response = await self._client.request(
                 method, path, headers=headers, **kwargs

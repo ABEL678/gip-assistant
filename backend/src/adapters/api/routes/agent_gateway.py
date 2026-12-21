@@ -1,17 +1,20 @@
-"""Сервисная поверхность gateway→backend (шаг 4.3).
+"""Сервисная поверхность gateway→backend (G-B03/G-B04).
 
-Отдельный, явно защищённый набор эндпоинтов `/api/agent-gateway/*` для
-MCP-шлюза `gip-mcp-gateway`. Пользовательские JWT здесь не действуют:
-аутентификация — сервисный токен (`GATEWAY_TOKEN_SECRET`, JWT HS256) и
-проверка scope (`require_gateway_scope`).
+Каждый data-роут требует одновременно:
+- валидный service-токен gateway→backend (`Authorization`, scope `gateway:proxy`);
+- валидный agent-токен проектно-привязанного субъекта (`X-Agent-Token`):
+  подпись/issuer/audience/срок/jti/отзыв/статус субъекта, профиль `agent_rfi`,
+  scope, `project_id` = привязанному проекту, членство и полномочия владельца.
 
-Роуты только проксируют в существующие сервисы (`RfiService`,
-`RfiAgentService`, `AgentLogService`): SQL и бизнес-логики здесь нет.
+Проверки выполняет `GatewayAccessGuard.authorize` до вызова бизнес-сервиса.
+`POST /tool-calls` — доверенный collector durable-журнала (только service-токен
+со scope `audit:write`); сырых аргументов Tool он не принимает.
 
-GET  /api/agent-gateway/rfis/overdue  — scope rfi:read       — просрочка (проекция)
-GET  /api/agent-gateway/agent-log     — scope agentlog:read  — журнал AgentLog
-POST /api/agent-gateway/rfis          — scope rfi:write      — создать RFI
-POST /api/agent-gateway/agent-log     — scope agentlog:write — уведомление в AgentLog
+GET  /api/agent-gateway/rfis/overdue  — rfi:read       — просрочка (проекция)
+GET  /api/agent-gateway/agent-log     — agentlog:read  — журнал AgentLog проекта
+POST /api/agent-gateway/rfis          — rfi:write      — создать RFI в своём проекте
+POST /api/agent-gateway/agent-log     — agentlog:write — уведомление в AgentLog проекта
+POST /api/agent-gateway/tool-calls    — audit:write    — запись tool_call_logs
 """
 
 from typing import Annotated
@@ -24,17 +27,25 @@ from backend.src.adapters.api.dependencies import (
     AgentLogServiceDep,
     RfiAgentServiceDep,
     RfiServiceDep,
-    require_gateway_scope,
+)
+from backend.src.adapters.api.gateway_auth import (
+    GatewayAccessGuardDep,
+    ToolCallLogRepoDep,
+    require_gateway_service_scope,
 )
 from backend.src.application.dto.agent import (
     AgentLogRead,
     GatewayNotificationCreate,
     GatewayRfiCreate,
     RfiOverdueRead,
+    ToolCallLogCreate,
+    ToolCallLogRead,
 )
 from backend.src.application.dto.rfi import RfiRead
+from backend.src.domain.entities.tool_call_log import ToolCallLog
 from backend.src.domain.services.agent_log_service import AgentLogService
 from backend.src.domain.value_objects.enums import RfiState
+from backend.src.domain.value_objects.permissions import Operation
 
 router = APIRouter(prefix="/api/agent-gateway", tags=["agent-gateway"])
 
@@ -42,13 +53,18 @@ router = APIRouter(prefix="/api/agent-gateway", tags=["agent-gateway"])
 @router.get(
     "/rfis/overdue",
     response_model=list[RfiOverdueRead],
-    dependencies=[Depends(require_gateway_scope("rfi:read"))],
-    summary="Просроченные RFI проекта (для агента)",
+    summary="Просроченные RFI привязанного проекта (для агента)",
 )
 async def list_overdue_rfis(
     project_id: Annotated[UUID, Query(description="Проект-периметр агента")],
+    guard: GatewayAccessGuardDep,
     service: RfiAgentServiceDep,
 ) -> list[RfiOverdueRead]:
+    await guard.authorize(
+        project_id=project_id,
+        scope="rfi:read",
+        operation=Operation.READ,
+    )
     try:
         rfis = await service.list_overdue(project_id)
     except ValueError as err:
@@ -64,16 +80,21 @@ async def list_overdue_rfis(
 @router.get(
     "/agent-log",
     response_model=list[AgentLogRead],
-    dependencies=[Depends(require_gateway_scope("agentlog:read"))],
-    summary="Журнал AgentLog (для агента)",
+    summary="Журнал AgentLog привязанного проекта (для агента)",
 )
 async def list_agent_log(
+    guard: GatewayAccessGuardDep,
     service: RfiAgentServiceDep,
     project_id: Annotated[
-        UUID | None, Query(description="Проект (по умолчанию — все)")
+        UUID | None, Query(description="Обязателен: проект-периметр агента")
     ] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[AgentLogRead]:
+    await guard.authorize(
+        project_id=project_id,
+        scope="agentlog:read",
+        operation=Operation.READ,
+    )
     entries = await service.list_log(project_id=project_id, limit=limit)
     return [
         AgentLogRead.model_validate(entry, from_attributes=True)
@@ -85,13 +106,18 @@ async def list_agent_log(
     "/rfis",
     response_model=RfiRead,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_gateway_scope("rfi:write"))],
-    summary="Создать RFI (единственная бизнес-мутация агента)",
+    summary="Создать RFI (единственная бизнес-мутация агента, только свой проект)",
 )
 async def create_rfi(
     payload: GatewayRfiCreate,
+    guard: GatewayAccessGuardDep,
     service: RfiServiceDep,
 ) -> RfiRead:
+    await guard.authorize(
+        project_id=payload.project_id,
+        scope="rfi:write",
+        operation=Operation.CREATE,
+    )
     try:
         task = await service.create(
             project_id=payload.project_id,
@@ -119,13 +145,18 @@ async def create_rfi(
     "/agent-log",
     response_model=AgentLogRead,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_gateway_scope("agentlog:write"))],
-    summary="Уведомление агента в AgentLog (tool send_notification)",
+    summary="Уведомление агента в AgentLog своего проекта (tool send_notification)",
 )
 async def write_agent_log(
     payload: GatewayNotificationCreate,
+    guard: GatewayAccessGuardDep,
     service: AgentLogServiceDep,
 ) -> AgentLogRead:
+    await guard.authorize(
+        project_id=payload.project_id,
+        scope="agentlog:write",
+        operation=Operation.CREATE,
+    )
     evidence = {"message": payload.message} if payload.message else None
     try:
         entry = await service.record(
@@ -140,3 +171,44 @@ async def write_agent_log(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)
         ) from err
     return AgentLogRead.model_validate(entry, from_attributes=True)
+
+
+@router.post(
+    "/tool-calls",
+    response_model=ToolCallLogRead,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_gateway_service_scope("audit:write"))],
+    summary="Доверенный приём durable-журнала вызовов Tool (без ПД/секретов)",
+)
+async def collect_tool_call(
+    payload: ToolCallLogCreate,
+    repo: ToolCallLogRepoDep,
+) -> ToolCallLogRead:
+    summary = None
+    if payload.argument_summary is not None:
+        summary = {
+            key: item.model_dump(exclude_none=True)
+            for key, item in payload.argument_summary.items()
+        }
+    entry = ToolCallLog(
+        request_id=payload.request_id,
+        correlation_id=payload.correlation_id,
+        subject_id=payload.subject_id,
+        subject_name=payload.subject_name,
+        token_jti=payload.token_jti,
+        project_id=payload.project_id,
+        profile=payload.profile,
+        tool=payload.tool,
+        scopes=list(payload.scopes),
+        required_scope=payload.required_scope,
+        decision=payload.decision,
+        status=payload.status,
+        duration_ms=payload.duration_ms,
+        argument_bytes=payload.argument_bytes,
+        argument_hash=payload.argument_hash,
+        argument_summary=summary,
+        error_code=payload.error_code,
+        reason=payload.reason,
+    )
+    saved = await repo.add(entry)
+    return ToolCallLogRead.model_validate(saved, from_attributes=True)

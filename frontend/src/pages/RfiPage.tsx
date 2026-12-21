@@ -489,6 +489,7 @@ export function RfiPage() {
             decisionLabels={decisionLabels}
             goalLabels={goalLabels}
             canWrite={allowWrite}
+            canEscalate={canDecide}
             onCreateFromProposal={(proposal) => {
               void handleCreateFromProposal(proposal)
             }}

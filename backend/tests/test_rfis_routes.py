@@ -46,6 +46,7 @@ from backend.src.domain.value_objects.enums import (
     GoalState,
     RfiState,
     TaskStatus,
+    UserRole,
     VerificationStatus,
 )
 from backend.tests.auth_test_utils import (
@@ -215,6 +216,7 @@ class TestRfisRoutes:
         service.update = AsyncMock()
         service.delete = AsyncMock()
         service.escalate = AsyncMock()
+        service.escalate_manual = AsyncMock()
         return service
 
     @pytest.fixture
@@ -614,20 +616,45 @@ class TestRfisRoutes:
             id=task_id,
             rfi_state=RfiState.ESCALATED,
         )
-        mock_rfi_service.escalate.return_value = escalated
+        mock_rfi_service.escalate_manual.return_value = escalated
 
         response = await client.post(f"/api/rfis/{task_id}/escalate")
 
         assert response.status_code == 200
         data = response.json()
         assert data["rfi_state"] == "escalated"
+        mock_rfi_service.escalate_manual.assert_awaited_once()
+        assert mock_rfi_service.escalate_manual.call_args.args[0] == task_id
+        assert mock_rfi_service.escalate_manual.call_args.kwargs["reason"] is None
+        mock_rfi_service.escalate.assert_not_awaited()
+
+    async def test_escalate_rfi_with_reason_passed(
+        self, client, mock_rfi_service
+    ):
+        """POST /rfis/{id}/escalate: необязательная причина доходит до сервиса."""
+        task_id = uuid4()
+        mock_rfi_service.escalate_manual.return_value = _make_task(
+            id=task_id, rfi_state=RfiState.ESCALATED
+        )
+
+        response = await client.post(
+            f"/api/rfis/{task_id}/escalate",
+            json={"reason": "Просрочка по КР"},
+        )
+
+        assert response.status_code == 200
+        kwargs = mock_rfi_service.escalate_manual.call_args.kwargs
+        assert kwargs["reason"] == "Просрочка по КР"
+        assert kwargs["actor"].role.value == "ADMIN"
 
     # --- #12 POST /rfis/{id}/escalate — 400 ---
 
     async def test_escalate_rfi_not_found(self, client, mock_rfi_service):
         """POST /rfis/{id}/escalate — 400, RFI не найден."""
         task_id = uuid4()
-        mock_rfi_service.escalate.side_effect = ValueError(f"RFI {task_id} не найден")
+        mock_rfi_service.escalate_manual.side_effect = ValueError(
+            f"RFI {task_id} не найден"
+        )
 
         response = await client.post(f"/api/rfis/{task_id}/escalate")
 
@@ -757,6 +784,7 @@ async def test_foreign_rfi_resources_404():
         update=AsyncMock(return_value=guard.task),
         delete=AsyncMock(return_value=None),
         escalate=AsyncMock(return_value=guard.task),
+        escalate_manual=AsyncMock(return_value=guard.task),
     )
     app = _app(
         service,
@@ -801,6 +829,7 @@ async def test_member_rfi_resources_200():
         update=AsyncMock(return_value=guard.task),
         delete=AsyncMock(return_value=None),
         escalate=AsyncMock(return_value=guard.task),
+        escalate_manual=AsyncMock(return_value=guard.task),
     )
     app = _app(
         service,
@@ -1055,3 +1084,137 @@ class TestRfiProposalNoData:
 
         assert response.status_code == 200
         assert response.json() == []
+
+
+# ============================================================
+# MINOR-1: ручная эскалация — только ГИП/ADMIN, с журналом
+# ============================================================
+
+
+class _ManualLogRepo:
+    """In-memory AgentLog: только save (его зовёт ручная эскалация)."""
+
+    def __init__(self) -> None:
+        self.saved: list = []
+
+    async def save(self, entry):
+        self.saved.append(entry)
+        return entry
+
+
+def _manual_escalate_harness():
+    """Живой роутер + реальный RfiService поверх фейковых репозиториев."""
+    from backend.src.domain.entities.decision_journal import (
+        ACTION_MANUAL_ESCALATION,
+    )
+    from backend.src.domain.services.rfi_service import RfiService
+    from backend.tests.test_rfi_agent_service import FakeJournalRepository
+
+    guard = _GuardRepos()
+    task = guard.task
+    task_repo = AsyncMock()
+    task_repo.get_by_id = AsyncMock(return_value=task)
+    task_repo.save = AsyncMock(side_effect=lambda t: t)
+    journal = FakeJournalRepository()
+    log_repo = _ManualLogRepo()
+    service = RfiService(
+        task_repo=task_repo,
+        project_repo=AsyncMock(),
+        decision_repo=AsyncMock(),
+        goal_repo=AsyncMock(),
+        rfi_repo=AsyncMock(),
+        journal_repo=journal,
+        log_repo=log_repo,
+    )
+    return guard, task, service, journal, log_repo, ACTION_MANUAL_ESCALATION
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", [UserRole.GROUP_LEAD, UserRole.ORG_HEAD])
+async def test_escalate_rfi_forbidden_for_non_decider_route(role):
+    """GROUP_LEAD/ORG_HEAD: 403 до сервиса; RFI не изменён, журнала нет."""
+    guard, task, service, journal, log_repo, _action = (
+        _manual_escalate_harness()
+    )
+    actor = make_actor(role)
+    app = _app(
+        service,
+        AsyncMock(),
+        actor=actor,
+        member_scope=guard.project_id,
+        guard=guard,
+    )
+
+    async with _client(app) as client:
+        response = await client.post(
+            f"/api/rfis/{task.id}/escalate",
+            json={"reason": "хочу"},
+        )
+
+    assert response.status_code == 403, response.text
+    assert task.rfi_state == RfiState.OPEN
+    assert journal.entries == []
+    assert log_repo.saved == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", [UserRole.GIP, UserRole.ADMIN])
+async def test_escalate_rfi_allowed_for_decider_and_writes_journal(role):
+    """ГИП/ADMIN: 200, rfi_state=escalated, запись в decision_journal + AgentLog."""
+    guard, task, service, journal, log_repo, action = (
+        _manual_escalate_harness()
+    )
+    actor = make_actor(role)
+    app = _app(
+        service,
+        AsyncMock(),
+        actor=actor,
+        member_scope=guard.project_id,
+        guard=guard,
+    )
+
+    async with _client(app) as client:
+        response = await client.post(
+            f"/api/rfis/{task.id}/escalate",
+            json={"reason": "Просрочка по КР"},
+        )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["rfi_state"] == "escalated"
+    assert task.rfi_state == RfiState.ESCALATED
+    assert len(journal.entries) == 1
+    entry = journal.entries[0]
+    assert entry.action == action
+    assert entry.entity_id == task.id
+    assert entry.actor_user_id == actor.id
+    assert entry.actor_role == role.value
+    assert entry.reason == "Просрочка по КР"
+    assert entry.from_status == "open"
+    assert entry.to_status == "escalated"
+    assert len(log_repo.saved) == 1
+    assert log_repo.saved[0].actor_user_id == actor.id
+    assert log_repo.saved[0].action == action
+
+
+@pytest.mark.asyncio
+async def test_escalate_rfi_allowed_without_reason_records_manual():
+    """Старый клиент без тела: 200, основание в журнале — «manual»."""
+    guard, task, service, journal, log_repo, action = (
+        _manual_escalate_harness()
+    )
+    actor = make_actor(UserRole.GIP)
+    app = _app(
+        service,
+        AsyncMock(),
+        actor=actor,
+        member_scope=guard.project_id,
+        guard=guard,
+    )
+
+    async with _client(app) as client:
+        response = await client.post(f"/api/rfis/{task.id}/escalate")
+
+    assert response.status_code == 200, response.text
+    assert journal.entries[0].action == action
+    assert journal.entries[0].reason == "manual"
+    assert log_repo.saved[0].evidence["reason"] == "manual"

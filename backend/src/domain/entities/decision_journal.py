@@ -19,6 +19,7 @@ ACTION_REJECT_PROPOSAL = "reject_proposal"
 ACTION_PROPOSE_ESCALATION = "propose_escalation"
 ACTION_CONFIRM_ESCALATION = "confirm_escalation"
 ACTION_REJECT_ESCALATION = "reject_escalation"
+ACTION_MANUAL_ESCALATION = "manual_escalation"
 ACTION_STATUS_TRANSITION = "status_transition"
 
 # ---------- Типы сущностей журнала ----------

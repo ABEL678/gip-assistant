@@ -38,6 +38,15 @@ class RfiUpdate(BaseModel):
     rfi_state: RfiState | None = None
 
 
+class RfiEscalateIn(BaseModel):
+    """Необязательное тело ручной эскалации RFI: основание/причина.
+
+    Старые клиенты шлют POST без тела — тогда основание в журнале «manual».
+    """
+
+    reason: str | None = Field(default=None, max_length=2000)
+
+
 class RfiRead(RfiBase):
     model_config = ConfigDict(from_attributes=True)
 

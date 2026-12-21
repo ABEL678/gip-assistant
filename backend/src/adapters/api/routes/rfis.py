@@ -16,7 +16,11 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 
-from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
+from backend.src.adapters.api.access import (
+    AUTH_GUARDED,
+    ROLE_GUARD,
+    require_gip_or_admin,
+)
 from backend.src.adapters.api.dependencies import (
     CurrentUserDep,
     GoalRepoDep,
@@ -29,6 +33,7 @@ from backend.src.application.dto.decision_journal import (
 )
 from backend.src.application.dto.rfi import (
     RfiCreate,
+    RfiEscalateIn,
     RfiProposal,
     RfiProposalApprove,
     RfiRead,
@@ -317,14 +322,27 @@ async def delete_rfi(
 @router.post(
     "/rfis/{rfi_id}/escalate",
     response_model=RfiRead,
-    summary="Эскалировать RFI",
+    summary="Эскалировать RFI вручную (ГИП/ADMIN, запись в журнал)",
 )
 async def escalate_rfi(
     rfi_id: UUID,
     service: RfiServiceDep,
+    current_user: CurrentUserDep,
+    payload: RfiEscalateIn | None = None,
 ) -> RfiRead:
+    # Ручное действие человека (не агент): только ГИП/ADMIN, как решение по
+    # RFI; более широкий круг ролей матрицы (GROUP_LEAD/ORG_HEAD) — 403.
+    require_gip_or_admin(current_user)
     try:
-        task = await service.escalate(rfi_id)
+        task = await service.escalate_manual(
+            rfi_id,
+            actor=current_user,
+            reason=payload.reason if payload is not None else None,
+        )
+    except PermissionError as err:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(err)
+        ) from err
     except ValueError as err:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)

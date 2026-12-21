@@ -8,21 +8,34 @@ import logging
 from datetime import datetime
 from uuid import UUID
 
+from backend.src.domain.entities.agent_log import AgentLogEntry
+from backend.src.domain.entities.decision_journal import (
+    ACTION_MANUAL_ESCALATION,
+    ENTITY_RFI,
+    DecisionJournalEntry,
+)
 from backend.src.domain.entities.task import Task
+from backend.src.domain.entities.user import User
+from backend.src.domain.ports.decision_journal import DecisionJournalRepository
 from backend.src.domain.ports.repositories import (
+    AgentLogRepository,
     DecisionRepository,
     GoalRepository,
     ProjectRepository,
     RfiRepository,
     TaskRepository,
 )
-from backend.src.domain.value_objects.enums import RfiState, TaskStatus
+from backend.src.domain.services.proposal_review import normalize_reason
+from backend.src.domain.value_objects.enums import RfiState, TaskStatus, UserRole
 
 logger = logging.getLogger(__name__)
 
 
 class RfiService:
     """Сервис работы с RFI."""
+
+    #: Значение agent_name в AgentLog для ручной (человеческой) эскалации.
+    MANUAL_ACTOR_AGENT_NAME = "manual"
 
     def __init__(
         self,
@@ -31,12 +44,16 @@ class RfiService:
         decision_repo: DecisionRepository,
         goal_repo: GoalRepository,
         rfi_repo: RfiRepository,
+        journal_repo: DecisionJournalRepository | None = None,
+        log_repo: AgentLogRepository | None = None,
     ) -> None:
         self._task_repo = task_repo
         self._project_repo = project_repo
         self._decision_repo = decision_repo
         self._goal_repo = goal_repo
         self._rfi_repo = rfi_repo
+        self._journal_repo = journal_repo
+        self._log_repo = log_repo
 
     async def create(
         self,
@@ -221,3 +238,87 @@ class RfiService:
             raise ValueError(f"RFI {task_id} не найден")
         task.rfi_state = RfiState.ESCALATED
         return await self._task_repo.save(task)
+
+    @staticmethod
+    def require_decider(actor: User) -> None:
+        """Ручная эскалация — только ГИП или ADMIN (как решение по RFI)."""
+        if not (actor.is_administrator() or actor.role == UserRole.GIP):
+            raise PermissionError(
+                "ручная эскалация RFI доступна только ГИПу или администратору"
+            )
+
+    async def escalate_manual(
+        self,
+        task_id: UUID,
+        *,
+        actor: User,
+        reason: str | None = None,
+    ) -> Task:
+        """Ручная эскалация RFI человеком (MINOR-1): ГИП/ADMIN + журнал.
+
+        В отличие от ``escalate`` (внутренняя мутация для подтверждённого
+        предложения агента), ручное действие человека:
+        - доступно только ГИП или ADMIN (`PermissionError` иначе);
+        - пишется в единый журнал решений (`decision_journal`,
+          action=`manual_escalation`) с актором, ролью, временем, причиной
+          (пустая/отсутствующая → «manual») и результатом (previous_state →
+          escalated);
+        - дублируется в `AgentLog` (actor_user_id, evidence с основанием и
+          результатом).
+        """
+        self.require_decider(actor)
+        task = await self._task_repo.get_by_id(task_id)
+        if task is None or not task.is_rfi:
+            raise ValueError(f"RFI {task_id} не найден")
+        previous_state = _state_value(task.rfi_state)
+        task.rfi_state = RfiState.ESCALATED
+        saved = await self._task_repo.save(task)
+        new_state = _state_value(saved.rfi_state)
+        journal_reason = normalize_reason(reason) or "manual"
+        evidence = {
+            "manual": True,
+            "previous_state": previous_state,
+            "new_state": new_state,
+            "reason": journal_reason,
+            "result": "success",
+        }
+        if self._journal_repo is not None:
+            await self._journal_repo.save(
+                DecisionJournalEntry(
+                    project_id=saved.project_id,
+                    action=ACTION_MANUAL_ESCALATION,
+                    entity_type=ENTITY_RFI,
+                    entity_id=saved.id,
+                    actor_user_id=actor.id,
+                    actor_role=actor.role.value,
+                    reason=journal_reason,
+                    from_status=previous_state,
+                    to_status=new_state,
+                    details={
+                        "manual": True,
+                        "result": "success",
+                        "reason": journal_reason,
+                    },
+                )
+            )
+        if self._log_repo is not None:
+            await self._log_repo.save(
+                AgentLogEntry(
+                    action=ACTION_MANUAL_ESCALATION,
+                    agent_name=self.MANUAL_ACTOR_AGENT_NAME,
+                    actor_user_id=actor.id,
+                    project_id=saved.project_id,
+                    entity_type="rfi",
+                    entity_id=saved.id,
+                    result="success",
+                    evidence=evidence,
+                )
+            )
+        return saved
+
+
+def _state_value(state: RfiState | str | None) -> str | None:
+    """Строковое значение состояния RFI (None остаётся None)."""
+    if state is None:
+        return None
+    return state.value if isinstance(state, RfiState) else str(state)

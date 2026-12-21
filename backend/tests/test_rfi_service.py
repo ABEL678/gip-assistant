@@ -6,8 +6,15 @@ from uuid import uuid4
 
 import pytest
 
+from backend.src.domain.entities.decision_journal import (
+    ACTION_MANUAL_ESCALATION,
+    ENTITY_RFI,
+)
+from backend.src.domain.entities.task import Task
+from backend.src.domain.entities.user import User
 from backend.src.domain.services.rfi_service import RfiService
-from backend.src.domain.value_objects.enums import RfiState, TaskStatus
+from backend.src.domain.value_objects.enums import RfiState, TaskStatus, UserRole
+from backend.tests.test_rfi_agent_service import FakeJournalRepository
 
 
 def _make_project_repo(project_id):
@@ -325,3 +332,137 @@ async def test_delete_non_rfi_raises():
     )
     with pytest.raises(ValueError, match="не найден"):
         await service.delete(uuid4())
+
+
+# ---------- MINOR-1: ручная эскалация (ГИП/ADMIN + журнал) ----------
+
+
+class _FakeAgentLogRepo:
+    """In-memory AgentLog: только save (его зовёт ручная эскалация)."""
+
+    def __init__(self) -> None:
+        self.saved: list = []
+
+    async def save(self, entry):
+        self.saved.append(entry)
+        return entry
+
+
+def _manual_escalate_service():
+    project_id = uuid4()
+    task = Task(
+        id=uuid4(),
+        project_id=project_id,
+        title="Просроченный RFI",
+        is_rfi=True,
+        rfi_state=RfiState.OPEN,
+    )
+    task_repo = AsyncMock()
+    task_repo.get_by_id.return_value = task
+    task_repo.save.side_effect = lambda t: t
+    journal = FakeJournalRepository()
+    log_repo = _FakeAgentLogRepo()
+    service = RfiService(
+        task_repo=task_repo,
+        project_repo=AsyncMock(),
+        decision_repo=AsyncMock(),
+        goal_repo=AsyncMock(),
+        rfi_repo=AsyncMock(),
+        journal_repo=journal,
+        log_repo=log_repo,
+    )
+    return service, task, task_repo, journal, log_repo
+
+
+@pytest.mark.asyncio
+async def test_escalate_manual_gip_sets_state_and_writes_journal():
+    """ГИП: ручная эскалация применяется и пишется в decision_journal + AgentLog."""
+    service, task, task_repo, journal, log_repo = _manual_escalate_service()
+    actor = User(name="ГИП", role=UserRole.GIP)
+
+    result = await service.escalate_manual(
+        task.id, actor=actor, reason="  Просрочка по КР  "
+    )
+
+    assert result.rfi_state == RfiState.ESCALATED
+    task_repo.save.assert_awaited_once()
+    assert len(journal.entries) == 1
+    entry = journal.entries[0]
+    assert entry.action == ACTION_MANUAL_ESCALATION == "manual_escalation"
+    assert entry.entity_type == ENTITY_RFI
+    assert entry.entity_id == task.id
+    assert entry.project_id == task.project_id
+    assert entry.actor_user_id == actor.id
+    assert entry.actor_role == UserRole.GIP.value
+    assert entry.reason == "Просрочка по КР"
+    assert entry.from_status == "open"
+    assert entry.to_status == "escalated"
+    assert entry.created_at is not None
+    assert entry.details == {
+        "manual": True,
+        "result": "success",
+        "reason": "Просрочка по КР",
+    }
+    assert entry.proposal_id is None
+    assert len(log_repo.saved) == 1
+    log_entry = log_repo.saved[0]
+    assert log_entry.action == "manual_escalation"
+    assert log_entry.actor_user_id == actor.id
+    assert log_entry.project_id == task.project_id
+    assert log_entry.entity_type == "rfi"
+    assert log_entry.entity_id == task.id
+    assert log_entry.result == "success"
+    assert log_entry.evidence == {
+        "manual": True,
+        "previous_state": "open",
+        "new_state": "escalated",
+        "reason": "Просрочка по КР",
+        "result": "success",
+    }
+
+
+@pytest.mark.asyncio
+async def test_escalate_manual_admin_without_reason_records_manual():
+    """ADMIN без причины: основание «manual», актор — администратор."""
+    service, task, _task_repo, journal, log_repo = _manual_escalate_service()
+    actor = User(name="Админ", role=UserRole.ADMIN, is_admin=False)
+
+    await service.escalate_manual(task.id, actor=actor, reason="   ")
+
+    assert task.rfi_state == RfiState.ESCALATED
+    assert journal.entries[0].reason == "manual"
+    assert journal.entries[0].actor_role == UserRole.ADMIN.value
+    assert journal.entries[0].actor_user_id == actor.id
+    assert log_repo.saved[0].evidence["reason"] == "manual"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "role", [UserRole.GROUP_LEAD, UserRole.ORG_HEAD, UserRole.OBSERVER]
+)
+async def test_escalate_manual_non_decider_denied_without_audit(role):
+    """GROUP_LEAD/ORG_HEAD/OBSERVER: PermissionError, RFI не меняется, журнала нет."""
+    service, task, task_repo, journal, log_repo = _manual_escalate_service()
+    actor = User(name="Не ГИП", role=role)
+
+    with pytest.raises(PermissionError):
+        await service.escalate_manual(task.id, actor=actor, reason="хочу")
+
+    assert task.rfi_state == RfiState.OPEN
+    task_repo.save.assert_not_awaited()
+    assert journal.entries == []
+    assert log_repo.saved == []
+
+
+@pytest.mark.asyncio
+async def test_escalate_manual_unknown_rfi_value_error_without_audit():
+    """Неизвестный RFI → ValueError (400 на границе API), журнал не пишется."""
+    service, _task, _task_repo, journal, log_repo = _manual_escalate_service()
+    service._task_repo.get_by_id.return_value = None
+    actor = User(name="ГИП", role=UserRole.GIP)
+
+    with pytest.raises(ValueError, match="не найден"):
+        await service.escalate_manual(uuid4(), actor=actor)
+
+    assert journal.entries == []
+    assert log_repo.saved == []

@@ -890,6 +890,8 @@ def get_rfi_service(
     project_repo: ProjectRepoDep,
     decision_repo: DecisionRepoDep,
     goal_repo: GoalRepoDep,
+    journal_repo: DecisionJournalRepoDep,
+    log_repo: AgentLogRepoDep,
 ) -> RfiService:
     return RfiService(
         task_repo=task_repo,
@@ -897,6 +899,8 @@ def get_rfi_service(
         decision_repo=decision_repo,
         goal_repo=goal_repo,
         rfi_repo=rfi_repo,
+        journal_repo=journal_repo,
+        log_repo=log_repo,
     )
 
 

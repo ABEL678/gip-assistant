@@ -35,6 +35,11 @@ interface RfiProposalListProps {
   onEdit: (proposal: RfiProposal) => void
   /** Ролевой гейт: OBSERVER не видит утверждения/эскалации/правки/отклонения. */
   canWrite?: boolean
+  /**
+   * Ручная эскалация RFI (MINOR-1): только ГИП/ADMIN (как confirm решения по
+   * предложению). GROUP_LEAD/ORG_HEAD кнопку не видят — сервер ответит 403.
+   */
+  canEscalate?: boolean
   /** Идёт утверждение/эскалация — блокируем повторные действия. */
   approving: boolean
   /** Идёт отклонение предложения — блокируем повторные действия. */
@@ -54,6 +59,7 @@ export function RfiProposalList({
   onReject,
   onEdit,
   canWrite = true,
+  canEscalate = false,
   approving,
   rejecting = false,
   refreshing = false,
@@ -221,7 +227,7 @@ export function RfiProposalList({
                             <Check aria-hidden="true" />
                             {approving ? "Утверждаю…" : "Утвердить"}
                           </Button>
-                        ) : (
+                        ) : canEscalate ? (
                           <Button
                             size="sm"
                             onClick={() => onEscalate(proposal)}
@@ -230,7 +236,7 @@ export function RfiProposalList({
                             <ArrowUp aria-hidden="true" />
                             {approving ? "Эскалирую…" : "Эскалировать"}
                           </Button>
-                        )}
+                        ) : null}
                         <Button
                           variant="outline"
                           size="sm"

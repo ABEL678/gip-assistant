@@ -106,6 +106,7 @@ def _app(user, *, project, rfi, membership=None):
     service.update.return_value = rfi
     service.delete.return_value = None
     service.escalate.return_value = rfi
+    service.escalate_manual.return_value = rfi
     app.dependency_overrides[deps.get_rfi_service] = lambda: service
     return app
 

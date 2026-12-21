@@ -496,4 +496,3 @@ async def test_agent_proposal_routes_require_token():
         for method, url, payload in requests:
             response = await client.request(method, url, json=payload)
             assert response.status_code == 401, (method, url, response.text)
-

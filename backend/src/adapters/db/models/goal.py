@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     Date,
@@ -17,6 +18,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.src.adapters.db.base import Base, TimestampMixin
 from backend.src.domain.value_objects.enums import GoalState, VerificationStatus
+
+if TYPE_CHECKING:
+    from backend.src.adapters.db.models.goal_premise import GoalPremiseModel
 
 
 class GoalModel(Base, TimestampMixin):

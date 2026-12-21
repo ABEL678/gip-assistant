@@ -224,6 +224,10 @@ def _make_goal(
     goal.created_by = created_by
     goal.created_at = created_at or datetime.now(UTC)
     goal.updated_at = updated_at or datetime.now(UTC)
+    # След «утверждено из предложения» (G-B06): у обычной цели пуст.
+    goal.source_proposal_id = None
+    goal.proposal_approved_by = None
+    goal.proposal_approved_at = None
     return goal
 
 
@@ -287,6 +291,11 @@ def _make_goal_proposal(
     proposal.priority = priority
     proposal.premise_ids = premise_ids or []
     proposal.verification_status = VerificationStatus.REQUIRES_CHECK
+    # Статус ревью предложения (G-B06).
+    proposal.status = "active"
+    proposal.rejected_by = None
+    proposal.rejected_at = None
+    proposal.rejection_reason = None
     return proposal
 
 

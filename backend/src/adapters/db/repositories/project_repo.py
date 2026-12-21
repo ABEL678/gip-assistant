@@ -213,7 +213,11 @@ class SqlAlchemyProjectRepository(ProjectRepository):
             contract_number=model.contract_number,
             owner_user_id=model.owner_user_id,
             organization_id=model.organization_id,
-            data_security_level=DataSecurityLevel(model.data_security_level),
+            data_security_level=(
+                DataSecurityLevel(model.data_security_level)
+                if model.data_security_level is not None
+                else None
+            ),
             created_at=model.created_at,
             updated_at=model.updated_at,
         )
@@ -246,5 +250,9 @@ class SqlAlchemyProjectRepository(ProjectRepository):
             contract_number=domain.contract_number,
             owner_user_id=domain.owner_user_id,
             organization_id=domain.organization_id,
-            data_security_level=domain.data_security_level.value,
+            data_security_level=(
+                domain.data_security_level.value
+                if domain.data_security_level is not None
+                else None
+            ),
         )

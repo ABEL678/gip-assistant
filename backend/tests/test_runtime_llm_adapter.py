@@ -15,7 +15,14 @@ from backend.src.adapters.llm.runtime import RuntimeLLMAdapter
 from backend.src.domain.entities.llm_settings import LLMSettings
 from backend.src.domain.entities.project import Project
 from backend.src.domain.ports.llm_provider import LLMProviderError, LLMProviderPort
-from backend.src.domain.value_objects.enums import DataSecurityLevel, LLMProvider
+from backend.src.domain.services.llm_data_security_policy import (
+    LLMPolicyDeniedError,
+)
+from backend.src.domain.value_objects.enums import (
+    DataSecurityLevel,
+    LLMProvider,
+    LLMProviderPlacement,
+)
 
 
 class FakeAdapter(LLMProviderPort):
@@ -59,18 +66,22 @@ def _settings(
     model_name: str = "test-model",
     params: dict | None = None,
     settings_id=None,
+    placement=None,
 ) -> LLMSettings:
     return LLMSettings(
         provider=provider,
         model_name=model_name,
         base_url=base_url,
         params=params or {},
+        placement=placement,
         id=settings_id or uuid4(),
         updated_at=datetime.now(UTC),
     )
 
 
-def _project(level: DataSecurityLevel = DataSecurityLevel.GREEN) -> Project:
+def _project(
+    level: DataSecurityLevel | None = DataSecurityLevel.GREEN,
+) -> Project:
     return Project(name="Test", code="TEST-001", data_security_level=level)
 
 
@@ -82,6 +93,8 @@ def _runtime(
     key_loader=None,
     factory=None,
     clock=None,
+    external_hosts: frozenset[str] = frozenset(),
+    local_hosts: frozenset[str] = frozenset(),
 ):
     load_settings = settings_loader or AsyncMock(return_value=settings)
     load_key = key_loader or AsyncMock(return_value="secret-key")
@@ -93,26 +106,33 @@ def _runtime(
         ttl_seconds=60.0,
         clock=clock or (lambda: 0.0),
         adapter_factory=factory,
+        external_allowed_hosts=external_hosts,
+        local_allowed_hosts=local_hosts,
     )
     return runtime, load_settings, load_key, load_project
 
 
 @pytest.mark.asyncio
 async def test_red_cloud_blocked_before_key_and_factory():
+    factory = AsyncMock()
     runtime, _, key_loader, _ = _runtime(
-        settings=_settings(LLMProvider.OPENAI_COMPATIBLE, base_url="https://x"),
+        settings=_settings(
+            LLMProvider.OPENAI_COMPATIBLE, base_url="https://api.allowed.ru/v1"
+        ),
         project=_project(DataSecurityLevel.RED),
-        factory=AsyncMock(),
+        factory=factory,
+        external_hosts=frozenset({"api.allowed.ru"}),
     )
 
     with pytest.raises(ValueError, match="красной зоне"):
         await runtime.generate("prompt", project_id=uuid4())
 
     key_loader.assert_not_awaited()
+    factory.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_red_qwen_allowed():
+async def test_red_local_qwen_allowed():
     fake = FakeAdapter()
     runtime, _, _, _ = _runtime(
         settings=_settings(LLMProvider.QWEN),
@@ -124,11 +144,86 @@ async def test_red_qwen_allowed():
 
 
 @pytest.mark.asyncio
-async def test_green_cloud_allowed():
+async def test_red_qwen_external_denied_before_key_and_factory():
+    """red + qwen с внешним URL → отказ до ключа/адаптера (даже из allowlist)."""
+    factory = AsyncMock()
+    runtime, _, key_loader, _ = _runtime(
+        settings=_settings(
+            LLMProvider.QWEN, base_url="https://qwen.allowed.ru/v1"
+        ),
+        project=_project(DataSecurityLevel.RED),
+        factory=factory,
+        external_hosts=frozenset({"qwen.allowed.ru"}),
+    )
+
+    with pytest.raises(LLMPolicyDeniedError, match="красной зоне") as excinfo:
+        await runtime.generate("prompt", project_id=uuid4())
+
+    assert excinfo.value.code == "red_external_forbidden"
+    key_loader.assert_not_awaited()
+    factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_red_openai_compatible_local_denied_before_key_and_factory():
+    factory = AsyncMock()
+    runtime, _, key_loader, _ = _runtime(
+        settings=_settings(
+            LLMProvider.OPENAI_COMPATIBLE, base_url="http://localhost:11434/v1"
+        ),
+        project=_project(DataSecurityLevel.RED),
+        factory=factory,
+    )
+
+    with pytest.raises(LLMPolicyDeniedError, match="красной зоне") as excinfo:
+        await runtime.generate("prompt", project_id=uuid4())
+
+    assert excinfo.value.code == "red_provider_forbidden"
+    key_loader.assert_not_awaited()
+    factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_green_cloud_allowlisted_https_allowed():
     fake = FakeAdapter()
     runtime, _, _, _ = _runtime(
-        settings=_settings(LLMProvider.OPENAI_COMPATIBLE, base_url="https://x"),
+        settings=_settings(
+            LLMProvider.OPENAI_COMPATIBLE, base_url="https://api.allowed.ru/v1"
+        ),
         project=_project(DataSecurityLevel.GREEN),
+        factory=lambda _s, _k: fake,
+        external_hosts=frozenset({"api.allowed.ru"}),
+    )
+
+    assert await runtime.generate("prompt", project_id=uuid4()) == "ok"
+
+
+@pytest.mark.asyncio
+async def test_yellow_external_cloud_denied_before_key_and_factory():
+    factory = AsyncMock()
+    runtime, _, key_loader, _ = _runtime(
+        settings=_settings(
+            LLMProvider.OPENAI_COMPATIBLE, base_url="https://api.allowed.ru/v1"
+        ),
+        project=_project(DataSecurityLevel.YELLOW),
+        factory=factory,
+        external_hosts=frozenset({"api.allowed.ru"}),
+    )
+
+    with pytest.raises(LLMPolicyDeniedError, match="жёлтой зоне") as excinfo:
+        await runtime.generate("prompt", project_id=uuid4())
+
+    assert excinfo.value.code == "yellow_external_not_anonymized"
+    key_loader.assert_not_awaited()
+    factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_yellow_local_qwen_allowed():
+    fake = FakeAdapter()
+    runtime, _, _, _ = _runtime(
+        settings=_settings(LLMProvider.QWEN),
+        project=_project(DataSecurityLevel.YELLOW),
         factory=lambda _s, _k: fake,
     )
 
@@ -136,15 +231,82 @@ async def test_green_cloud_allowed():
 
 
 @pytest.mark.asyncio
-async def test_yellow_cloud_allowed():
-    fake = FakeAdapter()
-    runtime, _, _, _ = _runtime(
-        settings=_settings(LLMProvider.OPENAI_COMPATIBLE, base_url="https://x"),
-        project=_project(DataSecurityLevel.YELLOW),
-        factory=lambda _s, _k: fake,
+@pytest.mark.parametrize(
+    ("base_url", "external_hosts"),
+    [
+        ("http://api.allowed.ru/v1", frozenset({"api.allowed.ru"})),
+        ("https://evil.example.com/v1", frozenset({"api.allowed.ru"})),
+        ("https://api.allowed.ru/v1", frozenset()),
+    ],
+)
+async def test_green_external_not_allowlisted_or_http_denied(
+    base_url, external_hosts
+):
+    factory = AsyncMock()
+    runtime, _, key_loader, _ = _runtime(
+        settings=_settings(LLMProvider.OPENAI_COMPATIBLE, base_url=base_url),
+        project=_project(DataSecurityLevel.GREEN),
+        factory=factory,
+        external_hosts=external_hosts,
     )
 
-    assert await runtime.generate("prompt", project_id=uuid4()) == "ok"
+    with pytest.raises(LLMPolicyDeniedError):
+        await runtime.generate("prompt", project_id=uuid4())
+
+    key_loader.assert_not_awaited()
+    factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_unknown_or_missing_level_denied_before_key_and_factory():
+    fake = FakeAdapter()
+    for level in (None, cast(DataSecurityLevel, "green")):
+        factory = AsyncMock()
+        runtime, _, key_loader, _ = _runtime(
+            settings=_settings(LLMProvider.QWEN),
+            project=_project(level),
+            factory=factory,
+        )
+
+        with pytest.raises(LLMPolicyDeniedError) as excinfo:
+            await runtime.generate("prompt", project_id=uuid4())
+
+        assert excinfo.value.code == "unknown_classification"
+        key_loader.assert_not_awaited()
+        factory.assert_not_called()
+    assert fake.calls == []
+
+
+@pytest.mark.asyncio
+async def test_unknown_provider_and_unknown_placement_denied():
+    factory = AsyncMock()
+    runtime, _, key_loader, _ = _runtime(
+        settings=_settings(
+            cast(LLMProvider, "unknown"), base_url="http://localhost:8000/v1"
+        ),
+        project=_project(DataSecurityLevel.GREEN),
+        factory=factory,
+    )
+    with pytest.raises(LLMPolicyDeniedError) as excinfo:
+        await runtime.generate("prompt", project_id=uuid4())
+    assert excinfo.value.code == "unknown_provider"
+    key_loader.assert_not_awaited()
+    factory.assert_not_called()
+
+    runtime, _, key_loader, _ = _runtime(
+        settings=_settings(
+            LLMProvider.QWEN,
+            base_url="http://localhost:8000/v1",
+            placement=cast(LLMProviderPlacement, "cloud"),
+        ),
+        project=_project(DataSecurityLevel.GREEN),
+        factory=factory,
+    )
+    with pytest.raises(LLMPolicyDeniedError) as excinfo:
+        await runtime.generate("prompt", project_id=uuid4())
+    assert excinfo.value.code == "unknown_placement"
+    key_loader.assert_not_awaited()
+    factory.assert_not_called()
 
 
 @pytest.mark.asyncio

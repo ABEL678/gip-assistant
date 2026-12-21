@@ -11,7 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.src.domain.value_objects.enums import LLMProvider
+from backend.src.domain.value_objects.enums import LLMProvider, LLMProviderPlacement
 
 
 class LLMSettingsCreate(BaseModel):
@@ -20,6 +20,7 @@ class LLMSettingsCreate(BaseModel):
     provider: LLMProvider
     model_name: str = Field(..., min_length=1, max_length=100)
     base_url: str | None = Field(None, max_length=500)
+    placement: LLMProviderPlacement | None = None
     params: dict[str, Any] = Field(default_factory=dict)
     api_key: str | None = Field(None, max_length=1000)
 
@@ -30,6 +31,7 @@ class LLMSettingsUpdate(BaseModel):
     provider: LLMProvider | None = None
     model_name: str | None = Field(None, min_length=1, max_length=100)
     base_url: str | None = Field(None, max_length=500)
+    placement: LLMProviderPlacement | None = None
     params: dict[str, Any] | None = None
     api_key: str | None = Field(None, max_length=1000)
 
@@ -43,6 +45,7 @@ class LLMSettingsRead(BaseModel):
     provider: LLMProvider
     model_name: str
     base_url: str | None = None
+    placement: LLMProviderPlacement | None = None
     api_key_last4: str | None = None
     params: dict[str, Any] = Field(default_factory=dict)
     is_active: bool = False

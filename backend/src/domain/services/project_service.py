@@ -113,7 +113,7 @@ class ProjectService:
         stage: StageType = StageType.PD,
         client: str | None = None,
         contract_number: str | None = None,
-        data_security_level: DataSecurityLevel = DataSecurityLevel.GREEN,
+        data_security_level: DataSecurityLevel | None = None,
         owner_user_id: UUID | None = None,
         organization_id: UUID | None = None,
     ) -> Project:
@@ -125,7 +125,8 @@ class ProjectService:
             stage: Стадия проекта (влияет на пресет разделов, R1.5).
             client: Заказчик.
             contract_number: Номер договора.
-            data_security_level: Уровень защиты данных.
+            data_security_level: Уровень защиты данных; `None` — не задан
+                (светофор LLM откажет, fail-closed).
             owner_user_id: Владелец; `None` — легаси-путь без владельца
                 (у таких проектов членства нет — это нормально, П-1 их не
                 касается).

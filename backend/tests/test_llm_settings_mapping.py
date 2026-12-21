@@ -13,7 +13,11 @@ from backend.src.adapters.db.repositories.project_repo import (
 )
 from backend.src.domain.entities.llm_settings import LLMSettings
 from backend.src.domain.entities.project import Project
-from backend.src.domain.value_objects.enums import DataSecurityLevel, LLMProvider
+from backend.src.domain.value_objects.enums import (
+    DataSecurityLevel,
+    LLMProvider,
+    LLMProviderPlacement,
+)
 
 
 def test_llm_settings_to_model_enum_value():
@@ -105,6 +109,38 @@ def test_project_data_security_level_to_domain():
     project = SqlAlchemyProjectRepository._to_domain(model)
 
     assert project.data_security_level is DataSecurityLevel.YELLOW
+
+
+def test_project_missing_data_security_level_maps_to_none():
+    """G-B01: NULL в БД → None в домене (fail-closed, не green)."""
+    model = ProjectModel(
+        id=uuid.uuid4(),
+        name="Test",
+        code="TEST-001",
+        stage="PD",
+        data_security_level=None,
+    )
+    project = SqlAlchemyProjectRepository._to_domain(model)
+
+    assert project.data_security_level is None
+    assert (
+        SqlAlchemyProjectRepository._to_model(project).data_security_level
+        is None
+    )
+
+
+def test_llm_settings_placement_roundtrip():
+    """G-B01: placement local/external сохраняется при маппинге; None остаётся None."""
+    for placement in (None, LLMProviderPlacement.LOCAL, LLMProviderPlacement.EXTERNAL):
+        original = LLMSettings(
+            provider=LLMProvider.QWEN,
+            model_name="qwen2.5",
+            placement=placement,
+        )
+        model = SqlAlchemyLLMSettingsRepository._to_model(original)
+        assert model.placement == (placement.value if placement else None)
+        restored = SqlAlchemyLLMSettingsRepository._to_domain(model)
+        assert restored.placement is placement
 
 
 def test_llm_settings_roundtrip():

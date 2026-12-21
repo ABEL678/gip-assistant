@@ -109,7 +109,10 @@ class Project:
     object_type_source: ObjectTypeSource | None = None
     client: str | None = None
     contract_number: str | None = None
-    data_security_level: DataSecurityLevel = DataSecurityLevel.GREEN
+    # G-B01: уровень конфиденциальности больше НЕ имеет fail-open значения по
+    # умолчанию. `None` — «не задан/неизвестен»: светофор LLM отвечает отказом
+    # (fail-closed), пока проект явно не классифицирован.
+    data_security_level: DataSecurityLevel | None = None
     # Deprecated (решение D2, шаг R2.3): колонка остаётся в схеме и пишется
     # правилом П-1 «двойная запись», но в решении об доступе не участвует —
     # доступ решает членство (`project_members`). Доступ по колонке вернуть

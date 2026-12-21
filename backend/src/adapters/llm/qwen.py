@@ -5,12 +5,13 @@ from typing import Any
 import httpx
 
 from backend.src.adapters.llm.openai_compatible import OpenAICompatibleAdapter
+from backend.src.domain.ports.llm_provider import DEFAULT_LOCAL_QWEN_BASE_URL
 
 
 class QwenAdapter(OpenAICompatibleAdapter):
     """Локальная Qwen через OpenAI-совместимый endpoint (vLLM/Ollama)."""
 
-    DEFAULT_BASE_URL = "http://localhost:8000/v1"
+    DEFAULT_BASE_URL = DEFAULT_LOCAL_QWEN_BASE_URL
     DEFAULT_MODEL = "Qwen/Qwen2.5-7B-Instruct"
     provider_name = "qwen"
 

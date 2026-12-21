@@ -7,7 +7,7 @@ from uuid import UUID
 from backend.src.domain.entities.llm_settings import LLMSettings
 from backend.src.domain.ports.repositories import LLMSettingsRepository
 from backend.src.domain.ports.secret_cipher import SecretCipherPort
-from backend.src.domain.value_objects.enums import LLMProvider
+from backend.src.domain.value_objects.enums import LLMProvider, LLMProviderPlacement
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +44,7 @@ class LLMSettingsService:
         api_key: str | None = None,
         params: dict[str, Any] | None = None,
         is_active: bool = False,
+        placement: LLMProviderPlacement | None = None,
     ) -> LLMSettings:
         """Создать настройки.
 
@@ -53,6 +54,7 @@ class LLMSettingsService:
         normalized_base_url = self._normalize_base_url(base_url)
         self._require_base_url(provider, normalized_base_url)
         validated_params = self._validate_params(params or {})
+        validated_placement = self._validate_placement(placement)
 
         encrypted: bytes | None = None
         last4: str | None = None
@@ -74,6 +76,7 @@ class LLMSettingsService:
             api_key_last4=last4,
             params=validated_params,
             is_active=is_active,
+            placement=validated_placement,
         )
         saved = await self._repo.save(settings)
         logger.info("llm_settings_created id=%s", saved.id)
@@ -88,6 +91,7 @@ class LLMSettingsService:
         base_url: str | None = None,
         api_key: str | None = None,
         params: dict[str, Any] | None = None,
+        placement: LLMProviderPlacement | None = None,
     ) -> LLMSettings:
         """Частично обновить настройки.
 
@@ -106,6 +110,8 @@ class LLMSettingsService:
             settings.base_url = self._normalize_base_url(base_url)
         if params is not None:
             settings.params = self._validate_params(params)
+        if placement is not None:
+            settings.placement = self._validate_placement(placement)
         if api_key is not None:
             key = api_key.strip()
             if key:
@@ -236,3 +242,14 @@ class LLMSettingsService:
                 raise ValueError("max_tokens должен быть больше 0")
 
         return result
+
+    @staticmethod
+    def _validate_placement(
+        placement: LLMProviderPlacement | None,
+    ) -> LLMProviderPlacement | None:
+        """Явное размещение — только из перечня local/external (или None)."""
+        if placement is None:
+            return None
+        if not isinstance(placement, LLMProviderPlacement):
+            raise ValueError("placement должен быть local или external")
+        return placement

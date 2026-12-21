@@ -528,6 +528,20 @@ class LLMProvider(StrEnum):
     OPENAI_COMPATIBLE = "openai_compatible"  # provod.ai, Cloud.ru
 
 
+class LLMProviderPlacement(StrEnum):
+    """Размещение LLM-endpoint (G-B01, FR-13/152-ФЗ).
+
+    Явная классификация контура, в котором фактически исполняется модель.
+    `LOCAL` допустим только для петлевого или явно локального хоста
+    организации (см. `llm_data_security_policy`); `EXTERNAL` — для внешнего
+    endpoint по https из разрешённого перечня. Неизвестное/несовпадающее
+    размещение → deny.
+    """
+
+    LOCAL = "local"  # Петлевой или явно локальный контур организации
+    EXTERNAL = "external"  # Внешний endpoint (только green + https allowlist)
+
+
 class DataSecurityLevel(StrEnum):
     """Уровень периметра данных проекта (светофор для LLM, 6.14a)."""
 

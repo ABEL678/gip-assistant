@@ -116,6 +116,17 @@ class Settings(BaseSettings):
 
     # --- LLM ---
     LLM_ENCRYPTION_KEY: str = ""
+    # G-B01 (FR-13/152-ФЗ): внешний вызов LLM допустим только для green и
+    # только по https-endpoint из этого перечня хостов (CSV имён хостов без
+    # схемы/порта). Пусто = внешние вызовы запрещены (fail-closed).
+    LLM_EXTERNAL_ALLOWED_HOSTS: str = ""
+    # Хосты «явно локального контура организации» помимо петлевых
+    # (localhost/127.0.0.0/8/::1). Пусто = только петлевые адреса.
+    LLM_LOCAL_ALLOWED_HOSTS: str = ""
+    # G-B02: таблица цен для cost_est (JSON):
+    # {"provider/model": {"input_per_1k": "0.10", "output_per_1k": "0.30"}}
+    # Пусто = стоимость неизвестна (cost_status=unknown, cost_est=NULL).
+    LLM_PRICE_TABLE: str = ""
 
     # --- Storage (S3 / локальное хранилище файлов, M4) ---
     STORAGE_BACKEND: str = "local"  # "local" | "s3"
@@ -148,6 +159,24 @@ class Settings(BaseSettings):
     def spine_scopes_set(self) -> set[str]:
         """Ожидаемые scope токена спайна (CSV → set)."""
         return {s.strip() for s in self.SPINE_SCOPES.split(",") if s.strip()}
+
+    @property
+    def llm_external_allowed_hosts(self) -> frozenset[str]:
+        """Разрешённые внешние хосты LLM (CSV → frozenset, fail-closed)."""
+        return frozenset(
+            h.strip().lower().rstrip(".")
+            for h in self.LLM_EXTERNAL_ALLOWED_HOSTS.split(",")
+            if h.strip()
+        )
+
+    @property
+    def llm_local_allowed_hosts(self) -> frozenset[str]:
+        """Хосты локального контура организации (CSV → frozenset)."""
+        return frozenset(
+            h.strip().lower().rstrip(".")
+            for h in self.LLM_LOCAL_ALLOWED_HOSTS.split(",")
+            if h.strip()
+        )
 
     # --- CORS ---
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"

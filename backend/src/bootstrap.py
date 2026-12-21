@@ -75,6 +75,8 @@ class Container:
             load_active_settings=load_active_llm_settings,
             load_api_key=load_llm_api_key,
             load_project=load_project_for_llm,
+            external_allowed_hosts=app_settings.llm_external_allowed_hosts,
+            local_allowed_hosts=app_settings.llm_local_allowed_hosts,
         )
 
     @property

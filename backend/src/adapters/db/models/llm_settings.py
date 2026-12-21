@@ -16,7 +16,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.src.adapters.db.base import Base, TimestampMixin
-from backend.src.domain.value_objects.enums import LLMProvider
+from backend.src.domain.value_objects.enums import LLMProvider, LLMProviderPlacement
 
 
 class LLMSettingsModel(Base, TimestampMixin):
@@ -67,4 +67,15 @@ class LLMSettingsModel(Base, TimestampMixin):
         nullable=False,
         default=False,
         server_default=text("false"),
+    )
+    # G-B01: явное размещение провайдера (local/external). NULL — не задано:
+    # светофор выводит локальность из фактического base_url (fail-closed).
+    placement: Mapped[LLMProviderPlacement | None] = mapped_column(
+        Enum(
+            LLMProviderPlacement,
+            name="llm_provider_placement",
+            create_type=False,
+            values_callable=lambda e: [x.value for x in e],
+        ),
+        nullable=True,
     )

@@ -325,6 +325,45 @@ async def test_create_settings_requires_base_url_for_openai(client):
 
 
 @pytest.mark.asyncio
+async def test_create_settings_with_placement_is_additive(client, settings_repo):
+    """G-B01: placement (local/external) сохраняется и возвращается; без него — null."""
+    response = await client.post(
+        "/api/admin/llm/settings",
+        json={
+            "provider": "openai_compatible",
+            "model_name": "gpt-4o-mini",
+            "base_url": "https://api.provod.ai/v1",
+            "placement": "external",
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["placement"] == "external"
+    assert settings_repo.rows[UUID(body["id"])].placement == "external"
+
+    default_response = await client.post(
+        "/api/admin/llm/settings",
+        json={
+            "provider": "qwen",
+            "model_name": "qwen2.5",
+        },
+    )
+    assert default_response.status_code == 201, default_response.text
+    assert default_response.json()["placement"] is None
+
+    invalid = await client.post(
+        "/api/admin/llm/settings",
+        json={
+            "provider": "qwen",
+            "model_name": "qwen2.5",
+            "placement": "cloud",
+        },
+    )
+    assert invalid.status_code == 422
+
+
+@pytest.mark.asyncio
 async def test_update_settings_empty_api_key_keeps_old(client, settings_repo):
     """PUT /settings: пустой api_key — ключ не меняется."""
     row = _make_settings_row()

@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import Enum, ForeignKey, Index, String, UniqueConstraint, text
+from sqlalchemy import Enum, ForeignKey, Index, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -63,16 +63,18 @@ class Project(Base, TimestampMixin):
         ForeignKey("organizations.id", ondelete="RESTRICT"),
         nullable=True,
     )
-    data_security_level: Mapped[DataSecurityLevel] = mapped_column(
+    # G-B01: NULL — «уровень не задан» (fail-closed), значения перечня
+    # green/yellow/red — явная классификация. Прежний green по умолчанию
+    # убран: он был fail-open.
+    data_security_level: Mapped[DataSecurityLevel | None] = mapped_column(
         Enum(
             DataSecurityLevel,
             name="data_security_level",
             create_type=False,
             values_callable=lambda e: [x.value for x in e],
         ),
-        nullable=False,
-        default=DataSecurityLevel.GREEN,
-        server_default=text("'green'"),
+        nullable=True,
+        default=None,
     )
     # Тип объекта — зеркало значения СОД (К0-a, ред. 2.1 §3.1/§3.3, шаг Г4).
     # NULL — СОД тип ещё не сообщал: до первого успешного pull К0-a пресет
@@ -100,4 +102,3 @@ class Project(Base, TimestampMixin):
         ),
         nullable=True,
     )
-

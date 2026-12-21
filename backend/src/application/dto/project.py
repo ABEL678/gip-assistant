@@ -16,7 +16,9 @@ class ProjectBase(BaseModel):
     stage: StageType = StageType.PD
     client: str | None = Field(default=None, max_length=300)
     contract_number: str | None = Field(default=None, max_length=100)
-    data_security_level: DataSecurityLevel = DataSecurityLevel.GREEN
+    # G-B01: без fail-open значения по умолчанию. Не передан — `None`
+    # («не задан»), светофор LLM такой проект не пропустит.
+    data_security_level: DataSecurityLevel | None = None
 
 
 class ProjectCreate(ProjectBase):

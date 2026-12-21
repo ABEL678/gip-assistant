@@ -12,7 +12,11 @@ from backend.src.adapters.llm.qwen import QwenAdapter
 from backend.src.domain.entities.llm_settings import LLMSettings
 from backend.src.domain.entities.project import Project
 from backend.src.domain.ports.llm_provider import LLMProviderError, LLMProviderPort
-from backend.src.domain.value_objects.enums import DataSecurityLevel, LLMProvider
+from backend.src.domain.services.llm_data_security_policy import (
+    LLMPolicyDeniedError,
+    evaluate_llm_call_policy,
+)
+from backend.src.domain.value_objects.enums import LLMProvider
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +40,8 @@ class RuntimeLLMAdapter(LLMProviderPort):
         ttl_seconds: float = TTL_SECONDS,
         clock: Callable[[], float] = time.monotonic,
         adapter_factory: AdapterFactory | None = None,
+        external_allowed_hosts: frozenset[str] = frozenset(),
+        local_allowed_hosts: frozenset[str] = frozenset(),
     ) -> None:
         self._load_active_settings = load_active_settings
         self._load_api_key = load_api_key
@@ -43,6 +49,11 @@ class RuntimeLLMAdapter(LLMProviderPort):
         self._ttl_seconds = ttl_seconds
         self._clock = clock
         self._adapter_factory = adapter_factory or self._build_adapter
+        # G-B01: allowlist внешних хостов и локального контура организации.
+        # По умолчанию оба пусты → внешние вызовы запрещены (fail-closed),
+        # локальными считаются только петлевые адреса.
+        self._external_allowed_hosts = frozenset(external_allowed_hosts)
+        self._local_allowed_hosts = frozenset(local_allowed_hosts)
 
         self._adapter: LLMProviderPort | None = None
         self._cache_key: tuple[UUID, datetime | None] | None = None
@@ -68,13 +79,23 @@ class RuntimeLLMAdapter(LLMProviderPort):
             await self._retire_current()
             raise LLMProviderError("LLM не настроена: нет активного провайдера")
 
-        if (
-            project.data_security_level is DataSecurityLevel.RED
-            and settings.provider is LLMProvider.OPENAI_COMPATIBLE
-        ):
-            raise ValueError(
-                "LLM запрещён: проект в красной зоне (data_security_level=red)"
+        # G-B01: светофор данных fail-closed. Проверка — до расшифровки ключа,
+        # создания адаптера и любой сети (см. llm_data_security_policy).
+        decision = evaluate_llm_call_policy(
+            project.data_security_level,
+            settings,
+            external_allowed_hosts=self._external_allowed_hosts,
+            local_allowed_hosts=self._local_allowed_hosts,
+        )
+        if not decision.allowed:
+            logger.warning(
+                "llm_policy_denied code=%s provider=%s model=%s project_id=%s",
+                decision.code,
+                getattr(settings.provider, "value", "unknown"),
+                settings.model_name,
+                project_id,
             )
+            raise LLMPolicyDeniedError(decision.code, decision.reason)
 
         adapter = await self._acquire_adapter(settings)
         try:

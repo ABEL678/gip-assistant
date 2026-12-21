@@ -148,6 +148,7 @@ async def create_llm_settings(
             base_url=payload.base_url,
             api_key=payload.api_key,
             params=payload.params,
+            placement=payload.placement,
         )
     except ValueError as err:
         raise HTTPException(
@@ -184,6 +185,7 @@ async def update_llm_settings(
             base_url=payload.base_url,
             api_key=api_key,
             params=payload.params,
+            placement=payload.placement,
         )
     except ValueError as err:
         raise HTTPException(

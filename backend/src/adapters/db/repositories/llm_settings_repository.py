@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.src.adapters.db.models.llm_settings import LLMSettingsModel
 from backend.src.domain.entities.llm_settings import LLMSettings
 from backend.src.domain.ports.repositories import LLMSettingsRepository
-from backend.src.domain.value_objects.enums import LLMProvider
+from backend.src.domain.value_objects.enums import LLMProvider, LLMProviderPlacement
 
 
 class SqlAlchemyLLMSettingsRepository(LLMSettingsRepository):
@@ -76,6 +76,11 @@ class SqlAlchemyLLMSettingsRepository(LLMSettingsRepository):
             api_key_last4=model.api_key_last4,
             params=dict(model.params or {}),
             is_active=model.is_active,
+            placement=(
+                LLMProviderPlacement(model.placement)
+                if model.placement
+                else None
+            ),
             created_at=model.created_at,
             updated_at=model.updated_at,
         )
@@ -92,4 +97,7 @@ class SqlAlchemyLLMSettingsRepository(LLMSettingsRepository):
             api_key_last4=domain.api_key_last4,
             params=dict(domain.params),
             is_active=domain.is_active,
+            placement=(
+                domain.placement.value if domain.placement is not None else None
+            ),
         )

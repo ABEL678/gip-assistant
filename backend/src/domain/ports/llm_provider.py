@@ -1,6 +1,7 @@
 """Порт LLM-провайдера (6.14a/6.14b)."""
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from uuid import UUID
 
 
@@ -22,6 +23,21 @@ class LLMProviderError(RuntimeError):
 DEFAULT_LOCAL_QWEN_BASE_URL = "http://localhost:8000/v1"
 
 
+@dataclass(frozen=True)
+class LLMResult:
+    """Ответ провайдера с необязательным usage (G-B02, FR-9).
+
+    Адаптеры, которые уже получают токены от провайдера, могут вернуть
+    `LLMResult` вместо строки — runtime запишет токены в `llm_call_logs`.
+    Если провайдер usage не вернул — поля остаются `None` (не выдумываются).
+    """
+
+    content: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+
+
 class LLMProviderPort(ABC):
     """Контракт LLM-провайдера.
 
@@ -36,11 +52,12 @@ class LLMProviderPort(ABC):
         system_prompt: str | None = None,
         *,
         project_id: UUID,
-    ) -> str:
+    ) -> str | LLMResult:
         """Сгенерировать ответ.
 
         `project_id` обязателен: по нему проверяется светофор
-        `Project.data_security_level`.
+        `Project.data_security_level`. Возврат — строка либо `LLMResult`
+        (G-B02: с usage, если адаптер его получает).
         """
 
     @abstractmethod

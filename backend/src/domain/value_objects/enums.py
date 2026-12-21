@@ -542,6 +542,22 @@ class LLMProviderPlacement(StrEnum):
     EXTERNAL = "external"  # Внешний endpoint (только green + https allowlist)
 
 
+class LLMCallStatus(StrEnum):
+    """Итог попытки вызова LLM в журнале `llm_call_logs` (G-B02, FR-9/FR-24)."""
+
+    SUCCESS = "success"  # Провайдер вернул ответ
+    ERROR = "error"  # Сбой провайдера/настройки/адаптера
+    DENIED = "denied"  # Отказ светофора данных или предусловия вызова
+    STOPPED = "stopped"  # Вызов прерван (отмена/таймаут вызывающего)
+
+
+class LLMCallCostStatus(StrEnum):
+    """Известность стоимости вызова (G-B02): `unknown` — не 0 как факт."""
+
+    KNOWN = "known"  # cost_est посчитан по таблице цен и токенам
+    UNKNOWN = "unknown"  # Нет цены или токенов: cost_est=NULL
+
+
 class DataSecurityLevel(StrEnum):
     """Уровень периметра данных проекта (светофор для LLM, 6.14a)."""
 

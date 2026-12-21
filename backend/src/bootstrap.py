@@ -1,9 +1,11 @@
 """Composition Root. Собирает зависимости приложения."""
 
+import logging
 from functools import lru_cache
 from uuid import UUID
 
 from backend.src.adapters.db.repositories import (
+    SqlAlchemyLLMCallLogRepository,
     SqlAlchemyLLMSettingsRepository,
     SqlAlchemyProjectRepository,
 )
@@ -13,6 +15,7 @@ from backend.src.adapters.security.fernet_cipher import FernetCipher
 from backend.src.adapters.spine.client import SpineClient
 from backend.src.adapters.storage import build_storage
 from backend.src.config import Settings, settings
+from backend.src.domain.entities.llm_call_log import LLMCallLog
 from backend.src.domain.entities.llm_settings import LLMSettings
 from backend.src.domain.entities.project import Project
 from backend.src.domain.ports.ai_port import AIPort
@@ -20,6 +23,9 @@ from backend.src.domain.ports.ai_stub import AIStub
 from backend.src.domain.ports.llm_provider import LLMProviderPort
 from backend.src.domain.ports.spine_port import SpinePort
 from backend.src.domain.ports.storage_port import StoragePort
+from backend.src.domain.services.llm_cost import LLMCostEstimator
+
+logger = logging.getLogger(__name__)
 
 
 async def load_active_llm_settings() -> LLMSettings | None:
@@ -51,6 +57,31 @@ async def load_project_for_llm(project_id: UUID) -> Project | None:
         return await SqlAlchemyProjectRepository(session).get_by_id(project_id)
 
 
+async def persist_llm_call_log(entry: LLMCallLog) -> None:
+    """Дописать запись журнала вызовов LLM (G-B02) в БД.
+
+    Короткоживущая сессия с собственным commit: журнал append-only и обязан
+    пережить откат бизнес-транзакции вызывающего запроса. Сырых
+    prompt/response/ключей в записи нет (см. `LLMCallLog`).
+    """
+    async with AsyncSessionLocal() as session:
+        try:
+            await SqlAlchemyLLMCallLogRepository(session).add(entry)
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
+
+
+def build_llm_cost_estimator(app_settings: Settings) -> LLMCostEstimator:
+    """Оценщик стоимости по `LLM_PRICE_TABLE` (пусто/битая → unknown)."""
+    try:
+        return LLMCostEstimator.from_json(app_settings.LLM_PRICE_TABLE)
+    except ValueError as exc:
+        logger.warning("llm_price_table_invalid error=%s", type(exc).__name__)
+        return LLMCostEstimator()
+
+
 class Container:
     """Простой DI-контейнер для MVP. Без сторонних библиотек."""
 
@@ -77,6 +108,8 @@ class Container:
             load_project=load_project_for_llm,
             external_allowed_hosts=app_settings.llm_external_allowed_hosts,
             local_allowed_hosts=app_settings.llm_local_allowed_hosts,
+            call_log_recorder=persist_llm_call_log,
+            cost_estimator=build_llm_cost_estimator(app_settings),
         )
 
     @property
@@ -95,7 +128,7 @@ class Container:
 
     @property
     def llm_provider(self) -> LLMProviderPort:
-        """RuntimeLLMAdapter: активный провайдер, TTL-кэш, светофор."""
+        """RuntimeLLMAdapter: активный провайдер, TTL-кэш, светофор, журнал."""
         return self._llm_provider
 
 

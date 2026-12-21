@@ -83,7 +83,8 @@ class OpenAICompatibleAdapter(LLMProviderPort):
                 type(exc).__name__,
             )
             raise LLMProviderError(
-                f"LLM-провайдер недоступен: {type(exc).__name__}"
+                f"LLM-провайдер недоступен: {type(exc).__name__}",
+                code="network_error",
             ) from exc
 
         if not 200 <= response.status_code < 300:
@@ -93,7 +94,8 @@ class OpenAICompatibleAdapter(LLMProviderPort):
                 response.status_code,
             )
             raise LLMProviderError(
-                f"LLM-провайдер вернул HTTP {response.status_code}"
+                f"LLM-провайдер вернул HTTP {response.status_code}",
+                code="http_error",
             )
 
         try:
@@ -105,11 +107,15 @@ class OpenAICompatibleAdapter(LLMProviderPort):
                 self.provider_name,
             )
             raise LLMProviderError(
-                "LLM-провайдер вернул некорректный ответ"
+                "LLM-провайдер вернул некорректный ответ",
+                code="invalid_response",
             ) from exc
 
         if not isinstance(content, str) or not content.strip():
-            raise LLMProviderError("LLM-провайдер вернул пустой ответ")
+            raise LLMProviderError(
+                "LLM-провайдер вернул пустой ответ",
+                code="empty_response",
+            )
 
         logger.info(
             "llm_response provider=%s duration_ms=%d",

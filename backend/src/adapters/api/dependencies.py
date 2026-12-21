@@ -37,6 +37,7 @@ from backend.src.adapters.db.repositories import (
     SqlAlchemyGoalRepository,
     SqlAlchemyImplementationPlanRepository,
     SqlAlchemyImportLogRepository,
+    SqlAlchemyLLMCallLogRepository,
     SqlAlchemyLLMSettingsRepository,
     SqlAlchemyManagementDecisionRepository,
     SqlAlchemyNormRepository,
@@ -106,6 +107,7 @@ from backend.src.domain.ports.repositories import (
     GoalRepository,
     ImplementationPlanRepository,
     ImportLogRepository,
+    LLMCallLogRepository,
     LLMSettingsRepository,
     ManagementDecisionRepository,
     NormRepository,
@@ -338,6 +340,11 @@ def get_llm_settings_repo(session: DbSession) -> LLMSettingsRepository:
     return SqlAlchemyLLMSettingsRepository(session)
 
 
+def get_llm_call_log_repo(session: DbSession) -> LLMCallLogRepository:
+    """Журнал вызовов LLM (G-B02): append-only, только чтение/добавление."""
+    return SqlAlchemyLLMCallLogRepository(session)
+
+
 def get_agent_log_repo(session: DbSession) -> AgentLogRepository:
     return SqlAlchemyAgentLogRepository(session)
 
@@ -402,6 +409,9 @@ def get_llm_provider() -> LLMProviderPort:
 
 LLMSettingsRepoDep = Annotated[
     LLMSettingsRepository, Depends(get_llm_settings_repo)
+]
+LLMCallLogRepoDep = Annotated[
+    LLMCallLogRepository, Depends(get_llm_call_log_repo)
 ]
 SecretCipherDep = Annotated[SecretCipherPort, Depends(get_secret_cipher)]
 LLMProviderDep = Annotated[LLMProviderPort, Depends(get_llm_provider)]

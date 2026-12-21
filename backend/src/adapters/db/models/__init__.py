@@ -32,6 +32,7 @@ from backend.src.adapters.db.models.implementation_plan import (
     ImplementationPlanModel,
 )
 from backend.src.adapters.db.models.import_log import ImportLog
+from backend.src.adapters.db.models.llm_call_log import LLMCallLogModel
 from backend.src.adapters.db.models.llm_settings import LLMSettingsModel
 from backend.src.adapters.db.models.management_decision import (
     ManagementDecisionModel,
@@ -100,6 +101,7 @@ __all__ = [
     "ImportLog",
     "ImplementationPlanItemModel",
     "ImplementationPlanModel",
+    "LLMCallLogModel",
     "LLMSettingsModel",
     "ManagementDecisionModel",
     "NormModel",

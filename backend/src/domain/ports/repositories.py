@@ -32,6 +32,7 @@ from backend.src.domain.entities.implementation_plan import (
     ImplementationPlanItem,
 )
 from backend.src.domain.entities.import_log import ImportLog
+from backend.src.domain.entities.llm_call_log import LLMCallLog
 from backend.src.domain.entities.llm_settings import LLMSettings
 from backend.src.domain.entities.management_decision import ManagementDecision
 from backend.src.domain.entities.norm import Norm
@@ -1067,6 +1068,35 @@ class LLMSettingsRepository(ABC):
     @abstractmethod
     async def deactivate_all(self) -> None:
         """Снять is_active со всех строк (перед активацией новой)."""
+
+
+class LLMCallLogRepository(ABC):
+    """Порт журнала вызовов LLM (`llm_call_logs`, G-B02, FR-9/FR-24).
+
+    Журнал append-only: `add` только добавляет строку; правка/удаление не
+    предусмотрены. Записи доступны для проверки и будущей передачи трасс в
+    СОД (G-B11) — без сырых prompt/response/ключей.
+    """
+
+    @abstractmethod
+    async def add(self, entry: LLMCallLog) -> LLMCallLog:
+        """Дописать запись журнала (INSERT, без merge)."""
+
+    @abstractmethod
+    async def get_by_id(self, log_id: UUID) -> LLMCallLog | None:
+        """Запись по ID."""
+
+    @abstractmethod
+    async def list_by_correlation(
+        self, correlation_id: str, *, limit: int = 100
+    ) -> list[LLMCallLog]:
+        """Все попытки одной корреляции, от старых к новым."""
+
+    @abstractmethod
+    async def list_by_project(
+        self, project_id: UUID, *, limit: int = 100
+    ) -> list[LLMCallLog]:
+        """Последние записи проекта, от новых к старым."""
 
 
 class ReleaseStageRepository(ABC):

@@ -4,12 +4,16 @@ import {
   type DecisionState,
   DECISION_STATE_LABELS,
 } from "@/api/decisionApi"
+import type { Goal } from "@/api/goalApi"
 import { formatIsoDate } from "@/api/rfiApi"
 import { Card, CardHeader, CardContent, CardFooter, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { StatusBadge } from "@/components/StatusBadge"
+import { TraceChain } from "@/components/TraceChain"
 import { DECISION_STATE_TONE } from "@/lib/statusTones"
 import { formatActor, formatDecisionTimestamp } from "@/lib/decisionTrace"
+import { buildDecisionTrace } from "@/lib/traceRoutes"
+import { cn } from "@/lib/utils"
 import {
   CircleCheck,
   CircleSlash,
@@ -36,6 +40,10 @@ interface DecisionCardProps {
   canWrite?: boolean
   /** Идёт удаление этого решения. */
   deleting?: boolean
+  /** G-F05: цели проекта — для имён/статусов/сроков в звене «Цель». */
+  goals?: Goal[] | null
+  /** Решение пришло по ссылке ?decision=<id> — подсветка и якорь для скролла. */
+  highlighted?: boolean
 }
 
 export function DecisionCard({
@@ -44,12 +52,21 @@ export function DecisionCard({
   onDelete,
   canWrite = true,
   deleting = false,
+  goals = null,
+  highlighted = false,
 }: DecisionCardProps) {
   const { id, formulation, rationale, deadline, state, premise_ids, goal_ids, created_at } =
     decision
+  const trace = buildDecisionTrace({ decision, goals })
 
   return (
-    <Card className="transition-shadow hover:shadow-2 focus-within:shadow-ring">
+    <Card
+      id={`decision-${id}`}
+      className={cn(
+        "transition-shadow hover:shadow-2 focus-within:shadow-ring",
+        highlighted && "ring-2 ring-primary",
+      )}
+    >
       <CardHeader className="flex flex-row items-start justify-between gap-3">
         <CardTitle className="flex-1 text-base">{formulation}</CardTitle>
         <StatusBadge
@@ -74,6 +91,9 @@ export function DecisionCard({
         <p className="text-caption text-muted-foreground">
           Создан: {formatIsoDate(created_at ? created_at.slice(0, 10) : null)}
         </p>
+        {/* G-F05: сквозной след. Реальная связь DecisionRead — goal_ids[];
+            план/задача/действие честно «нет данных» (связей нет в API). */}
+        <TraceChain steps={trace} />
         {/* След «утверждено из предложения» (G-B06): только если сервер его отдал. */}
         {decision.source_proposal_id ? (
           <section

@@ -45,6 +45,10 @@ function useInvalidateDecisions(stageId: string) {
     // send переводит активный план в sent (заморозка) — статус плана в
     // карточке тоже должен стать фактическим, а не остаться из кэша.
     queryClient.invalidateQueries({ queryKey: ["implementation-plans"] })
+    // G-F05: read-only сквозной след читает планы под отдельным ключом
+    // ("implementation-plans-trace") — перечитываем и его, иначе после
+    // перехода решения он покажет устаревший статус плана.
+    queryClient.invalidateQueries({ queryKey: ["implementation-plans-trace"] })
   }
 }
 
@@ -98,6 +102,9 @@ function useInvalidatePlans(decisionId: string) {
   const queryClient = useQueryClient()
   return () => {
     queryClient.invalidateQueries({ queryKey: ["implementation-plans", decisionId] })
+    // G-F05: после create/mark-ready/add/remove строк редактируемая секция и
+    // read-only след должны показывать одни и те же фактические планы.
+    queryClient.invalidateQueries({ queryKey: ["implementation-plans-trace"] })
   }
 }
 

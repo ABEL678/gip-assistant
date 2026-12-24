@@ -1,5 +1,5 @@
-import { useState } from "react"
-import { useParams, Link } from "react-router-dom"
+import { useEffect, useState } from "react"
+import { useParams, Link, useSearchParams } from "react-router-dom"
 import { ArrowLeft, Plus, Scale } from "lucide-react"
 import { useQuery } from "@tanstack/react-query"
 import { projectsApi } from "@/api/projectsApi"
@@ -70,6 +70,9 @@ interface DecisionApprovalTarget {
 
 export function DecisionsPage() {
   const { id: projectId } = useParams<{ id: string }>()
+  const [searchParams] = useSearchParams()
+  // G-F05: переход по ссылке ?decision=<id> — скролл к карточке решения.
+  const focusedDecisionId = searchParams.get("decision")
   const toast = useToast()
   const { user } = useAuth()
   // OBSERVER не видит действий записи (ТЗ §5.4, §6.6, §8.6).
@@ -125,6 +128,12 @@ export function DecisionsPage() {
 
   const rows = decisions ?? []
   const count = rows.length
+
+  useEffect(() => {
+    if (!focusedDecisionId || !decisions?.length) return
+    const card = document.getElementById(`decision-${focusedDecisionId}`)
+    card?.scrollIntoView({ behavior: "smooth", block: "center" })
+  }, [focusedDecisionId, decisions])
 
   const premiseNameMap = new Map<string, string>()
   allPremises?.forEach((premise) => {
@@ -467,6 +476,8 @@ export function DecisionsPage() {
                   deleteMutation.isPending &&
                   deleteMutation.variables === decision.id
                 }
+                goals={allGoals}
+                highlighted={decision.id === focusedDecisionId}
               />
             ))}
           </div>

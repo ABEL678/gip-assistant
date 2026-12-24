@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useParams, Link, useSearchParams } from "react-router-dom"
 import { ArrowLeft, ListChecks, Plus } from "lucide-react"
 import { useQuery } from "@tanstack/react-query"
@@ -24,6 +24,7 @@ import {
   useDeleteAction,
 } from "@/hooks/useActions"
 import { ActionCard } from "@/components/ActionCard"
+import { useTasks } from "@/hooks/useTasks"
 import { ActionForm, type ActionFormField } from "@/components/ActionForm"
 import {
   type Action,
@@ -45,6 +46,7 @@ export function ActionsPage() {
   const { id: projectId } = useParams<{ id: string }>()
   const [searchParams] = useSearchParams()
   const taskFilter = searchParams.get("task")
+  const focusedActionId = searchParams.get("action")
   const toast = useToast()
   const { user } = useAuth()
   // OBSERVER не видит действий записи (ТЗ §5.4, §6.6, §8.6).
@@ -71,6 +73,8 @@ export function ActionsPage() {
     queryFn: () => projectsApi.getById(projectId!),
     enabled: !!projectId,
   })
+  // G-F05: названия/статусы/сроки задач для звена «Задача» в следе действия.
+  const { data: tasks } = useTasks(projectId!)
   const createMutation = useCreateAction(projectId!)
   const updateMutation = useUpdateAction(projectId!)
   const deleteMutation = useDeleteAction(projectId!)
@@ -83,6 +87,15 @@ export function ActionsPage() {
 
   const rows = filteredData ?? []
   const count = rows.length
+
+  const taskMap = new Map((tasks ?? []).map((task) => [task.id, task]))
+
+  // G-F05: переход по ссылке ?action=<id> — скролл к карточке действия.
+  useEffect(() => {
+    if (!focusedActionId || !data?.length) return
+    const card = document.getElementById(`action-${focusedActionId}`)
+    card?.scrollIntoView({ behavior: "smooth", block: "center" })
+  }, [focusedActionId, data])
 
   const resetFormState = () => {
     setFormError(null)
@@ -259,6 +272,8 @@ export function ActionsPage() {
                 deleteMutation.isPending &&
                 deleteMutation.variables === action.id
               }
+              task={action.task_id ? (taskMap.get(action.task_id) ?? null) : null}
+              highlighted={action.id === focusedActionId}
             />
           ))}
         </div>

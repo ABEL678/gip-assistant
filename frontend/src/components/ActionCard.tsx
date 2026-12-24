@@ -4,10 +4,14 @@ import {
   type ActionState,
   ACTION_STATE_LABELS,
 } from "@/api/actionApi"
+import type { Task } from "@/api/tasksApi"
 import { Card, CardHeader, CardContent, CardFooter, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { StatusBadge } from "@/components/StatusBadge"
+import { TraceChain } from "@/components/TraceChain"
 import { ACTION_STATE_TONE } from "@/lib/statusTones"
+import { buildActionTrace } from "@/lib/traceRoutes"
+import { cn } from "@/lib/utils"
 import {
   CircleDashed,
   CircleCheck,
@@ -48,6 +52,10 @@ interface ActionCardProps {
   canWrite?: boolean
   /** Идёт удаление этого действия. */
   deleting?: boolean
+  /** G-F05: задача, на которую ссылается action.task_id (из списка задач проекта). */
+  task?: Task | null
+  /** Действие пришло по ссылке ?action=<id> — подсветка и якорь для скролла. */
+  highlighted?: boolean
 }
 
 export function ActionCard({
@@ -56,8 +64,14 @@ export function ActionCard({
   onDelete,
   canWrite = true,
   deleting = false,
+  task = null,
+  highlighted = false,
 }: ActionCardProps) {
   const { id, formulation, measurable_result, deadline, state, created_at } = action
+  const trace = buildActionTrace({
+    action,
+    task: task && task.id === action.task_id ? task : null,
+  })
 
   // Просрочка — не только цветом: бейдж статуса «Просрочено» (иконка + текст)
   // и отдельная пометка у срока, если дедлайн в прошлом при активном статусе.
@@ -70,7 +84,11 @@ export function ActionCard({
 
   return (
     <Card
-      className="transition-shadow hover:shadow-2 focus-within:shadow-ring"
+      id={`action-${id}`}
+      className={cn(
+        "transition-shadow hover:shadow-2 focus-within:shadow-ring",
+        highlighted && "ring-2 ring-primary",
+      )}
     >
       <CardHeader className="flex flex-row items-start justify-between gap-3">
         <CardTitle className="flex-1 text-base">{formulation}</CardTitle>
@@ -109,6 +127,10 @@ export function ActionCard({
           <dt className="text-muted-foreground">Создан</dt>
           <dd>{formatDate(created_at)}</dd>
         </dl>
+        {/* G-F05: сквозной след «цель → решение → план → задача → действие».
+            Реальная связь ActionRead — только task_id; остальные звенья честно
+            пустые, пока backend DTO не отдаёт соответствующие поля. */}
+        <TraceChain steps={trace} />
       </CardContent>
 
       {canWrite ? (

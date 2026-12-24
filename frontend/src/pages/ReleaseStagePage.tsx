@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react"
-import { Link, useParams } from "react-router-dom"
+import { useEffect, useState, type ReactNode } from "react"
+import { Link, useParams, useSearchParams } from "react-router-dom"
 import { useQuery } from "@tanstack/react-query"
 import {
   Archive,
@@ -45,6 +45,7 @@ import { PresentationOutcomesPanel } from "@/components/PresentationOutcomesPane
 import { SpineHealthPanel } from "@/components/SpineHealthPanel"
 import { useAuth } from "@/auth/AuthContext"
 import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
+import { cn } from "@/lib/utils"
 import {
   MILESTONE_TYPE_TONE,
   RELEASE_STAGE_STATUS_TONE,
@@ -244,6 +245,11 @@ export function ReleaseStagePage() {
     id: string
     stageId: string
   }>()
+  const [searchParams] = useSearchParams()
+  // G-F05: точечные переходы сквозного следа к решению/плану/строке состава.
+  const focusedDecisionId = searchParams.get("decision")
+  const focusedPlanId = searchParams.get("plan")
+  const focusedBacklogId = searchParams.get("backlog")
   const toast = useToast()
   const { user } = useAuth()
   // Действия спайна «вниз» — только ГИП/ADMIN (API.md §21d, ТЗ §6.9):
@@ -267,6 +273,15 @@ export function ReleaseStagePage() {
   })
   const syncStage = useSyncStage(stageId!)
   const pullContract = usePullContract(project?.code ?? "", stageId!)
+
+  // G-F05: переход по ссылке ?backlog=<id> — скролл к строке состава работ,
+  // на которую ссылается строка плана реализации.
+  useEffect(() => {
+    if (!focusedBacklogId || !overview) return
+    document
+      .getElementById(`backlog-${focusedBacklogId}`)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" })
+  }, [focusedBacklogId, overview])
 
   // Отказ СОД по К2 — отдельный канал и отдельный тон: он не «успех» и не
   // «сбой связи» (аудит Г9, m2). В Г11 для этого класса исходов уже заведено
@@ -1009,11 +1024,11 @@ export function ReleaseStagePage() {
                 {backlog_items.map((item, index) => (
                   <TableRow
                     key={item.id}
-                    className={
-                      item.rfi_sla_overdue
-                        ? "bg-status-attention-subtle"
-                        : undefined
-                    }
+                    id={`backlog-${item.id}`}
+                    className={cn(
+                      item.rfi_sla_overdue && "bg-status-attention-subtle",
+                      focusedBacklogId === item.id && "ring-2 ring-primary",
+                    )}
                   >
                     <TableCell>{index + 1}</TableCell>
                     <TableCell className="max-w-[28rem] truncate">
@@ -1059,7 +1074,14 @@ export function ReleaseStagePage() {
         </>
       )}
 
-      <ManagementDecisionPanel stageId={stageId!} canWrite={canManageSpine} />
+      <ManagementDecisionPanel
+        projectId={projectId!}
+        stageId={stageId!}
+        canWrite={canManageSpine}
+        focusedDecisionId={focusedDecisionId}
+        focusedPlanId={focusedPlanId}
+        backlogItems={backlog_items}
+      />
 
       <SpineHealthPanel />
 

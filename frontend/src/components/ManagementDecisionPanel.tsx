@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import type { ReactNode } from "react"
 import {
   CircleCheck,
@@ -22,6 +22,8 @@ import { StatusBadge } from "@/components/StatusBadge"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { DecisionTransitionHistory } from "@/components/DecisionTransitionHistory"
 import { ImplementationPlanPanel } from "@/components/ImplementationPlanPanel"
+import { DecisionPlanTrace } from "@/components/DecisionPlanTrace"
+import { cn } from "@/lib/utils"
 import {
   sectionScopeRefusal,
   type ManagementDecision,
@@ -49,9 +51,17 @@ import {
 } from "@/hooks/useManagementDecision"
 
 interface ManagementDecisionPanelProps {
+  /** G-F05: id проекта — для чтения планов реализации и ссылок следа. */
+  projectId: string
   stageId: string
   /** Действия спайна «вниз» — только ГИП/ADMIN (API.md §21d, ТЗ §6.9). */
   canWrite?: boolean
+  /** Переход по ссылке ?decision=<id> — подсветка и скролл к карточке. */
+  focusedDecisionId?: string | null
+  /** Переход по ссылке ?plan=<id> — подсветка и скролл к карточке плана. */
+  focusedPlanId?: string | null
+  /** Элементы состава работ этапа — имена строк плана в следе. */
+  backlogItems?: { id: string; formulation: string }[]
 }
 
 const REASON_MAX_LENGTH = 2000
@@ -94,8 +104,12 @@ interface ConfirmTarget {
  * (в т.ч. пустая) и план реализации (G-B08) с подтверждаемым draft→ready.
  */
 export function ManagementDecisionPanel({
+  projectId,
   stageId,
   canWrite = true,
+  focusedDecisionId = null,
+  focusedPlanId = null,
+  backlogItems = [],
 }: ManagementDecisionPanelProps) {
   const { data: decisions, isLoading, isError } = useStageDecisions(stageId)
   const approve = useApproveDecision(stageId)
@@ -111,6 +125,16 @@ export function ManagementDecisionPanel({
 
   const pending = approve.isPending || send.isPending || updateStatus.isPending
 
+  // G-F05: переход по ссылке ?decision=<id> — скролл к карточке решения этапа.
+  useEffect(() => {
+    if (!focusedDecisionId || !decisions?.length) return
+    document
+      .getElementById(`decision-${focusedDecisionId}`)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" })
+  }, [focusedDecisionId, decisions])
+
+  // G-F04: переход выполняется только из ConfirmDialog (openConfirm →
+  // handleConfirm); handleApprove/handleSend из базы заменены этой парой.
   const openConfirm = (
     decision: ManagementDecision,
     action: ManagementTransitionAction,
@@ -314,7 +338,11 @@ export function ManagementDecisionPanel({
                   {group.map((decision) => (
                     <div
                       key={decision.id}
-                      className="space-y-2 rounded-lg border p-3"
+                      id={`decision-${decision.id}`}
+                      className={cn(
+                        "space-y-2 rounded-lg border p-3",
+                        focusedDecisionId === decision.id && "ring-2 ring-primary",
+                      )}
                     >
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="min-w-0 flex-1 space-y-1">
@@ -345,6 +373,16 @@ export function ManagementDecisionPanel({
                           canWrite={canWrite}
                         />
                       ) : null}
+                      {/* G-F05: сквозной след решения (read-only) и ссылки на
+                          план реализации / строки состава работ. Редактируемая
+                          секция плана выше — G-F04 ImplementationPlanPanel. */}
+                      <DecisionPlanTrace
+                        projectId={projectId}
+                        stageId={stageId}
+                        decision={decision}
+                        backlogItems={backlogItems}
+                        focusedPlanId={focusedPlanId}
+                      />
                     </div>
                   ))}
                 </div>

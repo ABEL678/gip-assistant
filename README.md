@@ -133,6 +133,16 @@
     .venv\Scripts\activate
     pytest backend/tests/ -v
 
+**Контрактные матрицы G-B12 (без БД и сети):**
+
+    .venv\Scripts\python.exe -m pytest backend/tests/test_gb12_llm_policy_matrix.py backend/tests/test_gb12_llm_call_log_matrix.py backend/tests/test_gb12_mcp_authz_matrix.py backend/tests/test_gb12_mcp_journal_matrix.py -q
+
+**Живой MCP smoke (Docker Compose, эфемерная `test_*`-БД):** команды и
+`prepare`/`run` — в `gip-mcp-gateway/README.md` § «Живой smoke G-B12»; в CI —
+job `live-mcp-smoke` (`.github/workflows/ci.yml` + `docker/docker-compose.smoke.yml`).
+Dev-БД и `.env` локально не используются: `prepare` отказывается работать с
+БД, имя которой не начинается с `test_`.
+
 **Alembic:**
 
     cd backend

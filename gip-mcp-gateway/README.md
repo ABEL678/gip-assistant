@@ -198,6 +198,37 @@ asyncio.run(main())
 одна запись `tool_call_logs` (проверяется на backend/БД). Чужой `project_id`
 отклоняется до сервиса (404 от backend / deny на gateway) и попадает в журнал.
 
+### Живой smoke G-B12 (воспроизводимый скрипт)
+
+`backend/scripts/smoke_mcp_live.py` (+ `smoke_mcp_live_checks.py`,
+`smoke_live_common.py`) проверяет живой `/mcp` и журналы: 401 без токена, ровно
+3 Tool, отказ по scope и чужому проекту, неизвестный Tool → durable
+`tool_call_logs` (denied/unknown_tool), успешный `create_rfi` без ПД в журнале,
+немедленный отзыв токена, прямой HTTP backend (401/403/404), запись
+`llm_call_logs` (denied red-external) без сырых полей. Пишет только тестовые
+данные; destructive wipe/`down -v` в скрипте нет.
+
+```powershell
+# 1) засеять ТОЛЬКО test_*-БД и выпустить токены (dev-БД отклоняется)
+.venv\Scripts\python.exe backend/scripts/smoke_mcp_live.py prepare `
+    --dsn postgresql+psycopg2://gip:gip@127.0.0.1:15555/test_gip_smoke `
+    --token-secret <GATEWAY_TOKEN_SECRET> --prepared-file .\smoke-prepared.json `
+    --mcp-url http://127.0.0.1:18080/mcp --backend-url http://127.0.0.1:18000
+# 2) прогнать проверки по поднятому стенду
+.venv\Scripts\python.exe backend/scripts/smoke_mcp_live.py run `
+    --prepared-file .\smoke-prepared.json --gateway-log gateway.log `
+    --json-out smoke-result.json
+```
+
+Коды выхода: `0` passed, `1` failed, `2` blocked (нет стенда/конфигурации —
+JSON со `status: blocked`), `3` partial (DSN тестовой БД не задан → проверки
+БД пропущены). Без конфигурации скрипт ничего не делает и печатает понятную
+причину. В CI job `live-mcp-smoke` поднимает эфемерный compose-проект
+`gip_ci_smoke` с БД `test_gip_smoke` через overlay
+`docker/docker-compose.smoke.yml` (loopback-порты 15555/18000/18080; базовый
+compose не меняется), прогоняет миграции и `prepare`/`run`, сканирует stdout
+gateway на маркер ПД и в `always()` удаляет только свой compose-проект.
+
 ## Проверка отказов
 
 ```powershell

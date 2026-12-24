@@ -6,8 +6,8 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.26
-**Обновлено:** 21.12.2026 (MPI wave 0: G-B01/G-B02 + исправления по ревью; уточнены токены/стоимость LLM)
+**Версия:** 2.27
+**Обновлено:** 24.12.2026 (MPI P2: G-B12 — контрактные матрицы и живой MCP/live smoke)
 **Автор:** ГИП, руководитель разработки
 
 ---
@@ -4531,3 +4531,13 @@ Worklog: `C:\Users\abelo\Stream Harness\frontend-step8-worklog.md`.
 - Alembic: G-B08 миграций не добавляет; один head `e0b7c1d2a3f4` (G-B07, after `d9e0f1a2b3c4`). На отдельной `test_gip_p2_integrated` (одноразовый контейнер PostgreSQL 15) пройден цикл `upgrade head` (с нуля) → `downgrade d9e0f1a2b3c4` → `upgrade head`.
 - Проверки: ruff по изменённым/новым Python-файлам, `compileall`, `git diff --check` — см. отчёт `_analysis/mpi_gip_p2_integration.md` (там же полные списки модулей и итоговые счётчики pytest).
 - Отчёт: `_analysis/mpi_gip_p2_integration.md`. Push/merge в `main` не выполнялись.
+
+### MPI P2: G-B12 — контрактные матрицы и живой CI/live smoke — 24.12.2026 (ветка `feat/mpi-gip-p2-b12-contract`, от `feat/mpi-gip-p2-ui2-integrated` @ b1d6e37)
+
+Основание: план MPI P2 G-B12 (FR-13/FR-21/FR-9; аудит backend P3-01), пакеты G-B01…G-B04. Отчёт: `_analysis/mpi_gip_GB12_report.md`.
+
+- ✅ **Контрактные матрицы G-B12** (pytest, без новых зависимостей): `test_gb12_llm_policy_matrix.py` — 39 кейсов G-B01-01…39 «уровень × провайдер × URL-класс × placement × allowlist» × (чистая политика + runtime до ключа/фабрики) = 78 тестов; `test_gb12_llm_call_log_matrix.py` — 9 исходов G-B02 (success/usage/cost known|unknown/error/timeout/invalid/cancel/denied) с проверкой отсутствия сырых текстов/ПД/ключей и состава полей; `test_gb12_mcp_authz_matrix.py` — 52 теста: scope × 4 data-роута (403/2xx), service JWT (401/403), чужой проект 404 / чужая организация 403, отзыв agent/subject/service → 401, поддельный project-клейм, collector только service JWT; `test_gb12_mcp_journal_matrix.py` — 4 сквозных ASGI-сценария gateway→backend collector: success всех 3 Tool и неизвестный Tool → durable `tool_call_logs` без ПД в аргументах/сводке/токенах.
+- ✅ **Найден и исправлен дефект:** `read_rfi_remarks(include_log=True)` формирует `required_scope="rfi:read,agentlog:read"`, но gateway `safe_code` вырезал запятую → пустой `required_scope` → collector 422 → durable-запись вызова терялась (`mcp_audit_write_failed`). Исправлено: `gip_mcp_gateway/audit.py:safe_scope_list` + `mcp_server.py:build_audit_payload`; DTO `ToolCallLogCreate.required_scope` принимает список scope через запятую (`_SAFE_SCOPE_LIST`). Регрессия закреплена матрицей `G-B04-journal-read_rfi_remarks`.
+- ✅ **Живой smoke (выполнен локально 24.12.2026):** одноразовый контейнер PostgreSQL `test_gb12_smoke` (127.0.0.1:5599, `gb12_smoke_db`, после прогона остановлен), `alembic upgrade head` (head `e0b7c1d2a3f4`), backend 18000 / gateway 18080 запущены процессами из worktree; `smoke_mcp_live.py prepare` → `run`: **passed 14/14** (дата 2026-12-24, коммит `5debb51`): 401 без токена, 3 Tool, deny по scope и чужому проекту, неизвестный Tool → `tool_call_logs` denied/unknown_tool, create_rfi success без ПД (title только length/sha256), backend 401/200/401/404/403, немедленный отзыв → backend_401, `llm_call_logs` denied/red_external_forbidden без сырых колонок, stdout gateway без маркера ПД. Дополнительно на этой же test_*-БД: `test_llm_call_log_persist.py` + `test_llm_settings_persist.py` — 7 passed. Dev-БД `gip_db`, `.env` и другие worktree не трогались.
+- ✅ **Live smoke скрипт:** `backend/scripts/smoke_mcp_live.py` + `smoke_mcp_live_checks.py` + `smoke_live_common.py`; `prepare` отказывается работать с БД не `test_*` (проверено: exit 2, файл не создан), без конфигурации `run` печатает `status: blocked` (exit 2); destructive wipe внутри скрипта отсутствует.
+- ✅ **CI/документация:** `.github/workflows/ci.yml` — job `live-mcp-smoke` (эфемерный compose-проект `gip_ci_smoke`, БД `test_gip_smoke`, `.env` только в раннере, `down -v` только своего проекта); `docker/docker-compose.smoke.yml` — loopback-порты 15555/18000/18080 (базовый compose не изменён, gateway в обычном запуске host-порт не публикует). Локально job целиком в GitHub Actions не запускался — проверены YAML и `docker compose config`; живой контур проверен процессами с той же test_*-БД. README и `gip-mcp-gateway/README.md` дополнены командами. Push/merge не выполнялись.

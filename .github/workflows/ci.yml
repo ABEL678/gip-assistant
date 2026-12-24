@@ -100,3 +100,114 @@ jobs:
         run: |
           cd frontend
           npm run build
+
+  # G-B12: живой Docker Compose smoke /mcp (3 Tool, 401, 403 scope/чужой
+  # проект, неизвестный Tool → tool_call_logs, LLMCallLog без ПД).
+  # Эфемерная БД test_gip_smoke, отдельный compose-проект gip_ci_smoke; .env
+  # создаётся только в раннере и удаляется в always()-очистке.
+  live-mcp-smoke:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+      COMPOSE_BASE: docker/docker-compose.yml
+      COMPOSE_SMOKE: docker/docker-compose.smoke.yml
+      SMOKE_PROJECT: gip_ci_smoke
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: backend/pyproject.toml
+      - name: Install dependencies
+        run: |
+          pip install -e "backend[dev]"
+          pip install -e "gip-mcp-gateway"
+      - name: Create ephemeral CI env (never committed)
+        run: |
+          JWT=$(python -c "import secrets; print(secrets.token_hex(32))")
+          GATEWAY=$(python -c "import secrets; print(secrets.token_hex(32))")
+          echo "::add-mask::$JWT"
+          echo "::add-mask::$GATEWAY"
+          {
+            echo "APP_ENV=dev"
+            echo "DB_HOST=127.0.0.1"
+            echo "DB_PORT=5432"
+            echo "DB_NAME=test_gip_smoke"
+            echo "DB_USER=gip"
+            echo "DB_PASSWORD=gip_ci_smoke"
+            echo "JWT_SECRET=$JWT"
+            echo "GATEWAY_TOKEN_SECRET=$GATEWAY"
+            echo "GATEWAY_TOKEN_ISSUER=gip-assistant"
+            echo "GATEWAY_AGENT_AUDIENCE=gip-mcp-gateway"
+            echo "GATEWAY_SERVICE_AUDIENCE=gip-backend"
+          } > .env
+          echo "GATEWAY_TOKEN_SECRET=$GATEWAY" >> "$GITHUB_ENV"
+          echo "SMOKE_DSN=postgresql+psycopg2://gip:gip_ci_smoke@127.0.0.1:15555/test_gip_smoke" >> "$GITHUB_ENV"
+      - name: Start test DB
+        run: docker compose -p "$SMOKE_PROJECT" --env-file .env -f "$COMPOSE_BASE" -f "$COMPOSE_SMOKE" up -d --build db
+      - name: Wait for test DB
+        run: |
+          for i in $(seq 1 30); do
+            if docker compose -p "$SMOKE_PROJECT" --env-file .env -f "$COMPOSE_BASE" -f "$COMPOSE_SMOKE" exec -T db pg_isready -U gip -d test_gip_smoke; then exit 0; fi
+            sleep 2
+          done
+          echo "test DB is not ready" >&2
+          exit 1
+      - name: Apply migrations to test DB
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: 15555
+          DB_NAME: test_gip_smoke
+          DB_USER: gip
+          DB_PASSWORD: gip_ci_smoke
+        working-directory: backend
+        run: alembic upgrade head
+      - name: Prepare smoke fixtures and tokens in test DB
+        run: |
+          python backend/scripts/smoke_mcp_live.py prepare \
+            --dsn "$SMOKE_DSN" --token-secret "$GATEWAY_TOKEN_SECRET" \
+            --prepared-file "$RUNNER_TEMP/gb12_prepared.json" \
+            --mcp-url http://127.0.0.1:18080/mcp --backend-url http://127.0.0.1:18000
+          SERVICE_TOKEN=$(python -c "import json,os; print(json.load(open(os.environ['RUNNER_TEMP'] + '/gb12_prepared.json'))['service_token'])")
+          echo "::add-mask::$SERVICE_TOKEN"
+          echo "GATEWAY_SERVICE_TOKEN=$SERVICE_TOKEN" >> "$GITHUB_ENV"
+      - name: Start backend and gateway
+        run: docker compose -p "$SMOKE_PROJECT" --env-file .env -f "$COMPOSE_BASE" -f "$COMPOSE_SMOKE" up -d --build backend gateway
+      - name: Wait for backend and gateway
+        run: |
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:18000/api/health >/dev/null && curl -fsS http://127.0.0.1:18080/healthz >/dev/null; then exit 0; fi
+            sleep 3
+          done
+          echo "backend/gateway are not ready" >&2
+          exit 1
+      - name: Run live MCP smoke
+        run: |
+          python backend/scripts/smoke_mcp_live.py run \
+            --prepared-file "$RUNNER_TEMP/gb12_prepared.json" \
+            --json-out "$RUNNER_TEMP/gb12_smoke_result.json" | tee "$RUNNER_TEMP/gb12_smoke.out"
+      - name: Scan gateway stdout for PII marker
+        run: |
+          docker compose -p "$SMOKE_PROJECT" --env-file .env -f "$COMPOSE_BASE" -f "$COMPOSE_SMOKE" logs gateway > "$RUNNER_TEMP/gateway.log"
+          MARKER=$(python -c "import json,os; print(json.load(open(os.environ['RUNNER_TEMP'] + '/gb12_smoke_result.json'))['pii_marker'])")
+          if grep -Fq "$MARKER" "$RUNNER_TEMP/gateway.log"; then
+            echo "PII marker leaked to gateway stdout" >&2
+            exit 1
+          fi
+          echo "gateway stdout PII scan: clean"
+      - name: Upload smoke artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gb12-live-smoke
+          path: |
+            ${{ runner.temp }}/gb12_smoke_result.json
+            ${{ runner.temp }}/gb12_smoke.out
+            ${{ runner.temp }}/gateway.log
+          if-no-files-found: ignore
+      - name: Stop ephemeral smoke stack
+        if: always()
+        run: |
+          docker compose -p "$SMOKE_PROJECT" --env-file .env -f "$COMPOSE_BASE" -f "$COMPOSE_SMOKE" down -v --remove-orphans || true
+          rm -f .env

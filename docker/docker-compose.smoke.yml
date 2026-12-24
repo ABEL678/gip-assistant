@@ -1,0 +1,16 @@
+# G-B12: только для эфемерного CI/live-smoke (НЕ для прода/дев-стенда).
+# Публикует gateway на loopback, чтобы smoke-скрипт с хоста достучался до /mcp.
+# Базовый docker-compose.yml не меняется: в обычном запуске gateway host-порт
+# не публикует. Использовать только с отдельным именем проекта:
+#   docker compose -p gip_ci_smoke --env-file .env \
+#     -f docker/docker-compose.yml -f docker/docker-compose.smoke.yml up -d --build
+services:
+  db:
+    ports:
+      - "127.0.0.1:15555:5432"
+  backend:
+    ports:
+      - "127.0.0.1:18000:8000"
+  gateway:
+    ports:
+      - "127.0.0.1:18080:8080"

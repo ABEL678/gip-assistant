@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import FastAPI
@@ -29,6 +29,9 @@ from backend.src.adapters.api.routes.release_stages import (
     router as release_stages_router,
 )
 from backend.src.adapters.api.routes.spine import router as spine_router
+from backend.src.adapters.db.models.organization import (
+    Organization as OrganizationModel,
+)
 from backend.src.adapters.db.repositories.project_member_repo import (
     SqlAlchemyProjectMemberRepository,
 )
@@ -113,9 +116,20 @@ class Env:
 
 
 async def make_env(session: Any) -> Env:
-    """Проект + этап + два элемента состава + пользователи и членства."""
+    """Проект + этап + два элемента состава + пользователи и членства.
+
+    G-B07: проект и не-административные акторы — в одной явно заданной
+    организации. Иначе `can_access_project` отвечает отказом (NULL → fail-closed)
+    и положительные кейсы G-B08 проверяли бы 404 вместо контура решений.
+    `ADMIN` — глобальная роль владельца, организация ему не нужна.
+    """
     api = DecisionApi(session)
     project = await seed_project(session)
+    org = OrganizationModel(name=f"G-B08 org {uuid4().hex[:8]}")
+    session.add(org)
+    await session.flush()
+    project.organization_id = org.id
+    await session.flush()
     stage = await seed_stage(session, project.id)
     item = await seed_backlog_item(session, project.id, stage.id)
     item2 = await seed_backlog_item(
@@ -129,6 +143,9 @@ async def make_env(session: Any) -> Env:
     lead = await seed_user(session, UserRole.GROUP_LEAD)
     observer = await seed_user(session, UserRole.OBSERVER)
     org_head = await seed_user(session, UserRole.ORG_HEAD)
+    for member in (gip, lead, observer, org_head):
+        member.organization_id = org.id
+    await session.flush()
     await seed_member(session, project.id, gip, ProjectMemberRole.GIP)
     await seed_member(session, project.id, lead, ProjectMemberRole.GROUP_LEAD)
     await seed_member(session, project.id, observer, ProjectMemberRole.OBSERVER)

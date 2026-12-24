@@ -4520,3 +4520,14 @@ Worklog: `C:\Users\abelo\Stream Harness\frontend-step8-worklog.md`.
 
 **Границы:** миграций нет (alembic head `d9e0f1a2b3c4` один); новых зависимостей нет; dev-БД не трогались; пуш/мерж не выполнялись. Отчёт: `_analysis/mpi_gip_GB08_report.md`.
 
+
+---
+
+### MPI P2: интеграция G-B07 × G-B08 — 24.12.2026 (ветка `feat/mpi-gip-p2-integrated`, на приёмке)
+
+- Ветка `feat/mpi-gip-p2-integrated` создана от `feat/mpi-gip-p2-org-isolation` @`9df180e`; в неё влита `feat/mpi-gip-p2-decisions` @`76b2ffd` (merge-commit `db3bfd9`). Исходные ветки/worktree, `main` и dev-БД не трогались; push не выполнялся.
+- Конфликт — только `docs/context/TASKS.md` (сохранены обе записи G-B07 и G-B08). Авто-слияние `access.py`, `routes/spine.py`, `routes/release_stages.py`, `ports/repositories.py`, `test_role_access_matrix.py`, `test_admin_role_eviction.py`, `API.md` проверено по существу: политика G-B07 (`can_access_project`) применяется к новым project-scoped маршрутам решений/планов через ветку `project_id` в `enforce_ownership` (раньше `decision_id`/`plan_id`); глобальные `approve`/`send`/`PATCH /api/management-decisions/{id}` — через ветку `decision_id` (решение → проект → политика G-B07); `plan_id` добавлен в `OWNERSHIP_PATH_PARAMS` с переходом `plan → decision → project`.
+- Совместимость: harness `backend/tests/decision_api_utils.py` приведён к G-B07 (проект и не-административные акторы — в одной явно созданной организации; `ADMIN` без организации — глобальная роль). Новый модуль `backend/tests/test_organization_decisions_isolation.py` (6 тестов, реальная БД + живые гварды): чужая организация с членством → 404 на всех новых и прежних маршрутах решения/плана/журнала, `NULL`-организация → 404, `ORG_HEAD` своей организации без членства читает и создаёт черновик, но план/`approve`/`send` → 403, `ADMIN` без организации проходит весь контур, IDOR через чужой `project_id` → 404, членство не ослаблено.
+- Alembic: G-B08 миграций не добавляет; один head `e0b7c1d2a3f4` (G-B07, after `d9e0f1a2b3c4`). На отдельной `test_gip_p2_integrated` (одноразовый контейнер PostgreSQL 15) пройден цикл `upgrade head` (с нуля) → `downgrade d9e0f1a2b3c4` → `upgrade head`.
+- Проверки: ruff по изменённым/новым Python-файлам, `compileall`, `git diff --check` — см. отчёт `_analysis/mpi_gip_p2_integration.md` (там же полные списки модулей и итоговые счётчики pytest).
+- Отчёт: `_analysis/mpi_gip_p2_integration.md`. Push/merge в `main` не выполнялись.

@@ -287,6 +287,21 @@ fail-closed) плюс строка `project_members`; `ORG_HEAD` своей ор
 `projects.organization_id` из организации владельца только при `NULL`.
 Тесты: `backend/tests/test_organization_isolation.py`.
 
+**Контур решений и планов реализации (G-B08) поверх той же изоляции.** Полный
+API `ManagementDecision` + `ImplementationPlan` (черновик решения, правка
+плана и его строк, `ready`, идемпотентная `send`, журнал) живёт в
+`routes/release_stages.py` и `domain/services/management_decision_service.py`
+(+ миксин `management_decision_plan.py`) под `AUTH_GUARDED`. Новые
+project-scoped маршруты (`/api/projects/{project_id}/management-decisions…`,
+`…/implementation-plans…`) проходят `enforce_ownership` по `project_id` —
+политику G-B07 (организация + членство; `ADMIN` — глобально); глобальные
+`/api/management-decisions/{id}/approve|send` и `PATCH …/{id}` — по
+`decision_id` (решение → проект → та же политика). Гейты ролей в обработчиках
+G-B08: черновик — `require_operation(CREATE|UPDATE)`, план и переходы —
+`require_gip_or_admin` (ГИП/ADMIN). В `enforce_ownership` добавлена ветка
+`plan_id → decision → project`. Миграций G-B08 не требует; интеграционные
+тесты стыка — `backend/tests/test_organization_decisions_isolation.py`.
+
 ### 2.4.1. Где живёт refresh-токен (httpOnly-cookie)
 
 | Что | Где | Почему |

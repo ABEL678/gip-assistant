@@ -2746,8 +2746,19 @@ N_req       = ceil(V_remaining / H_avail)
 `GET /api/management-decisions/{id}`, `GET .../transitions`,
 `POST .../approve`, `POST .../send`, `PATCH .../management-decisions/{id}`)
 не менялись (кроме аддитивных полей ответа). Новые маршруты — в
-`routes/release_stages.py`, под `AUTH_GUARDED` (JWT + членство в проекте;
-чужой проект/объект → `404`, тело гварда `"Объект не найден"`).
+`routes/release_stages.py`, под `AUTH_GUARDED` (JWT + `enforce_ownership`;
+чужой проект/объект → `404`, тело гварда `"Объект не найден"`). Доступ к
+проекту — по политике G-B07 (`can_access_project`): не-ADMIN проходит только
+при заданной и совпадающей организации пользователя и проекта плюс членство
+(`ORG_HEAD` своей организации — и без членства); `ADMIN` — глобально.
+`ORG_HEAD` своей организации может читать решения и создать черновик
+(`CREATE`/`UPDATE` по матрице), но план и переходы `approve`/`send`/`implemented`/
+`verified` — только `GIP`/`ADMIN` (`403` иначе). Членство в проекте чужой
+организации доступа не даёт (`404`), `organization_id = NULL` у не-ADMIN → `404`.
+IDOR через `project_id`/`decision_id`/`plan_id` пути: `decision` и `plan`
+обязаны принадлежать проекту из пути (`_decision_in_project`/`_plan_in_project`
+→ `404`). Глобальные `GET/POST/PATCH /api/management-decisions…` проверяются
+ветками `decision_id` того же гварда.
 
 ### Черновик решения (пишет участник с правом `CREATE`/`UPDATE`; `OBSERVER` → 403)
 
@@ -2829,6 +2840,7 @@ N_req       = ceil(V_remaining / H_avail)
   `entity_id`, `action`, `proposal_id`, `limit`).
 
 **Миграции G-B08 не требуется** (поля/связи существующих таблиц покрывают
-контур); Alembic head остаётся `d9e0f1a2b3c4`.
+контур). В интеграции G-B07×G-B08 (`feat/mpi-gip-p2-integrated`) единственный
+Alembic head — `e0b7c1d2a3f4` (G-B07, после `d9e0f1a2b3c4`).
 
 **Конец API.md.**

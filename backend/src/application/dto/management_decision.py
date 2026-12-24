@@ -69,6 +69,83 @@ class ManagementDecisionStatusUpdate(BaseModel):
     reason: str | None = Field(default=None, max_length=2000)
 
 
+class ManagementDecisionCreateIn(BaseModel):
+    """Тело POST /api/projects/{project_id}/management-decisions (G-B08).
+
+    Проект — в адресе. Статус не принимается: HTTP-создание всегда даёт
+    черновик `proposed` (утверждает только ГИП отдельным действием).
+    """
+
+    release_stage_id: UUID
+    formulation: str = Field(..., min_length=10, max_length=1000)
+    basis: ManagementDecisionBasis
+    basis_ref: str | None = Field(default=None, max_length=300)
+    rationale: str | None = Field(default=None, max_length=4000)
+    #: G-B06: id предложения-источника; след «из предложения» пишется только
+    #: при переданном proposal_id (отклонённое предложение → 409).
+    proposal_id: UUID | None = None
+    reason: str | None = Field(default=None, max_length=2000)
+
+
+class ManagementDecisionUpdateIn(BaseModel):
+    """Тело PATCH /api/projects/{project_id}/management-decisions/{id}.
+
+    Все поля необязательны; меняется только переданное (`exclude_unset`).
+    Допустимо только для черновика `proposed`, иначе 409.
+    """
+
+    formulation: str | None = Field(default=None, min_length=10, max_length=1000)
+    rationale: str | None = Field(default=None, max_length=4000)
+    basis: ManagementDecisionBasis | None = None
+    basis_ref: str | None = Field(default=None, max_length=300)
+    reason: str | None = Field(default=None, max_length=2000)
+
+
+class ImplementationPlanCreateIn(BaseModel):
+    """Тело POST .../management-decisions/{id}/implementation-plans (G-B08)."""
+
+    payload_version: str | None = Field(default=None, min_length=1, max_length=50)
+    reason: str | None = Field(default=None, max_length=2000)
+
+
+class ImplementationPlanUpdateIn(BaseModel):
+    """Тело PATCH .../implementation-plans/{plan_id} (только до передачи)."""
+
+    payload_version: str | None = Field(default=None, min_length=1, max_length=50)
+    reason: str | None = Field(default=None, max_length=2000)
+
+
+class ImplementationPlanItemCreate(BaseModel):
+    """Тело POST .../implementation-plans/{plan_id}/items (строка следа)."""
+
+    backlog_item_id: UUID
+    plan_start_date: date
+    plan_end_date: date
+    man_hours: Decimal = Field(..., gt=0)
+    dod_criteria: list[str] = Field(..., min_length=1)
+    priority: int | None = Field(default=None, ge=1, le=5)
+    order_index: int = Field(default=0, ge=0)
+    reason: str | None = Field(default=None, max_length=2000)
+
+
+class ImplementationPlanItemUpdate(BaseModel):
+    """Тело PATCH .../implementation-plans/{plan_id}/items/{item_id}."""
+
+    plan_start_date: date | None = None
+    plan_end_date: date | None = None
+    man_hours: Decimal | None = Field(default=None, gt=0)
+    dod_criteria: list[str] | None = Field(default=None, min_length=1)
+    priority: int | None = Field(default=None, ge=1, le=5)
+    order_index: int | None = Field(default=None, ge=0)
+    reason: str | None = Field(default=None, max_length=2000)
+
+
+class ImplementationPlanReadyIn(BaseModel):
+    """Тело POST .../implementation-plans/{plan_id}/ready (основание)."""
+
+    reason: str | None = Field(default=None, max_length=2000)
+
+
 class ImplementationPlanItemRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -81,6 +158,8 @@ class ImplementationPlanItemRead(BaseModel):
     dod_criteria: list[str] = Field(default_factory=list)
     priority: int | None = None
     order_index: int = 0
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 class ImplementationPlanRead(BaseModel):
@@ -94,6 +173,8 @@ class ImplementationPlanRead(BaseModel):
     sent_at: datetime | None = None
     last_error: str | None = None
     items: list[ImplementationPlanItemRead] = Field(default_factory=list)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 class ManagementDecisionRead(BaseModel):
@@ -107,6 +188,7 @@ class ManagementDecisionRead(BaseModel):
     basis: ManagementDecisionBasis
     basis_ref: str | None = None
     status: ManagementDecisionStatus
+    created_by: UUID | None = None
     approved_by: UUID | None = None
     approved_at: datetime | None = None
     sent_at: datetime | None = None

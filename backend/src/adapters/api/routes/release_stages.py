@@ -1,9 +1,20 @@
-"""Роуты чтения релиз-этапа и привязки RFI (шаг 5.3).
+"""Роуты чтения релиз-этапа и привязки RFI (шаг 5.3) + контур решений (G-B08).
 
 Чтение — `get_current_user` (любой аутентифицированный); привязка RFI —
 действие ГИПа или администратора (403 иначе; роль, а не легаси-флаг, R2.x).
 Расчёта прогноза нет: прогноз приёмки — факт СОД (К4), в тексте UI подписан
 источником.
+
+G-B08 (полный API-контур ManagementDecision + ImplementationPlan):
+* черновик решения создаёт и правит участник проекта с правом записи
+  (`Operation.CREATE`/`UPDATE` по матрице; OBSERVER → 403) — всегда
+  `proposed`, утверждение отдельным действием только ГИП/ADMIN;
+* план реализации и его строки ведёт только ГИП/ADMIN: план создаётся у
+  утверждённого решения, правится до передачи (`approved`, план
+  `draft`/`ready`);
+* роутер под `AUTH_GUARDED`; запись — точечными гейтами в обработчиках
+  (`require_operation` / `require_gip_or_admin`), как и остальные мутации
+  этого роутера (см. `ROUTERS_WITHOUT_ROLE_GUARD`).
 """
 
 from __future__ import annotations
@@ -14,12 +25,17 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from backend.src.adapters.api.access import AUTH_GUARDED, require_gip_or_admin
+from backend.src.adapters.api.access import (
+    AUTH_GUARDED,
+    require_gip_or_admin,
+    require_operation,
+)
 from backend.src.adapters.api.dependencies import (
     BacklogItemRfiLinkServiceDep,
     CurrentUserDep,
     DecisionJournalRepoDep,
     ManagementDecisionRepoDep,
+    ManagementDecisionServiceDep,
     ReleaseStageRepoDep,
     ReleaseStageViewServiceDep,
     TaskRepoDep,
@@ -28,7 +44,18 @@ from backend.src.application.dto.decision import DecisionRead
 from backend.src.application.dto.decision_journal import (
     ManagementDecisionTransitionRead,
 )
-from backend.src.application.dto.management_decision import ManagementDecisionRead
+from backend.src.application.dto.management_decision import (
+    ImplementationPlanCreateIn,
+    ImplementationPlanItemCreate,
+    ImplementationPlanItemRead,
+    ImplementationPlanItemUpdate,
+    ImplementationPlanRead,
+    ImplementationPlanReadyIn,
+    ImplementationPlanUpdateIn,
+    ManagementDecisionCreateIn,
+    ManagementDecisionRead,
+    ManagementDecisionUpdateIn,
+)
 from backend.src.application.dto.release_stage import (
     BacklogItemOverviewRead,
     ReleaseStageMilestoneRead,
@@ -47,10 +74,16 @@ from backend.src.domain.entities.decision_journal import (
     ENTITY_MANAGEMENT_DECISION,
 )
 from backend.src.domain.entities.presentation_outcome import PresentationOutcome
+from backend.src.domain.services.management_decision_service import (
+    DecisionConflictError,
+    PlanNotFoundError,
+)
 from backend.src.domain.services.presentation_statuses import (
     parse_presentation_statuses,
 )
-from backend.src.domain.value_objects.enums import UnknownStageError
+from backend.src.domain.services.proposal_errors import ProposalConflictError
+from backend.src.domain.value_objects.enums import ManagementDecisionStatus, UnknownStageError
+from backend.src.domain.value_objects.permissions import Operation
 from backend.src.domain.value_objects.release_stage_overview import (
     BacklogItemOverview,
     ReleaseStageOverview,
@@ -363,3 +396,353 @@ async def create_backlog_item_rfi_link(
         rfi_state=task.rfi_state if task is not None else None,
         is_overdue=False,
     )
+
+
+# ---------- G-B08: полный API-контур ManagementDecision + ImplementationPlan ----
+
+
+def _conflict(err: Exception) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT, detail=str(err)
+    )
+
+
+def _bad_request(err: Exception) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)
+    )
+
+
+def _not_found(detail: str = "Объект не найден") -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail=detail
+    )
+
+
+async def _decision_in_project(
+    service, project_id: UUID, decision_id: UUID
+):
+    """Решение проекта или 404: чужой проект/решение неразличимы (IDOR)."""
+    decision = await service.get(decision_id)
+    if decision is None or decision.project_id != project_id:
+        raise _not_found(f"ManagementDecision {decision_id} not found")
+    return decision
+
+
+async def _plan_in_project(
+    service, project_id: UUID, plan_id: UUID
+):
+    """План проекта (через своё решение) или 404."""
+    plan = await service.get_plan(plan_id)
+    if plan is None:
+        raise _not_found(f"ImplementationPlan {plan_id} not found")
+    decision = await service.get(plan.management_decision_id)
+    if decision is None or decision.project_id != project_id:
+        raise _not_found(f"ImplementationPlan {plan_id} not found")
+    return plan
+
+
+@router.post(
+    "/projects/{project_id}/management-decisions",
+    response_model=ManagementDecisionRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Создать черновик решения (proposed) — участник с правом записи",
+)
+async def create_management_decision(
+    project_id: UUID,
+    payload: ManagementDecisionCreateIn,
+    user: CurrentUserDep,
+    service: ManagementDecisionServiceDep,
+) -> ManagementDecisionRead:
+    """HTTP-создание черновика (G-B08).
+
+    Всегда `proposed`: статус телом не принимается, утверждение — отдельное
+    действие ГИПа (`POST /api/management-decisions/{id}/approve`). Роль —
+    по матрице (`CREATE`), `OBSERVER` → 403. Отклонённое предложение-источник
+    (`proposal_id`) → 409.
+    """
+    require_operation(user, Operation.CREATE)
+    try:
+        decision = await service.create_decision(
+            project_id=project_id,
+            release_stage_id=payload.release_stage_id,
+            formulation=payload.formulation,
+            basis=payload.basis,
+            basis_ref=payload.basis_ref,
+            rationale=payload.rationale,
+            proposal_id=payload.proposal_id,
+            created_by=user.id,
+            actor_role=user.role.value,
+            reason=payload.reason,
+        )
+    except ProposalConflictError as err:
+        raise _conflict(err) from err
+    except ValueError as err:
+        raise _bad_request(err) from err
+    return ManagementDecisionRead.model_validate(decision)
+
+
+@router.get(
+    "/projects/{project_id}/management-decisions",
+    response_model=list[ManagementDecisionRead],
+    summary="Решения проекта (новые первыми; фильтры status/release_stage_id)",
+)
+async def list_project_management_decisions(
+    project_id: UUID,
+    user: CurrentUserDep,
+    decision_repo: ManagementDecisionRepoDep,
+    status_filter: ManagementDecisionStatus | None = Query(
+        default=None, alias="status"
+    ),
+    release_stage_id: UUID | None = Query(default=None),
+) -> list[ManagementDecisionRead]:
+    decisions = await decision_repo.list_by_project(project_id)
+    if release_stage_id is not None:
+        decisions = [
+            d for d in decisions if d.release_stage_id == release_stage_id
+        ]
+    if status_filter is not None:
+        decisions = [d for d in decisions if d.status == status_filter]
+    return [
+        ManagementDecisionRead.model_validate(decision)
+        for decision in decisions
+    ]
+
+
+@router.patch(
+    "/projects/{project_id}/management-decisions/{decision_id}",
+    response_model=ManagementDecisionRead,
+    summary="Править черновик решения (только proposed)",
+)
+async def update_management_decision_draft(
+    project_id: UUID,
+    decision_id: UUID,
+    payload: ManagementDecisionUpdateIn,
+    user: CurrentUserDep,
+    service: ManagementDecisionServiceDep,
+) -> ManagementDecisionRead:
+    require_operation(user, Operation.UPDATE)
+    await _decision_in_project(service, project_id, decision_id)
+    changes = payload.model_dump(exclude_unset=True, exclude={"reason"})
+    try:
+        decision = await service.update_decision_draft(
+            decision_id,
+            actor=user,
+            changes=changes,
+            reason=payload.reason,
+        )
+    except DecisionConflictError as err:
+        raise _conflict(err) from err
+    except ValueError as err:
+        raise _bad_request(err) from err
+    return ManagementDecisionRead.model_validate(decision)
+
+
+@router.post(
+    "/projects/{project_id}/management-decisions/{decision_id}/implementation-plans",
+    response_model=ImplementationPlanRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Создать версию плана реализации утверждённого решения (ГИП)",
+)
+async def create_implementation_plan(
+    project_id: UUID,
+    decision_id: UUID,
+    payload: ImplementationPlanCreateIn,
+    user: CurrentUserDep,
+    service: ManagementDecisionServiceDep,
+) -> ImplementationPlanRead:
+    require_gip_or_admin(user)
+    await _decision_in_project(service, project_id, decision_id)
+    try:
+        plan = await service.create_plan(
+            decision_id,
+            payload_version=payload.payload_version,
+            actor=user,
+            reason=payload.reason,
+        )
+    except DecisionConflictError as err:
+        raise _conflict(err) from err
+    except ValueError as err:
+        raise _bad_request(err) from err
+    return ImplementationPlanRead.model_validate(plan)
+
+
+@router.get(
+    "/projects/{project_id}/management-decisions/{decision_id}/implementation-plans",
+    response_model=list[ImplementationPlanRead],
+    summary="Версии плана реализации решения (новые первыми)",
+)
+async def list_implementation_plans(
+    project_id: UUID,
+    decision_id: UUID,
+    user: CurrentUserDep,
+    service: ManagementDecisionServiceDep,
+) -> list[ImplementationPlanRead]:
+    await _decision_in_project(service, project_id, decision_id)
+    plans = await service.list_plans(decision_id)
+    return [ImplementationPlanRead.model_validate(p) for p in plans]
+
+
+@router.get(
+    "/projects/{project_id}/implementation-plans/{plan_id}",
+    response_model=ImplementationPlanRead,
+    summary="План реализации со строками (след решения)",
+)
+async def get_implementation_plan(
+    project_id: UUID,
+    plan_id: UUID,
+    user: CurrentUserDep,
+    service: ManagementDecisionServiceDep,
+) -> ImplementationPlanRead:
+    plan = await _plan_in_project(service, project_id, plan_id)
+    return ImplementationPlanRead.model_validate(plan)
+
+
+@router.patch(
+    "/projects/{project_id}/implementation-plans/{plan_id}",
+    response_model=ImplementationPlanRead,
+    summary="Править черновик плана реализации (до передачи, ГИП)",
+)
+async def update_implementation_plan(
+    project_id: UUID,
+    plan_id: UUID,
+    payload: ImplementationPlanUpdateIn,
+    user: CurrentUserDep,
+    service: ManagementDecisionServiceDep,
+) -> ImplementationPlanRead:
+    require_gip_or_admin(user)
+    await _plan_in_project(service, project_id, plan_id)
+    changes = payload.model_dump(exclude_unset=True, exclude={"reason"})
+    try:
+        plan = await service.update_plan(
+            plan_id, changes=changes, actor=user, reason=payload.reason
+        )
+    except DecisionConflictError as err:
+        raise _conflict(err) from err
+    except ValueError as err:
+        raise _bad_request(err) from err
+    return ImplementationPlanRead.model_validate(plan)
+
+
+@router.post(
+    "/projects/{project_id}/implementation-plans/{plan_id}/ready",
+    response_model=ImplementationPlanRead,
+    summary="Объявить план готовым к передаче (draft → ready, ГИП)",
+)
+async def mark_implementation_plan_ready(
+    project_id: UUID,
+    plan_id: UUID,
+    user: CurrentUserDep,
+    service: ManagementDecisionServiceDep,
+    payload: ImplementationPlanReadyIn | None = None,
+) -> ImplementationPlanRead:
+    require_gip_or_admin(user)
+    await _plan_in_project(service, project_id, plan_id)
+    try:
+        plan = await service.mark_plan_ready(
+            plan_id,
+            actor=user,
+            reason=payload.reason if payload is not None else None,
+        )
+    except PlanNotFoundError as err:
+        raise _not_found(str(err)) from err
+    except DecisionConflictError as err:
+        raise _conflict(err) from err
+    except ValueError as err:
+        raise _bad_request(err) from err
+    return ImplementationPlanRead.model_validate(plan)
+
+
+@router.post(
+    "/projects/{project_id}/implementation-plans/{plan_id}/items",
+    response_model=ImplementationPlanItemRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Добавить строку следа: элемент состава, план-период, часы, DoD (ГИП)",
+)
+async def add_implementation_plan_item(
+    project_id: UUID,
+    plan_id: UUID,
+    payload: ImplementationPlanItemCreate,
+    user: CurrentUserDep,
+    service: ManagementDecisionServiceDep,
+) -> ImplementationPlanItemRead:
+    require_gip_or_admin(user)
+    await _plan_in_project(service, project_id, plan_id)
+    try:
+        item = await service.add_plan_item(
+            plan_id,
+            backlog_item_id=payload.backlog_item_id,
+            plan_start_date=payload.plan_start_date,
+            plan_end_date=payload.plan_end_date,
+            man_hours=payload.man_hours,
+            dod_criteria=payload.dod_criteria,
+            priority=payload.priority,
+            order_index=payload.order_index,
+            actor=user,
+            reason=payload.reason,
+        )
+    except DecisionConflictError as err:
+        raise _conflict(err) from err
+    except ValueError as err:
+        raise _bad_request(err) from err
+    return ImplementationPlanItemRead.model_validate(item)
+
+
+@router.patch(
+    "/projects/{project_id}/implementation-plans/{plan_id}/items/{item_id}",
+    response_model=ImplementationPlanItemRead,
+    summary="Править строку плана реализации (до передачи, ГИП)",
+)
+async def update_implementation_plan_item(
+    project_id: UUID,
+    plan_id: UUID,
+    item_id: UUID,
+    payload: ImplementationPlanItemUpdate,
+    user: CurrentUserDep,
+    service: ManagementDecisionServiceDep,
+) -> ImplementationPlanItemRead:
+    require_gip_or_admin(user)
+    await _plan_in_project(service, project_id, plan_id)
+    changes = payload.model_dump(exclude_unset=True, exclude={"reason"})
+    try:
+        item = await service.update_plan_item(
+            plan_id,
+            item_id,
+            changes=changes,
+            actor=user,
+            reason=payload.reason,
+        )
+    except PlanNotFoundError as err:
+        raise _not_found(str(err)) from err
+    except DecisionConflictError as err:
+        raise _conflict(err) from err
+    except ValueError as err:
+        raise _bad_request(err) from err
+    return ImplementationPlanItemRead.model_validate(item)
+
+
+@router.delete(
+    "/projects/{project_id}/implementation-plans/{plan_id}/items/{item_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Удалить строку плана реализации (до передачи, ГИП)",
+)
+async def remove_implementation_plan_item(
+    project_id: UUID,
+    plan_id: UUID,
+    item_id: UUID,
+    user: CurrentUserDep,
+    service: ManagementDecisionServiceDep,
+    reason: str | None = Query(default=None, max_length=2000),
+) -> None:
+    require_gip_or_admin(user)
+    await _plan_in_project(service, project_id, plan_id)
+    try:
+        await service.remove_plan_item(
+            plan_id, item_id, actor=user, reason=reason
+        )
+    except PlanNotFoundError as err:
+        raise _not_found(str(err)) from err
+    except DecisionConflictError as err:
+        raise _conflict(err) from err
+    except ValueError as err:
+        raise _bad_request(err) from err

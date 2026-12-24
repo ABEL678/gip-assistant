@@ -53,7 +53,11 @@ class ManagementDecisionTransitionIn(BaseModel):
 
 
 class ManagementDecisionTransitionRead(BaseModel):
-    """Запись истории переходов ManagementDecision (G-F04)."""
+    """Запись истории переходов ManagementDecision (G-F04, G-B08).
+
+    `details`/`proposal_id` добавлены аддитивно (G-B08): результат перехода
+    (например, `result=k1_ok`, план/версия) и след предложения-источника.
+    """
 
     id: UUID
     decision_id: UUID
@@ -62,6 +66,8 @@ class ManagementDecisionTransitionRead(BaseModel):
     actor_user_id: UUID | None = None
     actor_role: str | None = None
     reason: str | None = None
+    proposal_id: UUID | None = None
+    details: dict[str, Any] | None = None
     created_at: datetime
 
     @classmethod
@@ -76,5 +82,7 @@ class ManagementDecisionTransitionRead(BaseModel):
             actor_user_id=entry.actor_user_id,
             actor_role=entry.actor_role,
             reason=entry.reason,
+            proposal_id=entry.proposal_id,
+            details=entry.details,
             created_at=entry.created_at,
         )

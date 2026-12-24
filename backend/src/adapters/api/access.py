@@ -44,6 +44,7 @@ from backend.src.adapters.api.dependencies import (
     EntityRepoDep,
     EntityTypeRepoDep,
     GoalRepoDep,
+    ImplementationPlanRepoDep,
     ManagementDecisionRepoDep,
     NormRepoDep,
     PremiseRepoDep,
@@ -110,6 +111,10 @@ OWNERSHIP_PATH_PARAMS = frozenset(
         "link_id",
         "stage_id",
         "item_id",
+        # G-B08: план реализации (ManagementDecision → проект). Маршруты
+        # плана project-scoped (project_id проверяется раньше), ветка ниже —
+        # защита от будущего маршрута только с plan_id.
+        "plan_id",
         # Код проекта — адрес «кода» (не UUID): маршруты вида
         # `/api/spine/projects/{project_code}/…` называют периметр кодом,
         # потому что именно код уходит в СОД (`PULL_PATHS`). Ветка ниже
@@ -359,6 +364,7 @@ async def enforce_ownership(
     decision_link_repo: DecisionLinkRepoDep,
     stage_repo: ReleaseStageRepoDep,
     backlog_repo: BacklogItemRepoDep,
+    plan_repo: ImplementationPlanRepoDep,
 ) -> None:
     """404 по ресурсу из path/query; нет ресурса в маршруте — пропустить.
 
@@ -578,6 +584,19 @@ async def enforce_ownership(
         if item is None:
             raise _not_found()
         await _project(item.project_id, user, project_repo, member_repo)
+        return
+
+    if "plan_id" in params:
+        # G-B08: план реализации → его решение → проект плана. Маршруты плана
+        # project-scoped (project_id проверяется раньше); ветка — страховка
+        # для маршрута, где plan_id окажется единственным параметром владения.
+        plan = await plan_repo.get(UUID(str(params["plan_id"])))
+        if plan is None:
+            raise _not_found()
+        decision = await management_repo.get(plan.management_decision_id)
+        if decision is None:
+            raise _not_found()
+        await _project(decision.project_id, user, project_repo, member_repo)
         return
 
     # query-параметры (списки агентов и релиз-этапов)

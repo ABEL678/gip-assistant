@@ -404,6 +404,9 @@ async def send_management_decision(
         k1_status=k1.status.value,
         k2_status=k2.status.value,
         diagnostics=[*k1.diagnostics, *k2.diagnostics],
+        # G-B08: повторный send по уже переданному решению — идемпотентный
+        # ответ `skipped` (без вызовов СОД, перехода и журнала).
+        skipped=bool(k1.skipped and k2.skipped),
     )
     if k1.outbox_id:
         result.outbox_ids.append(k1.outbox_id)

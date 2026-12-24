@@ -185,6 +185,25 @@ BODY_SAMPLES = {
     ("POST", "/api/backlog-items/{item_id}/rfi-links"): {
         "rfi_task_id": str(uuid4())
     },
+    # G-B08: гейты стоят в телах обработчиков `release_stages`
+    # (`require_operation(CREATE)` для черновика решения и
+    # `require_gip_or_admin` для строки плана), а тело обязательно —
+    # без валидной заготовки 422 от Pydantic маскировал бы отказ по роли.
+    ("POST", "/api/projects/{project_id}/management-decisions"): {
+        "release_stage_id": str(uuid4()),
+        "formulation": "Матрица ролей: черновик решения",
+        "basis": "rule",
+    },
+    (
+        "POST",
+        "/api/projects/{project_id}/implementation-plans/{plan_id}/items",
+    ): {
+        "backlog_item_id": str(uuid4()),
+        "plan_start_date": "2026-02-01",
+        "plan_end_date": "2026-03-01",
+        "man_hours": "10",
+        "dod_criteria": ["DoD"],
+    },
     # Шаг R2.5: состав проекта. Тело обязательно (Pydantic-модель), и без
     # валидного тела 422 пришёл бы раньше ролевого гейта: кейс измерял бы
     # валидацию, а не права. `role_in_project` — из доменного enum.

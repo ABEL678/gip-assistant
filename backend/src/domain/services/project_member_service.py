@@ -64,6 +64,7 @@ from backend.src.domain.entities.project_member import (
     ProjectMemberDeniedError,
     ProjectMemberInactiveError,
     ProjectMemberNotFoundError,
+    ProjectMemberOrganizationMismatchError,
     ProjectMemberSectionConflictError,
     ProjectMemberUserNotFoundError,
 )
@@ -149,6 +150,8 @@ class ProjectMemberService:
                 своей организации (403).
             ProjectMemberUserNotFoundError: пользователя с таким email нет (404).
             ProjectMemberInactiveError: пользователь деактивирован (409).
+            ProjectMemberOrganizationMismatchError: пользователь из другой
+                организации или без организации (409).
             ProjectMemberConflictError: нарушен инвариант состава (409).
         """
         project = await self._require_project(project_id)
@@ -163,6 +166,15 @@ class ProjectMemberService:
         if not user.is_active:
             raise ProjectMemberInactiveError(
                 f"пользователь {email!r} деактивирован: членство ему недоступно"
+            )
+        # G-B07 (MINOR): членство — только пользователю той же организации.
+        # NULL у любой стороны — отказ (fail-closed, как в same_organization):
+        # строка членства для чужой/без организации была бы несогласованной.
+        if not same_organization(project, user.organization_id):
+            raise ProjectMemberOrganizationMismatchError(
+                f"пользователь {email!r} не из организации проекта {project.id}: "
+                "членство выдаётся только пользователю той же организации, "
+                "организация пользователя и проекта должна быть задана"
             )
 
         await self._ensure_role_allowed(project, user.id, role_in_project)

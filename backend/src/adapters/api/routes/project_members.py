@@ -60,6 +60,7 @@ from backend.src.domain.entities.project import (
     ProjectOwnerChangeDeniedError,
     ProjectOwnerInactiveError,
     ProjectOwnerNotFoundError,
+    ProjectOwnerOrganizationMismatchError,
     ProjectOwnerRequiredError,
 )
 from backend.src.domain.entities.project_member import (
@@ -67,6 +68,7 @@ from backend.src.domain.entities.project_member import (
     ProjectMemberDeniedError,
     ProjectMemberInactiveError,
     ProjectMemberNotFoundError,
+    ProjectMemberOrganizationMismatchError,
     ProjectMemberUserNotFoundError,
 )
 from backend.src.domain.value_objects.permissions import Operation
@@ -151,6 +153,8 @@ async def add_project_member(
     except (ProjectMemberUserNotFoundError, ProjectMemberNotFoundError) as err:
         raise _not_found("Пользователь не найден") from err
     except ProjectMemberInactiveError as err:
+        raise _conflict(str(err)) from err
+    except ProjectMemberOrganizationMismatchError as err:
         raise _conflict(str(err)) from err
     except ProjectMemberConflictError as err:
         raise _conflict(str(err)) from err
@@ -253,6 +257,10 @@ async def change_project_owner(
         raise _forbidden(str(err)) from err
     except ProjectOwnerNotFoundError as err:
         raise _not_found("Пользователь не найден") from err
-    except (ProjectOwnerRequiredError, ProjectOwnerInactiveError) as err:
+    except (
+        ProjectOwnerRequiredError,
+        ProjectOwnerInactiveError,
+        ProjectOwnerOrganizationMismatchError,
+    ) as err:
         raise _conflict(str(err)) from err
     return ProjectRead.model_validate(project, from_attributes=True)

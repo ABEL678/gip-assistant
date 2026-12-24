@@ -24,8 +24,14 @@ from backend.src.adapters.db.models.user import User as UserModel
 from backend.src.adapters.db.repositories.project_member_repo import (
     SqlAlchemyProjectMemberRepository,
 )
+from backend.src.adapters.db.repositories.project_member_section_repo import (
+    SqlAlchemyProjectMemberSectionRepository,
+)
 from backend.src.adapters.db.repositories.project_repo import (
     SqlAlchemyProjectRepository,
+)
+from backend.src.adapters.db.repositories.project_section_repo import (
+    SqlAlchemyProjectSectionRepository,
 )
 from backend.src.adapters.db.repositories.user_repo import (
     SqlAlchemyUserRepository,
@@ -36,10 +42,17 @@ from backend.src.domain.entities.project import (
     ProjectOwnerChangeDeniedError,
     ProjectOwnerInactiveError,
     ProjectOwnerNotFoundError,
+    ProjectOwnerOrganizationMismatchError,
     ProjectOwnerRequiredError,
 )
-from backend.src.domain.entities.project_member import ProjectMember
+from backend.src.domain.entities.project_member import (
+    ProjectMember,
+    ProjectMemberOrganizationMismatchError,
+)
 from backend.src.domain.entities.user import User
+from backend.src.domain.services.project_member_service import (
+    ProjectMemberService,
+)
 from backend.src.domain.services.project_service import ProjectService
 from backend.src.domain.value_objects.enums import ProjectMemberRole, UserRole
 
@@ -324,8 +337,19 @@ async def test_repository_roundtrip(members_ctx: tuple[UUID, UUID]) -> None:
 
 @pytest.fixture
 async def gate_ctx() -> dict[str, list[UUID]]:
-    """Пользователи и проекты гейта П-1; уборка (с каскадами) — в teardown."""
-    ctx: dict[str, list[UUID]] = {"user_ids": [], "project_ids": []}
+    """Пользователи, проекты и организация гейта П-1; уборка — в teardown.
+
+    G-B07: add_member/change_owner требуют, чтобы организация цели совпадала
+    с организацией проекта (NULL — отказ), поэтому у тестового мира одна
+    явно заданная организация.
+    """
+    ctx: dict[str, list[UUID]] = {"user_ids": [], "project_ids": [], "org_ids": []}
+    async with AsyncSessionLocal() as session:
+        org = Organization(name=f"Организация гейта П-1 {uuid4()}")
+        session.add(org)
+        await session.flush()
+        ctx["org_ids"].append(org.id)
+        await session.commit()
     yield ctx
 
     async with AsyncSessionLocal() as session:
@@ -347,6 +371,10 @@ async def gate_ctx() -> dict[str, list[UUID]]:
             await session.execute(
                 delete(UserModel).where(UserModel.id.in_(ctx["user_ids"]))
             )
+        if ctx["org_ids"]:
+            await session.execute(
+                delete(Organization).where(Organization.id.in_(ctx["org_ids"]))
+            )
         await session.commit()
 
 
@@ -354,6 +382,7 @@ async def _make_user(ctx: dict[str, list[UUID]]) -> UUID:
     """Создать пользователя-владельца и запомнить его для teardown."""
     async with AsyncSessionLocal() as session:
         user = _user()
+        user.organization_id = ctx["org_ids"][0]
         session.add(user)
         await session.flush()
         user_id = user.id
@@ -368,6 +397,42 @@ def _service(session) -> ProjectService:
         member_repo=SqlAlchemyProjectMemberRepository(session),
         user_repo=SqlAlchemyUserRepository(session),
     )
+
+
+def _member_service(session) -> ProjectMemberService:
+    """Сервис состава проекта на реальных репозиториях тестовой сессии."""
+    return ProjectMemberService(
+        member_repo=SqlAlchemyProjectMemberRepository(session),
+        section_repo=SqlAlchemyProjectSectionRepository(session),
+        member_section_repo=SqlAlchemyProjectMemberSectionRepository(session),
+        project_repo=SqlAlchemyProjectRepository(session),
+        user_repo=SqlAlchemyUserRepository(session),
+    )
+
+
+async def _make_outside_users(
+    ctx: dict[str, list[UUID]],
+) -> tuple[UUID, UUID, str, str]:
+    """Два пользователя вне организации проекта: чужая организация и NULL.
+
+    Возвращает (id чужого, id без организации, email чужого, email без орг.);
+    организация и пользователи попадают в teardown `gate_ctx`.
+    """
+    other_org = Organization(name=f"Чужая организация {uuid4()}")
+    foreign, no_org = _user(), _user()
+    async with AsyncSessionLocal() as session:
+        session.add(other_org)
+        await session.flush()
+        other_org_id = other_org.id
+        foreign.organization_id = other_org_id
+        session.add_all([foreign, no_org])
+        await session.flush()
+        foreign_id, no_org_id = foreign.id, no_org.id
+        foreign_email, no_org_email = foreign.email, no_org.email
+        await session.commit()
+    ctx["org_ids"].append(other_org_id)
+    ctx["user_ids"].extend([foreign_id, no_org_id])
+    return foreign_id, no_org_id, foreign_email, no_org_email
 
 
 def _actor(
@@ -426,6 +491,7 @@ async def test_create_project_membership_is_idempotent(
             name="Проект П-1 идемпотентный",
             code=f"P1I-{uuid4()}",
             owner_user_id=owner_id,
+            organization_id=gate_ctx["org_ids"][0],
         )
         await session.commit()
         gate_ctx["project_ids"].append(project.id)
@@ -603,6 +669,7 @@ async def test_change_owner_demotes_previous_gip(
             name="Проект смены владельца",
             code=f"P1C-{uuid4()}",
             owner_user_id=first_owner,
+            organization_id=gate_ctx["org_ids"][0],
         )
         await session.commit()
         gate_ctx["project_ids"].append(project.id)
@@ -701,7 +768,10 @@ async def _project_with_owner(
     """Проект, созданный штатным путём (П-1), с записью id в teardown."""
     async with AsyncSessionLocal() as session:
         project = await _service(session).create_project(
-            name=name, code=f"F1-{uuid4()}", owner_user_id=owner_id
+            name=name,
+            code=f"F1-{uuid4()}",
+            owner_user_id=owner_id,
+            organization_id=ctx["org_ids"][0],
         )
         await session.commit()
         ctx["project_ids"].append(project.id)
@@ -933,3 +1003,81 @@ async def _assert_owner_unchanged(
     assert stored is not None
     assert stored.owner_user_id == expected_owner_id
 
+
+# ---------- G-B07 (MINOR): организация цели add_member / change_owner ----------
+
+
+async def test_change_owner_rejects_foreign_or_null_org_target(
+    gate_ctx: dict[str, list[UUID]],
+) -> None:
+    """Владельцем нельзя сделать пользователя другой организации или без неё.
+
+    Доступ это не давало (политика и так fail-closed), но строка
+    `owner_user_id`/членства оставалась бы несогласованной с организацией
+    проекта. Отказ — до понижения прежнего ГИПа и до записи нового владельца.
+    """
+    owner_id = await _make_user(gate_ctx)
+    project_id = await _project_with_owner(gate_ctx, owner_id)
+    foreign_id, no_org_id, _, _ = await _make_outside_users(gate_ctx)
+
+    for target_id in (foreign_id, no_org_id):
+        async with AsyncSessionLocal() as session:
+            with pytest.raises(ProjectOwnerOrganizationMismatchError):
+                await _service(session).change_owner(
+                    project_id, target_id, actor=_actor(owner_id)
+                )
+            await session.rollback()
+
+    await _assert_owner_unchanged(project_id, owner_id)
+    async with AsyncSessionLocal() as session:
+        repo = SqlAlchemyProjectMemberRepository(session)
+        assert await repo.get_by_project_and_user(project_id, foreign_id) is None
+        assert await repo.get_by_project_and_user(project_id, no_org_id) is None
+
+
+async def test_add_member_rejects_foreign_or_null_org_user(
+    gate_ctx: dict[str, list[UUID]],
+) -> None:
+    """Участником нельзя добавить пользователя другой организации или без неё."""
+    owner_id = await _make_user(gate_ctx)
+    project_id = await _project_with_owner(gate_ctx, owner_id)
+    foreign_id, no_org_id, foreign_email, no_org_email = (
+        await _make_outside_users(gate_ctx)
+    )
+
+    for email in (foreign_email, no_org_email):
+        async with AsyncSessionLocal() as session:
+            with pytest.raises(ProjectMemberOrganizationMismatchError):
+                await _member_service(session).add_member(
+                    project_id,
+                    email=email,
+                    role_in_project=ProjectMemberRole.OBSERVER,
+                    actor=_actor(owner_id),
+                )
+            await session.rollback()
+
+    async with AsyncSessionLocal() as session:
+        repo = SqlAlchemyProjectMemberRepository(session)
+        assert await repo.get_by_project_and_user(project_id, foreign_id) is None
+        assert await repo.get_by_project_and_user(project_id, no_org_id) is None
+
+
+async def test_add_member_allows_same_org_user(
+    gate_ctx: dict[str, list[UUID]],
+) -> None:
+    """Контроль: пользователь той же организации добавляется как раньше."""
+    owner_id = await _make_user(gate_ctx)
+    colleague_id = await _make_user(gate_ctx)
+    project_id = await _project_with_owner(gate_ctx, owner_id)
+    async with AsyncSessionLocal() as session:
+        colleague = await SqlAlchemyUserRepository(session).get_by_id(colleague_id)
+        assert colleague is not None and colleague.email
+        member = await _member_service(session).add_member(
+            project_id,
+            email=colleague.email,
+            role_in_project=ProjectMemberRole.GROUP_LEAD,
+            actor=_actor(owner_id),
+        )
+        await session.commit()
+    assert member.user_id == colleague_id
+    assert member.role_in_project is ProjectMemberRole.GROUP_LEAD

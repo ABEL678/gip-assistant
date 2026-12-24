@@ -55,6 +55,7 @@ from backend.src.domain.entities.project import (
     ProjectOwnerChangeDeniedError,
     ProjectOwnerInactiveError,
     ProjectOwnerNotFoundError,
+    ProjectOwnerOrganizationMismatchError,
     ProjectOwnerRequiredError,
 )
 from backend.src.domain.entities.project_member import ProjectMember
@@ -64,6 +65,7 @@ from backend.src.domain.ports.repositories import (
     ProjectRepository,
     UserRepository,
 )
+from backend.src.domain.services.project_access import same_organization
 from backend.src.domain.value_objects.enums import (
     DataSecurityLevel,
     ProjectMemberRole,
@@ -194,6 +196,8 @@ class ProjectService:
             ProjectOwnerRequiredError: `new_owner_id` не передан (409).
             ProjectOwnerNotFoundError: целевого пользователя нет (404).
             ProjectOwnerInactiveError: целевой пользователь деактивирован (409).
+            ProjectOwnerOrganizationMismatchError: целевой пользователь из
+                другой организации или без организации (409).
 
         Returns:
             Сохранённый проект с новым `owner_user_id`.
@@ -211,7 +215,7 @@ class ProjectService:
                 f"проект {project_id} нельзя оставить без владельца: "
                 "проект без `gip`-членства недоступен участникам"
             )
-        await self._validate_new_owner(project_id, new_owner_id)
+        await self._validate_new_owner(project, new_owner_id)
 
         previous_owner_id = project.owner_user_id
         if previous_owner_id == new_owner_id:
@@ -316,7 +320,7 @@ class ProjectService:
 
     async def _validate_new_owner(
         self,
-        project_id: UUID,
+        project: Project,
         new_owner_id: UUID,
     ) -> None:
         """Проверить целевого владельца до записи (F-1, сценарий 2).
@@ -328,7 +332,10 @@ class ProjectService:
         Raises:
             ProjectOwnerNotFoundError: пользователя нет (404).
             ProjectOwnerInactiveError: пользователь деактивирован (409).
+            ProjectOwnerOrganizationMismatchError: пользователь из другой
+                организации или без организации (409).
         """
+        project_id = project.id
         new_owner = await self._user_repo.get_by_id(new_owner_id)
         if new_owner is None:
             raise ProjectOwnerNotFoundError(
@@ -341,6 +348,15 @@ class ProjectService:
                 f"пользователь {new_owner_id} деактивирован: "
                 f"передача ему проекта {project_id} сделала бы проект "
                 "неуправляемым"
+            )
+        # G-B07 (MINOR): владение — только пользователю той же организации.
+        # NULL у любой стороны — отказ (fail-closed, как в same_organization).
+        if not same_organization(project, new_owner.organization_id):
+            raise ProjectOwnerOrganizationMismatchError(
+                f"пользователь {new_owner_id} не из организации проекта "
+                f"{project_id}: владение передаётся только пользователю той же "
+                "организации, организация пользователя и проекта должна быть "
+                "задана"
             )
 
     async def _write_owner_membership(self, project: Project) -> None:

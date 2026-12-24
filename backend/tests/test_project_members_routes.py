@@ -631,3 +631,74 @@ async def test_change_owner_unknown_target_is_404() -> None:
     stored = await world.project_repo.get_by_id(world.project.id)
     assert stored is not None
     assert stored.owner_user_id == world.gip.id
+
+
+# ---------- G-B07 (MINOR): организация цели — 409 на границе HTTP ----------
+
+
+def _outside_users(world: _World) -> tuple[User, User]:
+    """Пользователи вне организации проекта: чужая организация и NULL."""
+    foreign = User(
+        id=uuid4(),
+        name="Чужой организации",
+        role=UserRole.OBSERVER,
+        email="foreign-org@example.com",
+        organization_id=uuid4(),
+    )
+    no_org = User(
+        id=uuid4(),
+        name="Без организации",
+        role=UserRole.OBSERVER,
+        email="no-org@example.com",
+        organization_id=None,
+    )
+    world.user_repo.users[foreign.id] = foreign
+    world.user_repo.users[no_org.id] = no_org
+    return foreign, no_org
+
+
+async def test_add_member_foreign_or_null_org_is_409() -> None:
+    """Добавление пользователя чужой/без организации — 409 и без членства."""
+    world = _World()
+    foreign, no_org = _outside_users(world)
+
+    for target in (foreign, no_org):
+        response = await _request(
+            _app(world.gip, world),
+            "POST",
+            _members_path(world),
+            {"email": target.email, "role_in_project": "observer"},
+        )
+        assert response.status_code == 409, response.text
+        assert "организац" in response.json()["detail"]
+        assert (
+            await world.member_repo.get_by_project_and_user(
+                world.project.id, target.id
+            )
+            is None
+        )
+
+
+async def test_change_owner_foreign_or_null_org_is_409() -> None:
+    """Передача владения пользователю чужой/без организации — 409."""
+    world = _World()
+    foreign, no_org = _outside_users(world)
+
+    for target in (foreign, no_org):
+        response = await _request(
+            _app(world.gip, world),
+            "PATCH",
+            f"/api/projects/{world.project.id}/owner",
+            {"new_owner_id": str(target.id)},
+        )
+        assert response.status_code == 409, response.text
+        assert "организац" in response.json()["detail"]
+        assert (
+            await world.member_repo.get_by_project_and_user(
+                world.project.id, target.id
+            )
+            is None
+        )
+        stored = await world.project_repo.get_by_id(world.project.id)
+        assert stored is not None
+        assert stored.owner_user_id == world.gip.id

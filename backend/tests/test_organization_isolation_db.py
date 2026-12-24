@@ -206,5 +206,3 @@ async def test_agent_log_global_query_scoped_by_organization(org_rows):
     assert ids.log_no_project not in got
     assert ids.log_b in got_all
     assert ids.log_no_project in got_all
-
-

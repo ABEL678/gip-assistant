@@ -215,5 +215,3 @@ async def test_gateway_membership_still_required():
     assert response.status_code == 403, response.text
     assert response.json()["detail"] == "project membership required"
     service.list_overdue.assert_not_awaited()
-
-

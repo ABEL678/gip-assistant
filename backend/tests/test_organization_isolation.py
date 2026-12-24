@@ -630,4 +630,3 @@ async def test_agent_log_global_for_admin_is_unbounded():
     response = await _agent_log_global(admin, service)
     assert response.status_code == 200, response.text
     assert service.list_log.call_args.kwargs["organization_id"] is None
-

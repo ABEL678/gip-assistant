@@ -81,7 +81,10 @@ from backend.src.domain.services.management_decision_service import (
 from backend.src.domain.services.presentation_statuses import (
     parse_presentation_statuses,
 )
-from backend.src.domain.services.proposal_errors import ProposalConflictError
+from backend.src.domain.services.proposal_errors import (
+    ProposalConflictError,
+    ProposalNotFoundError,
+)
 from backend.src.domain.value_objects.enums import ManagementDecisionStatus, UnknownStageError
 from backend.src.domain.value_objects.permissions import Operation
 from backend.src.domain.value_objects.release_stage_overview import (
@@ -459,7 +462,8 @@ async def create_management_decision(
     Всегда `proposed`: статус телом не принимается, утверждение — отдельное
     действие ГИПа (`POST /api/management-decisions/{id}/approve`). Роль —
     по матрице (`CREATE`), `OBSERVER` → 403. Отклонённое предложение-источник
-    (`proposal_id`) → 409.
+    (`proposal_id`) → 409; предложение не из этого проекта / не существует →
+    404 (след «из предложения» не подделывается).
     """
     require_operation(user, Operation.CREATE)
     try:
@@ -477,6 +481,8 @@ async def create_management_decision(
         )
     except ProposalConflictError as err:
         raise _conflict(err) from err
+    except ProposalNotFoundError as err:
+        raise _not_found(str(err)) from err
     except ValueError as err:
         raise _bad_request(err) from err
     return ManagementDecisionRead.model_validate(decision)

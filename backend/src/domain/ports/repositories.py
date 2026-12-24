@@ -1333,6 +1333,16 @@ class ManagementDecisionRepository(ABC):
         """Найти решение по ID."""
 
     @abstractmethod
+    async def get_for_update(
+        self, decision_id: UUID
+    ) -> ManagementDecision | None:
+        """Найти решение по ID с блокировкой строки (SELECT ... FOR UPDATE).
+
+        Блокировка держится до конца транзакции сессии. Нужна для
+        сериализации переходов/создания версий плана (G-B08: гонка send).
+        """
+
+    @abstractmethod
     async def list_by_project(self, project_id: UUID) -> list[ManagementDecision]:
         """Решения проекта, сортировка по created_at DESC."""
 

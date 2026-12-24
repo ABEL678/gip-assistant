@@ -10,6 +10,9 @@ import pytest
 from backend.src.adapters.db.repositories.backlog_item_repo import (
     SqlAlchemyBacklogItemRepository,
 )
+from backend.src.adapters.db.repositories.decision_journal_repository import (
+    SqlAlchemyDecisionJournalRepository,
+)
 from backend.src.adapters.db.repositories.external_id_link_repo import (
     SqlAlchemyExternalIdLinkRepository,
 )
@@ -40,6 +43,9 @@ from backend.src.adapters.db.repositories.spine_outbox_repo import (
 from backend.src.adapters.db.repositories.user_repo import (
     SqlAlchemyUserRepository,
 )
+from backend.src.domain.entities.decision_journal import (
+    ENTITY_MANAGEMENT_DECISION,
+)
 from backend.src.domain.ports.spine_port import SpineUnavailableError
 from backend.src.domain.services.management_decision_service import (
     ManagementDecisionService,
@@ -64,9 +70,9 @@ from backend.tests.spine_test_utils import (
 
 
 class _DecisionBundle:
-    def __init__(self, session):
+    def __init__(self, session, *, port: FakeSpinePort | None = None):
         self.session = session
-        self.port = FakeSpinePort()
+        self.port = port if port is not None else FakeSpinePort()
         self.stage = SqlAlchemyReleaseStageRepository(session)
         self.milestone = SqlAlchemyReleaseStageMilestoneRepository(session)
         self.project = SqlAlchemyProjectRepository(session)
@@ -76,6 +82,7 @@ class _DecisionBundle:
         self.user_repo = SqlAlchemyUserRepository(session)
         self.decision_repo = SqlAlchemyManagementDecisionRepository(session)
         self.plan_repo = SqlAlchemyImplementationPlanRepository(session)
+        self.journal_repo = SqlAlchemyDecisionJournalRepository(session)
         self.outbox_repo = SqlAlchemySpineOutboxRepository(session)
         self.call = SpineCallService(port=self.port, log_repo=self.log)
         self.outbox = SpineOutboxService(
@@ -103,6 +110,7 @@ class _DecisionBundle:
             backlog_repo=self.backlog,
             stage_repo=self.stage,
             sync_service=self.sync,
+            journal_repo=self.journal_repo,
         )
 
 
@@ -252,3 +260,8 @@ async def test_partial_success_k1_fail_k2_ok(bundle):
     assert sent.status == ManagementDecisionStatus.APPROVED
     entry = await bundle.outbox_repo.get_by_call_key(k1.call_key)
     assert entry.status == SpineOutboxStatus.PENDING
+    # Отказ K1 не пишет переход в sent: в журнале только proposed/approved.
+    entries = await bundle.journal_repo.list_transitions(
+        entity_type=ENTITY_MANAGEMENT_DECISION, entity_id=decision.id
+    )
+    assert [e.to_status for e in entries] == ["proposed", "approved"]

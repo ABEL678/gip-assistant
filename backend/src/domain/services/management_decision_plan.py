@@ -105,7 +105,11 @@ class ImplementationPlanOperations:
         Черновик решения (`proposed`) плана не получает: по ТЗ 8.0 §5.7.3
         план несёт утверждённое решение, а до утверждения это ещё кандидат.
         """
-        decision = await self._require_decision(decision_id)
+        # Версия = max + 1: блокировка решения сериализует параллельные
+        # create_plan (и send), чтобы два запроса не вычислили одну версию.
+        # Второй рубеж — UNIQUE(management_decision_id, version)
+        # (`uq_implementation_plans_decision_version`).
+        decision = await self._require_decision_for_update(decision_id)
         if decision.status != ManagementDecisionStatus.APPROVED:
             raise DecisionConflictError(
                 "план реализации создаётся только для утверждённого решения "

@@ -44,12 +44,18 @@ from backend.src.domain.ports.repositories import (
     ManagementDecisionRepository,
     ReleaseStageRepository,
 )
+from backend.src.domain.services.decision_proposal_service import (
+    DecisionProposalService,
+)
 from backend.src.domain.services.management_decision_plan import (
     DecisionConflictError,
     ImplementationPlanOperations,
     PlanNotFoundError,
 )
-from backend.src.domain.services.proposal_errors import ProposalConflictError
+from backend.src.domain.services.proposal_errors import (
+    ProposalConflictError,
+    ProposalNotFoundError,
+)
 from backend.src.domain.services.spine_sync_service import SpineSyncService
 from backend.src.domain.value_objects.enums import (
     ImplementationPlanStatus,
@@ -90,6 +96,7 @@ class ManagementDecisionService(ImplementationPlanOperations):
         stage_repo: ReleaseStageRepository,
         sync_service: SpineSyncService,
         journal_repo: DecisionJournalRepository | None = None,
+        proposal_service: DecisionProposalService | None = None,
     ) -> None:
         self._decision_repo = decision_repo
         self._plan_repo = plan_repo
@@ -97,6 +104,12 @@ class ManagementDecisionService(ImplementationPlanOperations):
         self._stage_repo = stage_repo
         self._sync_service = sync_service
         self._journal_repo = journal_repo
+        # Валидатор принадлежности `proposal_id` проекту (G-B08, MINOR):
+        # предложения эфемерны и детерминированно порождаются из целей
+        # проекта, поэтому принадлежность проверяется их пересчётом, а не
+        # чтением строки. Без валидатора указанный `proposal_id` отклоняется
+        # (fail-closed), чтобы след «из предложения» нельзя было подделать.
+        self._proposal_service = proposal_service
 
     # ------------------------------------------------------------------
     # Создание и правка черновика решения
@@ -148,6 +161,11 @@ class ManagementDecisionService(ImplementationPlanOperations):
                     "Предложение решения отклонено — создать по нему черновик "
                     "нельзя; обновите список предложений"
                 )
+        # G-B08 (MINOR): след «из предложения» — только если предложение
+        # действительно порождается этим проектом. Чужой/несуществующий
+        # proposal_id отклоняется до создания решения и записи журнала.
+        if proposal_id is not None:
+            await self._ensure_proposal_in_project(project_id, proposal_id)
         decision = ManagementDecision(
             project_id=project_id,
             release_stage_id=release_stage_id,
@@ -312,9 +330,15 @@ class ManagementDecisionService(ImplementationPlanOperations):
         Идемпотентность (G-B08): если решение уже передано (`sent` и далее),
         повторный вызов НЕ делает вызовов СОД и НЕ пишет переход/журнал —
         возвращает текущее состояние с `skipped=True` у обоих результатов.
+
+        Гонка (MAJOR): решение читается `SELECT ... FOR UPDATE` в транзакции
+        запроса. Параллельный `send` ждёт блокировку; после коммита первого
+        он видит статус `sent` и уходит в идемпотентный `_already_sent` без
+        K1, перехода и журнала. При отказе K1 статус остаётся `approved`:
+        `sent` пишется только после `k1.status == OK`.
         """
         self._require_gip(user)
-        decision = await self._require_decision(decision_id)
+        decision = await self._require_decision_for_update(decision_id)
         if decision.status in (
             ManagementDecisionStatus.SENT,
             ManagementDecisionStatus.IMPLEMENTED,
@@ -539,6 +563,35 @@ class ManagementDecisionService(ImplementationPlanOperations):
         if decision is None:
             raise ValueError(f"решение не найдено: {decision_id}")
         return decision
+
+    async def _require_decision_for_update(
+        self, decision_id: UUID
+    ) -> ManagementDecision:
+        """Решение с блокировкой строки до конца транзакции запроса."""
+        decision = await self._decision_repo.get_for_update(decision_id)
+        if decision is None:
+            raise ValueError(f"решение не найдено: {decision_id}")
+        return decision
+
+    async def _ensure_proposal_in_project(
+        self, project_id: UUID, proposal_id: UUID
+    ) -> None:
+        """Предложение решений с таким id порождается данным проектом.
+
+        Raises:
+            ProposalNotFoundError: предложения нет среди предложений проекта
+                (чужое/несуществующее/устаревшее) либо валидатор не подключён.
+        """
+        proposals = (
+            await self._proposal_service.propose_decisions(project_id)
+            if self._proposal_service is not None
+            else []
+        )
+        if not any(p.id == proposal_id for p in proposals):
+            raise ProposalNotFoundError(
+                f"предложение решения {proposal_id} не найдено в проекте "
+                f"{project_id}"
+            )
 
     @staticmethod
     def _require_gip(user: User) -> None:

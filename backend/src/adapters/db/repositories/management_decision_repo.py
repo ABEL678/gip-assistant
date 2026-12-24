@@ -23,6 +23,27 @@ class SqlAlchemyManagementDecisionRepository(ManagementDecisionRepository):
         model = await self._session.get(ManagementDecisionModel, decision_id)
         return self._to_domain(model) if model is not None else None
 
+    async def get_for_update(
+        self, decision_id: UUID
+    ) -> ManagementDecision | None:
+        """SELECT ... FOR UPDATE по решению.
+
+        `populate_existing=True` обязателен: решение могло быть уже загружено
+        в identity map этим же запросом (например, проверка существования в
+        роуте до вызова `send`). После ожидания блокировки строка в БД уже
+        `sent`, и без перезаполнения атрибутов сервис увидел бы старый
+        статус из identity map.
+        """
+        stmt = (
+            select(ManagementDecisionModel)
+            .where(ManagementDecisionModel.id == decision_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        result = await self._session.execute(stmt)
+        model = result.scalar_one_or_none()
+        return self._to_domain(model) if model is not None else None
+
     async def list_by_project(self, project_id: UUID) -> list[ManagementDecision]:
         stmt = (
             select(ManagementDecisionModel)

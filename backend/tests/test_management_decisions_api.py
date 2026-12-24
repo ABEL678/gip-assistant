@@ -19,6 +19,12 @@ from backend.src.adapters.api.access import NOT_FOUND_DETAIL
 from backend.src.adapters.db.repositories.decision_journal_repository import (
     SqlAlchemyDecisionJournalRepository,
 )
+from backend.src.adapters.db.repositories.decision_repository import (
+    SqlAlchemyDecisionRepository,
+)
+from backend.src.adapters.db.repositories.goal_repository import (
+    SqlAlchemyGoalRepository,
+)
 from backend.src.adapters.db.repositories.management_decision_repo import (
     SqlAlchemyManagementDecisionRepository,
 )
@@ -26,6 +32,10 @@ from backend.src.domain.entities.decision_journal import (
     ACTION_REJECT_PROPOSAL,
     ENTITY_DECISION_PROPOSAL,
     DecisionJournalEntry,
+)
+from backend.src.domain.entities.goal import Goal
+from backend.src.domain.services.decision_proposal_service import (
+    DecisionProposalService,
 )
 from backend.src.domain.services.spine_sync_service import K1_SCHEMA
 from backend.src.domain.value_objects.enums import ManagementDecisionStatus
@@ -620,7 +630,19 @@ async def test_from_proposal_trace_only_with_proposal_id(spine_session):
     assert rows[0]["proposal_id"] is None
     assert "proposal_id" not in rows[0]["details"]
 
-    proposal_id = uuid4()
+    # Реальное предложение проекта: цель без решения → правило
+    # goal_без_решения. Детерминированный id считается тем же сервисом.
+    goal_repo = SqlAlchemyGoalRepository(spine_session)
+    await goal_repo.save(
+        Goal(project_id=env.project.id, formulation="Цель для предложения решения")
+    )
+    proposals = await DecisionProposalService(
+        goal_repo=goal_repo,
+        decision_repo=SqlAlchemyDecisionRepository(spine_session),
+        journal_repo=SqlAlchemyDecisionJournalRepository(spine_session),
+    ).propose_decisions(env.project.id)
+    assert proposals, "проект с целью без решения обязан дать предложение"
+    proposal_id = proposals[0].id
     sourced = await create_decision(
         env, proposal_id=str(proposal_id), reason="из предложения"
     )
@@ -630,6 +652,56 @@ async def test_from_proposal_trace_only_with_proposal_id(spine_session):
     assert rows2[0]["reason"] == "из предложения"
     by_proposal = await journal(env, proposal_id=str(proposal_id))
     assert [e["entity_id"] for e in by_proposal] == [sourced["id"]]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_from_unknown_proposal_rejected_404_without_trace(spine_session):
+    """Несуществующий proposal_id → 404: ни решения, ни записи журнала."""
+    env = await make_env(spine_session)
+    env.api.as_user(env.lead)
+    response = await env.api.request(
+        "POST",
+        _PATH.format(project_id=env.project.id),
+        decision_body(env.stage.id, proposal_id=str(uuid4())),
+    )
+    assert response.status_code == 404, response.text
+    assert "не найдено" in response.json()["detail"]
+    listed = await env.api.request(
+        "GET", _PATH.format(project_id=env.project.id)
+    )
+    assert listed.json() == []
+    assert await journal(env) == []
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_from_foreign_proposal_rejected_404_without_trace(spine_session):
+    """proposal_id предложения чужого проекта → 404, следа «из предложения» нет."""
+    env = await make_env(spine_session)
+    other = await seed_project(spine_session)
+    goal_repo = SqlAlchemyGoalRepository(spine_session)
+    await goal_repo.save(
+        Goal(project_id=other.id, formulation="Цель чужого проекта")
+    )
+    foreign = await DecisionProposalService(
+        goal_repo=goal_repo,
+        decision_repo=SqlAlchemyDecisionRepository(spine_session),
+        journal_repo=SqlAlchemyDecisionJournalRepository(spine_session),
+    ).propose_decisions(other.id)
+    assert foreign, "чужой проект обязан дать своё предложение"
+
+    env.api.as_user(env.lead)
+    response = await env.api.request(
+        "POST",
+        _PATH.format(project_id=env.project.id),
+        decision_body(env.stage.id, proposal_id=str(foreign[0].id)),
+    )
+    assert response.status_code == 404, response.text
+    assert "не найдено" in response.json()["detail"]
+    listed = await env.api.request(
+        "GET", _PATH.format(project_id=env.project.id)
+    )
+    assert listed.json() == []
+    assert await journal(env) == []
 
 
 @pytest.mark.asyncio(loop_scope="function")

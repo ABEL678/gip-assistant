@@ -1235,6 +1235,7 @@ def get_management_decision_service(
     stage_repo: ReleaseStageRepoDep,
     sync_service: SpineSyncServiceDep,
     journal_repo: DecisionJournalRepoDep,
+    proposal_service: DecisionProposalServiceDep,
 ) -> ManagementDecisionService:
     return ManagementDecisionService(
         decision_repo=decision_repo,
@@ -1243,6 +1244,7 @@ def get_management_decision_service(
         stage_repo=stage_repo,
         sync_service=sync_service,
         journal_repo=journal_repo,
+        proposal_service=proposal_service,
     )
 
 

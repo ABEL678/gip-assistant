@@ -20,6 +20,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Textarea } from "@/components/ui/textarea"
 import { StatusBadge } from "@/components/StatusBadge"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
+import { DecisionDraftForm } from "@/components/DecisionDraftForm"
 import { DecisionTransitionHistory } from "@/components/DecisionTransitionHistory"
 import { ImplementationPlanPanel } from "@/components/ImplementationPlanPanel"
 import { DecisionPlanTrace } from "@/components/DecisionPlanTrace"
@@ -36,6 +37,8 @@ import {
 import { MANAGEMENT_DECISION_STATUS_TONE } from "@/lib/statusTones"
 import { toApiError } from "@/lib/apiError"
 import {
+  canEditDecisionDraft,
+  canManageDecisionTransitions,
   decisionTransitionSpec,
   describeDecisionTransition,
   formatActionFailure,
@@ -44,9 +47,18 @@ import {
   type ManagementTransitionAction,
 } from "@/lib/managementActions"
 import {
+  buildDecisionDraftCreate,
+  buildDecisionDraftPatch,
+  decisionDraftInputFrom,
+  EMPTY_DECISION_DRAFT_INPUT,
+  type DecisionDraftInput,
+} from "@/lib/gipDecisionForms"
+import {
   useApproveDecision,
+  useCreateDecisionDraft,
   useSendDecision,
   useStageDecisions,
+  useUpdateDecisionDraft,
   useUpdateDecisionStatus,
 } from "@/hooks/useManagementDecision"
 
@@ -54,8 +66,11 @@ interface ManagementDecisionPanelProps {
   /** G-F05: id проекта — для чтения планов реализации и ссылок следа. */
   projectId: string
   stageId: string
-  /** Действия спайна «вниз» — только ГИП/ADMIN (API.md §21d, ТЗ §6.9). */
-  canWrite?: boolean
+  /**
+   * Роль пользователя. Переходы решения и план — только ГИП/ADMIN; черновик
+   * (создание/правка `proposed`) — роли записи по матрице backend (G-B08).
+   */
+  role: string | null | undefined
   /** Переход по ссылке ?decision=<id> — подсветка и скролл к карточке. */
   focusedDecisionId?: string | null
   /** Переход по ссылке ?plan=<id> — подсветка и скролл к карточке плана. */
@@ -106,15 +121,19 @@ interface ConfirmTarget {
 export function ManagementDecisionPanel({
   projectId,
   stageId,
-  canWrite = true,
+  role,
   focusedDecisionId = null,
   focusedPlanId = null,
   backlogItems = [],
 }: ManagementDecisionPanelProps) {
+  const canWrite = canManageDecisionTransitions(role)
+  const canEditDraft = canEditDecisionDraft(role)
   const { data: decisions, isLoading, isError } = useStageDecisions(stageId)
   const approve = useApproveDecision(stageId)
   const send = useSendDecision(stageId)
   const updateStatus = useUpdateDecisionStatus(stageId)
+  const createDraft = useCreateDecisionDraft(projectId, stageId)
+  const updateDraft = useUpdateDecisionDraft(projectId, stageId)
 
   const [actionError, setActionError] = useState<ActionFailure | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -122,8 +141,12 @@ export function ManagementDecisionPanel({
   const [refusal, setRefusal] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<ConfirmTarget | null>(null)
   const [reason, setReason] = useState("")
+  const [creatingDraft, setCreatingDraft] = useState(false)
+  const [editingDraftId, setEditingDraftId] = useState<string | null>(null)
 
   const pending = approve.isPending || send.isPending || updateStatus.isPending
+  const draftPending = createDraft.isPending || updateDraft.isPending
+  const busy = pending || draftPending
 
   // G-F05: переход по ссылке ?decision=<id> — скролл к карточке решения этапа.
   useEffect(() => {
@@ -140,10 +163,12 @@ export function ManagementDecisionPanel({
     action: ManagementTransitionAction,
   ) => {
     // Кнопка скрыта без прав; защита от программного вызова мутации.
-    if (!canWrite || pending) return
+    if (!canWrite || busy) return
     setActionError(null)
     setNotice(null)
     setRefusal(null)
+    setCreatingDraft(false)
+    setEditingDraftId(null)
     setReason("")
     setConfirm({ decision, action })
   }
@@ -253,6 +278,95 @@ export function ManagementDecisionPanel({
     }
   }
 
+  const openCreateDraft = () => {
+    if (!canEditDraft || busy) return
+    setActionError(null)
+    setNotice(null)
+    setRefusal(null)
+    setEditingDraftId(null)
+    setCreatingDraft(true)
+  }
+
+  const handleCreateDraft = async (
+    values: DecisionDraftInput,
+  ): Promise<boolean> => {
+    if (!canEditDraft || createDraft.isPending) return false
+    setActionError(null)
+    setNotice(null)
+    setRefusal(null)
+    const built = buildDecisionDraftCreate(stageId, values)
+    if (!built.ok) {
+      setActionError({ message: built.error, conflict: false })
+      return false
+    }
+    try {
+      await createDraft.mutateAsync(built.payload)
+      setCreatingDraft(false)
+      setNotice("Черновик решения создан")
+      return true
+    } catch (err) {
+      const apiErr = toApiError(err)
+      setActionError(
+        formatActionFailure(
+          apiErr.status,
+          apiErr.detail,
+          "Не удалось создать черновик решения",
+        ),
+      )
+      return false
+    }
+  }
+
+  const openEditDraft = (decision: ManagementDecision) => {
+    if (!canEditDraft || busy || decision.status !== "proposed") return
+    setActionError(null)
+    setNotice(null)
+    setRefusal(null)
+    setCreatingDraft(false)
+    setEditingDraftId(decision.id)
+  }
+
+  const handleUpdateDraft = async (
+    decision: ManagementDecision,
+    values: DecisionDraftInput,
+  ): Promise<boolean> => {
+    if (!canEditDraft || updateDraft.isPending) return false
+    setActionError(null)
+    setNotice(null)
+    setRefusal(null)
+    const built = buildDecisionDraftPatch(decision, values)
+    if (!built.ok) {
+      setActionError({ message: built.error, conflict: false })
+      return false
+    }
+    if (built.payload === null) {
+      setEditingDraftId(null)
+      setNotice("Изменений нет — черновик не отправлен")
+      return true
+    }
+    try {
+      await updateDraft.mutateAsync({
+        decisionId: decision.id,
+        payload: built.payload,
+      })
+      setEditingDraftId(null)
+      setNotice("Черновик решения сохранён")
+      return true
+    } catch (err) {
+      // 409 (уже не proposed) и прочие ошибки: форма остаётся открытой,
+      // список/история перечитаны onSettled — карточка показывает факт.
+      const apiErr = toApiError(err)
+      setActionError(
+        formatActionFailure(
+          apiErr.status,
+          apiErr.detail,
+          "Не удалось сохранить черновик решения",
+        ),
+      )
+      return false
+    }
+  }
+
   const renderAction = (decision: ManagementDecision) => {
     if (!canWrite) return null
     const action = nextDecisionTransition(decision.status)
@@ -266,7 +380,7 @@ export function ManagementDecisionPanel({
       <Button
         size="sm"
         variant={variant}
-        disabled={pending}
+        disabled={busy}
         onClick={() => openConfirm(decision, action)}
       >
         {isPendingHere ? spec.pendingLabel : spec.buttonLabel}
@@ -309,6 +423,40 @@ export function ManagementDecisionPanel({
               <AlertDescription>{notice}</AlertDescription>
             </Alert>
           )}
+
+          {canEditDraft ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || creatingDraft}
+                onClick={openCreateDraft}
+              >
+                {createDraft.isPending
+                  ? "Создаю черновик…"
+                  : "Создать черновик решения"}
+              </Button>
+              {!canWrite ? (
+                <span className="text-caption text-muted-foreground">
+                  Черновик можно создать и править; утверждение, передача и
+                  план реализации доступны только ГИП и администратору.
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+          {creatingDraft && canEditDraft ? (
+            <DecisionDraftForm
+              key="create-draft"
+              mode="create"
+              initial={EMPTY_DECISION_DRAFT_INPUT}
+              pending={draftPending}
+              onSubmit={handleCreateDraft}
+              onCancel={() => {
+                if (draftPending) return
+                setCreatingDraft(false)
+              }}
+            />
+          ) : null}
 
           {isLoading && <p className="text-muted-foreground">Загрузка решений...</p>}
           {isError && (
@@ -361,8 +509,37 @@ export function ManagementDecisionPanel({
                         <div className="flex items-center gap-2">
                           <DecisionStatusBadge status={decision.status} />
                           {renderAction(decision)}
+                          {decision.status === "proposed" && canEditDraft ? (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy}
+                              onClick={() => openEditDraft(decision)}
+                            >
+                              {editingDraftId === decision.id
+                                ? "Редактируется…"
+                                : "Редактировать черновик"}
+                            </Button>
+                          ) : null}
                         </div>
                       </div>
+                      {decision.status === "proposed" &&
+                      canEditDraft &&
+                      editingDraftId === decision.id ? (
+                        <DecisionDraftForm
+                          key={decision.id}
+                          mode="edit"
+                          initial={decisionDraftInputFrom(decision)}
+                          pending={draftPending}
+                          onSubmit={(values) =>
+                            handleUpdateDraft(decision, values)
+                          }
+                          onCancel={() => {
+                            if (draftPending) return
+                            setEditingDraftId(null)
+                          }}
+                        />
+                      ) : null}
                       <DecisionTransitionHistory decisionId={decision.id} />
                       {decision.status !== "proposed" ? (
                         <ImplementationPlanPanel
@@ -370,7 +547,7 @@ export function ManagementDecisionPanel({
                           decisionId={decision.id}
                           decisionStatus={decision.status}
                           stageId={stageId}
-                          canWrite={canWrite}
+                          role={role}
                         />
                       ) : null}
                       {/* G-F05: сквозной след решения (read-only) и ссылки на

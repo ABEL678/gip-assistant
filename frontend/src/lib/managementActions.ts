@@ -19,7 +19,7 @@
  */
 import { MANAGEMENT_DECISION_STATUS_LABELS } from "../api/spineDictionary.ts"
 import { formatActor, formatDecisionTimestamp } from "./decisionTrace.ts"
-import { proposalRoleGates } from "./permissions.ts"
+import { canWrite, proposalRoleGates } from "./permissions.ts"
 
 export type ManagementDecisionStatus =
   | "proposed"
@@ -73,6 +73,35 @@ export function canManageDecisionTransitions(
   role: string | null | undefined,
 ): boolean {
   return role === "GIP" || role === "ADMIN"
+}
+
+/**
+ * Создание и правка черновика ManagementDecision (G-B08, `proposed`):
+ * backend требует `Operation.CREATE`/`Operation.UPDATE` по матрице
+ * `ROLE_OPERATIONS` — GIP, GROUP_LEAD, ORG_HEAD, ADMIN; OBSERVER и
+ * неизвестная роль — только чтение. Шире, чем переходы/план (GIP/ADMIN).
+ */
+export function canEditDecisionDraft(
+  role: string | null | undefined,
+): boolean {
+  return canWrite(role)
+}
+
+/**
+ * Правка плана и его строк (G-B08): только GIP/ADMIN (`require_gip_or_admin`),
+ * решение в `approved`, план в `draft`/`ready`. После передачи (`sent`) и при
+ * прочих статусах сервер отвечает 409 — форма UI не показывается.
+ */
+export function canEditImplementationPlan(
+  role: string | null | undefined,
+  decisionStatus: string | null | undefined,
+  planStatus: string | null | undefined,
+): boolean {
+  return (
+    canManageDecisionTransitions(role) &&
+    decisionStatus === "approved" &&
+    (planStatus === "draft" || planStatus === "ready")
+  )
 }
 
 /**

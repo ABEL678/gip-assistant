@@ -1,49 +1,128 @@
 import { apiClient } from "./client"
+import { gipApiPaths } from "@/lib/gipApiPaths"
+import type {
+  ImplementationPlan,
+  ImplementationPlanCreate,
+  ImplementationPlanItem,
+  ImplementationPlanItemCreate,
+  ImplementationPlanItemUpdate,
+  ImplementationPlanUpdate,
+} from "./releaseStageApi"
 
-// G-F05: чтение плана реализации (G-B08) для сквозного следа.
+// G-F05 + G-B08: единый API-клиент плана реализации (чтение и запись).
 // Фактические поля — backend/src/application/dto/management_decision.py:
-// ImplementationPlanRead / ImplementationPlanItemRead.
+// ImplementationPlanRead / ImplementationPlanItemRead / *UpdateIn/*CreateIn.
+// Типы живут в `releaseStageApi.ts` и реэкспортируются здесь, чтобы не
+// дублировать контракт; импорт типов стирается при сборке (цикла нет).
 
-export type ImplementationPlanStatus = "draft" | "ready" | "sent" | "failed"
+export type {
+  ImplementationPlan,
+  ImplementationPlanItem,
+  ImplementationPlanStatus,
+} from "./releaseStageApi"
 
-export interface ImplementationPlanItem {
-  id: string
-  implementation_plan_id: string
-  /** Ссылка на элемент состава работ (BacklogItem), не на задачу Task. */
-  backlog_item_id: string
-  plan_start_date: string
-  plan_end_date: string
-  /** Decimal из backend приходит числом или строкой. */
-  man_hours: number | string
-  dod_criteria: string[]
-  priority: number | null
-  order_index: number
-  created_at?: string | null
-  updated_at?: string | null
-}
-
-export interface ImplementationPlan {
-  id: string
-  management_decision_id: string
-  version: number
-  status: ImplementationPlanStatus
-  payload_version: string
-  sent_at: string | null
-  last_error: string | null
-  items: ImplementationPlanItem[]
-  created_at?: string | null
-  updated_at?: string | null
+export type {
+  ImplementationPlanCreate,
+  ImplementationPlanItemCreate,
+  ImplementationPlanItemUpdate,
+  ImplementationPlanUpdate,
 }
 
 export const implementationPlanApi = {
-  /** `GET /api/projects/{project_id}/management-decisions/{decision_id}/implementation-plans` */
+  /** `GET .../management-decisions/{decision_id}/implementation-plans` — версии (новые первыми). */
   async listByDecision(
     projectId: string,
     decisionId: string,
   ): Promise<ImplementationPlan[]> {
     const { data } = await apiClient.get<ImplementationPlan[]>(
-      `/projects/${projectId}/management-decisions/${decisionId}/implementation-plans`,
+      gipApiPaths.decisionPlans(projectId, decisionId),
     )
     return data
+  },
+
+  /** `GET .../implementation-plans/{plan_id}` — план со строками (след решения). */
+  async getById(projectId: string, planId: string): Promise<ImplementationPlan> {
+    const { data } = await apiClient.get<ImplementationPlan>(
+      gipApiPaths.plan(projectId, planId),
+    )
+    return data
+  },
+
+  /** `POST .../management-decisions/{decision_id}/implementation-plans` — новая версия (201). */
+  async create(
+    projectId: string,
+    decisionId: string,
+    payload: ImplementationPlanCreate = {},
+  ): Promise<ImplementationPlan> {
+    const { data } = await apiClient.post<ImplementationPlan>(
+      gipApiPaths.decisionPlans(projectId, decisionId),
+      payload,
+    )
+    return data
+  },
+
+  /** `PATCH .../implementation-plans/{plan_id}` — только `payload_version` (+ `reason`). */
+  async update(
+    projectId: string,
+    planId: string,
+    payload: ImplementationPlanUpdate,
+  ): Promise<ImplementationPlan> {
+    const { data } = await apiClient.patch<ImplementationPlan>(
+      gipApiPaths.plan(projectId, planId),
+      payload,
+    )
+    return data
+  },
+
+  /** `POST .../implementation-plans/{plan_id}/ready` — draft → ready. */
+  async markReady(
+    projectId: string,
+    planId: string,
+    reason?: string | null,
+  ): Promise<ImplementationPlan> {
+    const { data } = await apiClient.post<ImplementationPlan>(
+      gipApiPaths.planReady(projectId, planId),
+      reason ? { reason } : undefined,
+    )
+    return data
+  },
+
+  /** `POST .../implementation-plans/{plan_id}/items` — добавить строку (201). */
+  async addItem(
+    projectId: string,
+    planId: string,
+    payload: ImplementationPlanItemCreate,
+  ): Promise<ImplementationPlanItem> {
+    const { data } = await apiClient.post<ImplementationPlanItem>(
+      gipApiPaths.planItems(projectId, planId),
+      payload,
+    )
+    return data
+  },
+
+  /** `PATCH .../implementation-plans/{plan_id}/items/{item_id}` — правка строки. */
+  async updateItem(
+    projectId: string,
+    planId: string,
+    itemId: string,
+    payload: ImplementationPlanItemUpdate,
+  ): Promise<ImplementationPlanItem> {
+    const { data } = await apiClient.patch<ImplementationPlanItem>(
+      gipApiPaths.planItem(projectId, planId, itemId),
+      payload,
+    )
+    return data
+  },
+
+  /** `DELETE .../implementation-plans/{plan_id}/items/{item_id}?reason=` — удалить строку (204). */
+  async removeItem(
+    projectId: string,
+    planId: string,
+    itemId: string,
+    reason?: string | null,
+  ): Promise<void> {
+    await apiClient.delete(gipApiPaths.planItem(projectId, planId, itemId), {
+      params: reason ? { reason } : undefined,
+    })
   },
 }

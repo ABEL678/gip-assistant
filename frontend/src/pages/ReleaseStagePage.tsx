@@ -1077,7 +1077,7 @@ export function ReleaseStagePage() {
       <ManagementDecisionPanel
         projectId={projectId!}
         stageId={stageId!}
-        canWrite={canManageSpine}
+        role={user?.role}
         focusedDecisionId={focusedDecisionId}
         focusedPlanId={focusedPlanId}
         backlogItems={backlog_items}

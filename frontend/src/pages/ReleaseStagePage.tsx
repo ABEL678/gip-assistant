@@ -40,6 +40,7 @@ import { useToast } from "@/components/ToastHost"
 import { BurnupChart } from "@/components/BurnupChart"
 import { IncrementStatusBadge } from "@/components/IncrementStatusBadge"
 import { ManagementDecisionPanel } from "@/components/ManagementDecisionPanel"
+import { canManageDecisionTransitions } from "@/lib/managementActions"
 import { PresentationOutcomesPanel } from "@/components/PresentationOutcomesPanel"
 import { SpineHealthPanel } from "@/components/SpineHealthPanel"
 import { useAuth } from "@/auth/AuthContext"
@@ -244,10 +245,11 @@ export function ReleaseStagePage() {
     stageId: string
   }>()
   const toast = useToast()
-  const { user, isAdmin } = useAuth()
+  const { user } = useAuth()
   // Действия спайна «вниз» — только ГИП/ADMIN (API.md §21d, ТЗ §6.9):
-  // OBSERVER и остальные роли изменяющих кнопок не видят.
-  const canManageSpine = isAdmin || user?.role === "GIP"
+  // OBSERVER и остальные роли изменяющих кнопок не видят. Сверено с backend
+  // `require_gip_or_admin`: роль GIP или ADMIN (легаси-флаг прав не даёт).
+  const canManageSpine = canManageDecisionTransitions(user?.role)
   const {
     data: overview,
     isPending,

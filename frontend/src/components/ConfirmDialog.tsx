@@ -9,6 +9,8 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 
+type ConfirmButtonVariant = "destructive" | "default" | "outline" | "secondary"
+
 export interface ConfirmDialogProps {
   open: boolean
   /** Заголовок с именем объекта: «Удалить вводную „ГПЗУ“?» (ТЗ §7.4, Спека §4.6). */
@@ -16,6 +18,12 @@ export interface ConfirmDialogProps {
   description?: string
   /** Текст подтверждающей кнопки (разрушительное действие). */
   confirmLabel?: string
+  /**
+   * Вариант подтверждающей кнопки. По умолчанию `destructive` (удаление);
+   * для управленческих переходов — `default`: действие подтверждается
+   * явно, но красная кнопка «удалить» здесь не уместна.
+   */
+  confirmVariant?: ConfirmButtonVariant
   /** Текст кнопки отказа (по умолчанию «Отмена»). */
   cancelLabel?: string
   /** Идёт действие: диалог не закрывается (Escape/оверлей игнорируются). */
@@ -38,6 +46,7 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel = "Удалить",
+  confirmVariant = "destructive",
   cancelLabel = "Отмена",
   pending = false,
   children,
@@ -79,7 +88,7 @@ export function ConfirmDialog({
           >
             {cancelLabel}
           </Button>
-          <Button variant="destructive" onClick={onConfirm} disabled={pending}>
+          <Button variant={confirmVariant} onClick={onConfirm} disabled={pending}>
             {confirmLabel}
           </Button>
         </DialogFooter>

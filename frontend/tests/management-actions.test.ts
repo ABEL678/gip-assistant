@@ -153,6 +153,10 @@ test("Реализовано: требует переданного плана; 
     status: "sent",
   })
   assert.match(implemented.summary, /«Передано» → «Реализовано»/)
+  assert.equal(
+    implemented.title,
+    "Отметить решение «Принять раздел АР в работу» как реализованное?",
+  )
   assert.ok(
     implemented.consequences.some((line) => line.includes("переданном плане")),
   )
@@ -163,6 +167,10 @@ test("Реализовано: требует переданного плана; 
     status: "implemented",
   })
   assert.match(verified.summary, /«Реализовано» → «Проверено»/)
+  assert.equal(
+    verified.title,
+    "Отметить решение «Принять раздел АР в работу» как проверенное?",
+  )
   assert.ok(verified.consequences.some((line) => line.includes("финальный статус")))
   assert.match(verified.irreversibilityNote, /Откат недоступен/)
 })

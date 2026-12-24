@@ -100,6 +100,10 @@ export interface DecisionTransitionSpec {
   action: ManagementTransitionAction
   from: ManagementDecisionStatus
   to: ManagementDecisionStatus
+  /** Начало заголовка подтверждения: «Утвердить решение «…»?». */
+  titleVerb: string
+  /** Окончание заголовка для действий-отметок: «… как реализованное?». */
+  titleQualifier: string | null
   /** Текст кнопки в карточке. */
   buttonLabel: string
   /** Текст подтверждающей кнопки в диалоге. */
@@ -115,6 +119,8 @@ const DECISION_TRANSITIONS: Record<
     action: "approve",
     from: "proposed",
     to: "approved",
+    titleVerb: "Утвердить решение",
+    titleQualifier: null,
     buttonLabel: "Утвердить",
     confirmLabel: "Утвердить решение",
     pendingLabel: "Утверждаю…",
@@ -123,6 +129,8 @@ const DECISION_TRANSITIONS: Record<
     action: "send",
     from: "approved",
     to: "sent",
+    titleVerb: "Передать решение",
+    titleQualifier: null,
     buttonLabel: "Передать",
     confirmLabel: "Передать в СОД",
     pendingLabel: "Передаю…",
@@ -131,6 +139,8 @@ const DECISION_TRANSITIONS: Record<
     action: "implemented",
     from: "sent",
     to: "implemented",
+    titleVerb: "Отметить решение",
+    titleQualifier: "как реализованное",
     buttonLabel: "Реализовано",
     confirmLabel: "Отметить реализованным",
     pendingLabel: "Отмечаю…",
@@ -139,6 +149,8 @@ const DECISION_TRANSITIONS: Record<
     action: "verified",
     from: "implemented",
     to: "verified",
+    titleVerb: "Отметить решение",
+    titleQualifier: "как проверенное",
     buttonLabel: "Проверено",
     confirmLabel: "Отметить проверенным",
     pendingLabel: "Отмечаю…",
@@ -215,10 +227,12 @@ export function describeDecisionTransition(
     { label: "Ссылка на основание", value: decision.basis_ref?.trim() || "не указана" },
     { label: "Обоснование", value: decision.rationale?.trim() || "не указано" },
   ]
-  const title = `${spec.buttonLabel} решение «${decision.formulation}»?`
+  const title = spec.titleQualifier
+    ? `${spec.titleVerb} «${decision.formulation}» ${spec.titleQualifier}?`
+    : `${spec.titleVerb} «${decision.formulation}»?`
   const summary =
     `Фактический статус: «${managementStatusLabel(decision.status)}». ` +
-    `Подтверждение переведёт решение «${fromLabel}» → «${toLabel}». ` +
+    `Подтверждение запустит переход решения «${fromLabel}» → «${toLabel}». ` +
     "Без нажатия кнопки подтверждения статус не изменится."
 
   let consequences: string[]

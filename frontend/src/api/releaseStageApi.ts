@@ -397,6 +397,72 @@ export interface ManagementDecision {
   updated_at?: string | null
 }
 
+/**
+ * Запись истории переходов ManagementDecision (G-B06/G-B08, G-F04).
+ * DTO `GET /api/management-decisions/{id}/transitions`
+ * (`ManagementDecisionTransitionRead`): только `action=status_transition`,
+ * от старых к новым. `from_status=null` — создание черновика.
+ */
+export interface ManagementDecisionTransition {
+  id: string
+  decision_id: string
+  from_status: string | null
+  to_status: string | null
+  actor_user_id: string | null
+  actor_role: string | null
+  reason: string | null
+  proposal_id: string | null
+  details: Record<string, unknown> | null
+  created_at: string
+}
+
+export type ImplementationPlanStatus = "draft" | "ready" | "sent" | "failed"
+
+/** Строка плана реализации (`ImplementationPlanItemRead`, G-B08). */
+export interface ImplementationPlanItem {
+  id: string
+  implementation_plan_id: string
+  backlog_item_id: string
+  plan_start_date: string
+  plan_end_date: string
+  man_hours: DecimalLike
+  dod_criteria: string[]
+  priority: number | null
+  order_index: number
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+/** Версия плана реализации (`ImplementationPlanRead`, G-B08). */
+export interface ImplementationPlan {
+  id: string
+  management_decision_id: string
+  version: number
+  status: ImplementationPlanStatus
+  payload_version: string
+  sent_at: string | null
+  last_error: string | null
+  items: ImplementationPlanItem[]
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface ImplementationPlanCreate {
+  payload_version?: string | null
+  reason?: string | null
+}
+
+export interface ImplementationPlanItemCreate {
+  backlog_item_id: string
+  plan_start_date: string
+  plan_end_date: string
+  man_hours: number
+  dod_criteria: string[]
+  priority?: number | null
+  order_index?: number
+  reason?: string | null
+}
+
 export interface BacklogItemRfiLink {
   id: string
   backlog_item_id: string
@@ -634,16 +700,33 @@ export const releaseStageApi = {
     return data
   },
 
-  async approveDecision(decisionId: string): Promise<ManagementDecision> {
-    const { data } = await apiClient.post<ManagementDecision>(
-      `/management-decisions/${decisionId}/approve`,
+  async fetchDecisionTransitions(
+    decisionId: string,
+  ): Promise<ManagementDecisionTransition[]> {
+    const { data } = await apiClient.get<ManagementDecisionTransition[]>(
+      `/management-decisions/${decisionId}/transitions`,
     )
     return data
   },
 
-  async sendDecision(decisionId: string): Promise<SpineSyncResult> {
+  async approveDecision(
+    decisionId: string,
+    reason?: string | null,
+  ): Promise<ManagementDecision> {
+    const { data } = await apiClient.post<ManagementDecision>(
+      `/management-decisions/${decisionId}/approve`,
+      reason ? { reason } : undefined,
+    )
+    return data
+  },
+
+  async sendDecision(
+    decisionId: string,
+    reason?: string | null,
+  ): Promise<SpineSyncResult> {
     const { data } = await apiClient.post<SpineSyncResult>(
       `/management-decisions/${decisionId}/send`,
+      reason ? { reason } : undefined,
     )
     return data
   },
@@ -651,12 +734,71 @@ export const releaseStageApi = {
   async updateDecisionStatus(
     decisionId: string,
     status: "implemented" | "verified",
+    reason?: string | null,
   ): Promise<ManagementDecision> {
     const { data } = await apiClient.patch<ManagementDecision>(
       `/management-decisions/${decisionId}`,
-      { status },
+      { status, ...(reason ? { reason } : {}) },
     )
     return data
+  },
+
+  async fetchImplementationPlans(
+    projectId: string,
+    decisionId: string,
+  ): Promise<ImplementationPlan[]> {
+    const { data } = await apiClient.get<ImplementationPlan[]>(
+      `/projects/${projectId}/management-decisions/${decisionId}/implementation-plans`,
+    )
+    return data
+  },
+
+  async createImplementationPlan(
+    projectId: string,
+    decisionId: string,
+    payload: ImplementationPlanCreate = {},
+  ): Promise<ImplementationPlan> {
+    const { data } = await apiClient.post<ImplementationPlan>(
+      `/projects/${projectId}/management-decisions/${decisionId}/implementation-plans`,
+      payload,
+    )
+    return data
+  },
+
+  async markImplementationPlanReady(
+    projectId: string,
+    planId: string,
+    reason?: string | null,
+  ): Promise<ImplementationPlan> {
+    const { data } = await apiClient.post<ImplementationPlan>(
+      `/projects/${projectId}/implementation-plans/${planId}/ready`,
+      reason ? { reason } : undefined,
+    )
+    return data
+  },
+
+  async addImplementationPlanItem(
+    projectId: string,
+    planId: string,
+    payload: ImplementationPlanItemCreate,
+  ): Promise<ImplementationPlanItem> {
+    const { data } = await apiClient.post<ImplementationPlanItem>(
+      `/projects/${projectId}/implementation-plans/${planId}/items`,
+      payload,
+    )
+    return data
+  },
+
+  async removeImplementationPlanItem(
+    projectId: string,
+    planId: string,
+    itemId: string,
+    reason?: string | null,
+  ): Promise<void> {
+    await apiClient.delete(
+      `/projects/${projectId}/implementation-plans/${planId}/items/${itemId}`,
+      { params: reason ? { reason } : undefined },
+    )
   },
 
   async createRfiLink(

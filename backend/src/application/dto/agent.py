@@ -167,6 +167,8 @@ class GatewayNotificationCreate(BaseModel):
 
 
 _SAFE_CODE = r"^[A-Za-z0-9_.:-]+$"
+# G-B12: required_scope может быть списком через запятую (rfi:read,agentlog:read).
+_SAFE_SCOPE_LIST = r"^[A-Za-z0-9_.:,-]+$"
 _SAFE_ARG_KEYS = frozenset(
     {
         "project_id",
@@ -219,8 +221,11 @@ class ToolCallLogCreate(BaseModel):
     )
     tool: str = Field(min_length=1, max_length=100, pattern=_SAFE_CODE)
     scopes: list[str] = Field(default_factory=list, max_length=32)
+    # G-B12: gateway для include_log=True передаёт список scope через запятую
+    # ("rfi:read,agentlog:read"); запятая — разделитель безопасных кодов, а не
+    # сырые данные. Без неё collector отвечал 422 и durable-запись терялась.
     required_scope: str | None = Field(
-        default=None, max_length=64, pattern=_SAFE_CODE
+        default=None, max_length=64, pattern=_SAFE_SCOPE_LIST
     )
     decision: ToolCallDecision
     status: ToolCallStatus

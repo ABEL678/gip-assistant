@@ -22,6 +22,7 @@ from gip_mcp_gateway import profiles, tools
 from gip_mcp_gateway.audit import (
     arguments_metadata,
     safe_code,
+    safe_scope_list,
     safe_tool_name,
 )
 from gip_mcp_gateway.auth import current_agent
@@ -554,7 +555,7 @@ def build_audit_payload(
         "tool": safe_tool_name(tool),
         "scopes": scopes,
         "required_scope": (
-            safe_code(required_scope, limit=64, default="")
+            safe_scope_list(required_scope, limit=64)
             if required_scope else None
         ),
         "decision": decision,

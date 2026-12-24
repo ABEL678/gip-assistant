@@ -53,6 +53,23 @@ def _safe_code(text: str) -> bool:
     return all(ch.isalnum() or ch in "_.:-" for ch in text)
 
 
+def safe_scope_list(value: object, *, limit: int = 64) -> str | None:
+    """Scope-список ``a,b`` (G-B12): каждый элемент — безопасный код.
+
+    ``required_scope`` для read_rfi_remarks(include_log=True) — два scope
+    через запятую. Каждый элемент проверяется тем же алфавитом, что и
+    одиночный scope; при любом небезопасном элементе — ``None``.
+    """
+    text = str(value) if value is not None else ""
+    if not text:
+        return None
+    parts = text.split(",")
+    if any(not part or len(part) > 64 or not _safe_code(part) for part in parts):
+        return None
+    cleaned = ",".join(parts)
+    return cleaned if len(cleaned) <= limit else None
+
+
 def canonical_args(args: dict[str, Any] | None) -> bytes:
     return json.dumps(
         args or {},

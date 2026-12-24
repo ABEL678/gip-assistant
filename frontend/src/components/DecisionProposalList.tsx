@@ -3,6 +3,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { StatusBadge } from "@/components/StatusBadge"
+import { EvidenceCitationCard } from "@/components/EvidenceCitationCard"
 import {
   type DecisionProposal,
   type DecisionProposalApprove,
@@ -145,6 +146,11 @@ export function DecisionProposalList({
                         </dd>
                       </dl>
                     </div>
+
+                    {/* G-F10: доказательство/цитаты — до утверждения; DTO
+                        решений не содержит references[]/citations[]/evidence,
+                        поэтому карточка честно показывает «не подтверждено». */}
+                    <EvidenceCitationCard source={proposal} />
 
                     {canWrite ? (
                       <div className="flex flex-wrap items-center gap-2">

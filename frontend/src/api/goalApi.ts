@@ -54,7 +54,11 @@ export interface GoalUpdate {
 
 export interface GoalProposal {
   id: string
-  premise: {
+  /**
+   * Вложенная вводная. В `GoalProposalRead` (backend DTO) поле не объявлено:
+   * backend отдаёт только `premise_ids[]`, поэтому `premise` приходит не всегда.
+   */
+  premise?: {
     id: string
     project_id: string
     category: string

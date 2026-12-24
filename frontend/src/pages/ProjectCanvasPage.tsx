@@ -28,6 +28,7 @@ import { ChartSkeleton } from "@/components/ChartSkeleton"
 import { EmptyState } from "@/components/EmptyState"
 import { RegistryError } from "@/components/RegistryError"
 import { StatusBadge } from "@/components/StatusBadge"
+import { EvidenceCitationCard } from "@/components/EvidenceCitationCard"
 import { useToast } from "@/components/ToastHost"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -412,6 +413,9 @@ export function ProjectCanvasPage() {
                         до {p.deadline}
                       </div>
                     )}
+                    {/* G-F10: то же доказательство, что и в списке предложений
+                        целей, — видно до утверждения на канвасе. */}
+                    <EvidenceCitationCard source={p} className="mt-2" />
                     {allowWrite ? (
                       <div className="mt-2 flex gap-2">
                         <Button

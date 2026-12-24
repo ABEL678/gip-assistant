@@ -1,14 +1,9 @@
 import { useEffect, useState } from "react"
-import type { ReactNode } from "react"
+import { Link } from "react-router-dom"
 import {
-  CircleCheck,
-  CircleDashed,
-  LoaderCircle,
-  Send,
-  ShieldCheck,
   TriangleAlert,
 } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -18,9 +13,9 @@ import {
 } from "@/components/ui/card"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Textarea } from "@/components/ui/textarea"
-import { StatusBadge } from "@/components/StatusBadge"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { DecisionDraftForm } from "@/components/DecisionDraftForm"
+import { DecisionStatusBadge } from "@/components/ManagementDecisionStatusBadge"
 import { DecisionTransitionHistory } from "@/components/DecisionTransitionHistory"
 import { ImplementationPlanPanel } from "@/components/ImplementationPlanPanel"
 import { DecisionPlanTrace } from "@/components/DecisionPlanTrace"
@@ -28,13 +23,8 @@ import { cn } from "@/lib/utils"
 import {
   sectionScopeRefusal,
   type ManagementDecision,
-  type ManagementDecisionStatus,
 } from "@/api/releaseStageApi"
-import {
-  MANAGEMENT_DECISION_STATUS_LABELS,
-  MANAGEMENT_DECISION_STATUS_ORDER,
-} from "@/api/spineDictionary"
-import { MANAGEMENT_DECISION_STATUS_TONE } from "@/lib/statusTones"
+import { MANAGEMENT_DECISION_STATUS_ORDER } from "@/api/spineDictionary"
 import { toApiError } from "@/lib/apiError"
 import {
   canEditDecisionDraft,
@@ -54,6 +44,7 @@ import {
   formatDecisionDraftFailure,
   type DecisionDraftInput,
 } from "@/lib/gipDecisionForms"
+import { projectManagementDecisionsPath } from "@/lib/managementDecisionsList"
 import {
   useApproveDecision,
   useCreateDecisionDraft,
@@ -81,25 +72,6 @@ interface ManagementDecisionPanelProps {
 }
 
 const REASON_MAX_LENGTH = 2000
-
-/** Иконки пяти шагов: «иконка + текст» (ТЗ §8.1.2, Спека §4.5). */
-const STATUS_ICONS: Record<ManagementDecisionStatus, ReactNode> = {
-  proposed: <CircleDashed />,
-  approved: <CircleCheck />,
-  sent: <Send />,
-  implemented: <ShieldCheck />,
-  verified: <CircleCheck />,
-}
-
-function DecisionStatusBadge({ status }: { status: ManagementDecisionStatus }) {
-  return (
-    <StatusBadge
-      tone={MANAGEMENT_DECISION_STATUS_TONE[status] ?? "wait"}
-      icon={STATUS_ICONS[status] ?? <LoaderCircle />}
-      label={MANAGEMENT_DECISION_STATUS_LABELS[status] ?? status}
-    />
-  )
-}
 
 interface ConfirmTarget {
   decision: ManagementDecision
@@ -405,6 +377,18 @@ export function ManagementDecisionPanel({
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-caption text-muted-foreground">
+              Решения этапа — карточки с историей переходов и планом. Все
+              управленческие решения проекта — в отдельном списке с фильтрами.
+            </p>
+            <Link
+              to={projectManagementDecisionsPath(projectId)}
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
+              Все решения проекта
+            </Link>
+          </div>
           {!canWrite ? (
             <p className="text-caption text-muted-foreground">
               Переходы решения доступны только ГИП и администратору. История

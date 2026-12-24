@@ -25,6 +25,11 @@ const PROJECT_SECTIONS: ProjectSection[] = [
   { key: "premises", label: "Вводные", path: "/premises" },
   { key: "goals", label: "Цели", path: "/goals" },
   { key: "decisions", label: "Решения", path: "/decisions" },
+  {
+    key: "management-decisions",
+    label: "Управленческие решения",
+    path: "/management-decisions",
+  },
   { key: "actions", label: "Задачи и действия", path: "/actions" },
   { key: "matrix", label: "Матрица", path: "/matrix" },
   { key: "rfis", label: "RFI", path: "/rfis" },

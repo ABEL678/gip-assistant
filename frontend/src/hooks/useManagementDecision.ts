@@ -9,6 +9,7 @@ import {
   type ManagementDecisionDraftCreate,
   type ManagementDecisionDraftUpdate,
 } from "@/api/releaseStageApi"
+import type { ProjectDecisionFilters } from "@/lib/managementDecisionsList"
 
 export interface DecisionTransitionVariables {
   decisionId: string
@@ -21,6 +22,30 @@ export function useStageDecisions(stageId: string) {
     queryKey: ["management-decisions", stageId],
     queryFn: () => releaseStageApi.fetchStageDecisions(stageId),
     enabled: !!stageId,
+  })
+}
+
+/**
+ * G-B08: проектный список ManagementDecision —
+ * `GET /projects/{project_id}/management-decisions?status=&release_stage_id=`
+ * (новые первыми; фильтры нормализует экран). Отдельный ключ от этапа
+ * `["management-decisions", stageId]`, но под общим префиксом
+ * `["management-decisions"]` — мутации инвалидируют и этап, и список.
+ */
+export function useProjectDecisions(
+  projectId: string,
+  filters: ProjectDecisionFilters = {},
+) {
+  const status = filters.status ?? ""
+  const stageId = filters.release_stage_id ?? ""
+  return useQuery({
+    queryKey: ["management-decisions", "project", projectId, status, stageId],
+    queryFn: () =>
+      releaseStageApi.fetchProjectDecisions(projectId, {
+        ...(status ? { status } : {}),
+        ...(stageId ? { release_stage_id: stageId } : {}),
+      }),
+    enabled: !!projectId,
   })
 }
 
@@ -41,7 +66,9 @@ function useInvalidateDecisions(stageId: string) {
   const queryClient = useQueryClient()
   return () => {
     queryClient.invalidateQueries({ queryKey: ["release-stage", stageId] })
-    queryClient.invalidateQueries({ queryKey: ["management-decisions", stageId] })
+    // Весь префикс: карточка этапа (`["management-decisions", stageId]`) и
+    // проектный список (`["management-decisions", "project", ...]`).
+    queryClient.invalidateQueries({ queryKey: ["management-decisions"] })
     // После перехода (и после ошибки: 409/400) история перечитывается —
     // карточка показывает фактический статус и фактическую историю сервера.
     queryClient.invalidateQueries({

@@ -2683,4 +2683,95 @@ N_req       = ceil(V_remaining / H_avail)
 вовсе (в исходном окне рабочих дней не было). Причина
 `result_out_of_range` — расчёт вне допустимого диапазона (`> 999`).
 
+## G-B08 (P2): полный API-контур `ManagementDecision` + `ImplementationPlan`
+
+Базовый префикс — `/api`; прежние маршруты (`GET /api/management-decisions`,
+`GET /api/management-decisions/{id}`, `GET .../transitions`,
+`POST .../approve`, `POST .../send`, `PATCH .../management-decisions/{id}`)
+не менялись (кроме аддитивных полей ответа). Новые маршруты — в
+`routes/release_stages.py`, под `AUTH_GUARDED` (JWT + членство в проекте;
+чужой проект/объект → `404`, тело гварда `"Объект не найден"`).
+
+### Черновик решения (пишет участник с правом `CREATE`/`UPDATE`; `OBSERVER` → 403)
+
+| Метод и путь | Назначение | Ответ |
+|---|---|---|
+| `POST /api/projects/{project_id}/management-decisions` | создать черновик | `201 ManagementDecisionRead` |
+| `GET /api/projects/{project_id}/management-decisions?status=&release_stage_id=` | решения проекта (новые первыми) | `200 [ManagementDecisionRead]` |
+| `PATCH /api/projects/{project_id}/management-decisions/{decision_id}` | правка черновика (только `proposed`, иначе `409`) | `200 ManagementDecisionRead` |
+
+* `POST` тело: `release_stage_id`, `formulation` (10–1000), `basis`
+  (`bi_slice|rule|llm_proposal`), `basis_ref` (≤300), `rationale` (≤4000),
+  `proposal_id?`, `reason?`. Статус телом **не принимается** — создание
+  всегда `proposed`; утверждение отдельное действие ГИП/ADMIN.
+  `release_stage_id` чужого проекта/несуществующий → `400`.
+* `proposal_id` (G-B06): если передан — в переходе создания и журнале есть
+  `proposal_id`/`details.proposal_id`; отклонённое предложение решения → `409`;
+  без `proposal_id` следа «из предложения» нет.
+* `PATCH` тело (все поля необязательны, меняется только переданное):
+  `formulation`, `rationale`, `basis`, `basis_ref`, `reason`. Текущий статус
+  не `proposed` → `409`; `OBSERVER` → `403`; пустое изменение — `200` без
+  записи журнала.
+* Ответ `ManagementDecisionRead` дополнен `created_by` (аддитивно).
+
+### План реализации (ведёт только ГИП/ADMIN; остальные роли → 403)
+
+| Метод и путь | Назначение | Ответ |
+|---|---|---|
+| `POST /api/projects/{project_id}/management-decisions/{decision_id}/implementation-plans` | новая версия плана (`version = max+1`) | `201 ImplementationPlanRead` |
+| `GET /api/projects/{project_id}/management-decisions/{decision_id}/implementation-plans` | версии плана (новые первыми) | `200 [...]` |
+| `GET /api/projects/{project_id}/implementation-plans/{plan_id}` | план со строками | `200 ImplementationPlanRead` |
+| `PATCH /api/projects/{project_id}/implementation-plans/{plan_id}` | правка `payload_version` (до передачи) | `200 ImplementationPlanRead` |
+| `POST /api/projects/{project_id}/implementation-plans/{plan_id}/ready` | `draft → ready` (валидация следа) | `200 ImplementationPlanRead` |
+| `POST /api/projects/{project_id}/implementation-plans/{plan_id}/items` | добавить строку | `201 ImplementationPlanItemRead` |
+| `PATCH /api/projects/{project_id}/implementation-plans/{plan_id}/items/{item_id}` | правка строки | `200 ImplementationPlanItemRead` |
+| `DELETE /api/projects/{project_id}/implementation-plans/{plan_id}/items/{item_id}?reason=` | удалить строку | `204` |
+
+* План создаётся только у решения в статусе `approved`: `proposed`/`sent`/
+  `implemented`/`verified` → `409`. Править план и строки можно только пока
+  решение `approved`, а план `draft`/`ready`; после `send` (план `sent`) —
+  `409`. Строка чужого плана/не найдена → `404`.
+* Строка: `backlog_item_id` (элемент состава того же проекта и этапа),
+  `plan_start_date ≤ plan_end_date`, `man_hours > 0`, `dod_criteria`
+  (непустой список непустых строк), `priority` 1–5 | null, `order_index ≥ 0`;
+  дубль `backlog_item_id` в плане → `409`. Нарушение доменных правил → `400`,
+  схема тела → `422`.
+* `ready`: пустой план/след → `400` («план пуст»); повторный `ready` или
+  `ready` у уже переданного плана — `200` идемпотентно (без новой записи
+  журнала). `ImplementationPlanRead`/`ImplementationPlanItemRead` дополнены
+  `created_at`/`updated_at` (аддитивно).
+* Версии плана привязаны к `management_decision_id` (→ проект/этап);
+  строки ссылаются на `BacklogItem` (задача/работа с оценкой и сроком).
+  Ответственных/связи с целями в модели плана нет — миграция не добавлялась.
+
+### `send` идемпотентна (G-B08)
+
+Повторный `POST /api/management-decisions/{id}/send` по уже переданному
+решению (`sent`/`implemented`/`verified`) — `200 SpineSyncResult` с
+`status="skipped"`, `k1_status="skipped"`, `k2_status="skipped"`,
+`skipped=true`, диагностика «уже передано…». Вызовов СОД, нового перехода,
+записи журнала и дубля плана нет. `approved` без плана/следа → `400`.
+
+### Журнал G-B08 (кто/когда/основание/статус/результат)
+
+* `status_transition` (`entity_type="management_decision"`): создание
+  (`null→proposed`, `details.basis/basis_ref/rationale/proposal_id` при
+  наличии), `approve` (`details.result="approved"`), `send` при K1 ok
+  (`details.result="k1_ok"`, `k1_status`, `k1_call_key`, `plan_id`,
+  `plan_version`), `mark_implemented` (`details.result="implemented"`,
+  `plan_id`/`plan_version`), `mark_verified` (`details.result="verified"`).
+  «Реализовано» без переданного плана (`plan.status=sent`) → `400`.
+* План (G-B08): `entity_type="implementation_plan"`, `entity_id=plan.id`,
+  действия `create_plan`, `update_plan`, `add_plan_item`,
+  `update_plan_item`, `remove_plan_item`, `mark_plan_ready`; `details` —
+  `management_decision_id`, `version`, `plan_status` + изменённые поля/итог.
+  Черновик решения: `action="update_decision_draft"`, `details.changed`.
+* `GET /api/management-decisions/{id}/transitions` дополнен полями
+  `proposal_id`, `details` (аддитивно). Общий журнал —
+  `GET /api/projects/{project_id}/decision-journal` (фильтры `entity_type`,
+  `entity_id`, `action`, `proposal_id`, `limit`).
+
+**Миграции G-B08 не требуется** (поля/связи существующих таблиц покрывают
+контур); Alembic head остаётся `d9e0f1a2b3c4`.
+
 **Конец API.md.**

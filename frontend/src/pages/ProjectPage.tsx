@@ -72,6 +72,10 @@ import {
 } from "lucide-react"
 import { DocumentCard } from "@/components/DocumentCard"
 import { AssignmentPanel } from "@/components/AssignmentPanel"
+import {
+  DataSecurityLevelBadge,
+  DataSecurityWarning,
+} from "@/components/AiSecurity"
 
 /**
  * Подпись состояния цели: в `api/goalApi.ts` словаря подписей нет, а
@@ -345,16 +349,20 @@ export function ProjectPage() {
             Стадия: {stageLabel}
           </p>
         </div>
-        {/* Стадия проекта (PP/PD/RD) — не один из семи статусов, поэтому
-            обычный бейдж на токенах, а не StatusBadge (Спека §2.3, §4.5). */}
-        <Badge
-          className="ml-auto"
-          variant="secondary"
-          title={`Стадия проекта: ${stageLabel}`}
-        >
-          {stageLabel}
-        </Badge>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {/* G-F03: светофор данных проекта — текст + иконка + цвет.
+              `null` с API — «не задан», не зелёный. */}
+          <DataSecurityLevelBadge level={project.data_security_level ?? null} />
+          {/* Стадия проекта (PP/PD/RD) — не один из семи статусов, поэтому
+              обычный бейдж на токенах, а не StatusBadge (Спека §2.3, §4.5). */}
+          <Badge variant="secondary" title={`Стадия проекта: ${stageLabel}`}>
+            {stageLabel}
+          </Badge>
+        </div>
       </header>
+
+      {/* G-F03: для red/yellow/незаданного — явное предупреждение словами. */}
+      <DataSecurityWarning level={project.data_security_level ?? null} />
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <Card>

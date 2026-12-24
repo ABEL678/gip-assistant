@@ -1,7 +1,10 @@
 import { apiClient } from "./client"
 import type { StageType } from "./releaseStageApi"
 
-/** Уровень периметра данных проекта (backend DataSecurityLevel). */
+/**
+ * Уровень периметра данных проекта (backend `DataSecurityLevel`, G-B01).
+ * `null` в `ProjectRead` — «не задан» (fail-closed), не зелёный.
+ */
 export type DataSecurityLevel = "green" | "yellow" | "red"
 
 export interface Project {
@@ -13,7 +16,7 @@ export interface Project {
   stage_raw?: string | null
   client: string | null
   contract_number: string | null
-  data_security_level?: DataSecurityLevel
+  data_security_level?: DataSecurityLevel | null
   created_at: string
   updated_at: string
 }

@@ -488,6 +488,9 @@ export function RfiPage() {
             proposals={visibleProposals}
             decisionLabels={decisionLabels}
             goalLabels={goalLabels}
+            dataSecurityLevel={
+              project ? (project.data_security_level ?? null) : undefined
+            }
             canWrite={allowWrite}
             canEscalate={canDecide}
             onCreateFromProposal={(proposal) => {

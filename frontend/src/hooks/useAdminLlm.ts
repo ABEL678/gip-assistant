@@ -16,17 +16,23 @@ export const ADMIN_LLM_KEYS = {
   settings: ["admin-llm", "settings"] as const,
 }
 
-export function useLlmStatus() {
+/**
+ * `options.enabled` — для блоков рядом с ИИ-предложениями: админские
+ * эндпоинты запрашиваются только у администратора (иначе 403 и лишний шум).
+ */
+export function useLlmStatus(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: ADMIN_LLM_KEYS.status,
     queryFn: getLlmStatus,
+    enabled: options?.enabled ?? true,
   })
 }
 
-export function useLlmProviders() {
+export function useLlmProviders(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: ADMIN_LLM_KEYS.providers,
     queryFn: getLlmProviders,
+    enabled: options?.enabled ?? true,
   })
 }
 

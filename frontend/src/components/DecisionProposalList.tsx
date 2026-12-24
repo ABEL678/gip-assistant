@@ -3,6 +3,8 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { StatusBadge } from "@/components/StatusBadge"
+import { ProposalAiContext } from "@/components/AiSecurity"
+import type { DataSecurityLevel } from "@/api/projectsApi"
 import {
   type DecisionProposal,
   type DecisionProposalApprove,
@@ -34,6 +36,11 @@ interface DecisionProposalListProps {
   rejecting?: boolean
   /** Идёт обновление списка предложений. */
   refreshing?: boolean
+  /**
+   * G-F03: уровень данных проекта (`Project.data_security_level`).
+   * `undefined` — проект ещё грузится; `null` — уровень не задан.
+   */
+  dataSecurityLevel?: DataSecurityLevel | null
 }
 
 export function DecisionProposalList({
@@ -48,6 +55,7 @@ export function DecisionProposalList({
   approving = false,
   rejecting = false,
   refreshing = false,
+  dataSecurityLevel,
 }: DecisionProposalListProps) {
   // Статус — серверный (G-B06): отклонённое возвращается со status="rejected".
   const active = proposals.filter((proposal) => proposal.status !== "rejected")
@@ -66,6 +74,7 @@ export function DecisionProposalList({
             Предложения не являются утверждёнными решениями: утвердить, поправить
             или отклонить решает ГИП.
           </p>
+          <ProposalAiContext dataSecurityLevel={dataSecurityLevel} />
         </div>
         <Button
           variant="outline"

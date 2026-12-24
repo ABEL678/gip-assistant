@@ -12,6 +12,8 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { StatusBadge } from "@/components/StatusBadge"
+import { ProposalAiContext } from "@/components/AiSecurity"
+import type { DataSecurityLevel } from "@/api/projectsApi"
 import { type RfiProposal, proposalKey } from "@/api/rfiApi"
 import { formatActor, formatDecisionTimestamp } from "@/lib/decisionTrace"
 
@@ -46,6 +48,11 @@ interface RfiProposalListProps {
   rejecting?: boolean
   /** Идёт обновление списка предложений. */
   refreshing?: boolean
+  /**
+   * G-F03: уровень данных проекта (`Project.data_security_level`).
+   * `undefined` — проект ещё грузится; `null` — уровень не задан.
+   */
+  dataSecurityLevel?: DataSecurityLevel | null
 }
 
 export function RfiProposalList({
@@ -63,6 +70,7 @@ export function RfiProposalList({
   approving,
   rejecting = false,
   refreshing = false,
+  dataSecurityLevel,
 }: RfiProposalListProps) {
   // Статус — серверный (G-B06): отклонённое возвращается со status="rejected"
   // и следом; в активных не показываем.
@@ -82,6 +90,7 @@ export function RfiProposalList({
             Предложения не являются утверждёнными RFI: утвердить, поправить
             или отклонить решает ГИП. Система не создаёт RFI сама.
           </p>
+          <ProposalAiContext dataSecurityLevel={dataSecurityLevel} />
         </div>
         <Button
           variant="outline"

@@ -4,11 +4,19 @@ import { apiClient } from "./client"
 
 export type LLMProviderName = "qwen" | "openai_compatible"
 
+/**
+ * Размещение LLM-endpoint (backend `LLMProviderPlacement`, G-B01).
+ * `null` в `LLMSettingsRead` — не задано (неизвестно), не «локальный».
+ */
+export type LLMProviderPlacement = "local" | "external"
+
 export interface LLMSettingsRead {
   id: string
   provider: LLMProviderName
   model_name: string
   base_url: string | null
+  /** G-B01: `LLMSettingsRead.placement` (nullable) — контур исполнения модели. */
+  placement?: LLMProviderPlacement | null
   api_key_last4: string | null
   params: Record<string, unknown>
   is_active: boolean
@@ -16,6 +24,11 @@ export interface LLMSettingsRead {
   updated_at: string | null
 }
 
+/**
+ * Ответ `GET /api/admin/llm/status`. `placement` backend в этом DTO не
+ * отдаёт (см. `application/dto/admin_llm.py::LLMStatusRead`) — контур
+ * берётся из активной строки `LLMSettingsRead`, иначе «неизвестно».
+ */
 export interface LLMStatusRead {
   provider: LLMProviderName | null
   model_name: string | null
@@ -28,6 +41,7 @@ export interface LLMSettingsCreate {
   provider: LLMProviderName
   model_name: string
   base_url?: string | null
+  placement?: LLMProviderPlacement | null
   params?: Record<string, unknown>
   api_key?: string | null
 }
@@ -36,6 +50,7 @@ export interface LLMSettingsUpdate {
   provider?: LLMProviderName
   model_name?: string
   base_url?: string | null
+  placement?: LLMProviderPlacement | null
   params?: Record<string, unknown>
   /** Пустая строка = «не менять ключ». */
   api_key?: string | null

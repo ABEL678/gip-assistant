@@ -445,6 +445,9 @@ export function GoalsPage() {
           <GoalProposalList
             proposals={proposals ?? []}
             premiseNames={premiseNameMap}
+            dataSecurityLevel={
+              project ? (project.data_security_level ?? null) : undefined
+            }
             canWrite={allowWrite}
             onApprove={(data) => {
               void handleApprove(data)

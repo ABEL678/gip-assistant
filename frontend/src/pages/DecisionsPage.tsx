@@ -407,6 +407,9 @@ export function DecisionsPage() {
             proposals={proposals ?? []}
             premiseNames={premiseNameMap}
             goalNames={goalNameMap}
+            dataSecurityLevel={
+              project ? (project.data_security_level ?? null) : undefined
+            }
             canWrite={allowWrite}
             onApprove={(data) => {
               void handleApprove(data)

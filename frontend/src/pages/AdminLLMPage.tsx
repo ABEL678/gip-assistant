@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Link } from "react-router-dom"
-import { useForm } from "react-hook-form"
+import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
 import {
@@ -10,6 +10,7 @@ import {
   EyeOff,
   Lock,
   Server,
+  TriangleAlert,
 } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -53,6 +54,10 @@ import { EmptyState } from "@/components/EmptyState"
 import { RegistryError } from "@/components/RegistryError"
 import { RegistrySkeleton } from "@/components/RegistrySkeleton"
 import { StatusBadge } from "@/components/StatusBadge"
+import {
+  DataSecurityLegend,
+  PlacementBadge,
+} from "@/components/AiSecurity"
 import { useToast } from "@/components/ToastHost"
 import { type LLMProviderName, type LLMSettingsRead } from "@/api/adminLlmApi"
 import { AUTH_LABELS } from "@/api/authDictionary"
@@ -66,11 +71,11 @@ import {
 } from "@/hooks/useAdminLlm"
 import { toApiError } from "@/lib/apiError"
 import { jsonObjectField, parseJsonObject } from "@/lib/validation/common"
-
-const PROVIDER_LABELS: Record<LLMProviderName, string> = {
-  qwen: "Qwen (локальная)",
-  openai_compatible: "OpenAI-совместимый",
-}
+import {
+  PROVIDER_LABELS,
+  describeLlmSettings,
+  describeLlmStatus,
+} from "@/lib/aiSecurity"
 
 /** Значения `LLMProviderName` в порядке отображения. */
 const PROVIDER_VALUES = [
@@ -100,6 +105,9 @@ function mutationErrorText(error: unknown, fallback: string): string {
 /** Раздел «Статус LLM»: независимый блок со своим состоянием (Спека §10). */
 function StatusCard() {
   const { data: status, isPending, isError, error, refetch } = useLlmStatus()
+  // `LLMStatusRead` не содержит placement — контур берём из активной строки
+  // настроек; без неё/при null placement показываем «не задано (неизвестно)».
+  const providersQuery = useLlmProviders()
 
   if (isPending) {
     return (
@@ -133,6 +141,17 @@ function StatusCard() {
 
   if (!status) return null
 
+  const view = describeLlmStatus(status, providersQuery.data ?? [])
+  const placementPending = providersQuery.isPending
+  const placement = placementPending
+    ? {
+        key: "unknown" as const,
+        label: "Загрузка…",
+        tone: "wait" as const,
+        description: "Список настроек провайдеров загружается.",
+      }
+    : view.placement
+
   return (
     <Card>
       <CardHeader>
@@ -145,31 +164,47 @@ function StatusCard() {
           />
         </CardTitle>
       </CardHeader>
-      <CardContent className="space-y-2 text-body">
-        {status.provider ? (
-          <>
-            <div>
-              <span className="text-muted-foreground">Провайдер: </span>
-              <Badge variant="secondary">
-                {PROVIDER_LABELS[status.provider] ?? status.provider}
-              </Badge>
-            </div>
-            <div>
-              <span className="text-muted-foreground">Модель: </span>
-              <code className="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-caption">
-                {status.model_name}
+      <CardContent className="space-y-3 text-body">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
+          <dt className="text-muted-foreground">Провайдер</dt>
+          <dd>
+            {status.provider ? (
+              <Badge variant="secondary">{view.providerLabel}</Badge>
+            ) : (
+              <span>{view.providerLabel}</span>
+            )}
+          </dd>
+          <dt className="text-muted-foreground">Модель</dt>
+          <dd>
+            {view.modelLabel !== "не задано" ? (
+              <code className="break-all rounded-sm bg-muted px-1.5 py-0.5 font-mono text-caption">
+                {view.modelLabel}
               </code>
-            </div>
-            <div>
-              <span className="text-muted-foreground">Активна с: </span>
-              <span className="tabular-nums">{formatDate(status.updated_at)}</span>
-            </div>
-          </>
-        ) : (
-          <div className="text-muted-foreground">
-            Активный провайдер не настроен
-          </div>
-        )}
+            ) : (
+              <span>{view.modelLabel}</span>
+            )}
+          </dd>
+          <dt className="text-muted-foreground">Контур</dt>
+          <dd>
+            <PlacementBadge placement={placement} />
+          </dd>
+          <dt className="text-muted-foreground">Допустимый класс данных</dt>
+          <dd>{placementPending ? "Загрузка…" : view.policy.allowedDataClasses}</dd>
+          <dt className="text-muted-foreground">Доступность в РФ</dt>
+          <dd>{view.policy.rfAvailability}</dd>
+          {status.provider ? (
+            <>
+              <dt className="text-muted-foreground">Активна с</dt>
+              <dd className="tabular-nums">{formatDate(status.updated_at)}</dd>
+            </>
+          ) : null}
+        </dl>
+        {!status.provider ? (
+          <p className="text-muted-foreground">
+            Активный провайдер не задан — провайдер, модель и контур не
+            определены; LLM-вызовы запрещены (fail-closed).
+          </p>
+        ) : null}
       </CardContent>
     </Card>
   )
@@ -240,6 +275,7 @@ function SettingsForm({ editing, onDone }: SettingsFormProps) {
     // значений эффектом не нужна.
     defaultValues: settingsDefaults(editing),
   })
+  const selectedProvider = useWatch({ control: form.control, name: "provider" })
   const busy =
     createMutation.isPending ||
     updateMutation.isPending ||
@@ -308,6 +344,17 @@ function SettingsForm({ editing, onDone }: SettingsFormProps) {
               </Alert>
             ) : null}
 
+            {/* G-F03/FR-22: смена провайдера — изменение аттестованного контура. */}
+            {editing && selectedProvider !== editing.provider ? (
+              <Alert>
+                <TriangleAlert aria-hidden="true" />
+                <AlertDescription>
+                  Провайдер изменён: смена провайдера требует повторной
+                  аттестации нового контура (FR-22).
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
             <FormField
               control={form.control}
               name="provider"
@@ -328,6 +375,12 @@ function SettingsForm({ editing, onDone }: SettingsFormProps) {
                       ))}
                     </SelectContent>
                   </Select>
+                  <FormDescription>
+                    Контур (локальный или внешний) определяется размещением
+                    настройки; пока оно не задано, контур отображается как
+                    «неизвестно». Смена провайдера или модели требует
+                    повторной аттестации (FR-22).
+                  </FormDescription>
                   <FormMessage />
                 </FormItem>
               )}
@@ -457,6 +510,7 @@ function ProvidersTable({ rows, onEdit, onSwitch }: ProvidersTableProps) {
       <TableHeader>
         <TableRow className="bg-surface-sunken hover:bg-surface-sunken">
           <TableHead scope="col">Провайдер</TableHead>
+          <TableHead scope="col">Контур и допустимый класс данных</TableHead>
           <TableHead scope="col">Модель</TableHead>
           <TableHead scope="col">Base URL</TableHead>
           <TableHead scope="col">Ключ</TableHead>
@@ -468,51 +522,71 @@ function ProvidersTable({ rows, onEdit, onSwitch }: ProvidersTableProps) {
         </TableRow>
       </TableHeader>
       <TableBody>
-        {rows.map((row) => (
-          <TableRow key={row.id}>
-            <TableCell>{PROVIDER_LABELS[row.provider] ?? row.provider}</TableCell>
-            <TableCell>
-              <code className="font-mono text-caption">{row.model_name}</code>
-            </TableCell>
-            <TableCell className="text-muted-foreground">
-              {row.base_url ?? "—"}
-            </TableCell>
-            <TableCell>
-              {row.api_key_last4 ? `•••• ${row.api_key_last4}` : "—"}
-            </TableCell>
-            <TableCell>
-              {row.is_active ? (
-                <StatusBadge tone="done" icon={<CircleCheck />} label="Активна" />
-              ) : (
-                <span className="text-muted-foreground">нет</span>
-              )}
-            </TableCell>
-            <TableCell className="text-muted-foreground tabular-nums">
-              {formatDate(row.updated_at)}
-            </TableCell>
-            <TableCell>
-              <div className="flex gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-label={`Изменить настройку: ${row.model_name}`}
-                  onClick={() => onEdit(row)}
-                >
-                  Изменить
-                </Button>
-                {!row.is_active ? (
+        {rows.map((row) => {
+          const view = describeLlmSettings(row)
+          return (
+            <TableRow key={row.id}>
+              <TableCell>{view.providerLabel}</TableCell>
+              <TableCell>
+                <div className="min-w-[15rem] space-y-1">
+                  <PlacementBadge placement={view.placement} />
+                  <p className="text-caption text-muted-foreground">
+                    Допустимый класс данных: {view.policy.allowedDataClasses}
+                  </p>
+                  <p className="text-caption text-muted-foreground">
+                    Доступность в РФ: {view.policy.rfAvailability}
+                  </p>
+                </div>
+              </TableCell>
+              <TableCell>
+                <code className="font-mono text-caption">
+                  {view.modelLabel}
+                </code>
+              </TableCell>
+              <TableCell className="text-muted-foreground">
+                {row.base_url ?? "—"}
+              </TableCell>
+              <TableCell>
+                {row.api_key_last4 ? `•••• ${row.api_key_last4}` : "—"}
+              </TableCell>
+              <TableCell>
+                {row.is_active ? (
+                  <StatusBadge
+                    tone="done"
+                    icon={<CircleCheck />}
+                    label="Активна"
+                  />
+                ) : (
+                  <span className="text-muted-foreground">нет</span>
+                )}
+              </TableCell>
+              <TableCell className="text-muted-foreground tabular-nums">
+                {formatDate(row.updated_at)}
+              </TableCell>
+              <TableCell>
+                <div className="flex gap-2">
                   <Button
+                    variant="outline"
                     size="sm"
-                    aria-label={`Сделать активной настройку: ${row.model_name}`}
-                    onClick={() => onSwitch(row)}
+                    aria-label={`Изменить настройку: ${view.modelLabel}`}
+                    onClick={() => onEdit(row)}
                   >
-                    Сделать активным
+                    Изменить
                   </Button>
-                ) : null}
-              </div>
-            </TableCell>
-          </TableRow>
-        ))}
+                  {!row.is_active ? (
+                    <Button
+                      size="sm"
+                      aria-label={`Сделать активной настройку: ${view.modelLabel}`}
+                      onClick={() => onSwitch(row)}
+                    >
+                      Сделать активным
+                    </Button>
+                  ) : null}
+                </div>
+              </TableCell>
+            </TableRow>
+          )
+        })}
       </TableBody>
     </Table>
   )
@@ -552,6 +626,22 @@ function AdminLlmContent() {
     <div className="mx-auto max-w-4xl space-y-6">
       <h1 className="text-display">Админка LLM</h1>
 
+      {/* G-F03: у админки нет выбранного проекта — показываем легенду
+          светофора, по которой уровень проекта ограничивает вызовы LLM. */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Светофор данных проекта</CardTitle>
+          <CardDescription>
+            Уровень данных проекта определяет, какие LLM-вызовы допустимы.
+            Проверка выполняется сервером до вызова (fail-closed); маркировка
+            в интерфейсе её не заменяет.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <DataSecurityLegend />
+        </CardContent>
+      </Card>
+
       <StatusCard />
 
       <Card>
@@ -564,7 +654,7 @@ function AdminLlmContent() {
         </CardHeader>
         <CardContent>
           {providersQuery.isPending ? (
-            <RegistrySkeleton rows={3} cols={7} />
+            <RegistrySkeleton rows={3} cols={8} />
           ) : providersQuery.isError ? (
             <RegistryError
               error={providersQuery.error}
@@ -602,7 +692,7 @@ function AdminLlmContent() {
             ? `Сделать провайдера «${switchTarget.model_name}» активным?`
             : "Сменить активного провайдера?"
         }
-        description="Новые запросы к модели пойдут через эту настройку. Прежняя настройка останется в списке, но перестанет быть активной."
+        description="Новые запросы к модели пойдут через эту настройку. Прежняя настройка останется в списке, но перестанет быть активной. Смена провайдера или модели — изменение аттестованного контура ИИ: убедитесь, что новая настройка прошла аттестацию (FR-22)."
         confirmLabel="Сделать активным"
         pending={switchMutation.isPending}
         onConfirm={() => {

@@ -1,25 +1,39 @@
-"""ManagementDecisionService — решения со следом (шаг 5.2).
+"""ManagementDecisionService — решения со следом (шаг 5.2, API-контур G-B08).
 
 Правило: «решение без следа вниз не передаётся» (МАСТЕР-СПЕКА §0.6).
 Статусы: предложено → утверждено → передано → реализовано → проверено.
 «Реализовано/проверено» до 5.3 меняются только вручную ГИПом (или
 администратором — шаг R2.x, привилегия по роли, а не по флагу).
+
+G-B08: полный HTTP-контур решений и реализации:
+* черновик решения (`proposed`) создаётся и правится до утверждения;
+* план реализации (`ImplementationPlan`) — в `management_decision_plan.py`
+  (mixin `ImplementationPlanOperations`): создаётся только у утверждённого
+  решения, правится только до передачи (решение `approved`, план
+  `draft`/`ready`);
+* `send` идемпотентна: повтор по уже переданному решению ничего не пишет
+  (ни перехода, ни журнала, ни вызовов СОД) и возвращает `skipped`;
+* «реализовано» нельзя отметить без переданного плана;
+* каждое создание/изменение/переход пишется в единый журнал (G-B06) с
+  актором, ролью, основанием и результатом.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 from backend.src.domain.entities.decision_journal import (
     ACTION_STATUS_TRANSITION,
+    ACTION_UPDATE_DECISION_DRAFT,
+    ENTITY_DECISION_PROPOSAL,
     ENTITY_MANAGEMENT_DECISION,
     DecisionJournalEntry,
 )
 from backend.src.domain.entities.implementation_plan import (
     ImplementationPlan,
-    ImplementationPlanItem,
 )
 from backend.src.domain.entities.management_decision import ManagementDecision
 from backend.src.domain.entities.user import User
@@ -30,10 +44,13 @@ from backend.src.domain.ports.repositories import (
     ManagementDecisionRepository,
     ReleaseStageRepository,
 )
-from backend.src.domain.services.spine_sync_service import (
-    K1_SCHEMA,
-    SpineSyncService,
+from backend.src.domain.services.management_decision_plan import (
+    DecisionConflictError,
+    ImplementationPlanOperations,
+    PlanNotFoundError,
 )
+from backend.src.domain.services.proposal_errors import ProposalConflictError
+from backend.src.domain.services.spine_sync_service import SpineSyncService
 from backend.src.domain.value_objects.enums import (
     ImplementationPlanStatus,
     ManagementDecisionBasis,
@@ -41,11 +58,27 @@ from backend.src.domain.value_objects.enums import (
     SpineCallStatus,
     UserRole,
 )
+from backend.src.domain.value_objects.spine import K1PushResult, K2PushResult
+
+# Публичные имена раздела плана реэкспортируются для роутов/тестов.
+__all__ = [
+    "DecisionConflictError",
+    "ManagementDecisionService",
+    "PlanNotFoundError",
+]
 
 _MAX_FORMULATION = 1000
+_MAX_RATIONALE = 4000
+_MAX_BASIS_REF = 300
+_MAX_REASON = 2000
 
 
-class ManagementDecisionService:
+def _clean_text(value: str | None) -> str | None:
+    text = (value or "").strip()
+    return text or None
+
+
+class ManagementDecisionService(ImplementationPlanOperations):
     """Создание, утверждение и передача решений со следом."""
 
     def __init__(
@@ -66,7 +99,7 @@ class ManagementDecisionService:
         self._journal_repo = journal_repo
 
     # ------------------------------------------------------------------
-    # Создание
+    # Создание и правка черновика решения
     # ------------------------------------------------------------------
 
     async def create_decision(
@@ -77,107 +110,158 @@ class ManagementDecisionService:
         formulation: str,
         basis: ManagementDecisionBasis,
         basis_ref: str | None = None,
+        rationale: str | None = None,
+        proposal_id: UUID | None = None,
         created_by: UUID | None = None,
+        actor_role: str | None = None,
+        reason: str | None = None,
     ) -> ManagementDecision:
         text = (formulation or "").strip()
         if not 10 <= len(text) <= _MAX_FORMULATION:
             raise ValueError(
                 "формулировка решения должна быть 10–1000 символов"
             )
+        cleaned_rationale = _clean_text(rationale)
+        if cleaned_rationale is not None and len(cleaned_rationale) > _MAX_RATIONALE:
+            raise ValueError("обоснование решения — не более 4000 символов")
+        cleaned_basis_ref = _clean_text(basis_ref)
+        if cleaned_basis_ref is not None and len(cleaned_basis_ref) > _MAX_BASIS_REF:
+            raise ValueError("ссылка на основание — не более 300 символов")
         stage = await self._stage_repo.get(release_stage_id)
-        if stage is None:
-            raise ValueError(f"релиз-этап не найден: {release_stage_id}")
-        if stage.project_id != project_id:
-            raise ValueError("решение и релиз-этап из разных проектов")
+        if stage is None or stage.project_id != project_id:
+            # Один текст на «этапа нет» и «этап чужого проекта»: иначе ответ
+            # стал бы оракулом существования чужих этапов.
+            raise ValueError(
+                "релиз-этап не найден в проекте решения"
+            )
+        # G-B06: след «из предложения» — только если proposal_id передан;
+        # отклонённое предложение черновик не порождает (409 на границе API).
+        if proposal_id is not None and self._journal_repo is not None:
+            rejection = await self._journal_repo.latest_rejection(
+                project_id=project_id, proposal_id=proposal_id
+            )
+            if (
+                rejection is not None
+                and rejection.entity_type == ENTITY_DECISION_PROPOSAL
+            ):
+                raise ProposalConflictError(
+                    "Предложение решения отклонено — создать по нему черновик "
+                    "нельзя; обновите список предложений"
+                )
         decision = ManagementDecision(
             project_id=project_id,
             release_stage_id=release_stage_id,
             formulation=text,
             basis=basis,
-            basis_ref=basis_ref,
+            rationale=cleaned_rationale,
+            basis_ref=cleaned_basis_ref,
             created_by=created_by,
         )
         saved = await self._decision_repo.save(decision)
+        details: dict[str, Any] = {
+            "basis": basis.value,
+            "basis_ref": cleaned_basis_ref,
+        }
+        if cleaned_rationale is not None:
+            details["rationale"] = cleaned_rationale
+        if proposal_id is not None:
+            details["proposal_id"] = str(proposal_id)
         await self._record_transition(
             saved,
             from_status=None,
             to_status=saved.status.value,
             actor_user_id=created_by,
-            details={
-                "basis": basis.value,
-                "basis_ref": basis_ref,
-            },
+            actor_role=actor_role,
+            reason=reason,
+            details=details,
+            proposal_id=proposal_id,
         )
         return saved
 
-    async def create_plan(
+    async def update_decision_draft(
         self,
         decision_id: UUID,
         *,
-        payload_version: str = K1_SCHEMA,
-    ) -> ImplementationPlan:
+        actor: User | None = None,
+        changes: dict[str, Any],
+        reason: str | None = None,
+    ) -> ManagementDecision:
+        """Правка черновика решения — только в статусе `proposed`.
+
+        `changes` — только переданные клиентом поля (``exclude_unset``):
+        `formulation`, `rationale`, `basis`, `basis_ref`. Пустое изменение
+        возвращает решение без записи в журнал (идемпотентный повтор).
+        """
         decision = await self._require_decision(decision_id)
-        existing = await self._plan_repo.list_by_decision(decision.id)
-        next_version = max((p.version for p in existing), default=0) + 1
-        plan = ImplementationPlan(
-            management_decision_id=decision.id,
-            payload_version=payload_version,
-            version=next_version,
+        if decision.status != ManagementDecisionStatus.PROPOSED:
+            raise DecisionConflictError(
+                "изменять черновик можно только в статусе proposed "
+                f"(текущий статус: {decision.status.value})"
+            )
+        changed: list[str] = []
+        if "formulation" in changes:
+            raw = changes["formulation"]
+            text = (raw or "").strip() if isinstance(raw, str) else ""
+            if not 10 <= len(text) <= _MAX_FORMULATION:
+                raise ValueError(
+                    "формулировка решения должна быть 10–1000 символов"
+                )
+            if text != decision.formulation:
+                decision.formulation = text
+                changed.append("formulation")
+        if "rationale" in changes:
+            raw = changes["rationale"]
+            if raw is not None and not isinstance(raw, str):
+                raise ValueError("обоснование решения должно быть строкой")
+            text = _clean_text(raw)
+            if text is not None and len(text) > _MAX_RATIONALE:
+                raise ValueError("обоснование решения — не более 4000 символов")
+            if text != decision.rationale:
+                decision.rationale = text
+                changed.append("rationale")
+        if "basis" in changes:
+            raw = changes["basis"]
+            if raw is None:
+                raise ValueError("основание решения не может быть пустым")
+            basis = (
+                raw
+                if isinstance(raw, ManagementDecisionBasis)
+                else ManagementDecisionBasis(str(raw))
+            )
+            if basis != decision.basis:
+                decision.basis = basis
+                changed.append("basis")
+        if "basis_ref" in changes:
+            raw = changes["basis_ref"]
+            if raw is not None and not isinstance(raw, str):
+                raise ValueError("ссылка на основание должна быть строкой")
+            text = _clean_text(raw)
+            if text is not None and len(text) > _MAX_BASIS_REF:
+                raise ValueError("ссылка на основание — не более 300 символов")
+            if text != decision.basis_ref:
+                decision.basis_ref = text
+                changed.append("basis_ref")
+        if not changed:
+            return decision
+        saved = await self._decision_repo.save(decision)
+        await self._record_event(
+            project_id=saved.project_id,
+            action=ACTION_UPDATE_DECISION_DRAFT,
+            entity_type=ENTITY_MANAGEMENT_DECISION,
+            entity_id=saved.id,
+            actor=actor,
+            reason=reason,
+            from_status=saved.status.value,
+            to_status=saved.status.value,
+            details={
+                "changed": changed,
+                "formulation": saved.formulation,
+                "rationale": saved.rationale,
+                "basis": saved.basis.value,
+                "basis_ref": saved.basis_ref,
+            },
         )
-        return await self._plan_repo.save(plan)
-
-    async def add_plan_item(
-        self,
-        plan_id: UUID,
-        *,
-        backlog_item_id: UUID,
-        plan_start_date: date,
-        plan_end_date: date,
-        man_hours: Decimal,
-        dod_criteria: list[str],
-        priority: int | None = None,
-        order_index: int = 0,
-    ) -> ImplementationPlanItem:
-        plan = await self._plan_repo.get(plan_id)
-        if plan is None:
-            raise ValueError(f"план не найден: {plan_id}")
-        item = await self._backlog_repo.get(backlog_item_id)
-        if item is None:
-            raise ValueError(f"элемент состава не найден: {backlog_item_id}")
-        decision = await self._require_decision(plan.management_decision_id)
-        if item.project_id != decision.project_id:
-            raise ValueError("элемент состава и решение из разных проектов")
-        if item.release_stage_id != decision.release_stage_id:
-            raise ValueError("элемент состава не относится к этапу решения")
-        self._validate_item(
-            plan_start_date=plan_start_date,
-            plan_end_date=plan_end_date,
-            man_hours=man_hours,
-            dod_criteria=dod_criteria,
-        )
-        if priority is not None and not 1 <= priority <= 5:
-            raise ValueError("приоритет должен быть в диапазоне 1–5")
-        plan_item = ImplementationPlanItem(
-            implementation_plan_id=plan_id,
-            backlog_item_id=backlog_item_id,
-            plan_start_date=plan_start_date,
-            plan_end_date=plan_end_date,
-            man_hours=Decimal(str(man_hours)),
-            dod_criteria=[c for c in dod_criteria if c.strip()],
-            priority=priority,
-            order_index=order_index,
-        )
-        return await self._plan_repo.save_item(plan_item)
-
-    async def mark_plan_ready(self, plan_id: UUID) -> ImplementationPlan:
-        plan = await self._plan_repo.get(plan_id)
-        if plan is None:
-            raise ValueError(f"план не найден: {plan_id}")
-        if plan.status == ImplementationPlanStatus.SENT:
-            return plan
-        await self._validate_trace(plan)
-        plan.status = ImplementationPlanStatus.READY
-        return await self._plan_repo.save(plan)
+        return saved
 
     # ------------------------------------------------------------------
     # Переходы решения
@@ -209,6 +293,7 @@ class ManagementDecisionService:
             actor_user_id=user.id,
             actor_role=user.role.value,
             reason=reason,
+            details={"result": "approved"},
         )
         return saved
 
@@ -223,9 +308,19 @@ class ManagementDecisionService:
 
         Возвращает `(K1PushResult, K2PushResult, decision)`. `sent` ставится
         сразу после успешной K1; K2 на статус решения не влияет.
+
+        Идемпотентность (G-B08): если решение уже передано (`sent` и далее),
+        повторный вызов НЕ делает вызовов СОД и НЕ пишет переход/журнал —
+        возвращает текущее состояние с `skipped=True` у обоих результатов.
         """
         self._require_gip(user)
         decision = await self._require_decision(decision_id)
+        if decision.status in (
+            ManagementDecisionStatus.SENT,
+            ManagementDecisionStatus.IMPLEMENTED,
+            ManagementDecisionStatus.VERIFIED,
+        ):
+            return self._already_sent(decision)
         if decision.status != ManagementDecisionStatus.APPROVED:
             raise ValueError(
                 "передавать можно только утверждённое решение "
@@ -239,7 +334,11 @@ class ManagementDecisionService:
         await self._validate_trace(plan)
         if plan.status == ImplementationPlanStatus.DRAFT:
             plan.status = ImplementationPlanStatus.READY
-            plan = await self._plan_repo.save(plan)
+            saved_plan = await self._plan_repo.save(plan)
+            # repo.save() возвращает план без строк (merge по модели плана):
+            # для передачи следа нужны строки, иначе trace пуст.
+            saved_plan.items = plan.items
+            plan = saved_plan
 
         k1 = await self._sync_service.push_backlog_items(
             decision.release_stage_id,
@@ -252,7 +351,9 @@ class ManagementDecisionService:
             decision.sent_at = datetime.now(UTC)
             plan.status = ImplementationPlanStatus.SENT
             plan.sent_at = datetime.now(UTC)
-            plan = await self._plan_repo.save(plan)
+            saved_plan = await self._plan_repo.save(plan)
+            saved_plan.items = plan.items
+            plan = saved_plan
             decision = await self._decision_repo.save(decision)
             await self._record_transition(
                 decision,
@@ -261,12 +362,37 @@ class ManagementDecisionService:
                 actor_user_id=user.id,
                 actor_role=user.role.value,
                 reason=reason,
+                details={
+                    "result": "k1_ok",
+                    "k1_status": k1.status.value,
+                    "k1_external_ids": list(k1.external_ids),
+                    "k1_call_key": k1.call_key,
+                    "plan_id": str(plan.id),
+                    "plan_version": plan.version,
+                },
             )
 
         k2 = await self._sync_service.push_release_stage_calendar(
             decision.release_stage_id,
             decision=decision,
             plan=plan,
+        )
+        return k1, k2, decision
+
+    @staticmethod
+    def _already_sent(
+        decision: ManagementDecision,
+    ) -> tuple[K1PushResult, K2PushResult, ManagementDecision]:
+        """Идемпотентный ответ повтора `send`: без вызовов и записей."""
+        text = (
+            "решение уже передано в СОД "
+            f"(статус: {decision.status.value}); повторная передача не выполняется"
+        )
+        k1 = K1PushResult(
+            status=SpineCallStatus.SKIPPED, skipped=True, diagnostics=[text]
+        )
+        k2 = K2PushResult(
+            status=SpineCallStatus.SKIPPED, skipped=True, diagnostics=[text]
         )
         return k1, k2, decision
 
@@ -281,6 +407,11 @@ class ManagementDecisionService:
         decision = await self._require_decision(decision_id)
         if decision.status != ManagementDecisionStatus.SENT:
             raise ValueError("реализованным можно отметить только переданное")
+        plan = await self._plan_repo.active_for_decision(decision.id)
+        if plan is None or plan.status != ImplementationPlanStatus.SENT:
+            raise ValueError(
+                "нельзя принять реализацию без переданного плана реализации"
+            )
         previous = decision.status
         decision.status = ManagementDecisionStatus.IMPLEMENTED
         decision.implemented_at = datetime.now(UTC)
@@ -292,6 +423,11 @@ class ManagementDecisionService:
             actor_user_id=user.id,
             actor_role=user.role.value,
             reason=reason,
+            details={
+                "result": "implemented",
+                "plan_id": str(plan.id),
+                "plan_version": plan.version,
+            },
         )
         return saved
 
@@ -317,11 +453,16 @@ class ManagementDecisionService:
             actor_user_id=user.id,
             actor_role=user.role.value,
             reason=reason,
+            details={"result": "verified"},
         )
         return saved
 
     async def get(self, decision_id: UUID) -> ManagementDecision | None:
         return await self._decision_repo.get(decision_id)
+
+    # ------------------------------------------------------------------
+    # Журнал
+    # ------------------------------------------------------------------
 
     async def _record_transition(
         self,
@@ -333,6 +474,7 @@ class ManagementDecisionService:
         actor_role: str | None = None,
         reason: str | None = None,
         details: dict | None = None,
+        proposal_id: UUID | None = None,
     ) -> None:
         """Запись истории переходов ManagementDecision в единый журнал."""
         if self._journal_repo is None:
@@ -344,8 +486,43 @@ class ManagementDecisionService:
                 action=ACTION_STATUS_TRANSITION,
                 entity_type=ENTITY_MANAGEMENT_DECISION,
                 entity_id=decision.id,
+                proposal_id=proposal_id,
                 actor_user_id=actor_user_id,
                 actor_role=actor_role,
+                reason=text,
+                from_status=from_status,
+                to_status=to_status,
+                details=details,
+            )
+        )
+
+    async def _record_event(
+        self,
+        *,
+        project_id: UUID,
+        action: str,
+        entity_type: str,
+        entity_id: UUID,
+        actor: User | None,
+        reason: str | None = None,
+        from_status: str | None = None,
+        to_status: str | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        """Запись события изменения решения/плана (кто, когда, основание)."""
+        if self._journal_repo is None:
+            return
+        text = (reason or "").strip() or None
+        if text is not None and len(text) > _MAX_REASON:
+            raise ValueError("основание — не более 2000 символов")
+        await self._journal_repo.save(
+            DecisionJournalEntry(
+                project_id=project_id,
+                action=action,
+                entity_type=entity_type,
+                entity_id=entity_id,
+                actor_user_id=actor.id if actor is not None else None,
+                actor_role=actor.role.value if actor is not None else None,
                 reason=text,
                 from_status=from_status,
                 to_status=to_status,

@@ -22,6 +22,19 @@ ACTION_REJECT_ESCALATION = "reject_escalation"
 ACTION_MANUAL_ESCALATION = "manual_escalation"
 ACTION_STATUS_TRANSITION = "status_transition"
 
+# ---------- Действия G-B08: черновик решения и реализационный план ----------
+# Черновик ManagementDecision меняется только до утверждения; план
+# реализации — только у утверждённого решения до передачи. Каждое изменение
+# пишется в журнал отдельным действием (кто/когда/основание/результат).
+
+ACTION_UPDATE_DECISION_DRAFT = "update_decision_draft"
+ACTION_CREATE_PLAN = "create_plan"
+ACTION_UPDATE_PLAN = "update_plan"
+ACTION_MARK_PLAN_READY = "mark_plan_ready"
+ACTION_ADD_PLAN_ITEM = "add_plan_item"
+ACTION_UPDATE_PLAN_ITEM = "update_plan_item"
+ACTION_REMOVE_PLAN_ITEM = "remove_plan_item"
+
 # ---------- Типы сущностей журнала ----------
 
 ENTITY_GOAL = "goal"
@@ -32,6 +45,7 @@ ENTITY_GOAL_PROPOSAL = "goal_proposal"
 ENTITY_DECISION_PROPOSAL = "decision_proposal"
 ENTITY_RFI_PROPOSAL = "rfi_proposal"
 ENTITY_RFI_ESCALATION_PROPOSAL = "rfi_escalation_proposal"
+ENTITY_IMPLEMENTATION_PLAN = "implementation_plan"
 
 #: Типы предложений, отклонение которых хранится в журнале.
 PROPOSAL_ENTITY_TYPES = frozenset(

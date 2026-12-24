@@ -1348,6 +1348,14 @@ class ImplementationPlanRepository(ABC):
         """Строки плана, сортировка по order_index, created_at."""
 
     @abstractmethod
+    async def get_item(self, item_id: UUID) -> ImplementationPlanItem | None:
+        """Строка плана по ID (G-B08: правка/удаление адресуются по id)."""
+
+    @abstractmethod
+    async def delete_item(self, item_id: UUID) -> None:
+        """Удалить одну строку плана (G-B08, пока план редактируется)."""
+
+    @abstractmethod
     async def delete_items(self, plan_id: UUID) -> None:
         """Удалить строки плана (перед пересборкой)."""
 

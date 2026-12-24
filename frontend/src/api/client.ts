@@ -4,6 +4,7 @@ import {
   getAccessToken,
   refreshSession,
 } from "@/auth/session"
+import { formatErrorForLog } from "@/lib/errorLog"
 
 /**
  * HTTP-клиент приложения (план 6.1 §6.3).
@@ -63,14 +64,10 @@ apiClient.interceptors.request.use((config) => {
 apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {
-    console.error(
-      "[API Error]",
-      error.config?.method?.toUpperCase(),
-      error.config?.url,
-      error.response?.status,
-      error.response?.data,
-      error.message,
-    )
+    // G-F08 / P2-02: в консоль — только метод, путь без query/fragment,
+    // статус и транспортный код. Тело ответа, заголовки/токены, конфиг
+    // запроса и message ошибки (провайдер/LLM/ПД) не логируются.
+    console.error("[API Error]", formatErrorForLog(error))
 
     const config = error.config as RetriableRequestConfig | undefined
     const status = error.response?.status

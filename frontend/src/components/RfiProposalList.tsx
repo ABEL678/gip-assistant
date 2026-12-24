@@ -17,6 +17,10 @@ import type { DataSecurityLevel } from "@/api/projectsApi"
 import { EvidenceCitationCard } from "@/components/EvidenceCitationCard"
 import { type RfiProposal, proposalKey } from "@/api/rfiApi"
 import { formatActor, formatDecisionTimestamp } from "@/lib/decisionTrace"
+import {
+  PROPOSAL_POLICY_HINTS,
+  type ProposalScreenVisibility,
+} from "@/lib/proposalPolicy"
 
 const RULE_LABELS: Record<string, string> = {
   decision_без_ид: "Решение без ИД",
@@ -36,13 +40,14 @@ interface RfiProposalListProps {
   onReject: (proposal: RfiProposal) => void
   /** «Править»: открывает форму с подставленными полями предложения. */
   onEdit: (proposal: RfiProposal) => void
-  /** Ролевой гейт: OBSERVER не видит утверждения/эскалации/правки/отклонения. */
-  canWrite?: boolean
   /**
-   * Ручная эскалация RFI (MINOR-1): только ГИП/ADMIN (как confirm решения по
-   * предложению). GROUP_LEAD/ORG_HEAD кнопку не видят — сервер ответит 403.
+   * Ролевой гейт (G-F08/P2-05): видимость действий по предложению по
+   * фактической матрице backend — `proposalScreenVisibility("rfi", role)`.
+   * «Утвердить» (from-proposal), «Править» и «Отклонить» — роли записи;
+   * «Эскалировать» существующий RFI — только ГИП/ADMIN (`require_gip_or_admin`),
+   * GROUP_LEAD/ORG_HEAD этой кнопки не видят (сервер ответит 403).
    */
-  canEscalate?: boolean
+  gates: ProposalScreenVisibility
   /** Идёт утверждение/эскалация — блокируем повторные действия. */
   approving: boolean
   /** Идёт отклонение предложения — блокируем повторные действия. */
@@ -66,8 +71,7 @@ export function RfiProposalList({
   onRefresh,
   onReject,
   onEdit,
-  canWrite = true,
-  canEscalate = false,
+  gates,
   approving,
   rejecting = false,
   refreshing = false,
@@ -78,6 +82,10 @@ export function RfiProposalList({
   const active = proposals.filter((proposal) => proposal.status !== "rejected")
   const rejected = proposals.filter((proposal) => proposal.status === "rejected")
   const busy = approving || rejecting
+  const canApprove = gates.approveProposal
+  const canManualEscalate = gates.manualEscalateRfi
+  const canEdit = gates.editProposal
+  const canReject = gates.rejectProposal
 
   return (
     <Card>
@@ -88,8 +96,7 @@ export function RfiProposalList({
             <Badge variant="outline">{active.length}</Badge>
           </div>
           <p className="text-caption text-muted-foreground">
-            Предложения не являются утверждёнными RFI: утвердить, поправить
-            или отклонить решает ГИП. Система не создаёт RFI сама.
+            {PROPOSAL_POLICY_HINTS.rfi}
           </p>
           <ProposalAiContext dataSecurityLevel={dataSecurityLevel} />
         </div>
@@ -121,6 +128,10 @@ export function RfiProposalList({
               const isCreate = proposal.action === "create"
               const cannotCreate = !hasCause || !proposal.rfi_due_date
               const cannotEscalate = !proposal.existing_rfi_id
+              const canAct =
+                (isCreate ? canApprove : canManualEscalate) ||
+                canEdit ||
+                canReject
 
               const decisionLabel = proposal.reason_decision_id
                 ? (decisionLabels.get(proposal.reason_decision_id) ??
@@ -231,18 +242,20 @@ export function RfiProposalList({
                         поэтому карточка честно показывает «не подтверждено». */}
                     <EvidenceCitationCard source={proposal} />
 
-                    {canWrite ? (
+                    {canAct ? (
                       <div className="flex flex-wrap items-center gap-2">
                         {isCreate ? (
-                          <Button
-                            size="sm"
-                            onClick={() => onCreateFromProposal(proposal)}
-                            disabled={busy || cannotCreate}
-                          >
-                            <Check aria-hidden="true" />
-                            {approving ? "Утверждаю…" : "Утвердить"}
-                          </Button>
-                        ) : canEscalate ? (
+                          canApprove ? (
+                            <Button
+                              size="sm"
+                              onClick={() => onCreateFromProposal(proposal)}
+                              disabled={busy || cannotCreate}
+                            >
+                              <Check aria-hidden="true" />
+                              {approving ? "Утверждаю…" : "Утвердить"}
+                            </Button>
+                          ) : null
+                        ) : canManualEscalate ? (
                           <Button
                             size="sm"
                             onClick={() => onEscalate(proposal)}
@@ -252,22 +265,26 @@ export function RfiProposalList({
                             {approving ? "Эскалирую…" : "Эскалировать"}
                           </Button>
                         ) : null}
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={busy}
-                          onClick={() => onEdit(proposal)}
-                        >
-                          <Pencil aria-hidden="true" /> Править
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={busy}
-                          onClick={() => onReject(proposal)}
-                        >
-                          <X aria-hidden="true" /> Отклонить
-                        </Button>
+                        {canEdit ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => onEdit(proposal)}
+                          >
+                            <Pencil aria-hidden="true" /> Править
+                          </Button>
+                        ) : null}
+                        {canReject ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => onReject(proposal)}
+                          >
+                            <X aria-hidden="true" /> Отклонить
+                          </Button>
+                        ) : null}
                       </div>
                     ) : null}
 

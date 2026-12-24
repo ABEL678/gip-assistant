@@ -14,6 +14,7 @@ import {
   normalizeProposalEvidence,
   type EvidenceCitation,
 } from "@/lib/evidenceCitation"
+import { PROPOSAL_NOT_APPROVED_NOTE } from "@/lib/proposalPolicy"
 
 /** Порог, после которого цитата показывается свёрнутой (полный текст — по кнопке). */
 export const QUOTE_PREVIEW_LIMIT = 320
@@ -252,8 +253,7 @@ export function EvidenceCitationCard({
           </dl>
 
           <p className="text-foreground">
-            Предложение не является утверждённым решением ГИП; окончательную
-            проверку доказательства выполняет человек.
+            {PROPOSAL_NOT_APPROVED_NOTE}
           </p>
         </div>
       </details>

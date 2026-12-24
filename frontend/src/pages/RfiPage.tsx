@@ -45,7 +45,7 @@ import {
   proposalKey,
 } from "@/api/rfiApi"
 import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
-import { canDecideEscalation, canWrite } from "@/lib/permissions"
+import { proposalScreenVisibility } from "@/lib/proposalPolicy"
 import {
   formatActionFailure,
   proposalRuleLabel,
@@ -63,7 +63,7 @@ const RFI_FORM_FIELDS: RfiFormField[] = [
 /**
  * G-F04: подтверждаемое действие по предложению RFI.
  * `rfi` — утверждение (создание RFI), `rfi_escalation` — ручная эскалация
- * существующего RFI (только ГИП/ADMIN, `canEscalate`).
+ * существующего RFI (только ГИП/ADMIN, `gates.manualEscalateRfi`).
  */
 type RfiActionTarget =
   | {
@@ -86,10 +86,11 @@ export function RfiPage() {
   const { id: projectId } = useParams<{ id: string }>()
   const toast = useToast()
   const { user } = useAuth()
-  // OBSERVER не видит действий записи и запуска агента (ТЗ §5.4, §6.6, §8.6).
-  const allowWrite = canWrite(user?.role)
-  // Подтверждать/отклонять эскалацию RFI-агента могут только ГИП и ADMIN (D-04).
-  const canDecide = canDecideEscalation(user?.role)
+  // G-F08/P2-05: видимость действий — по матрице backend для экрана RFI.
+  // Запись, from-proposal, запуск агента — роли записи (OBSERVER не видит).
+  // Ручная эскалация RFI и решение по эскалации агента — только ГИП/ADMIN (D-04).
+  const gates = proposalScreenVisibility("rfi", user?.role)
+  const allowWrite = gates.createEntity
 
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -391,7 +392,7 @@ export function RfiPage() {
   // G-F04: «Утвердить» у предложения создания RFI — только открывает
   // ConfirmDialog; мутация уходит из confirmAction после подтверждения.
   const openCreateFromProposal = (proposal: RfiProposal) => {
-    if (!allowWrite || createFromProposalMutation.isPending) return
+    if (!gates.approveProposal || createFromProposalMutation.isPending) return
     // Причина ровно одна: решение или цель («когда данных нет» — цель)
     const hasDecision = Boolean(proposal.reason_decision_id)
     const hasGoal = Boolean(proposal.reason_goal_id)
@@ -418,9 +419,13 @@ export function RfiPage() {
   }
 
   // G-F04: «Эскалировать» у предложения — подтверждение с последствиями и
-  // необратимостью; доступно только ГИП/ADMIN (canEscalate).
+  // необратимостью; доступно только ГИП/ADMIN (gates.manualEscalateRfi).
   const openEscalate = (proposal: RfiProposal) => {
-    if (!canDecide || !proposal.existing_rfi_id || escalateMutation.isPending) {
+    if (
+      !gates.manualEscalateRfi ||
+      !proposal.existing_rfi_id ||
+      escalateMutation.isPending
+    ) {
       return
     }
     setActionError(null)
@@ -624,8 +629,7 @@ export function RfiPage() {
             dataSecurityLevel={
               project ? (project.data_security_level ?? null) : undefined
             }
-            canWrite={allowWrite}
-            canEscalate={canDecide}
+            gates={gates}
             onCreateFromProposal={(proposal) => {
               openCreateFromProposal(proposal)
             }}
@@ -647,8 +651,8 @@ export function RfiPage() {
         {projectId && (
           <RfiAgentPanel
             projectId={projectId}
-            canRun={allowWrite}
-            canDecide={canDecide}
+            canRun={gates.runRfiAgent}
+            canDecide={gates.confirmRfiEscalation}
           />
         )}
       </div>

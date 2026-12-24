@@ -36,7 +36,10 @@ import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import type { GoalProposalApprove } from "@/api/goalApi"
 import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
-import { canWrite } from "@/lib/permissions"
+import {
+  CANVAS_READ_ONLY_STRUCTURE_HINT,
+  proposalScreenVisibility,
+} from "@/lib/proposalPolicy"
 import {
   formatActionFailure,
   proposalRuleLabel,
@@ -79,8 +82,11 @@ export function ProjectCanvasPage() {
   const { id: projectId } = useParams<{ id: string }>()
   const toast = useToast()
   const { user } = useAuth()
-  // OBSERVER не видит действий записи (ТЗ §5.4, §6.4, §8.6).
-  const allowWrite = canWrite(user?.role)
+  // G-F08/P2-05: видимость действий — по матрице backend для канваса.
+  // Запись структуры и утверждение предложений целей — роли записи;
+  // OBSERVER и неизвестная роль видят канвас только для чтения.
+  const gates = proposalScreenVisibility("canvas", user?.role)
+  const allowWrite = gates.createEntity
 
   const { data, isPending, isError, error, refetch } = useCanvas(projectId!)
   const { data: project } = useQuery({
@@ -308,7 +314,7 @@ export function ProjectCanvasPage() {
 
   // G-F04: клик только открывает ConfirmDialog; мутация — в confirmApprove.
   const openApprove = (proposalId: string) => {
-    if (!allowWrite || approveProposal.isPending) return
+    if (!gates.approveProposal || approveProposal.isPending) return
     const proposal = data?.proposals.find((p) => p.id === proposalId)
     if (!proposal) return
     const payload: GoalProposalApprove = {
@@ -351,7 +357,7 @@ export function ProjectCanvasPage() {
 
   const confirmApprove = async () => {
     const target = approveTarget
-    if (!target || !allowWrite || approveProposal.isPending) return
+    if (!target || !gates.approveProposal || approveProposal.isPending) return
     setActionError(null)
     try {
       await approveProposal.mutateAsync(target.payload)
@@ -486,7 +492,7 @@ export function ProjectCanvasPage() {
                     {/* G-F10: то же доказательство, что и в списке предложений
                         целей, — видно до утверждения на канвасе. */}
                     <EvidenceCitationCard source={p} className="mt-2" />
-                    {allowWrite ? (
+                    {gates.approveProposal ? (
                       <div className="mt-2 flex gap-2">
                         <Button
                           size="sm"
@@ -520,7 +526,7 @@ export function ProjectCanvasPage() {
                       ? "Предложенные цели ждут утверждения в панели предложений — после утверждения они появятся на карте."
                       : allowWrite
                         ? "Создайте первую цель на экране целей — канвас покажет её связи с вводными."
-                        : "У вашей роли только чтение: структуру наполняют ГИП и руководители группы."
+                        : CANVAS_READ_ONLY_STRUCTURE_HINT
                   }
                   action={
                     <Link

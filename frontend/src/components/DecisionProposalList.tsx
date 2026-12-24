@@ -11,6 +11,10 @@ import {
   type DecisionProposalApprove,
 } from "@/api/decisionApi"
 import { formatActor, formatDecisionTimestamp } from "@/lib/decisionTrace"
+import {
+  PROPOSAL_POLICY_HINTS,
+  type ProposalScreenVisibility,
+} from "@/lib/proposalPolicy"
 
 const RULE_LABELS: Record<string, string> = {
   goal_без_решения: "Цель без решения",
@@ -29,8 +33,12 @@ interface DecisionProposalListProps {
   premiseNames?: ReadonlyMap<string, string>
   /** Формулировки целей по ID — для доказательства предложения. */
   goalNames?: ReadonlyMap<string, string>
-  /** Ролевой гейт: OBSERVER не видит действий утверждения/правки/отклонения. */
-  canWrite?: boolean
+  /**
+   * Ролевой гейт (G-F08/P2-05): видимость «Утвердить»/«Править»/«Отклонить»
+   * по фактической матрице backend — `proposalScreenVisibility("decisions", role)`.
+   * OBSERVER и неизвестная роль не видят ни одного действия.
+   */
+  gates: ProposalScreenVisibility
   /** Идёт утверждение — блокируем повторные действия. */
   approving?: boolean
   /** Идёт отклонение — блокируем повторные действия. */
@@ -52,7 +60,7 @@ export function DecisionProposalList({
   onRefresh,
   premiseNames = EMPTY_NAMES,
   goalNames = EMPTY_NAMES,
-  canWrite = true,
+  gates,
   approving = false,
   rejecting = false,
   refreshing = false,
@@ -62,6 +70,9 @@ export function DecisionProposalList({
   const active = proposals.filter((proposal) => proposal.status !== "rejected")
   const rejected = proposals.filter((proposal) => proposal.status === "rejected")
   const busy = approving || rejecting
+  const canApprove = gates.approveProposal
+  const canEdit = gates.editProposal
+  const canReject = gates.rejectProposal
 
   return (
     <Card>
@@ -72,8 +83,7 @@ export function DecisionProposalList({
             <Badge variant="outline">{active.length}</Badge>
           </div>
           <p className="text-caption text-muted-foreground">
-            Предложения не являются утверждёнными решениями: утвердить, поправить
-            или отклонить решает ГИП.
+            {PROPOSAL_POLICY_HINTS.decision}
           </p>
           <ProposalAiContext dataSecurityLevel={dataSecurityLevel} />
         </div>
@@ -161,40 +171,46 @@ export function DecisionProposalList({
                         поэтому карточка честно показывает «не подтверждено». */}
                     <EvidenceCitationCard source={proposal} />
 
-                    {canWrite ? (
+                    {canApprove || canEdit || canReject ? (
                       <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                          size="sm"
-                          disabled={busy}
-                          onClick={() =>
-                            onApprove({
-                              formulation,
-                              rationale: rationale || null,
-                              premise_ids,
-                              goal_ids,
-                              proposal_id: id,
-                            })
-                          }
-                        >
-                          <Check aria-hidden="true" />
-                          {approving ? "Утверждаю…" : "Утвердить"}
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={busy}
-                          onClick={() => onEdit(proposal)}
-                        >
-                          <Pencil aria-hidden="true" /> Править
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={busy}
-                          onClick={() => onReject(id)}
-                        >
-                          <X aria-hidden="true" /> Отклонить
-                        </Button>
+                        {canApprove ? (
+                          <Button
+                            size="sm"
+                            disabled={busy}
+                            onClick={() =>
+                              onApprove({
+                                formulation,
+                                rationale: rationale || null,
+                                premise_ids,
+                                goal_ids,
+                                proposal_id: id,
+                              })
+                            }
+                          >
+                            <Check aria-hidden="true" />
+                            {approving ? "Утверждаю…" : "Утвердить"}
+                          </Button>
+                        ) : null}
+                        {canEdit ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => onEdit(proposal)}
+                          >
+                            <Pencil aria-hidden="true" /> Править
+                          </Button>
+                        ) : null}
+                        {canReject ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => onReject(id)}
+                          >
+                            <X aria-hidden="true" /> Отклонить
+                          </Button>
+                        ) : null}
                       </div>
                     ) : null}
                   </article>

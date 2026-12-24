@@ -44,6 +44,7 @@ from backend.src.domain.ports.repositories import (
     ManagementDecisionRepository,
     ReleaseStageRepository,
 )
+from backend.src.domain.ports.spine_port import SpineError
 from backend.src.domain.services.decision_proposal_service import (
     DecisionProposalService,
 )
@@ -210,7 +211,11 @@ class ManagementDecisionService(ImplementationPlanOperations):
         `formulation`, `rationale`, `basis`, `basis_ref`. Пустое изменение
         возвращает решение без записи в журнал (идемпотентный повтор).
         """
-        decision = await self._require_decision(decision_id)
+        # Блокировка решения (G-B08): проверка статуса `proposed` и запись
+        # идут под одной блокировкой строки. Параллельные правки/approve
+        # сериализуются: после ожидания видно свежее состояние (populate_existing
+        # в get_for_update), а не устаревшую копию из identity map.
+        decision = await self._require_decision_for_update(decision_id)
         if decision.status != ManagementDecisionStatus.PROPOSED:
             raise DecisionConflictError(
                 "изменять черновик можно только в статусе proposed "
@@ -293,7 +298,10 @@ class ManagementDecisionService(ImplementationPlanOperations):
         reason: str | None = None,
     ) -> ManagementDecision:
         self._require_gip(user)
-        decision = await self._require_decision(decision_id)
+        # Проверка proposed + запись — под блокировкой строки: второй
+        # параллельный approve после ожидания видит approved и получает
+        # прежний отказ по неверному статусу; переход и журнал не дублируются.
+        decision = await self._require_decision_for_update(decision_id)
         if decision.status != ManagementDecisionStatus.PROPOSED:
             raise ValueError(
                 f"утверждать можно только предложенное решение "
@@ -336,6 +344,14 @@ class ManagementDecisionService(ImplementationPlanOperations):
         он видит статус `sent` и уходит в идемпотентный `_already_sent` без
         K1, перехода и журнала. При отказе K1 статус остаётся `approved`:
         `sent` пишется только после `k1.status == OK`.
+
+        K2 не влияет на статус решения: если после успешной K1 К2 вернул
+        штатный отказ/очередь — `sent` фиксируется. Ошибка контура СОД на K2
+        (нештатный отказ/транспорт) тоже не откатывает уже состоявшуюся
+        передачу K1: она возвращается как `K2PushResult(status=failed)` с
+        диагностикой, чтобы запись о K1 и переходе в `sent` не потерялись при
+        коммите (иначе БД откатилась бы к `approved`, хотя СОД K1 уже получил).
+        Повторная отправка K2 — штатный `/release-stages/{id}/sync`.
         """
         self._require_gip(user)
         decision = await self._require_decision_for_update(decision_id)
@@ -396,11 +412,19 @@ class ManagementDecisionService(ImplementationPlanOperations):
                 },
             )
 
-        k2 = await self._sync_service.push_release_stage_calendar(
-            decision.release_stage_id,
-            decision=decision,
-            plan=plan,
-        )
+        try:
+            k2 = await self._sync_service.push_release_stage_calendar(
+                decision.release_stage_id,
+                decision=decision,
+                plan=plan,
+            )
+        except SpineError as err:
+            # K1 уже доставлен и переход sent записан этим же запросом:
+            # не даём исключению K2 откатить транзакцию вместе с ним.
+            k2 = K2PushResult(
+                status=SpineCallStatus.FAILED,
+                diagnostics=[f"К2 не выполнен: {err}"],
+            )
         return k1, k2, decision
 
     @staticmethod
@@ -428,7 +452,10 @@ class ManagementDecisionService(ImplementationPlanOperations):
         reason: str | None = None,
     ) -> ManagementDecision:
         self._require_gip(user)
-        decision = await self._require_decision(decision_id)
+        # Блокировка решения: проверка sent + статуса плана и запись — под
+        # одной блокировкой; параллельный вызов после ожидания видит
+        # implemented и получает отказ по неверному статусу.
+        decision = await self._require_decision_for_update(decision_id)
         if decision.status != ManagementDecisionStatus.SENT:
             raise ValueError("реализованным можно отметить только переданное")
         plan = await self._plan_repo.active_for_decision(decision.id)
@@ -463,7 +490,7 @@ class ManagementDecisionService(ImplementationPlanOperations):
         reason: str | None = None,
     ) -> ManagementDecision:
         self._require_gip(user)
-        decision = await self._require_decision(decision_id)
+        decision = await self._require_decision_for_update(decision_id)
         if decision.status != ManagementDecisionStatus.IMPLEMENTED:
             raise ValueError("проверенным можно отметить только реализованное")
         previous = decision.status

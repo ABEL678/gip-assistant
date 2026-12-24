@@ -1371,6 +1371,18 @@ class ImplementationPlanRepository(ABC):
         """Найти план по ID (со строками)."""
 
     @abstractmethod
+    async def get_for_update(
+        self, plan_id: UUID
+    ) -> ImplementationPlan | None:
+        """Найти план по ID с блокировкой строки (SELECT ... FOR UPDATE).
+
+        Блокировка держится до конца транзакции сессии. Все изменяющие
+        операции плана и его строк сначала берут блокировку решения
+        (`ManagementDecisionRepository.get_for_update`), затем — строки
+        плана; порядок «решение → план» един для всех, дедлока нет.
+        """
+
+    @abstractmethod
     async def list_by_decision(
         self, decision_id: UUID
     ) -> list[ImplementationPlan]:
@@ -1393,6 +1405,17 @@ class ImplementationPlanRepository(ABC):
     @abstractmethod
     async def get_item(self, item_id: UUID) -> ImplementationPlanItem | None:
         """Строка плана по ID (G-B08: правка/удаление адресуются по id)."""
+
+    @abstractmethod
+    async def get_item_for_update(
+        self, item_id: UUID
+    ) -> ImplementationPlanItem | None:
+        """Строка плана по ID с блокировкой и перечитыванием из БД.
+
+        Нужна после ожидания блокировки решения: строка могла быть уже
+        загружена в identity map до неё и без перечитывания дала бы
+        устаревшие значения (потеря изменений параллельного запроса).
+        """
 
     @abstractmethod
     async def delete_item(self, item_id: UUID) -> None:

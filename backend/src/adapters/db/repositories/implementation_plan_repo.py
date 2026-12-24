@@ -36,6 +36,28 @@ class SqlAlchemyImplementationPlanRepository(ImplementationPlanRepository):
         items = await self.list_items(plan_id)
         return self._to_domain(model, items=items)
 
+    async def get_for_update(
+        self, plan_id: UUID
+    ) -> ImplementationPlan | None:
+        """SELECT ... FOR UPDATE по плану с перечитыванием строк.
+
+        `populate_existing=True` обязателен: план/строки могли быть уже
+        загружены этим запросом до ожидания блокировки решения, и без
+        перезаполнения сервис увидел бы старый статус/состав.
+        """
+        stmt = (
+            select(ImplementationPlanModel)
+            .where(ImplementationPlanModel.id == plan_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        result = await self._session.execute(stmt)
+        model = result.scalar_one_or_none()
+        if model is None:
+            return None
+        items = await self.list_items(plan_id)
+        return self._to_domain(model, items=items)
+
     async def list_by_decision(
         self, decision_id: UUID
     ) -> list[ImplementationPlan]:
@@ -45,6 +67,7 @@ class SqlAlchemyImplementationPlanRepository(ImplementationPlanRepository):
                 ImplementationPlanModel.management_decision_id == decision_id
             )
             .order_by(ImplementationPlanModel.version.desc())
+            .execution_options(populate_existing=True)
         )
         result = await self._session.execute(stmt)
         plans: list[ImplementationPlan] = []
@@ -64,6 +87,7 @@ class SqlAlchemyImplementationPlanRepository(ImplementationPlanRepository):
             )
             .order_by(ImplementationPlanModel.version.desc())
             .limit(1)
+            .execution_options(populate_existing=True)
         )
         result = await self._session.execute(stmt)
         model = result.scalar_one_or_none()
@@ -94,6 +118,9 @@ class SqlAlchemyImplementationPlanRepository(ImplementationPlanRepository):
                 ImplementationPlanItemModel.order_index,
                 ImplementationPlanItemModel.created_at,
             )
+            # Строки читаются после блокировки решения: возвращаем свежие
+            # значения, даже если модель уже лежала в identity map.
+            .execution_options(populate_existing=True)
         )
         result = await self._session.execute(stmt)
         return [self._to_item_domain(m) for m in result.scalars().all()]
@@ -102,6 +129,19 @@ class SqlAlchemyImplementationPlanRepository(ImplementationPlanRepository):
         self, item_id: UUID
     ) -> ImplementationPlanItem | None:
         model = await self._session.get(ImplementationPlanItemModel, item_id)
+        return self._to_item_domain(model) if model is not None else None
+
+    async def get_item_for_update(
+        self, item_id: UUID
+    ) -> ImplementationPlanItem | None:
+        stmt = (
+            select(ImplementationPlanItemModel)
+            .where(ImplementationPlanItemModel.id == item_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        result = await self._session.execute(stmt)
+        model = result.scalar_one_or_none()
         return self._to_item_domain(model) if model is not None else None
 
     async def delete_item(self, item_id: UUID) -> None:

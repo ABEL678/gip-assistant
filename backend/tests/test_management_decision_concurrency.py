@@ -45,6 +45,7 @@ from backend.src.domain.value_objects.enums import (
     SpineContract,
     UserRole,
 )
+from backend.tests.decision_concurrency_utils import StartGate
 from backend.tests.spine_test_utils import (
     FakeSpinePort,
     seed_project,
@@ -213,18 +214,27 @@ async def test_concurrent_create_plan_gets_distinct_versions():
             await setup.commit()
             project_id, decision_id, gip_id = project.id, decision.id, gip.id
 
+        gate = StartGate(2)
+
         async def do_create():
             async with AsyncSessionLocal() as session:
                 bundle = _DecisionBundle(session)
                 user = await bundle.user_repo.get_by_id(gip_id)
                 assert user is not None
+                # Как роут: решение уже в identity map, оба запроса пришли
+                # одновременно и стартуют создание версии вместе.
+                assert await bundle.service.get(decision_id) is not None
+                await gate.arrive_and_wait()
                 plan = await bundle.service.create_plan(
                     decision_id, actor=user, reason="параллельная версия"
                 )
                 await session.commit()
                 return plan
 
-        first, second = await asyncio.gather(do_create(), do_create())
+        first, second = await asyncio.gather(
+            asyncio.create_task(do_create()),
+            asyncio.create_task(do_create()),
+        )
         assert sorted([first.version, second.version]) == [1, 2]
 
         async with AsyncSessionLocal() as check:

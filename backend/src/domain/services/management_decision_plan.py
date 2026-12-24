@@ -145,8 +145,7 @@ class ImplementationPlanOperations:
         reason: str | None = None,
     ) -> ImplementationPlan:
         """Правка черновика плана (только `payload_version`) до передачи."""
-        plan = await self._require_plan(plan_id)
-        decision = await self._require_decision(plan.management_decision_id)
+        plan, decision = await self._lock_plan_with_decision(plan_id)
         self._ensure_plan_editable(plan, decision)
         changed: list[str] = []
         if "payload_version" in changes:
@@ -191,8 +190,7 @@ class ImplementationPlanOperations:
         actor: User | None = None,
         reason: str | None = None,
     ) -> ImplementationPlanItem:
-        plan = await self._require_plan(plan_id)
-        decision = await self._require_decision(plan.management_decision_id)
+        plan, decision = await self._lock_plan_with_decision(plan_id)
         self._ensure_plan_editable(plan, decision)
         item = await self._backlog_repo.get(backlog_item_id)
         if item is None:
@@ -256,10 +254,9 @@ class ImplementationPlanOperations:
         reason: str | None = None,
     ) -> ImplementationPlanItem:
         """Правка строки плана (план-периоды, часы, DoD, приоритет, порядок)."""
-        plan = await self._require_plan(plan_id)
-        decision = await self._require_decision(plan.management_decision_id)
+        plan, decision = await self._lock_plan_with_decision(plan_id)
         self._ensure_plan_editable(plan, decision)
-        item = await self._plan_repo.get_item(item_id)
+        item = await self._plan_repo.get_item_for_update(item_id)
         if item is None or item.implementation_plan_id != plan.id:
             raise PlanNotFoundError(
                 f"строка плана реализации не найдена: {item_id}"
@@ -366,10 +363,9 @@ class ImplementationPlanOperations:
         actor: User | None = None,
         reason: str | None = None,
     ) -> None:
-        plan = await self._require_plan(plan_id)
-        decision = await self._require_decision(plan.management_decision_id)
+        plan, decision = await self._lock_plan_with_decision(plan_id)
         self._ensure_plan_editable(plan, decision)
-        item = await self._plan_repo.get_item(item_id)
+        item = await self._plan_repo.get_item_for_update(item_id)
         if item is None or item.implementation_plan_id != plan.id:
             raise PlanNotFoundError(
                 f"строка плана реализации не найдена: {item_id}"
@@ -395,10 +391,9 @@ class ImplementationPlanOperations:
         actor: User | None = None,
         reason: str | None = None,
     ) -> ImplementationPlan:
-        plan = await self._require_plan(plan_id)
+        plan, decision = await self._lock_plan_with_decision(plan_id)
         if plan.status == ImplementationPlanStatus.SENT:
             return plan
-        decision = await self._require_decision(plan.management_decision_id)
         if decision.status != ManagementDecisionStatus.APPROVED:
             raise DecisionConflictError(
                 "готовым к передаче можно объявить план только у "
@@ -465,6 +460,35 @@ class ImplementationPlanOperations:
         if plan is None:
             raise PlanNotFoundError(f"план реализации не найден: {plan_id}")
         return plan
+
+    async def _require_plan_for_update(
+        self, plan_id: UUID
+    ) -> ImplementationPlan:
+        """План со строками под блокировкой строки и перечитыванием из БД."""
+        plan = await self._plan_repo.get_for_update(plan_id)
+        if plan is None:
+            raise PlanNotFoundError(f"план реализации не найден: {plan_id}")
+        return plan
+
+    async def _lock_plan_with_decision(
+        self, plan_id: UUID
+    ) -> tuple[ImplementationPlan, ManagementDecision]:
+        """Сериализовать изменение плана блокировкой его решения.
+
+        Единый порядок захвата для всех изменяющих операций G-B08:
+        1) неблокирующее чтение плана — только чтобы узнать decision_id;
+        2) `SELECT ... FOR UPDATE` решения (сериализует все переходы решения,
+           create/send и правки его планов);
+        3) `SELECT ... FOR UPDATE` плана с `populate_existing` — план и его
+           строки перечитываются уже после ожидания, чтобы не работать с
+           устаревшей копией из identity map.
+        """
+        plan = await self._require_plan(plan_id)
+        decision = await self._require_decision_for_update(
+            plan.management_decision_id
+        )
+        plan = await self._require_plan_for_update(plan.id)
+        return plan, decision
 
     @staticmethod
     def _ensure_plan_editable(

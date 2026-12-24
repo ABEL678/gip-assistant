@@ -21,6 +21,7 @@ interface ProjectSection {
 
 const PROJECT_SECTIONS: ProjectSection[] = [
   { key: "overview", label: "Обзор", path: "" },
+  { key: "deadlines", label: "Что горит", path: "/deadlines" },
   { key: "premises", label: "Вводные", path: "/premises" },
   { key: "goals", label: "Цели", path: "/goals" },
   { key: "decisions", label: "Решения", path: "/decisions" },

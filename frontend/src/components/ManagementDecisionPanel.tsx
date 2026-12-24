@@ -51,6 +51,7 @@ import {
   buildDecisionDraftPatch,
   decisionDraftInputFrom,
   EMPTY_DECISION_DRAFT_INPUT,
+  formatDecisionDraftFailure,
   type DecisionDraftInput,
 } from "@/lib/gipDecisionForms"
 import {
@@ -299,6 +300,7 @@ export function ManagementDecisionPanel({
       setActionError({ message: built.error, conflict: false })
       return false
     }
+    const proposalSelected = Boolean(built.payload.proposal_id)
     try {
       await createDraft.mutateAsync(built.payload)
       setCreatingDraft(false)
@@ -307,10 +309,11 @@ export function ManagementDecisionPanel({
     } catch (err) {
       const apiErr = toApiError(err)
       setActionError(
-        formatActionFailure(
+        formatDecisionDraftFailure(
           apiErr.status,
           apiErr.detail,
           "Не удалось создать черновик решения",
+          proposalSelected,
         ),
       )
       return false
@@ -447,6 +450,7 @@ export function ManagementDecisionPanel({
           {creatingDraft && canEditDraft ? (
             <DecisionDraftForm
               key="create-draft"
+              projectId={projectId}
               mode="create"
               initial={EMPTY_DECISION_DRAFT_INPUT}
               pending={draftPending}
@@ -528,6 +532,7 @@ export function ManagementDecisionPanel({
                       editingDraftId === decision.id ? (
                         <DecisionDraftForm
                           key={decision.id}
+                          projectId={projectId}
                           mode="edit"
                           initial={decisionDraftInputFrom(decision)}
                           pending={draftPending}

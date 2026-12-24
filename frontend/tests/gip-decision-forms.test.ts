@@ -12,7 +12,12 @@ import {
   buildPlanPatch,
   decisionDraftInputFrom,
   EMPTY_DECISION_DRAFT_INPUT,
+  formatDecisionDraftFailure,
+  isUuid,
+  MANUAL_PROPOSAL_OPTION,
   planItemInputFrom,
+  proposalOptionLabel,
+  proposalSelectValue,
 } from "../src/lib/gipDecisionForms.ts"
 import { gipApiPaths } from "../src/lib/gipApiPaths.ts"
 
@@ -84,13 +89,14 @@ test("G-B08: план и строки правит только GIP/ADMIN при
 
 const STAGE_ID = "11111111-1111-1111-1111-111111111111"
 
-test("черновик: POST собирает ManagementDecisionCreateIn, чистит пробелы и не шлёт status/proposal_id", () => {
+test("черновик: POST собирает ManagementDecisionCreateIn, чистит пробелы и не шлёт status", () => {
   const built = buildDecisionDraftCreate(STAGE_ID, {
     formulation: "  Принять проектное решение по разделу  ",
     rationale: "  Обоснование из среза  ",
     basis: "rule",
     basis_ref: "  П-01  ",
     reason: "   ",
+    proposal_id: "",
   })
   assert.equal(built.ok, true)
   if (!built.ok) return
@@ -306,6 +312,7 @@ test("черновик: пустая форма создания и началь
     basis: "rule",
     basis_ref: ORIGINAL_DECISION.basis_ref,
     reason: "",
+    proposal_id: "",
   })
   assert.deepEqual(
     decisionDraftInputFrom({
@@ -319,8 +326,141 @@ test("черновик: пустая форма создания и началь
       basis: "rule",
       basis_ref: "",
       reason: "",
+      proposal_id: "",
     },
   )
+})
+
+// ---------------------------------------------------------------------------
+// Черновик решения: proposal_id (POST только при выборе; PATCH не принимает)
+// ---------------------------------------------------------------------------
+
+const PROPOSAL_ID = "3f2c1a9e-7b4d-4c8a-9e21-5d6f7a8b9c0d"
+const OTHER_PROPOSAL_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+
+test("черновик: proposal_id выбран из списка — уходит в POST без искажения ручного ввода", () => {
+  const input = {
+    ...EMPTY_DECISION_DRAFT_INPUT,
+    formulation: "  Ручная формулировка остаётся как введена  ",
+    rationale: "  Ручное обоснование  ",
+    basis: "llm_proposal",
+    proposal_id: `  ${PROPOSAL_ID}  `,
+  }
+  const built = buildDecisionDraftCreate(STAGE_ID, input)
+  assert.equal(built.ok, true)
+  if (!built.ok) return
+  assert.deepEqual(built.payload, {
+    release_stage_id: STAGE_ID,
+    formulation: "Ручная формулировка остаётся как введена",
+    basis: "llm_proposal",
+    rationale: "Ручное обоснование",
+    basis_ref: null,
+    proposal_id: PROPOSAL_ID,
+  })
+  assert.equal("status" in built.payload, false)
+})
+
+test("черновик: пустой/пробельный proposal_id не отправляется; не-UUID отклоняется до запроса", () => {
+  const base = {
+    ...EMPTY_DECISION_DRAFT_INPUT,
+    formulation: "Достаточно длинная формулировка",
+    basis: "rule",
+  }
+  for (const proposalId of ["", "   "]) {
+    const built = buildDecisionDraftCreate(STAGE_ID, {
+      ...base,
+      proposal_id: proposalId,
+    })
+    assert.equal(built.ok, true)
+    if (built.ok) assert.equal("proposal_id" in built.payload, false)
+  }
+  for (const proposalId of [
+    "not-a-uuid",
+    "3f2c1a9e7b4d4c8a9e215d6f7a8b9c0d",
+    `${PROPOSAL_ID}-extra`,
+    "zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz",
+  ]) {
+    const built = buildDecisionDraftCreate(STAGE_ID, {
+      ...base,
+      proposal_id: proposalId,
+    })
+    assert.equal(built.ok, false, proposalId)
+  }
+})
+
+test("черновик: PATCH не отправляет proposal_id и не считает его изменением", () => {
+  const withProposal = decisionDraftInputFrom({
+    ...ORIGINAL_DECISION,
+    rationale: null,
+    basis_ref: null,
+  })
+  const built = buildDecisionDraftPatch(
+    { ...ORIGINAL_DECISION, rationale: null, basis_ref: null },
+    { ...withProposal, proposal_id: OTHER_PROPOSAL_ID, reason: "без правок" },
+  )
+  assert.deepEqual(built, { ok: true, payload: null })
+  const changed = buildDecisionDraftPatch(ORIGINAL_DECISION, {
+    ...decisionDraftInputFrom(ORIGINAL_DECISION),
+    proposal_id: OTHER_PROPOSAL_ID,
+    rationale: "Новое обоснование",
+  })
+  assert.equal(changed.ok, true)
+  if (!changed.ok) return
+  assert.deepEqual(changed.payload, { rationale: "Новое обоснование" })
+  assert.equal("proposal_id" in (changed.payload ?? {}), false)
+})
+
+test("черновик: isUuid и выбор предложения из фактического списка (активные/неизвестный→вручную)", () => {
+  assert.equal(isUuid(PROPOSAL_ID), true)
+  assert.equal(isUuid(PROPOSAL_ID.toUpperCase()), true)
+  assert.equal(isUuid(" "), false)
+  const proposals = [{ id: PROPOSAL_ID }, { id: OTHER_PROPOSAL_ID }]
+  assert.equal(proposalSelectValue("", proposals), "")
+  assert.equal(proposalSelectValue("   ", proposals), "")
+  assert.equal(proposalSelectValue(PROPOSAL_ID, proposals), PROPOSAL_ID)
+  assert.equal(
+    proposalSelectValue(` ${PROPOSAL_ID} `, proposals),
+    PROPOSAL_ID,
+  )
+  assert.equal(
+    proposalSelectValue("11111111-2222-4333-8444-555555555555", proposals),
+    MANUAL_PROPOSAL_OPTION,
+  )
+  assert.equal(
+    proposalSelectValue(PROPOSAL_ID, []),
+    MANUAL_PROPOSAL_OPTION,
+  )
+  assert.equal(
+    proposalOptionLabel({ id: PROPOSAL_ID, formulation: "Решение из цели" }),
+    "Решение из цели — 3f2c1a9e…",
+  )
+})
+
+test("черновик: 404 при выбранном предложении объясняет чужое/несуществующее предложение", () => {
+  const failure = formatDecisionDraftFailure(
+    404,
+    "предложение решения 3f2c1a9e не найдено в проекте p1",
+    "Не удалось создать черновик решения",
+    true,
+  )
+  assert.equal(failure.conflict, false)
+  assert.match(failure.message, /Предложение-источник не найдено \(404\)/)
+  assert.match(failure.message, /не найдено в проекте p1/)
+  assert.match(failure.message, /Черновик не создан/)
+  // Без proposal_id 404 обрабатывается общей веткой; 409/403 — как раньше.
+  const plain404 = formatDecisionDraftFailure(404, null, "fallback", false)
+  assert.match(plain404.message, /^Объект не найден \(404\)/)
+  assert.equal(plain404.conflict, false)
+  const conflict = formatDecisionDraftFailure(
+    409,
+    "Предложение решения отклонено — создать по нему черновик нельзя",
+    "fallback",
+    true,
+  )
+  assert.equal(conflict.conflict, true)
+  assert.match(conflict.message, /Конфликт состояния \(409\)/)
+  const forbidden = formatDecisionDraftFailure(403, null, "fallback", true)
+  assert.match(forbidden.message, /Недостаточно прав \(403\)/)
 })
 
 // ---------------------------------------------------------------------------

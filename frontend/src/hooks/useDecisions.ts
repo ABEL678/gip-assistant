@@ -60,11 +60,11 @@ export function useDeleteDecision(projectId: string) {
   })
 }
 
-export function useDecisionProposals(projectId: string) {
+export function useDecisionProposals(projectId: string, enabled = true) {
   return useQuery({
     queryKey: ["decision-proposals", projectId],
     queryFn: () => decisionApi.fetchDecisionsProposals(projectId),
-    enabled: !!projectId,
+    enabled: enabled && !!projectId,
   })
 }
 

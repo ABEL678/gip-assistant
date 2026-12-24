@@ -14,6 +14,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { StatusBadge } from "@/components/StatusBadge"
 import { ProposalAiContext } from "@/components/AiSecurity"
 import type { DataSecurityLevel } from "@/api/projectsApi"
+import { EvidenceCitationCard } from "@/components/EvidenceCitationCard"
 import { type RfiProposal, proposalKey } from "@/api/rfiApi"
 import { formatActor, formatDecisionTimestamp } from "@/lib/decisionTrace"
 
@@ -224,6 +225,11 @@ export function RfiProposalList({
                         </Link>
                       ) : null}
                     </div>
+
+                    {/* G-F10: доказательство/цитаты — до утверждения; DTO RFI
+                        не содержит references[]/citations[]/evidence,
+                        поэтому карточка честно показывает «не подтверждено». */}
+                    <EvidenceCitationCard source={proposal} />
 
                     {canWrite ? (
                       <div className="flex flex-wrap items-center gap-2">

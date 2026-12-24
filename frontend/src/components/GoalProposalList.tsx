@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { StatusBadge } from "@/components/StatusBadge"
 import { ProposalAiContext } from "@/components/AiSecurity"
 import type { DataSecurityLevel } from "@/api/projectsApi"
+import { EvidenceCitationCard } from "@/components/EvidenceCitationCard"
 import {
   type GoalProposal,
   type GoalProposalApprove,
@@ -139,7 +140,9 @@ export function GoalProposalList({
                 rule,
                 premise_ids,
               } = proposal
-              const evidence = readEvidence(premise.data)
+              // Backend GoalProposalRead не объявляет вложенную `premise`:
+              // читаем её только если она реально пришла, иначе — честный текст.
+              const evidence = premise ? readEvidence(premise.data) : []
 
               return (
                 <li key={id}>
@@ -171,51 +174,67 @@ export function GoalProposalList({
                       <p className="font-medium text-foreground">
                         Основание предложения
                       </p>
-                      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-                        <dt>Вводная</dt>
-                        <dd className="text-foreground">{premise.name}</dd>
-                        <dt>Источник</dt>
-                        <dd>{premise.source || "нет данных"}</dd>
-                        <dt>Документ</dt>
-                        <dd>
-                          {premise.link ? (
-                            <a
-                              href={premise.link}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 rounded-sm text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:shadow-ring"
-                            >
-                              <ExternalLink aria-hidden="true" className="size-3.5" />
-                              Ссылка на источник
-                            </a>
-                          ) : (
-                            "нет данных"
-                          )}
-                        </dd>
-                      </dl>
+                      {premise ? (
+                        <>
+                          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                            <dt>Вводная</dt>
+                            <dd className="text-foreground">{premise.name}</dd>
+                            <dt>Источник</dt>
+                            <dd>{premise.source || "нет данных"}</dd>
+                            <dt>Документ</dt>
+                            <dd>
+                              {premise.link ? (
+                                <a
+                                  href={premise.link}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-sm text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:shadow-ring"
+                                >
+                                  <ExternalLink
+                                    aria-hidden="true"
+                                    className="size-3.5"
+                                  />
+                                  Ссылка на источник
+                                </a>
+                              ) : (
+                                "нет данных"
+                              )}
+                            </dd>
+                          </dl>
 
-                      {evidence.length > 0 ? (
-                        <div className="space-y-1">
-                          <p className="font-medium text-foreground">
-                            Данные вводной
-                          </p>
-                          {evidence.map((entry) => (
-                            <div
-                              key={entry.field}
-                              className="flex flex-wrap items-center gap-2"
-                            >
-                              <span className="font-medium">{entry.field}:</span>
-                              <span className="break-words">{entry.value}</span>
-                              <Badge variant="secondary">
-                                {entry.owner
-                                  ? `владелец: ${entry.owner}`
-                                  : "владелец: нет данных"}
-                              </Badge>
+                          {evidence.length > 0 ? (
+                            <div className="space-y-1">
+                              <p className="font-medium text-foreground">
+                                Данные вводной
+                              </p>
+                              {evidence.map((entry) => (
+                                <div
+                                  key={entry.field}
+                                  className="flex flex-wrap items-center gap-2"
+                                >
+                                  <span className="font-medium">
+                                    {entry.field}:
+                                  </span>
+                                  <span className="break-words">
+                                    {entry.value}
+                                  </span>
+                                  <Badge variant="secondary">
+                                    {entry.owner
+                                      ? `владелец: ${entry.owner}`
+                                      : "владелец: нет данных"}
+                                  </Badge>
+                                </div>
+                              ))}
                             </div>
-                          ))}
-                        </div>
+                          ) : (
+                            <p>Данные вводной не заполнены — «нет данных».</p>
+                          )}
+                        </>
                       ) : (
-                        <p>Данные вводной не заполнены — «нет данных».</p>
+                        <p>
+                          Детали вводной не переданы в ответе API — проверьте
+                          вводные по её идентификаторам ниже.
+                        </p>
                       )}
 
                       {premise_ids.length > 0 ? (
@@ -228,6 +247,8 @@ export function GoalProposalList({
                         </div>
                       ) : null}
                     </div>
+
+                    <EvidenceCitationCard source={proposal} />
 
                     {canWrite ? (
                       <div className="flex flex-wrap items-center gap-2">

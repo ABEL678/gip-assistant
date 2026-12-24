@@ -1,4 +1,6 @@
 import { apiClient } from "./client"
+import { implementationPlanApi } from "./implementationPlanApi"
+import { gipApiPaths } from "@/lib/gipApiPaths"
 
 // ====== Словарные типы (значения — как в backend enums) ======
 
@@ -388,6 +390,8 @@ export interface ManagementDecision {
   basis: ManagementDecisionBasis
   basis_ref: string | null
   status: ManagementDecisionStatus
+  /** G-B08: автор черновика (аддитивное поле ManagementDecisionRead). */
+  created_by?: string | null
   approved_by: string | null
   approved_at: string | null
   sent_at: string | null
@@ -395,6 +399,35 @@ export interface ManagementDecision {
   verified_at: string | null
   created_at?: string | null
   updated_at?: string | null
+}
+
+/**
+ * Тело `POST /api/projects/{project_id}/management-decisions` (G-B08,
+ * `ManagementDecisionCreateIn`). Статус телом не принимается — создание
+ * всегда `proposed`. `proposal_id` поддержан контрактом, но форма UI его
+ * не передаёт (след «из предложения» остаётся у существующих сценариев).
+ */
+export interface ManagementDecisionDraftCreate {
+  release_stage_id: string
+  formulation: string
+  basis: ManagementDecisionBasis
+  basis_ref?: string | null
+  rationale?: string | null
+  proposal_id?: string | null
+  reason?: string | null
+}
+
+/**
+ * Тело `PATCH /api/projects/{project_id}/management-decisions/{decision_id}`
+ * (G-B08, `ManagementDecisionUpdateIn`): все поля необязательны, меняется
+ * только переданное; допустимо только для `proposed` (иначе 409).
+ */
+export interface ManagementDecisionDraftUpdate {
+  formulation?: string
+  rationale?: string | null
+  basis?: ManagementDecisionBasis
+  basis_ref?: string | null
+  reason?: string | null
 }
 
 /**
@@ -458,6 +491,30 @@ export interface ImplementationPlanItemCreate {
   plan_end_date: string
   man_hours: number
   dod_criteria: string[]
+  priority?: number | null
+  order_index?: number
+  reason?: string | null
+}
+
+/**
+ * Тело `PATCH .../implementation-plans/{plan_id}` (G-B08,
+ * `ImplementationPlanUpdateIn`): меняется только `payload_version`.
+ */
+export interface ImplementationPlanUpdate {
+  payload_version?: string
+  reason?: string | null
+}
+
+/**
+ * Тело `PATCH .../implementation-plans/{plan_id}/items/{item_id}` (G-B08,
+ * `ImplementationPlanItemUpdate`): меняется только переданное; `priority=null`
+ * явно снимает приоритет. `backlog_item_id` строки не редактируется.
+ */
+export interface ImplementationPlanItemUpdate {
+  plan_start_date?: string
+  plan_end_date?: string
+  man_hours?: number
+  dod_criteria?: string[]
   priority?: number | null
   order_index?: number
   reason?: string | null
@@ -751,14 +808,60 @@ export const releaseStageApi = {
     return data
   },
 
+  /** `POST /api/projects/{project_id}/management-decisions` — черновик (201, всегда proposed). */
+  async createDecisionDraft(
+    projectId: string,
+    payload: ManagementDecisionDraftCreate,
+  ): Promise<ManagementDecision> {
+    const { data } = await apiClient.post<ManagementDecision>(
+      gipApiPaths.projectDecisions(projectId),
+      payload,
+    )
+    return data
+  },
+
+  /** `GET /api/projects/{project_id}/management-decisions?status=&release_stage_id=` */
+  async fetchProjectDecisions(
+    projectId: string,
+    filters: {
+      status?: ManagementDecisionStatus
+      release_stage_id?: string
+    } = {},
+  ): Promise<ManagementDecision[]> {
+    const { data } = await apiClient.get<ManagementDecision[]>(
+      gipApiPaths.projectDecisions(projectId),
+      { params: filters },
+    )
+    return data
+  },
+
+  /** `PATCH /api/projects/{project_id}/management-decisions/{decision_id}` — правка черновика. */
+  async updateDecisionDraft(
+    projectId: string,
+    decisionId: string,
+    payload: ManagementDecisionDraftUpdate,
+  ): Promise<ManagementDecision> {
+    const { data } = await apiClient.patch<ManagementDecision>(
+      gipApiPaths.decisionDraft(projectId, decisionId),
+      payload,
+    )
+    return data
+  },
+
+  // План реализации (G-B08): HTTP-вызовы живут в `implementationPlanApi`;
+  // методы оставлены тонкими делегатами для существующих вызывающих.
   async fetchImplementationPlans(
     projectId: string,
     decisionId: string,
   ): Promise<ImplementationPlan[]> {
-    const { data } = await apiClient.get<ImplementationPlan[]>(
-      `/projects/${projectId}/management-decisions/${decisionId}/implementation-plans`,
-    )
-    return data
+    return implementationPlanApi.listByDecision(projectId, decisionId)
+  },
+
+  async getImplementationPlan(
+    projectId: string,
+    planId: string,
+  ): Promise<ImplementationPlan> {
+    return implementationPlanApi.getById(projectId, planId)
   },
 
   async createImplementationPlan(
@@ -766,11 +869,15 @@ export const releaseStageApi = {
     decisionId: string,
     payload: ImplementationPlanCreate = {},
   ): Promise<ImplementationPlan> {
-    const { data } = await apiClient.post<ImplementationPlan>(
-      `/projects/${projectId}/management-decisions/${decisionId}/implementation-plans`,
-      payload,
-    )
-    return data
+    return implementationPlanApi.create(projectId, decisionId, payload)
+  },
+
+  async updateImplementationPlan(
+    projectId: string,
+    planId: string,
+    payload: ImplementationPlanUpdate,
+  ): Promise<ImplementationPlan> {
+    return implementationPlanApi.update(projectId, planId, payload)
   },
 
   async markImplementationPlanReady(
@@ -778,11 +885,7 @@ export const releaseStageApi = {
     planId: string,
     reason?: string | null,
   ): Promise<ImplementationPlan> {
-    const { data } = await apiClient.post<ImplementationPlan>(
-      `/projects/${projectId}/implementation-plans/${planId}/ready`,
-      reason ? { reason } : undefined,
-    )
-    return data
+    return implementationPlanApi.markReady(projectId, planId, reason)
   },
 
   async addImplementationPlanItem(
@@ -790,11 +893,16 @@ export const releaseStageApi = {
     planId: string,
     payload: ImplementationPlanItemCreate,
   ): Promise<ImplementationPlanItem> {
-    const { data } = await apiClient.post<ImplementationPlanItem>(
-      `/projects/${projectId}/implementation-plans/${planId}/items`,
-      payload,
-    )
-    return data
+    return implementationPlanApi.addItem(projectId, planId, payload)
+  },
+
+  async updateImplementationPlanItem(
+    projectId: string,
+    planId: string,
+    itemId: string,
+    payload: ImplementationPlanItemUpdate,
+  ): Promise<ImplementationPlanItem> {
+    return implementationPlanApi.updateItem(projectId, planId, itemId, payload)
   },
 
   async removeImplementationPlanItem(
@@ -803,10 +911,7 @@ export const releaseStageApi = {
     itemId: string,
     reason?: string | null,
   ): Promise<void> {
-    await apiClient.delete(
-      `/projects/${projectId}/implementation-plans/${planId}/items/${itemId}`,
-      { params: reason ? { reason } : undefined },
-    )
+    return implementationPlanApi.removeItem(projectId, planId, itemId, reason)
   },
 
   async createRfiLink(

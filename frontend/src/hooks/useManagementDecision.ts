@@ -1,8 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { implementationPlanApi } from "@/api/implementationPlanApi"
 import {
   releaseStageApi,
   type ImplementationPlanCreate,
   type ImplementationPlanItemCreate,
+  type ImplementationPlanItemUpdate,
+  type ImplementationPlanUpdate,
+  type ManagementDecisionDraftCreate,
+  type ManagementDecisionDraftUpdate,
 } from "@/api/releaseStageApi"
 
 export interface DecisionTransitionVariables {
@@ -86,6 +91,33 @@ export function useUpdateDecisionStatus(stageId: string) {
 }
 
 // ---------------------------------------------------------------------------
+// Черновик решения (G-B08: POST / PATCH /projects/{id}/management-decisions)
+// ---------------------------------------------------------------------------
+
+export function useCreateDecisionDraft(projectId: string, stageId: string) {
+  const invalidate = useInvalidateDecisions(stageId)
+  return useMutation({
+    mutationFn: (payload: ManagementDecisionDraftCreate) =>
+      releaseStageApi.createDecisionDraft(projectId, payload),
+    onSettled: invalidate,
+  })
+}
+
+export function useUpdateDecisionDraft(projectId: string, stageId: string) {
+  const invalidate = useInvalidateDecisions(stageId)
+  return useMutation({
+    mutationFn: ({
+      decisionId,
+      payload,
+    }: {
+      decisionId: string
+      payload: ManagementDecisionDraftUpdate
+    }) => releaseStageApi.updateDecisionDraft(projectId, decisionId, payload),
+    onSettled: invalidate,
+  })
+}
+
+// ---------------------------------------------------------------------------
 // План реализации (G-B08/G-F04)
 // ---------------------------------------------------------------------------
 
@@ -93,8 +125,24 @@ export function useDecisionPlans(projectId: string, decisionId: string) {
   return useQuery({
     queryKey: ["implementation-plans", decisionId],
     queryFn: () =>
-      releaseStageApi.fetchImplementationPlans(projectId, decisionId),
+      implementationPlanApi.listByDecision(projectId, decisionId),
     enabled: !!projectId && !!decisionId,
+  })
+}
+
+/**
+ * `GET /projects/{project_id}/implementation-plans/{plan_id}` — свежий план
+ * со строками для формы редактирования (не из кэша списка).
+ */
+export function useImplementationPlan(
+  projectId: string,
+  planId: string,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: ["implementation-plan", projectId, planId],
+    queryFn: () => implementationPlanApi.getById(projectId, planId),
+    enabled: enabled && !!projectId && !!planId,
   })
 }
 
@@ -105,6 +153,9 @@ function useInvalidatePlans(decisionId: string) {
     // G-F05: после create/mark-ready/add/remove строк редактируемая секция и
     // read-only след должны показывать одни и те же фактические планы.
     queryClient.invalidateQueries({ queryKey: ["implementation-plans-trace"] })
+    // Форма правки читает план отдельным GET — после любой мутации он тоже
+    // устарел и должен перечитаться с сервера.
+    queryClient.invalidateQueries({ queryKey: ["implementation-plan"] })
   }
 }
 
@@ -115,7 +166,24 @@ export function useCreateImplementationPlan(
   const invalidate = useInvalidatePlans(decisionId)
   return useMutation({
     mutationFn: (payload: ImplementationPlanCreate = {}) =>
-      releaseStageApi.createImplementationPlan(projectId, decisionId, payload),
+      implementationPlanApi.create(projectId, decisionId, payload),
+    onSettled: invalidate,
+  })
+}
+
+export function useUpdateImplementationPlan(
+  projectId: string,
+  decisionId: string,
+) {
+  const invalidate = useInvalidatePlans(decisionId)
+  return useMutation({
+    mutationFn: ({
+      planId,
+      payload,
+    }: {
+      planId: string
+      payload: ImplementationPlanUpdate
+    }) => implementationPlanApi.update(projectId, planId, payload),
     onSettled: invalidate,
   })
 }
@@ -132,7 +200,7 @@ export function useMarkImplementationPlanReady(
     }: {
       planId: string
       reason?: string | null
-    }) => releaseStageApi.markImplementationPlanReady(projectId, planId, reason ?? null),
+    }) => implementationPlanApi.markReady(projectId, planId, reason ?? null),
     onSettled: invalidate,
   })
 }
@@ -150,7 +218,26 @@ export function useAddImplementationPlanItem(
       planId: string
       payload: ImplementationPlanItemCreate
     }) =>
-      releaseStageApi.addImplementationPlanItem(projectId, planId, payload),
+      implementationPlanApi.addItem(projectId, planId, payload),
+    onSettled: invalidate,
+  })
+}
+
+export function useUpdateImplementationPlanItem(
+  projectId: string,
+  decisionId: string,
+) {
+  const invalidate = useInvalidatePlans(decisionId)
+  return useMutation({
+    mutationFn: ({
+      planId,
+      itemId,
+      payload,
+    }: {
+      planId: string
+      itemId: string
+      payload: ImplementationPlanItemUpdate
+    }) => implementationPlanApi.updateItem(projectId, planId, itemId, payload),
     onSettled: invalidate,
   })
 }
@@ -167,7 +254,7 @@ export function useRemoveImplementationPlanItem(
     }: {
       planId: string
       itemId: string
-    }) => releaseStageApi.removeImplementationPlanItem(projectId, planId, itemId),
+    }) => implementationPlanApi.removeItem(projectId, planId, itemId),
     onSettled: invalidate,
   })
 }

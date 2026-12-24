@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
+import { ImplementationPlanEditor } from "@/components/ImplementationPlanEditor"
 import {
   useAddImplementationPlanItem,
   useCreateImplementationPlan,
@@ -21,6 +22,8 @@ import {
 } from "@/api/releaseStageApi"
 import { toApiError } from "@/lib/apiError"
 import {
+  canEditImplementationPlan,
+  canManageDecisionTransitions,
   describePlanTransition,
   formatActionFailure,
   planStatusLabel,
@@ -36,8 +39,8 @@ interface ImplementationPlanPanelProps {
   decisionId: string
   decisionStatus: ManagementDecisionStatus
   stageId: string
-  /** Только ГИП/ADMIN (require_gip_or_admin); остальные видят план только на чтение. */
-  canWrite: boolean
+  /** Роль пользователя: план и строки — только ГИП/ADMIN (require_gip_or_admin). */
+  role: string | null | undefined
 }
 
 interface AddPlanItemFormProps {
@@ -212,8 +215,9 @@ export function ImplementationPlanPanel({
   decisionId,
   decisionStatus,
   stageId,
-  canWrite,
+  role,
 }: ImplementationPlanPanelProps) {
+  const canWrite = canManageDecisionTransitions(role)
   const {
     data: plans,
     isPending,
@@ -228,6 +232,7 @@ export function ImplementationPlanPanel({
   const removeItem = useRemoveImplementationPlanItem(projectId, decisionId)
 
   const [actionError, setActionError] = useState<string | null>(null)
+  const [editingPlanId, setEditingPlanId] = useState<string | null>(null)
   const [planConfirm, setPlanConfirm] = useState<ImplementationPlan | null>(null)
   const [planReason, setPlanReason] = useState("")
   const [removeTarget, setRemoveTarget] = useState<{
@@ -401,10 +406,11 @@ export function ImplementationPlanPanel({
       ) : (
         <div className="space-y-2">
           {rows.map((plan) => {
-            const canEditPlan =
-              canWrite &&
-              decisionStatus === "approved" &&
-              (plan.status === "draft" || plan.status === "ready")
+            const canEditPlan = canEditImplementationPlan(
+              role,
+              decisionStatus,
+              plan.status,
+            )
             return (
               <article
                 key={plan.id}
@@ -415,7 +421,32 @@ export function ImplementationPlanPanel({
                   <Badge variant="outline">Версия {plan.version}</Badge>
                   <Badge variant="outline">{planStatusLabel(plan.status)}</Badge>
                   <span>payload: {plan.payload_version}</span>
+                  {canEditPlan && editingPlanId !== plan.id ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="ml-auto"
+                      disabled={anyPending}
+                      onClick={() => {
+                        setActionError(null)
+                        setEditingPlanId(plan.id)
+                      }}
+                    >
+                      Редактировать план
+                    </Button>
+                  ) : null}
                 </div>
+
+                {canEditPlan && editingPlanId === plan.id ? (
+                  <ImplementationPlanEditor
+                    key={plan.id}
+                    projectId={projectId}
+                    decisionId={decisionId}
+                    planId={plan.id}
+                    backlogNames={backlogNames}
+                    onClose={() => setEditingPlanId(null)}
+                  />
+                ) : null}
 
                 {plan.status === "sent" ? (
                   <p className="flex items-start gap-1.5 text-status-attention-on">

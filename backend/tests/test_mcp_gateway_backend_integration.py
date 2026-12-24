@@ -99,7 +99,12 @@ async def test_gateway_to_backend_create_rfi_revocation_and_durable_log(monkeypa
     org_id, foreign_project = uuid4(), uuid4()
     project = Project(name="Проект А", code="P-A", organization_id=org_id)
     stores.projects.items[project.id] = project
-    owner = User(name="ГИП А", role=UserRole.GIP, is_active=True)
+    owner = User(
+        name="ГИП А",
+        role=UserRole.GIP,
+        is_active=True,
+        organization_id=org_id,
+    )
     stores.users.items[owner.id] = owner
     stores.members.items[(project.id, owner.id)] = ProjectMember(
         project_id=project.id,

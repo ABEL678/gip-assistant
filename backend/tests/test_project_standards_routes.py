@@ -51,7 +51,7 @@ from backend.src.domain.value_objects.enums import (
     ProjectStandardType,
     UserRole,
 )
-from backend.tests.auth_test_utils import TEST_USER
+from backend.tests.auth_test_utils import DEFAULT_ORG, TEST_USER
 
 # Роль участника в изоляционных кейсах — ГИП: порядок зависимостей
 # `[*AUTH_GUARDED, *ROLE_GUARD]` пропускает его и на чтение, и на запись,
@@ -124,6 +124,7 @@ def _project_stub() -> AsyncMock:
             name="P",
             code="P",
             owner_user_id=uuid4(),
+            organization_id=DEFAULT_ORG,
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
         )
@@ -387,7 +388,9 @@ class TestProjectStandardsRoutes:
         а сервис-мок отдаёт успех правки/удаления, поэтому при снятой защите
         кейс получает 200/204 и падает — он измеряет именно отказ гварда.
         """
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         own_project_id = uuid4()
         premise = _make_premise()
         standard = _make_standard(premise_id=premise.id)
@@ -414,7 +417,9 @@ class TestProjectStandardsRoutes:
         self, method, body, expected, mock_service
     ):
         """Парный кейс: участник проекта проходит те же операции."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         premise = _make_premise()
         standard = _make_standard(premise_id=premise.id)
         mock_service.get_by_id.return_value = standard
@@ -436,7 +441,9 @@ class TestProjectStandardsRoutes:
 
     async def test_foreign_premise_standards_404(self, mock_service):
         """Список и создание стандартов чужой вводной — 404 от гварда."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         own_project_id = uuid4()
         premise = _make_premise()
         mock_service.list_by_premise.return_value = []
@@ -463,7 +470,9 @@ class TestProjectStandardsRoutes:
         self, method, body, expected, mock_service
     ):
         """Парный кейс: стандарты своей вводной доступны участнику."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         premise = _make_premise()
         mock_service.list_by_premise.return_value = []
         mock_service.create.return_value = _make_standard(premise_id=premise.id)

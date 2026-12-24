@@ -47,6 +47,7 @@ from backend.src.domain.value_objects.release_stage_scope import (
 )
 from backend.src.domain.value_objects.spine import K1PushResult, K2PushResult
 from backend.tests.auth_test_utils import (
+    DEFAULT_ORG,
     PERMISSIVE_MEMBERSHIP,
     empty_session,
     member_repo_stub,
@@ -148,7 +149,9 @@ def _app(
     """Приложение спайна с **живым** гвардом изоляции."""
     app = FastAPI()
     app.include_router(router)
-    user = User(id=uuid4(), name="Test", role=UserRole.GIP)
+    user = User(
+        id=uuid4(), name="Test", role=UserRole.GIP, organization_id=DEFAULT_ORG
+    )
     app.dependency_overrides[get_current_user] = lambda: user
     app.dependency_overrides[deps.get_db_session] = empty_session
     app.dependency_overrides[deps.get_project_repo] = project_repo_stub

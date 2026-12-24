@@ -206,7 +206,7 @@ def actor(stores: _Stores):
     org_id = uuid4()
     project = Project(name="Проект А", code="P-A", organization_id=org_id)
     stores.projects.items[project.id] = project
-    owner = User(name="ГИП А", role=UserRole.GIP, is_active=True)
+    owner = User(name="ГИП А", role=UserRole.GIP, is_active=True, organization_id=org_id)
     stores.users.items[owner.id] = owner
     stores.members.items[(project.id, owner.id)] = ProjectMember(
         project_id=project.id,
@@ -235,7 +235,7 @@ def other_actor(stores: _Stores):
     org_id = uuid4()
     project = Project(name="Проект Б", code="P-B", organization_id=org_id)
     stores.projects.items[project.id] = project
-    owner = User(name="ГИП Б", role=UserRole.GIP, is_active=True)
+    owner = User(name="ГИП Б", role=UserRole.GIP, is_active=True, organization_id=org_id)
     stores.users.items[owner.id] = owner
     stores.members.items[(project.id, owner.id)] = ProjectMember(
         project_id=project.id,

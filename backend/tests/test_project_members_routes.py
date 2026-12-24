@@ -164,6 +164,10 @@ class _MemberSectionRepo:
 
 # ---------- мир теста и приложение ----------
 
+#: Организация мира теста (G-B07: пользователь и проект — в одной организации,
+#: иначе живой гвард ответит 404 раньше проверок состава).
+ORG = uuid4()
+
 
 class _World:
     """Пользователи, проект и репозитории в памяти; живут весь тест."""
@@ -171,7 +175,11 @@ class _World:
     def __init__(self) -> None:
         now = datetime.now(UTC)
         self.gip = User(
-            id=uuid4(), name="ГИП проекта", role=UserRole.GIP, email="gip@example.com"
+            id=uuid4(),
+            name="ГИП проекта",
+            role=UserRole.GIP,
+            email="gip@example.com",
+            organization_id=ORG,
         )
         # `GIP` чужого проекта: по проекту он только наблюдатель.
         self.other_gip = User(
@@ -179,12 +187,14 @@ class _World:
             name="ГИП чужого проекта",
             role=UserRole.GIP,
             email="other-gip@example.com",
+            organization_id=ORG,
         )
         self.observer = User(
             id=uuid4(),
             name="Наблюдатель",
             role=UserRole.OBSERVER,
             email="observer@example.com",
+            organization_id=ORG,
         )
         self.inactive = User(
             id=uuid4(),
@@ -192,11 +202,13 @@ class _World:
             role=UserRole.OBSERVER,
             email="inactive@example.com",
             is_active=False,
+            organization_id=ORG,
         )
         self.project = Project(
             name="Проект состава",
             code="MEM-1",
             owner_user_id=self.gip.id,
+            organization_id=ORG,
             created_at=now,
             updated_at=now,
         )

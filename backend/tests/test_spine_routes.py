@@ -54,7 +54,11 @@ from backend.src.domain.value_objects.spine import K1PushResult, K2PushResult
 
 
 def _user(role: UserRole) -> User:
-    return User(id=uuid4(), name="Test", role=role)
+    return User(id=uuid4(), name="Test", role=role, organization_id=_ORG)
+
+
+#: Организация акторов и проектов этих кейсов (G-B07: NULL → отказ).
+_ORG = uuid4()
 
 
 class _SyncStub:
@@ -164,15 +168,22 @@ class _ProjectRepoStub:
         self.code = code
 
     async def get_by_id(self, project_id):
-        return SimpleNamespace(id=project_id, code=self.code)
+        return SimpleNamespace(
+            id=project_id, code=self.code, organization_id=_ORG
+        )
 
     async def get_by_code(self, code):
         if code != self.code:
             return None
-        return SimpleNamespace(id=self.id, code=self.code)
+        return SimpleNamespace(
+            id=self.id, code=self.code, organization_id=_ORG
+        )
 
     async def get_id_by_code(self, code):
         return self.id if code == self.code else None
+
+    async def get_organization_id(self, project_id):
+        return _ORG
 
 
 class _MemberRepoStub:

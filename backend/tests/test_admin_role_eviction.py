@@ -48,6 +48,10 @@ from backend.src.domain.entities.user import User
 from backend.src.domain.value_objects.enums import ProjectMemberRole, UserRole
 from backend.src.domain.value_objects.permissions import Operation
 
+#: Организация акторов и проектов этих кейсов (G-B07: положительные кейсы
+#: обязаны быть в одной организации; NULL → отказ).
+_ORG = uuid4()
+
 
 def _admin() -> User:
     """Администратор: роль есть, легаси-флаг намеренно не выставлен."""
@@ -60,7 +64,9 @@ def _flag_only() -> User:
 
 
 def _owner(role: UserRole = UserRole.GIP) -> User:
-    return User(id=uuid4(), name=role.value.lower(), role=role)
+    return User(
+        id=uuid4(), name=role.value.lower(), role=role, organization_id=_ORG
+    )
 
 
 def _make_project(owner_id=None) -> Project:
@@ -70,6 +76,7 @@ def _make_project(owner_id=None) -> Project:
         name="Проект",
         code="P",
         owner_user_id=owner_id,
+        organization_id=_ORG,
         created_at=now,
         updated_at=now,
     )

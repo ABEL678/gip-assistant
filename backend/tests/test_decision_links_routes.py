@@ -44,7 +44,7 @@ from backend.src.domain.value_objects.enums import (
     ProjectMemberRole,
     UserRole,
 )
-from backend.tests.auth_test_utils import TEST_USER
+from backend.tests.auth_test_utils import DEFAULT_ORG, TEST_USER
 
 # Роль участника в изоляционных кейсах — ГИП: порядок зависимостей
 # `[*AUTH_GUARDED, *ROLE_GUARD]` пропускает его и на чтение, и на запись,
@@ -92,6 +92,7 @@ def _project(project_id: UUID) -> Project:
         name="P",
         code="P",
         owner_user_id=uuid4(),
+        organization_id=DEFAULT_ORG,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
     )
@@ -356,7 +357,9 @@ class TestDecisionLinksRoutes:
         Сервис-мок отдаёт «найденную» связь, поэтому при снятой защите кейс
         получает 200/204 и падает — он измеряет именно отказ гварда.
         """
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         own_project_id = uuid4()
         link = _make_link(project_id=uuid4())
         mock_service.get_by_id.return_value = link
@@ -380,7 +383,9 @@ class TestDecisionLinksRoutes:
         self, method, suffix, body, expected, mock_service
     ):
         """Парный кейс: участник проекта проходит те же операции над связью."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         project_id = uuid4()
         link = _make_link(project_id=project_id)
         mock_service.get_by_id.return_value = link
@@ -400,7 +405,9 @@ class TestDecisionLinksRoutes:
 
     async def test_foreign_project_decision_links_404(self, mock_service):
         """Список и создание связей чужого проекта — 404 от гварда."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         own_project_id = uuid4()
         foreign_project_id = uuid4()
         mock_service.list_by_project.return_value = []
@@ -424,7 +431,9 @@ class TestDecisionLinksRoutes:
         self, method, suffix, body, expected, mock_service
     ):
         """Парный кейс: связи своего проекта доступны участнику."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         project_id = uuid4()
         mock_service.list_by_project.return_value = []
         mock_service.create.return_value = _make_link(project_id=project_id)
@@ -441,7 +450,9 @@ class TestDecisionLinksRoutes:
 
     async def test_foreign_decision_links_by_decision_404(self, mock_service):
         """Связи чужого решения — 404 от гварда (ветка `decision_id`)."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         own_project_id = uuid4()
         foreign_project_id = uuid4()
         decision_id = uuid4()
@@ -467,7 +478,9 @@ class TestDecisionLinksRoutes:
         self, method, suffix, body, expected, mock_service
     ):
         """Парный кейс: связи своего решения доступны участнику."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         project_id = uuid4()
         decision_id = uuid4()
         mock_service.list_by_decision.return_value = []

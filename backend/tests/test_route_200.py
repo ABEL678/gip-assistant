@@ -37,6 +37,7 @@ from backend.src.domain.entities.project import Project
 from backend.src.domain.entities.project_member import ProjectMember
 from backend.src.domain.entities.user import User
 from backend.src.domain.value_objects.enums import ProjectMemberRole, UserRole
+from backend.tests.auth_test_utils import DEFAULT_ORG
 
 CASES = [
     ("actions", "/api/projects/{id}/actions", deps.get_action_service, "list_by_project"),
@@ -82,6 +83,7 @@ def _project(project_id) -> Project:
         name="P",
         code="P",
         owner_user_id=uuid4(),
+        organization_id=DEFAULT_ORG,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
     )
@@ -155,7 +157,7 @@ def _mock_service(method: str) -> AsyncMock:
 
 
 def _actor(role: UserRole) -> User:
-    return User(id=uuid4(), name="member", role=role)
+    return User(id=uuid4(), name="member", role=role, organization_id=DEFAULT_ORG)
 
 
 def _client(app: FastAPI) -> AsyncClient:
@@ -233,5 +235,4 @@ def test_guard_is_not_stubbed():
             f"роутер {router_name} потерял гвард изоляции: кейсы модуля "
             "перестанут что-либо доказывать"
         )
-
 

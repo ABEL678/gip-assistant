@@ -44,7 +44,7 @@ from backend.src.domain.value_objects.enums import (
     StageType,
     UserRole,
 )
-from backend.tests.auth_test_utils import TEST_USER
+from backend.tests.auth_test_utils import DEFAULT_ORG, TEST_USER
 
 # Роль участника в изоляционных кейсах — ГИП: порядок зависимостей
 # `[*AUTH_GUARDED, *ROLE_GUARD]`, поэтому с ролью ниже ГИП парный
@@ -64,6 +64,7 @@ def _project(project_id: UUID | None = None, owner_user_id: UUID | None = None):
         name="P",
         code="P",
         owner_user_id=owner_user_id or uuid4(),
+        organization_id=DEFAULT_ORG,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
     )
@@ -255,7 +256,12 @@ async def test_create_project_writes_gip_membership_for_owner():
     """
     repo = _repo_mock()
     member_repo = _member_repo_mock()
-    owner = User(id=uuid4(), name="gip-owner", role=ACTOR_ROLE)
+    owner = User(
+        id=uuid4(),
+        name="gip-owner",
+        role=ACTOR_ROLE,
+        organization_id=DEFAULT_ORG,
+    )
 
     app = _app(repo, _section_repo_mock(), member_repo, actor=owner)
     transport = ASGITransport(app=app)
@@ -286,7 +292,12 @@ async def test_create_project_writes_gip_membership_for_owner():
     own = await _request(member_app, "GET", f"/api/projects/{saved.id}")
     assert own.status_code == 200, own.text
 
-    stranger = User(id=uuid4(), name="gip-stranger", role=ACTOR_ROLE)
+    stranger = User(
+        id=uuid4(),
+        name="gip-stranger",
+        role=ACTOR_ROLE,
+        organization_id=DEFAULT_ORG,
+    )
     stranger_app = _app(
         repo,
         _section_repo_mock(),
@@ -397,7 +408,9 @@ def test_guard_is_not_stubbed():
 
 async def test_member_reads_own_project():
     """Участник проекта видит его: основание — членство, роль ГИП."""
-    actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+    actor = User(
+        id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+    )
     project_id = uuid4()
     app = _app(
         _repo_mock(),
@@ -419,7 +432,9 @@ async def test_foreign_project_returns_404_not_403():
     Тело `NOT_FOUND_DETAIL` отличает отказ изоляции от собственного 404
     роута («Project ... not found»): иначе кейс зеленел бы по чужой причине.
     """
-    actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+    actor = User(
+        id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+    )
     own_project_id = uuid4()
     foreign_project_id = uuid4()
     app = _app(

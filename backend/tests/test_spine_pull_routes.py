@@ -74,9 +74,13 @@ _UUID_RE = re.compile(
 #: Код проекта в адресе pull-маршрута (`project.code` в проде).
 CODE = "PRJ-1"
 
+#: Организация акторов и проектов этих кейсов (G-B07: NULL → отказ,
+#: положительные кейсы обязаны быть в одной организации).
+_ORG = uuid4()
+
 
 def _user(role: UserRole) -> User:
-    return User(id=uuid4(), name="Test", role=role)
+    return User(id=uuid4(), name="Test", role=role, organization_id=_ORG)
 
 
 def _result(contract: str, status: str = PULL_STATUS_OK):
@@ -150,18 +154,28 @@ class _ProjectRepoStub:
 
     async def get_by_id(self, project_id):
         return SimpleNamespace(
-            id=project_id, code=self.code, owner_user_id=self.owner_id
+            id=project_id,
+            code=self.code,
+            owner_user_id=self.owner_id,
+            organization_id=_ORG,
         )
 
     async def get_by_code(self, code):
         if code != self.code:
             return None
         return SimpleNamespace(
-            id=self.id, code=self.code, owner_user_id=self.owner_id
+            id=self.id,
+            code=self.code,
+            owner_user_id=self.owner_id,
+            organization_id=_ORG,
         )
 
     async def get_id_by_code(self, code):
         return self.id if code == self.code else None
+
+    async def get_organization_id(self, project_id):
+        # Строка проекта читается без декодирования стадии (G-B07).
+        return _ORG
 
 
 class _MemberRepoStub:

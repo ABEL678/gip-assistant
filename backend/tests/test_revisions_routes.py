@@ -51,7 +51,7 @@ from backend.src.domain.value_objects.enums import (
     RevisionDecisionType,
     UserRole,
 )
-from backend.tests.auth_test_utils import TEST_USER
+from backend.tests.auth_test_utils import DEFAULT_ORG, TEST_USER
 
 # Роль участника в изоляционных кейсах — ГИП: порядок зависимостей
 # `[*AUTH_GUARDED, *ROLE_GUARD]` пропускает его и на чтение, и на запись,
@@ -216,6 +216,7 @@ def _project_stub() -> AsyncMock:
             name="P",
             code="P",
             owner_user_id=uuid4(),
+            organization_id=DEFAULT_ORG,
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
         )
@@ -612,7 +613,9 @@ class TestRevisionsRoutes:
         Сервисы-моки отдают «успешные» ответы, поэтому при снятой защите кейс
         получает 200/201 и падает — он измеряет именно отказ гварда.
         """
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         own_project_id = uuid4()
         foreign_project_id = uuid4()
         document_id = uuid4()
@@ -646,7 +649,9 @@ class TestRevisionsRoutes:
         mock_change_service, mock_decision_service, mock_stop_flag_service,
     ):
         """Парный кейс: редакции своего документа доступны участнику."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         project_id = uuid4()
         document_id = uuid4()
         mock_revision_service.list_by_document.return_value = []
@@ -677,7 +682,9 @@ class TestRevisionsRoutes:
         mock_decision_service, mock_stop_flag_service,
     ):
         """Чужая редакция, её изменения и стоп-флаг — 404 от гварда."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         own_project_id = uuid4()
         revision_id = uuid4()
         _prime_revision_ops(
@@ -707,7 +714,9 @@ class TestRevisionsRoutes:
         mock_change_service, mock_decision_service, mock_stop_flag_service,
     ):
         """Парный кейс: та же редакция доступна участнику её проекта."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         project_id = uuid4()
         revision_id = uuid4()
         _prime_revision_ops(
@@ -735,7 +744,9 @@ class TestRevisionsRoutes:
         mock_decision_service, mock_stop_flag_service,
     ):
         """Решение по чужому изменению — 404 от гварда (ветка `change_id`)."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         own_project_id = uuid4()
         change_id = uuid4()
         mock_decision_service.create.return_value = _make_decision()
@@ -763,7 +774,9 @@ class TestRevisionsRoutes:
         mock_change_service, mock_decision_service, mock_stop_flag_service,
     ):
         """Парный кейс: решение по своему изменению доступно участнику."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         project_id = uuid4()
         change_id = uuid4()
         mock_decision_service.create.return_value = _make_decision()

@@ -30,6 +30,7 @@ from backend.src.domain.value_objects.enums import (
     RfiState,
     UserRole,
 )
+from backend.tests.auth_test_utils import DEFAULT_ORG
 
 # Роль участника в этом файле — ГИП, и это осознанно: предмет проверки здесь —
 # изоляция проекта, а не ролевая матрица. Порядок зависимостей —
@@ -55,6 +56,7 @@ def _project(owner_id):
         name="P",
         code="P",
         owner_user_id=owner_id,
+        organization_id=DEFAULT_ORG,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
     )
@@ -121,7 +123,9 @@ async def _request(app, method, path, body=None):
 @pytest.mark.parametrize("method,suffix,body", RFI_OPERATIONS)
 async def test_foreign_project_rfi_404(method, suffix, body):
     """Нет членства — RFI чужого проекта не виден и не меняется: 404."""
-    member = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+    member = User(
+        id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+    )
     project = _project(uuid4())  # владелец в колонке — другой пользователь
     rfi = _rfi(project.id)
     app = _app(member, project=project, rfi=rfi)
@@ -143,7 +147,9 @@ async def test_foreign_project_rfi_404(method, suffix, body):
 )
 async def test_member_project_rfi_allowed(method, suffix, body, expected):
     """Участник проекта проходит те же четыре операции (основание — членство)."""
-    owner = User(id=uuid4(), name="owner", role=ACTOR_ROLE)
+    owner = User(
+        id=uuid4(), name="owner", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+    )
     project = _project(owner.id)
     rfi = _rfi(project.id)
     app = _app(
@@ -163,7 +169,9 @@ async def test_member_project_rfi_allowed(method, suffix, body, expected):
 @pytest.mark.parametrize("method,suffix,body", RFI_OPERATIONS)
 async def test_missing_rfi_404(method, suffix, body):
     """Нет такого RFI — 404 от guard'а, а не fail-open."""
-    member = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+    member = User(
+        id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+    )
     app = _app(member, project=_project(uuid4()), rfi=None)
 
     response = await _request(app, method, f"/api/rfis/{uuid4()}{suffix}", body)
@@ -173,7 +181,9 @@ async def test_missing_rfi_404(method, suffix, body):
 
 async def test_non_rfi_task_id_404():
     """ID обычной задачи (is_rfi=false) не открывает RFI-роут."""
-    member = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+    member = User(
+        id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+    )
     project = _project(member.id)
     task = _rfi(project.id, is_rfi=False)
     app = _app(

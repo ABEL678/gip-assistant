@@ -49,7 +49,7 @@ from backend.src.domain.value_objects.enums import (
     ProjectMemberRole,
     UserRole,
 )
-from backend.tests.auth_test_utils import TEST_USER
+from backend.tests.auth_test_utils import DEFAULT_ORG, TEST_USER
 
 # Роль участника в изоляционных кейсах — ГИП: порядок зависимостей
 # `[*AUTH_GUARDED, *ROLE_GUARD]` пропускает его и на чтение, и на запись,
@@ -134,6 +134,7 @@ def _project_stub() -> AsyncMock:
             name="P",
             code="P",
             owner_user_id=uuid4(),
+            organization_id=DEFAULT_ORG,
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
         )
@@ -401,7 +402,9 @@ class TestActionsRoutes:
         поэтому при снятой защите кейс получает 200/204 и падает — он
         измеряет именно отказ гварда, а не отсутствие строки.
         """
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         own_project_id = uuid4()
         action = _make_action(project_id=uuid4())
         mock_service.get_by_id.return_value = action
@@ -426,7 +429,9 @@ class TestActionsRoutes:
         self, method, body, expected, mock_service
     ):
         """Парный кейс: участник проекта проходит те же операции."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         action = _make_action(project_id=uuid4())
         mock_service.get_by_id.return_value = action
         mock_service.update.return_value = action
@@ -446,7 +451,9 @@ class TestActionsRoutes:
 
     async def test_foreign_project_actions_404(self, mock_service):
         """Список и создание действий чужого проекта — 404 от гварда."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         own_project_id = uuid4()
         foreign_project_id = uuid4()
         mock_service.list_by_project.return_value = []
@@ -472,7 +479,9 @@ class TestActionsRoutes:
         self, method, body, expected, mock_service
     ):
         """Парный кейс: действия своего проекта доступны участнику."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         project_id = uuid4()
         mock_service.list_by_project.return_value = []
         mock_service.create.return_value = _make_action(project_id=project_id)
@@ -486,7 +495,9 @@ class TestActionsRoutes:
 
     async def test_foreign_task_actions_404(self, mock_service):
         """Действия задачи чужого проекта — 404 от гварда (ветка `task_id`)."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         own_project_id = uuid4()
         task = _make_task(project_id=uuid4())
         mock_service.list_by_task.return_value = []
@@ -506,7 +517,9 @@ class TestActionsRoutes:
 
     async def test_member_task_actions_allowed(self, mock_service):
         """Парный кейс: действия задачи своего проекта доступны участнику."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         task = _make_task(project_id=uuid4())
         mock_service.list_by_task.return_value = []
         app = _app(

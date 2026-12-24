@@ -39,7 +39,7 @@ from backend.src.domain.value_objects.enums import (
     ProjectMemberRole,
     UserRole,
 )
-from backend.tests.auth_test_utils import TEST_USER
+from backend.tests.auth_test_utils import DEFAULT_ORG, TEST_USER
 
 # Роль участника в изоляционных кейсах — ГИП: порядок зависимостей
 # `[*AUTH_GUARDED, *ROLE_GUARD]`, поэтому с ролью ниже ГИП парный
@@ -85,6 +85,7 @@ def _project(project_id: UUID) -> Project:
         name="P",
         code="P",
         owner_user_id=uuid4(),
+        organization_id=DEFAULT_ORG,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
     )
@@ -526,7 +527,9 @@ class TestPremisesRoutes:
         подменённой защите кейс получает 200/204 и падает — он измеряет
         именно отказ гварда (мутации M1–M3).
         """
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         own_project_id = uuid4()
         foreign_project_id = uuid4()
         premise = _make_premise(project_id=foreign_project_id)
@@ -552,7 +555,9 @@ class TestPremisesRoutes:
         self, method, suffix, body, expected, mock_service, fake_storage
     ):
         """Парный кейс: участник проекта проходит те же операции."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         project_id = uuid4()
         premise = _make_premise(project_id=project_id)
         mock_service.get.return_value = premise
@@ -575,7 +580,9 @@ class TestPremisesRoutes:
         self, mock_service, fake_storage
     ):
         """Список и создание вводных чужого проекта — 404 от гварда."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         own_project_id = uuid4()
         foreign_project_id = uuid4()
         mock_service.list_by_project.return_value = []
@@ -601,7 +608,9 @@ class TestPremisesRoutes:
         self, method, suffix, body, expected, mock_service, fake_storage
     ):
         """Парный кейс: вводные своего проекта доступны участнику."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         project_id = uuid4()
         mock_service.list_by_project.return_value = []
         mock_service.create.return_value = _make_premise(project_id=project_id)

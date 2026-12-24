@@ -63,12 +63,17 @@ async def _empty_session():
     yield None
 
 
+#: Организация актора и проекта (G-B07: NULL → отказ, кейс проверяет 400 домена).
+_ORG = uuid4()
+
+
 def _project(project_id) -> Project:
     return Project(
         id=project_id,
         name="P",
         code="P",
         owner_user_id=uuid4(),
+        organization_id=_ORG,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
     )
@@ -90,7 +95,7 @@ def _goal_route_app(service) -> FastAPI:
     app = FastAPI()
     app.include_router(routes_ns.goals_router)
     app.dependency_overrides[get_current_user] = lambda: User(
-        id=uuid4(), name="gip", role=ACTOR_ROLE
+        id=uuid4(), name="gip", role=ACTOR_ROLE, organization_id=_ORG
     )
     app.dependency_overrides[deps.get_db_session] = _empty_session
     app.dependency_overrides[deps.get_project_repo] = lambda: AsyncMock(

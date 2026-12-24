@@ -40,7 +40,7 @@ from backend.src.domain.entities.project import Project
 from backend.src.domain.entities.project_member import ProjectMember
 from backend.src.domain.entities.user import User
 from backend.src.domain.value_objects.enums import ProjectMemberRole, UserRole
-from backend.tests.auth_test_utils import TEST_USER
+from backend.tests.auth_test_utils import DEFAULT_ORG, TEST_USER
 
 # Роль участника в изоляционных кейсах — ГИП: порядок зависимостей
 # `[*AUTH_GUARDED, *ROLE_GUARD]` пропускает его и на чтение, и на запись,
@@ -78,6 +78,7 @@ def _project(project_id) -> Project:
         name="P",
         code="P",
         owner_user_id=uuid4(),
+        organization_id=DEFAULT_ORG,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
     )
@@ -275,7 +276,9 @@ class TestDecisionNormsRoutes:
         Сервис-мок отвечает успехом, поэтому при снятой защите кейс получает
         204/200 и падает — он измеряет именно отказ гварда.
         """
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         own_project_id = uuid4()
         decision_id = uuid4()
         norm_id = uuid4()
@@ -303,7 +306,9 @@ class TestDecisionNormsRoutes:
         self, method, suffix, body, expected, mock_service
     ):
         """Парный кейс: участник проходит те же операции над своим решением."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         project_id = uuid4()
         decision_id = uuid4()
         norm_id = uuid4()
@@ -325,7 +330,9 @@ class TestDecisionNormsRoutes:
 
     async def test_foreign_norm_decisions_404(self, mock_service):
         """Решения чужой нормы — 404 от гварда (ветка `norm_id`)."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         own_project_id = uuid4()
         norm_id = uuid4()
         mock_service.list_decisions_by_norm.return_value = [uuid4()]
@@ -350,7 +357,9 @@ class TestDecisionNormsRoutes:
         self, method, suffix, body, expected, mock_service
     ):
         """Парный кейс: решения своей нормы доступны участнику."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(), name="member", role=ACTOR_ROLE, organization_id=DEFAULT_ORG
+        )
         project_id = uuid4()
         norm_id = uuid4()
         mock_service.list_decisions_by_norm.return_value = []

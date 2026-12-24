@@ -43,7 +43,7 @@ from backend.src.domain.value_objects.enums import (
     UserRole,
     VerificationStatus,
 )
-from backend.tests.auth_test_utils import TEST_USER
+from backend.tests.auth_test_utils import DEFAULT_ORG, TEST_USER
 
 # Роль участника в изоляционных кейсах — ГИП: порядок зависимостей
 # `[*AUTH_GUARDED, *ROLE_GUARD]`, поэтому с ролью ниже ГИП парный
@@ -92,6 +92,7 @@ def _project(project_id: UUID) -> Project:
         name="P",
         code="P",
         owner_user_id=uuid4(),
+        organization_id=DEFAULT_ORG,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
     )
@@ -704,7 +705,12 @@ class TestGoalsRoutes:
         подменённой защите кейс получает 200/204 и падает — он измеряет
         именно отказ гварда (мутации M1–M3).
         """
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(),
+            name="member",
+            role=ACTOR_ROLE,
+            organization_id=DEFAULT_ORG,
+        )
         own_project_id = uuid4()
         foreign_project_id = uuid4()
         goal = _make_goal(project_id=foreign_project_id)
@@ -746,7 +752,12 @@ class TestGoalsRoutes:
         mock_protocol_service,
     ):
         """Парный кейс: участник проекта проходит те же операции над целью."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(),
+            name="member",
+            role=ACTOR_ROLE,
+            organization_id=DEFAULT_ORG,
+        )
         project_id = uuid4()
         goal = _make_goal(project_id=project_id)
         mock_goal_service.get.return_value = goal
@@ -779,7 +790,12 @@ class TestGoalsRoutes:
         mock_protocol_service,
     ):
         """Список и создание целей чужого проекта — 404 от гварда."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(),
+            name="member",
+            role=ACTOR_ROLE,
+            organization_id=DEFAULT_ORG,
+        )
         own_project_id = uuid4()
         foreign_project_id = uuid4()
         mock_goal_service.list_by_project.return_value = []
@@ -817,7 +833,12 @@ class TestGoalsRoutes:
         mock_protocol_service,
     ):
         """Парный кейс: цели своего проекта доступны участнику."""
-        actor = User(id=uuid4(), name="member", role=ACTOR_ROLE)
+        actor = User(
+            id=uuid4(),
+            name="member",
+            role=ACTOR_ROLE,
+            organization_id=DEFAULT_ORG,
+        )
         project_id = uuid4()
         mock_goal_service.list_by_project.return_value = []
         mock_goal_service.create.return_value = _make_goal(project_id=project_id)
@@ -908,6 +929,9 @@ class TestGoalPremiseIdsIntegration:
         from backend.src.adapters.api.routes.goals import router as goals_router
         from backend.src.adapters.api.routes.premises import router as premises_router
         from backend.src.adapters.api.routes.projects import router as projects_router
+        from backend.src.adapters.db.models.organization import (
+            Organization as OrganizationModel,
+        )
         from backend.src.adapters.db.repositories.goal_repository import (
             SqlAlchemyGoalRepository,
         )
@@ -929,11 +953,17 @@ class TestGoalPremiseIdsIntegration:
         # а сохранение premise_ids сквозным сценарием.
         from backend.src.domain.value_objects.enums import UserRole
 
+        # G-B07: пользователь и созданный им проект — в одной организации
+        # (организация проекта берётся из актора; NULL → отказ гварда).
+        org = OrganizationModel(name=f"goals-e2e-{uuid4()}")
+        db_session.add(org)
+        await db_session.flush()
         auth_user = await SqlAlchemyUserRepository(db_session).save(
             User(
                 name="Test",
                 email="goals-e2e@example.com",
                 role=UserRole.GIP,
+                organization_id=org.id,
             )
         )
 

@@ -55,7 +55,11 @@ _UUID_RE = re.compile(
 
 
 def _user(role: UserRole) -> User:
-    return User(id=uuid4(), name="Test", role=role)
+    return User(id=uuid4(), name="Test", role=role, organization_id=_ORG)
+
+
+#: Организация акторов и проектов этих кейсов (G-B07: NULL → отказ).
+_ORG = uuid4()
 
 
 async def _empty_session():
@@ -136,14 +140,21 @@ class _ProjectRepoStub:
     async def get_by_code(self, code: str):
         if not self.known or code != self.code:
             return None
-        return SimpleNamespace(id=self.id, code=self.code)
+        return SimpleNamespace(
+            id=self.id, code=self.code, organization_id=_ORG
+        )
 
     async def get_by_id(self, project_id):
-        return SimpleNamespace(id=project_id, code=self.code)
+        return SimpleNamespace(
+            id=project_id, code=self.code, organization_id=_ORG
+        )
 
     async def get_id_by_code(self, code: str):
         """Нужен разбору дефекта стадии (`access._project_by_code`, S-3)."""
         return self.id if self.known and code == self.code else None
+
+    async def get_organization_id(self, project_id):
+        return _ORG
 
 
 class _MemberRepoStub:

@@ -33,6 +33,10 @@ from backend.src.domain.entities.project_member import ProjectMember
 from backend.src.domain.entities.user import User
 from backend.src.domain.value_objects.enums import ProjectMemberRole, UserRole
 
+#: Организация акторов и проектов (G-B07: NULL организация → отказ; positive
+#: кейсы обязаны быть в одной организации).
+ORG = uuid4()
+
 
 def _project(owner_id, *, name="P"):
     return Project(
@@ -40,6 +44,7 @@ def _project(owner_id, *, name="P"):
         name=name,
         code="P",
         owner_user_id=owner_id,
+        organization_id=ORG,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
     )
@@ -79,7 +84,9 @@ async def _get(app, path):
 @pytest.mark.asyncio
 async def test_member_sees_own_project():
     """Участник видит свой проект: основание — членство, роль любая."""
-    member = User(id=uuid4(), name="m", role=UserRole.OBSERVER)
+    member = User(
+        id=uuid4(), name="m", role=UserRole.OBSERVER, organization_id=ORG
+    )
     project = _project(uuid4())  # владелец в колонке — другой человек
     app = _app(
         routes_ns.projects_router,
@@ -99,7 +106,7 @@ async def test_member_sees_own_project():
 @pytest.mark.asyncio
 async def test_non_member_gets_404_not_403():
     """Нет членства — 404, и тело то же, что у несуществующего проекта."""
-    member = User(id=uuid4(), name="m")
+    member = User(id=uuid4(), name="m", organization_id=ORG)
     foreign = _project(uuid4())
 
     app = _app(routes_ns.projects_router, member)
@@ -126,7 +133,9 @@ async def test_owner_column_alone_grants_nothing():
 
     Пока изоляция читает колонку владельца, кейс получает 200 и падает.
     """
-    owner = User(id=uuid4(), name="owner", role=UserRole.GIP)
+    owner = User(
+        id=uuid4(), name="owner", role=UserRole.GIP, organization_id=ORG
+    )
     project = _project(owner.id)  # колонка владельца указывает на актора
     app = _app(routes_ns.projects_router, owner)  # членства нет
     repo = AsyncMock()
@@ -154,7 +163,7 @@ async def test_admin_sees_foreign_project():
 @pytest.mark.asyncio
 async def test_list_projects_selects_by_membership():
     """Список проектов — выборка по членству, а не по владельцу (R2.3)."""
-    member = User(id=uuid4(), name="m")
+    member = User(id=uuid4(), name="m", organization_id=ORG)
     own = _project(member.id, name="Own")
     app = _app(routes_ns.projects_router, member)
     repo = AsyncMock()
@@ -195,8 +204,14 @@ async def test_list_projects_admin_sees_all():
 )
 async def test_child_foreign_404(router_name, path, param, repo_getter, attr):
     """Дочерний ресурс чужого проекта: 404 из политики по членству."""
-    member = User(id=uuid4(), name="m")
-    project = Project(id=uuid4(), name="P", code="P", owner_user_id=uuid4())
+    member = User(id=uuid4(), name="m", organization_id=ORG)
+    project = Project(
+        id=uuid4(),
+        name="P",
+        code="P",
+        owner_user_id=uuid4(),
+        organization_id=ORG,
+    )
     entity = SimpleNamespace(**{attr: project.id})
     app = _app(getattr(routes_ns, f"{router_name}_router"), member)
     app.dependency_overrides[repo_getter] = lambda: AsyncMock(
@@ -243,8 +258,14 @@ async def test_revision_missing_404():
 
 @pytest.mark.asyncio
 async def test_revision_foreign_404():
-    member = User(id=uuid4(), name="m")
-    project = Project(id=uuid4(), name="P", code="P", owner_user_id=uuid4())
+    member = User(id=uuid4(), name="m", organization_id=ORG)
+    project = Project(
+        id=uuid4(),
+        name="P",
+        code="P",
+        owner_user_id=uuid4(),
+        organization_id=ORG,
+    )
     document = SimpleNamespace(project_id=project.id)
     revision = SimpleNamespace(document_id=uuid4())
     app = _app(routes_ns.revisions_router, member)

@@ -74,13 +74,38 @@ from backend.src.domain.value_objects.spine_assignment import (
     ASSIGNMENT_SCHEMA,
     AssignmentOutcome,
 )
-from backend.tests.spine_test_utils import seed_project
+from backend.tests.spine_test_utils import seed_project as _seed_project
 
 _UUID_RE = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
     re.IGNORECASE,
 )
 _EXTERNAL_ID_RE = re.compile(r"^gip-assign-[0-9a-f]{16}$")
+
+#: Организация теста (G-B07): актор и проект — в одной организации, иначе
+#: `_ensure_project_access` откажет (NULL → fail-closed).
+_ORG_ID = uuid4()
+
+
+@pytest.fixture(autouse=True)
+async def _test_organization(spine_session):
+    """Организация для проекта и актора: SAVEPOINT-фикстура откатит её сама."""
+    from backend.src.adapters.db.models.organization import (
+        Organization as OrganizationModel,
+    )
+
+    spine_session.add(OrganizationModel(id=_ORG_ID, name="spine-assignment-org"))
+    await spine_session.flush()
+    yield
+
+
+async def seed_project(session, code: str | None = None):
+    """Проект теста в организации `_ORG_ID` (обёртка над общим seed-хелпером)."""
+    project = await _seed_project(session, code=code)
+    project.organization_id = _ORG_ID
+    session.add(project)
+    await session.flush()
+    return project
 
 #: Момент решения в тестах — фиксированный, чтобы payload был проверяем.
 _NOW = datetime(2026, 12, 15, 9, 30, tzinfo=UTC)
@@ -256,7 +281,12 @@ async def _post(app: FastAPI, project_code: str, body: dict) -> httpx.Response:
 
 @pytest.fixture
 def gip_user() -> User:
-    return User(id=uuid4(), name="Иванов Иван Иванович", role=UserRole.GIP)
+    return User(
+        id=uuid4(),
+        name="Иванов Иван Иванович",
+        role=UserRole.GIP,
+        organization_id=_ORG_ID,
+    )
 
 
 # ----------------------------------------------------------------------
@@ -909,7 +939,12 @@ async def test_assignment_unexpected_2xx_does_not_silence_repeat(
 async def test_assignment_requires_gip_role(spine_session):
     """Не ГИП и не администратор — 403 до любого вызова СОД."""
     project = await seed_project(spine_session)
-    user = User(id=uuid4(), name="Наблюдатель", role=UserRole.OBSERVER)
+    user = User(
+        id=uuid4(),
+        name="Наблюдатель",
+        role=UserRole.OBSERVER,
+        organization_id=_ORG_ID,
+    )
     port = _CapturingPort(ok_applied())
     app = _app(spine_session, user, port)
 

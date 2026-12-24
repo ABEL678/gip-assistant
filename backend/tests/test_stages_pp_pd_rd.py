@@ -230,7 +230,12 @@ def test_project_repo_reads_broken_stage_tolerantly_for_lists() -> None:
 
 def _user(role: UserRole = UserRole.GIP) -> User:
     """Актор запроса: по умолчанию ГИП (действия «вниз» доступны ему)."""
-    return User(id=uuid4(), name="Test", role=role)
+    return User(id=uuid4(), name="Test", role=role, organization_id=_ORG)
+
+
+#: Организация акторов и проектов (G-B07: NULL → отказ, положительные кейсы —
+#: в одной организации).
+_ORG = uuid4()
 
 
 async def _empty_session():
@@ -255,6 +260,7 @@ def _project(
         name="Проект",
         code="PRJ-1",
         stage=stage,
+        organization_id=_ORG,
         created_at=now,
         updated_at=now,
     )
@@ -275,6 +281,13 @@ class _HealthyProjectRepo:
 
     async def get_id_by_code(self, code):
         return self.project.id
+
+    async def get_organization_id(self, project_id):
+        return (
+            self.project.organization_id
+            if project_id == self.project.id
+            else None
+        )
 
     async def get_all(self, limit: int = 100, offset: int = 0):
         return [self.project]
@@ -298,6 +311,11 @@ class _BrokenProjectRepo:
 
     async def get_id_by_code(self, code):
         return self.project_id
+
+    async def get_organization_id(self, project_id):
+        # Строка проекта читается без декодирования стадии: организация
+        # известна (та же, что у `_user()`), поэтому участник видит 409.
+        return _ORG
 
     async def get_all(self, limit: int = 100, offset: int = 0):
         raise UnknownStageError("EP", object_label=f"проект {self.project_id}")

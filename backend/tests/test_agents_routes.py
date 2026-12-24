@@ -54,7 +54,7 @@ from backend.src.domain.value_objects.enums import (
     RfiState,
     UserRole,
 )
-from backend.tests.auth_test_utils import TEST_USER
+from backend.tests.auth_test_utils import DEFAULT_ORG, TEST_USER
 
 TODAY = date(2026, 12, 8)
 
@@ -104,6 +104,7 @@ def _project_stub() -> AsyncMock:
             name="P",
             code="P",
             owner_user_id=uuid4(),
+            organization_id=DEFAULT_ORG,
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
         )
@@ -168,7 +169,12 @@ def user() -> User:
     """ГИП: ручной запуск агента — мутация (`POST`), матрица прав (R3.1)
     закрывает её наблюдателю, поэтому роль задаётся явно, а не по умолчанию.
     """
-    return User(name="ГИП", email="gip@example.com", role=UserRole.GIP)
+    return User(
+        name="ГИП",
+        email="gip@example.com",
+        role=UserRole.GIP,
+        organization_id=DEFAULT_ORG,
+    )
 
 
 @pytest.fixture
@@ -350,13 +356,13 @@ async def test_log_returns_entries(client, mock_service):
     assert body[0]["result"] == "success"
     assert body[0]["evidence"]["escalated"] == 1
     mock_service.list_log.assert_awaited_once_with(
-        project_id=project_id, limit=5
+        project_id=project_id, organization_id=None, limit=5
     )
 
 
 @pytest.mark.asyncio
 async def test_log_without_project_id(client, mock_service):
-    """GET /log без project_id — журнал по всем проектам, limit по умолчанию."""
+    """GET /log без project_id — журнал своей организации (G-B07), limit 50."""
     mock_service.list_log.return_value = []
 
     response = await client.get("/api/agents/rfi/log")
@@ -364,7 +370,7 @@ async def test_log_without_project_id(client, mock_service):
     assert response.status_code == 200
     assert response.json() == []
     mock_service.list_log.assert_awaited_once_with(
-        project_id=None, limit=50
+        project_id=None, organization_id=DEFAULT_ORG, limit=50
     )
 
 
@@ -424,7 +430,9 @@ async def test_foreign_project_agent_routes_404(mock_service):
     Сервис-мок отдаёт успешные ответы, поэтому при снятой защите кейс
     получает 200 и падает — он измеряет именно отказ гварда.
     """
-    actor = User(id=uuid4(), name="member", role=UserRole.GIP)
+    actor = User(
+        id=uuid4(), name="member", role=UserRole.GIP, organization_id=DEFAULT_ORG
+    )
     own_project_id = uuid4()
     foreign_project_id = uuid4()
     mock_service.run.return_value = RfiAgentRunResult(
@@ -453,7 +461,9 @@ async def test_member_project_agent_routes_allowed(
     method, path, expected, mock_service
 ):
     """Парный кейс: участник проекта проходит те же роуты агента."""
-    actor = User(id=uuid4(), name="member", role=UserRole.GIP)
+    actor = User(
+        id=uuid4(), name="member", role=UserRole.GIP, organization_id=DEFAULT_ORG
+    )
     project_id = uuid4()
     mock_service.run.return_value = RfiAgentRunResult(
         project_id=project_id,
@@ -480,7 +490,12 @@ async def test_global_log_requires_permission(mock_service):
     отказ (403) приходит от гварда, а не от отсутствия проекта. Поэтому пары
     «участник / чужой» у этого роута нет — fail-open здесь по устройству.
     """
-    actor = User(id=uuid4(), name="observer", role=UserRole.OBSERVER)
+    actor = User(
+        id=uuid4(),
+        name="observer",
+        role=UserRole.OBSERVER,
+        organization_id=DEFAULT_ORG,
+    )
     mock_service.list_log.return_value = []
     app = _app(service=mock_service, actor=actor)
 

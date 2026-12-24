@@ -39,6 +39,9 @@ from backend.src.adapters.api import dependencies as deps
 from backend.src.adapters.api import routes as routes_ns
 from backend.src.adapters.api.access import NOT_FOUND_DETAIL
 from backend.src.adapters.api.dependencies import get_current_user
+from backend.src.adapters.db.models.organization import (
+    Organization as OrganizationModel,
+)
 from backend.src.adapters.db.models.project import Project as ProjectModel
 from backend.src.adapters.db.models.project_member import (
     ProjectMember as ProjectMemberModel,
@@ -60,6 +63,10 @@ from backend.src.domain.value_objects.enums import (
 
 # ---------- фейки ----------
 
+#: Организация акторов и проектов этих кейсов (G-B07: NULL организация →
+#: отказ, поэтому положительные кейсы обязаны быть в одной организации).
+ORG = uuid4()
+
 
 def _project(owner_id=None, *, name="P"):
     now = datetime.now(UTC)
@@ -68,6 +75,7 @@ def _project(owner_id=None, *, name="P"):
         name=name,
         code="P",
         owner_user_id=owner_id,
+        organization_id=ORG,
         created_at=now,
         updated_at=now,
     )
@@ -114,7 +122,9 @@ async def _request(app, method, path, body=None):
 
 async def test_member_sees_project() -> None:
     """Участник видит свой проект (владелец в колонке — другой человек)."""
-    member = User(id=uuid4(), name="Участник", role=UserRole.OBSERVER)
+    member = User(
+        id=uuid4(), name="Участник", role=UserRole.OBSERVER, organization_id=ORG
+    )
     project = _project(uuid4())
     app = _app(
         routes_ns.projects_router,
@@ -131,7 +141,9 @@ async def test_member_sees_project() -> None:
 
 async def test_owner_column_with_membership_sees_project() -> None:
     """Владелец из `owner_user_id` видит проект — при наличии членства (П-1)."""
-    owner = User(id=uuid4(), name="Владелец", role=UserRole.GIP)
+    owner = User(
+        id=uuid4(), name="Владелец", role=UserRole.GIP, organization_id=ORG
+    )
     project = _project(owner.id)
     app = _app(
         routes_ns.projects_router,
@@ -147,7 +159,9 @@ async def test_owner_column_with_membership_sees_project() -> None:
 
 async def test_owner_column_without_membership_is_404() -> None:
     """Регресс: колонка владельца без членства доступа не даёт (fail-closed)."""
-    owner = User(id=uuid4(), name="Владелец", role=UserRole.GIP)
+    owner = User(
+        id=uuid4(), name="Владелец", role=UserRole.GIP, organization_id=ORG
+    )
     project = _project(owner.id)
     app = _app(routes_ns.projects_router, owner, project=project)
 
@@ -158,7 +172,9 @@ async def test_owner_column_without_membership_is_404() -> None:
 
 async def test_non_member_gets_404_not_403() -> None:
     """Не-участник получает 404; тело совпадает с «проекта нет» (нет утечки)."""
-    stranger = User(id=uuid4(), name="Чужой", role=UserRole.GIP)
+    stranger = User(
+        id=uuid4(), name="Чужой", role=UserRole.GIP, organization_id=ORG
+    )
     project = _project(uuid4())
     denied = await _request(
         _app(routes_ns.projects_router, stranger, project=project),
@@ -261,7 +277,9 @@ def _pull_app(user, *, project, membership=None):
 
 async def test_pull_k3_denies_non_member_by_body_stage() -> None:
     """Не-участник: этап из тела запроса даёт 404, а не 403 (fail-closed)."""
-    stranger = User(id=uuid4(), name="Чужой", role=UserRole.GIP)
+    stranger = User(
+        id=uuid4(), name="Чужой", role=UserRole.GIP, organization_id=ORG
+    )
     project = _project(uuid4())
     app, stage = _pull_app(stranger, project=project)
 
@@ -278,7 +296,9 @@ async def test_pull_k3_denies_non_member_by_body_stage() -> None:
 
 async def test_pull_k3_allows_member_of_stage_project() -> None:
     """Участник проекта этапа проходит проверку по телу запроса (200)."""
-    member = User(id=uuid4(), name="Участник", role=UserRole.GIP)
+    member = User(
+        id=uuid4(), name="Участник", role=UserRole.GIP, organization_id=ORG
+    )
     project = _project(uuid4())
     app, stage = _pull_app(
         member,
@@ -393,7 +413,9 @@ async def test_sync_stage_denies_non_member_by_stage_id() -> None:
     поэтому проверяется именно ветка `stage_id` (`access.enforce_ownership`:
     этап → проект → членство) и тело отказа, неотличимое от «этапа нет».
     """
-    stranger = User(id=uuid4(), name="Чужой", role=UserRole.GIP)
+    stranger = User(
+        id=uuid4(), name="Чужой", role=UserRole.GIP, organization_id=ORG
+    )
     project = _project(uuid4())
     stage = SimpleNamespace(id=uuid4(), project_id=project.id)
     app = _spine_app(stranger, project=project, stage=stage)
@@ -408,7 +430,9 @@ async def test_sync_stage_denies_non_member_by_stage_id() -> None:
 
 async def test_sync_stage_allows_member_of_stage_project() -> None:
     """Положительный контроль: участник проекта этапа проходит гвард (200)."""
-    member = User(id=uuid4(), name="Участник", role=UserRole.GIP)
+    member = User(
+        id=uuid4(), name="Участник", role=UserRole.GIP, organization_id=ORG
+    )
     project = _project(uuid4())
     stage = SimpleNamespace(id=uuid4(), project_id=project.id)
     app = _spine_app(
@@ -432,7 +456,9 @@ async def test_approve_decision_denies_non_member_by_decision_id() -> None:
     `management_repo`; до этого теста она проверялась только под заглушкой
     `enforce_ownership` (аудит F-3).
     """
-    stranger = User(id=uuid4(), name="Чужой", role=UserRole.GIP)
+    stranger = User(
+        id=uuid4(), name="Чужой", role=UserRole.GIP, organization_id=ORG
+    )
     project = _project(uuid4())
     decision = SimpleNamespace(id=uuid4(), project_id=project.id)
     app = _spine_app(stranger, project=project, decision=decision)
@@ -447,7 +473,9 @@ async def test_approve_decision_denies_non_member_by_decision_id() -> None:
 
 async def test_approve_decision_allows_member_of_decision_project() -> None:
     """Положительный контроль: участник проекта решения проходит гвард (200)."""
-    member = User(id=uuid4(), name="Участник", role=UserRole.GIP)
+    member = User(
+        id=uuid4(), name="Участник", role=UserRole.GIP, organization_id=ORG
+    )
     project = _project(uuid4())
     decision = SimpleNamespace(id=uuid4(), project_id=project.id)
     app = _spine_app(
@@ -469,12 +497,21 @@ async def test_approve_decision_allows_member_of_decision_project() -> None:
 
 @pytest.fixture
 async def membership_rows():
-    """Владелец-колонка без членства + проект с членством; уборка в teardown."""
+    """Владелец-колонка без членства + проект с членством; уборка в teardown.
+
+    G-B07: пользователь и проекты — в одной организации (иначе выборка пуста
+    по fail-closed и тест перестаёт проверять именно членство).
+    """
     async with AsyncSessionLocal() as session:
+        org = OrganizationModel(name=f"R2.3 org {uuid4()}")
+        session.add(org)
+        await session.flush()
+        org_id = org.id
         user = UserModel(
             name="Пользователь R2.3",
             email=f"r23-isolation-{uuid4()}@example.com",
             role="GIP",
+            organization_id=org_id,
         )
         session.add(user)
         await session.flush()
@@ -483,10 +520,12 @@ async def membership_rows():
             name="Владелец без членства",
             code=f"R23-OWNER-{uuid4()}",
             owner_user_id=user_id,
+            organization_id=org_id,
         )
         member_of = ProjectModel(
             name="Проект с членством",
             code=f"R23-MEMBER-{uuid4()}",
+            organization_id=org_id,
         )
         session.add_all([owned, member_of])
         await session.flush()
@@ -500,7 +539,7 @@ async def membership_rows():
         owned_id, member_of_id = owned.id, member_of.id
         await session.commit()
 
-    yield user_id, owned_id, member_of_id
+    yield user_id, owned_id, member_of_id, org_id
 
     async with AsyncSessionLocal() as session:
         await session.execute(
@@ -519,6 +558,9 @@ async def membership_rows():
             )
         )
         await session.execute(delete(UserModel).where(UserModel.id == user_id))
+        await session.execute(
+            delete(OrganizationModel).where(OrganizationModel.id == org_id)
+        )
         await session.commit()
 
 
@@ -531,7 +573,7 @@ async def test_repository_ignores_owner_column_without_membership(
     `where(owner_user_id == user_id)`, тест получит «владельца без членства»
     и упадёт — ровно та регрессия, ради которой шаг делается.
     """
-    user_id, owned_id, member_of_id = membership_rows
+    user_id, owned_id, member_of_id, _org_id = membership_rows
     async with AsyncSessionLocal() as session:
         projects = await SqlAlchemyProjectRepository(session).get_by_member(
             user_id

@@ -129,8 +129,15 @@ OBSERVER_MUTATION_DEBT = frozenset()
 BASELINE_MUTATION_DEBT = 0
 
 # Пользователь матрицы: глобальная роль OBSERVER, не admin (иначе проверять
-# нечего — admin разрешено всё).
-OBSERVER = User(id=uuid4(), name="Наблюдатель", role=UserRole.OBSERVER)
+# нечего — admin разрешено всё). G-B07: пользователь и проект — в одной
+# организации, иначе изоляция ответила бы 404 раньше ролевого гейта.
+ORG = uuid4()
+OBSERVER = User(
+    id=uuid4(),
+    name="Наблюдатель",
+    role=UserRole.OBSERVER,
+    organization_id=ORG,
+)
 
 # Чтение, закрытое для наблюдателя **по замыслу**: глобальные журналы спайна
 # не принадлежат проекту, доступ — ГИП/admin (`_require_gip_or_admin`).
@@ -299,6 +306,7 @@ class _Matrix:
             name="Проект наблюдателя",
             code="OBS",
             owner_user_id=OBSERVER.id,
+            organization_id=ORG,
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
         )
@@ -374,6 +382,23 @@ def _app() -> FastAPI:
                         else None
                     )
                 )
+                # G-B07: ветка `project_code` и проверка дефекта стадии читают
+                # проект по коду/организации — фейк отдаёт тот же проект.
+                repo.get_by_code = AsyncMock(
+                    side_effect=lambda code: (
+                        MATRIX.project
+                        if code == _PATH_SAMPLES["project_code"]
+                        else None
+                    )
+                )
+                repo.get_id_by_code = AsyncMock(
+                    side_effect=lambda code: (
+                        MATRIX.project_id
+                        if code == _PATH_SAMPLES["project_code"]
+                        else None
+                    )
+                )
+                repo.get_organization_id = AsyncMock(return_value=ORG)
             app.dependency_overrides[dependency] = _constant(repo)
         else:
             app.dependency_overrides[dependency] = _constant(AsyncMock())

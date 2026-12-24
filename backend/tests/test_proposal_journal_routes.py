@@ -49,6 +49,7 @@ from backend.src.domain.value_objects.enums import (
     UserRole,
 )
 from backend.tests.auth_test_utils import (
+    DEFAULT_ORG,
     empty_session,
     member_repo_stub,
     project_repo_stub,
@@ -184,7 +185,13 @@ class Harness:
 
 
 def gip() -> User:
-    return User(id=uuid4(), name="ГИП", email="gip@example.com", role=UserRole.GIP)
+    return User(
+        id=uuid4(),
+        name="ГИП",
+        email="gip@example.com",
+        role=UserRole.GIP,
+        organization_id=DEFAULT_ORG,
+    )
 
 
 def admin() -> User:
@@ -192,11 +199,21 @@ def admin() -> User:
 
 
 def observer() -> User:
-    return User(id=uuid4(), name="Наблюдатель", role=UserRole.OBSERVER)
+    return User(
+        id=uuid4(),
+        name="Наблюдатель",
+        role=UserRole.OBSERVER,
+        organization_id=DEFAULT_ORG,
+    )
 
 
 def lead() -> User:
-    return User(id=uuid4(), name="Рук. группы", role=UserRole.GROUP_LEAD)
+    return User(
+        id=uuid4(),
+        name="Рук. группы",
+        role=UserRole.GROUP_LEAD,
+        organization_id=DEFAULT_ORG,
+    )
 
 
 # ---------- G-B05: агент RFI, проектные роуты ----------

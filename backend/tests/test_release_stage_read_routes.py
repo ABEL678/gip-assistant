@@ -55,6 +55,7 @@ from backend.src.domain.value_objects.release_stage_overview import (
     ReleaseStageOverview,
 )
 from backend.tests.auth_test_utils import (
+    DEFAULT_ORG,
     PERMISSIVE_MEMBERSHIP,
     empty_session,
     make_actor,
@@ -64,7 +65,7 @@ from backend.tests.auth_test_utils import (
 
 
 def _user(role: UserRole) -> User:
-    return User(id=uuid4(), name="Test", role=role)
+    return User(id=uuid4(), name="Test", role=role, organization_id=DEFAULT_ORG)
 
 
 def _stage(project_id=None) -> ReleaseStage:

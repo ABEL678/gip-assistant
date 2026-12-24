@@ -14,7 +14,7 @@
 
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI
 
@@ -40,6 +40,12 @@ TEST_USER = User(
 #: передавать конкретный id проекта, иначе негатив ничего не доказывает.
 PERMISSIVE_MEMBERSHIP = object()
 
+#: Организация по умолчанию для живого гварда (G-B07): NULL-организация у
+#: пользователя или проекта — отказ, поэтому и актор (`make_actor`), и проект
+#: (`project_repo_stub`) бизнес-кейсов по умолчанию в одной организации.
+#: Изоляционные кейсы чужой организации передают свой `organization_id`.
+DEFAULT_ORG = uuid4()
+
 
 def apply_auth_overrides(app: FastAPI, user: User | None = None) -> None:
     """Замокать JWT и guard изоляции проекта для тестового приложения."""
@@ -47,13 +53,19 @@ def apply_auth_overrides(app: FastAPI, user: User | None = None) -> None:
     app.dependency_overrides[enforce_ownership] = lambda: None
 
 
-def make_actor(role: UserRole = UserRole.GIP) -> User:
+def make_actor(
+    role: UserRole = UserRole.GIP, organization_id: UUID | None = DEFAULT_ORG
+) -> User:
     """Актор изоляционных кейсов — **не** администратор, гвард его проверяет.
 
     Роль `GIP` проходит по матрице прав и на чтение, и на запись, поэтому 404 в
     негативном кейсе приходит от гварда изоляции, а не от ролевого гейта.
+    `organization_id` по умолчанию — `DEFAULT_ORG` (как у `project_repo_stub`);
+    явный `None` — кейс NULL-организации (fail-closed).
     """
-    return User(id=uuid4(), name="member", role=role)
+    return User(
+        id=uuid4(), name="member", role=role, organization_id=organization_id
+    )
 
 
 def project_repo_stub() -> AsyncMock:
@@ -70,6 +82,7 @@ def project_repo_stub() -> AsyncMock:
             name="P",
             code="P",
             owner_user_id=uuid4(),
+            organization_id=DEFAULT_ORG,
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),
         )

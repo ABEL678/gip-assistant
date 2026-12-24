@@ -400,9 +400,12 @@ async def test_refresh_rotation_single_use() -> None:
 def test_project_access_policy() -> None:
     """Политика доступа (R2.3): членство даёт доступ, владелец колонки — нет."""
     owner_id = uuid4()
-    owner = User(id=owner_id, name="owner")
+    org = uuid4()
+    owner = User(id=owner_id, name="owner", organization_id=org)
     admin = User(name="admin", role=UserRole.ADMIN)
-    project = Project(name="p", code="P", owner_user_id=owner_id)
+    project = Project(
+        name="p", code="P", owner_user_id=owner_id, organization_id=org
+    )
     membership = ProjectMember(
         project_id=project.id,
         user_id=owner_id,
@@ -410,7 +413,7 @@ def test_project_access_policy() -> None:
     )
     assert can_access_project(project, owner, membership)
     assert can_access_project(project, admin, None)
-    foreign = User(name="foreign")
+    foreign = User(name="foreign", organization_id=org)
     assert not can_access_project(project, foreign, None)
     # Колонка владельца доступа не даёт: основание — только членство.
     assert not can_access_project(project, owner, None)
@@ -421,7 +424,8 @@ def test_project_access_policy() -> None:
 def test_legacy_project_only_admin() -> None:
     """Проект без членства (легаси, `owner_user_id IS NULL`) видит только ADMIN."""
     admin = User(name="admin", role=UserRole.ADMIN)
-    member = User(name="member")
-    project = Project(name="legacy", code="L")
+    org = uuid4()
+    member = User(name="member", organization_id=org)
+    project = Project(name="legacy", code="L", organization_id=org)
     assert can_access_project(project, admin, None)
     assert not can_access_project(project, member, None)

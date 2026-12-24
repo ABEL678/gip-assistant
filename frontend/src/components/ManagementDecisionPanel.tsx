@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import type { ReactNode } from "react"
 import {
   CircleCheck,
@@ -17,6 +17,8 @@ import {
 } from "@/components/ui/card"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { StatusBadge } from "@/components/StatusBadge"
+import { DecisionPlanTrace } from "@/components/DecisionPlanTrace"
+import { cn } from "@/lib/utils"
 import {
   describeApiError,
   sectionScopeRefusal,
@@ -36,9 +38,17 @@ import {
 } from "@/hooks/useManagementDecision"
 
 interface ManagementDecisionPanelProps {
+  /** G-F05: id проекта — для чтения планов реализации и ссылок следа. */
+  projectId: string
   stageId: string
   /** Действия спайна «вниз» — только ГИП/ADMIN (API.md §21d, ТЗ §6.9). */
   canWrite?: boolean
+  /** Переход по ссылке ?decision=<id> — подсветка и скролл к карточке. */
+  focusedDecisionId?: string | null
+  /** Переход по ссылке ?plan=<id> — подсветка и скролл к карточке плана. */
+  focusedPlanId?: string | null
+  /** Элементы состава работ этапа — имена строк плана в следе. */
+  backlogItems?: { id: string; formulation: string }[]
 }
 
 /** Иконки пяти шагов: «иконка + текст» (ТЗ §8.1.2, Спека §4.5). */
@@ -66,8 +76,12 @@ function DecisionStatusBadge({ status }: { status: ManagementDecisionStatus }) {
  * отказ 403 — inline Alert.
  */
 export function ManagementDecisionPanel({
+  projectId,
   stageId,
   canWrite = true,
+  focusedDecisionId = null,
+  focusedPlanId = null,
+  backlogItems = [],
 }: ManagementDecisionPanelProps) {
   const { data: decisions, isLoading, isError } = useStageDecisions(stageId)
   const approve = useApproveDecision(stageId)
@@ -80,6 +94,14 @@ export function ManagementDecisionPanel({
   const [refusal, setRefusal] = useState<string | null>(null)
 
   const pending = approve.isPending || send.isPending || updateStatus.isPending
+
+  // G-F05: переход по ссылке ?decision=<id> — скролл к карточке решения этапа.
+  useEffect(() => {
+    if (!focusedDecisionId || !decisions?.length) return
+    document
+      .getElementById(`decision-${focusedDecisionId}`)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" })
+  }, [focusedDecisionId, decisions])
 
   const handleApprove = (decision: ManagementDecision) => {
     setError(null)
@@ -241,25 +263,39 @@ export function ManagementDecisionPanel({
                 {group.map((decision) => (
                   <div
                     key={decision.id}
-                    className="flex flex-wrap items-start justify-between gap-3 rounded-lg border p-3"
+                    id={`decision-${decision.id}`}
+                    className={cn(
+                      "space-y-3 rounded-lg border p-3",
+                      focusedDecisionId === decision.id && "ring-2 ring-primary",
+                    )}
                   >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <p className="font-medium">{decision.formulation}</p>
-                      {decision.rationale && (
-                        <p className="text-body text-muted-foreground">
-                          {decision.rationale}
-                        </p>
-                      )}
-                      {decision.basis_ref && (
-                        <p className="text-caption text-muted-foreground">
-                          Основание: {decision.basis_ref}
-                        </p>
-                      )}
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className="font-medium">{decision.formulation}</p>
+                        {decision.rationale && (
+                          <p className="text-body text-muted-foreground">
+                            {decision.rationale}
+                          </p>
+                        )}
+                        {decision.basis_ref && (
+                          <p className="text-caption text-muted-foreground">
+                            Основание: {decision.basis_ref}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <DecisionStatusBadge status={decision.status} />
+                        {renderAction(decision)}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <DecisionStatusBadge status={decision.status} />
-                      {renderAction(decision)}
-                    </div>
+                    {/* G-F05: сквозной след решения и план реализации (G-B08). */}
+                    <DecisionPlanTrace
+                      projectId={projectId}
+                      stageId={stageId}
+                      decision={decision}
+                      backlogItems={backlogItems}
+                      focusedPlanId={focusedPlanId}
+                    />
                   </div>
                 ))}
               </div>

@@ -7,15 +7,18 @@ import {
   type ValidationResult,
   goalApi,
 } from "@/api/goalApi"
+import type { Decision } from "@/api/decisionApi"
 import { Card, CardHeader, CardContent, CardFooter, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { StatusBadge } from "@/components/StatusBadge"
+import { TraceChain } from "@/components/TraceChain"
 import { useToast } from "@/components/ToastHost"
 import { toApiError } from "@/lib/apiError"
 import { GOAL_STATE_TONE, VERIFICATION_STATUS_TONE } from "@/lib/statusTones"
 import { cn } from "@/lib/utils"
 import { formatActor, formatDecisionTimestamp } from "@/lib/decisionTrace"
+import { buildGoalTrace } from "@/lib/traceRoutes"
 import {
   CircleCheck,
   CircleDashed,
@@ -82,6 +85,8 @@ interface GoalCardProps {
   validating?: boolean
   /** Идёт удаление этой цели. */
   deleting?: boolean
+  /** G-F05: решения проекта (core Decision) — обратная связь по goal_ids[]. */
+  decisions?: Decision[] | null
 }
 
 function formatEvidenceValue(value: unknown): string {
@@ -106,8 +111,10 @@ export function GoalCard({
   validation = null,
   validating = false,
   deleting = false,
+  decisions = null,
 }: GoalCardProps) {
   const { id, formulation, deadline, priority, state, premise_ids, verification_status } = goal
+  const trace = buildGoalTrace({ goal, decisions })
   const toast = useToast()
   const [localEvidence, setLocalEvidence] = useState<ValidationResult | null>(null)
   const [localValidating, setLocalValidating] = useState(false)
@@ -167,6 +174,10 @@ export function GoalCard({
             {priority !== null ? priority : "нет данных"}
           </dd>
         </dl>
+
+        {/* G-F05: сквозной след. Реальная обратная связь цели — только
+            Decision.goal_ids[]; план/задача/действие честно «нет данных». */}
+        <TraceChain steps={trace} />
 
         {/* След «утверждено из предложения» (G-B06): только если сервер его отдал. */}
         {goal.source_proposal_id ? (

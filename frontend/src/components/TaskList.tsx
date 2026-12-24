@@ -1,5 +1,5 @@
-import { useMemo, useState, type ReactNode } from "react"
-import { Link } from "react-router-dom"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { Link, useSearchParams } from "react-router-dom"
 import {
   Table,
   TableBody,
@@ -99,6 +99,10 @@ function TaskStatusView({ task }: { task: Task }) {
 
 export function TaskList({ projectId }: TaskListProps) {
   const { data: tasks, isPending, isError, error, refetch } = useTasks(projectId)
+  const [searchParams] = useSearchParams()
+  // G-F05: переход по ссылке ?task=<id> из сквозного следа действия —
+  // скролл к строке задачи и подсветка.
+  const focusedTaskId = searchParams.get("task")
   const updateMutation = useUpdateTask(projectId)
   const toast = useToast()
   const { user } = useAuth()
@@ -109,6 +113,13 @@ export function TaskList({ projectId }: TaskListProps) {
   const [sectionFilter, setSectionFilter] = useState<string>("all")
   const [search, setSearch] = useState("")
   const [showOverdueOnly, setShowOverdueOnly] = useState(false)
+
+  useEffect(() => {
+    if (!focusedTaskId || !tasks?.length) return
+    document
+      .getElementById(`task-${focusedTaskId}`)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" })
+  }, [focusedTaskId, tasks])
 
   const sections = useMemo(() => {
     if (!tasks) return []
@@ -298,7 +309,13 @@ export function TaskList({ projectId }: TaskListProps) {
               </TableRow>
             ) : (
               filtered.slice(0, 200).map((task) => (
-                <TableRow key={task.id}>
+                <TableRow
+                  key={task.id}
+                  id={`task-${task.id}`}
+                  className={
+                    focusedTaskId === task.id ? "bg-secondary" : undefined
+                  }
+                >
                   <TableCell className="font-medium">{task.title}</TableCell>
                   <TableCell className="text-sm text-muted-foreground">
                     {task.section_code || "—"}

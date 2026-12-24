@@ -28,6 +28,7 @@ import {
   useValidateGoal,
 } from "@/hooks/useGoals"
 import { usePremises } from "@/hooks/usePremises"
+import { useDecisions } from "@/hooks/useDecisions"
 import { GoalCard } from "@/components/GoalCard"
 import { GoalForm, type GoalFormField } from "@/components/GoalForm"
 import { GoalProposalList } from "@/components/GoalProposalList"
@@ -101,6 +102,8 @@ export function GoalsPage() {
     isFetching: proposalsFetching,
   } = useGoalProposals(projectId!)
   const { data: allPremises } = usePremises(projectId!)
+  // G-F05: решения проекта для обратной связи «цель → решение» (goal_ids[]).
+  const { data: allDecisions } = useDecisions(projectId!)
   const { data: project } = useQuery({
     queryKey: ["project", projectId],
     queryFn: () => projectsApi.getById(projectId!),
@@ -425,6 +428,7 @@ export function GoalsPage() {
                   deleteMutation.isPending &&
                   deleteMutation.variables === goal.id
                 }
+                decisions={allDecisions}
               />
             ))}
           </div>

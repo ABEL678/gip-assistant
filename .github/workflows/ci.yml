@@ -143,7 +143,12 @@ jobs:
             echo "GATEWAY_SERVICE_AUDIENCE=gip-backend"
           } > .env
           echo "GATEWAY_TOKEN_SECRET=$GATEWAY" >> "$GITHUB_ENV"
-          echo "SMOKE_DSN=postgresql+psycopg2://gip:gip_ci_smoke@127.0.0.1:15555/test_gip_smoke" >> "$GITHUB_ENV"
+          SMOKE_DSN="postgresql+psycopg2://gip:gip_ci_smoke@127.0.0.1:15555/test_gip_smoke"
+          # Эфемерный пароль тестовой БД не должен светиться в логах шагов:
+          # маскируем DSN целиком и пароль отдельно (review G-B12, INFO-11).
+          echo "::add-mask::$SMOKE_DSN"
+          echo "::add-mask::gip_ci_smoke"
+          echo "SMOKE_DSN=$SMOKE_DSN" >> "$GITHUB_ENV"
       - name: Start test DB
         run: docker compose -p "$SMOKE_PROJECT" --env-file .env -f "$COMPOSE_BASE" -f "$COMPOSE_SMOKE" up -d --build db
       - name: Wait for test DB

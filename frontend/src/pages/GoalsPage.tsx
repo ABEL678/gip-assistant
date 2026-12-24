@@ -47,7 +47,7 @@ import {
   type VerificationStatus,
 } from "@/api/goalApi"
 import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
-import { canWrite } from "@/lib/permissions"
+import { proposalScreenVisibility } from "@/lib/proposalPolicy"
 import {
   formatActionFailure,
   proposalRuleLabel,
@@ -79,8 +79,10 @@ export function GoalsPage() {
   const { id: projectId } = useParams<{ id: string }>()
   const toast = useToast()
   const { user } = useAuth()
-  // OBSERVER не видит действий записи (ТЗ §5.4, §6.4, §8.6).
-  const allowWrite = canWrite(user?.role)
+  // G-F08/P2-05: видимость действий — по матрице backend для экрана целей.
+  // OBSERVER и неизвестная роль не видят ни записи, ни действий с предложениями.
+  const gates = proposalScreenVisibility("goals", user?.role)
+  const allowWrite = gates.createEntity
   // Ссылка «Проверить вердикт цели» ведёт прямо к конкретной цели:
   // /projects/:id/goals?goal=<id> — скролл к карточке и подсветка.
   const [searchParams] = useSearchParams()
@@ -525,7 +527,7 @@ export function GoalsPage() {
             dataSecurityLevel={
               project ? (project.data_security_level ?? null) : undefined
             }
-            canWrite={allowWrite}
+            gates={gates}
             onApprove={(data) => {
               const proposal = proposals?.find(
                 (p) => data.proposal_id != null && p.id === data.proposal_id,

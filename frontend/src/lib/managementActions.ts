@@ -19,7 +19,7 @@
  */
 import { MANAGEMENT_DECISION_STATUS_LABELS } from "../api/spineDictionary.ts"
 import { formatActor, formatDecisionTimestamp } from "./decisionTrace.ts"
-import { canDecideEscalation, canWrite } from "./permissions.ts"
+import { proposalRoleGates } from "./permissions.ts"
 
 export type ManagementDecisionStatus =
   | "proposed"
@@ -81,7 +81,7 @@ export function canManageDecisionTransitions(
  * OBSERVER — только чтение. Совпадает с `canWrite`.
  */
 export function canApproveProposal(role: string | null | undefined): boolean {
-  return canWrite(role)
+  return proposalRoleGates(role).canApproveProposal
 }
 
 /**
@@ -89,7 +89,7 @@ export function canApproveProposal(role: string | null | undefined): boolean {
  * только GIP/ADMIN (D-04, G-F01; `canDecideEscalation`).
  */
 export function canEscalateRfi(role: string | null | undefined): boolean {
-  return canDecideEscalation(role)
+  return proposalRoleGates(role).canManualEscalateRfi
 }
 
 // ---------------------------------------------------------------------------

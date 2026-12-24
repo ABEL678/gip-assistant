@@ -45,7 +45,7 @@ import {
   type DecisionUpdate,
 } from "@/api/decisionApi"
 import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
-import { canWrite } from "@/lib/permissions"
+import { proposalScreenVisibility } from "@/lib/proposalPolicy"
 import {
   formatActionFailure,
   proposalRuleLabel,
@@ -75,8 +75,10 @@ export function DecisionsPage() {
   const focusedDecisionId = searchParams.get("decision")
   const toast = useToast()
   const { user } = useAuth()
-  // OBSERVER не видит действий записи (ТЗ §5.4, §6.6, §8.6).
-  const allowWrite = canWrite(user?.role)
+  // G-F08/P2-05: видимость действий — по матрице backend для экрана решений.
+  // OBSERVER и неизвестная роль не видят ни записи, ни действий с предложениями.
+  const gates = proposalScreenVisibility("decisions", user?.role)
+  const allowWrite = gates.createEntity
 
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -502,7 +504,7 @@ export function DecisionsPage() {
             dataSecurityLevel={
               project ? (project.data_security_level ?? null) : undefined
             }
-            canWrite={allowWrite}
+            gates={gates}
             onApprove={(data) => {
               const proposal = proposals?.find(
                 (p) => data.proposal_id != null && p.id === data.proposal_id,

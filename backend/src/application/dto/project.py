@@ -58,5 +58,8 @@ class ProjectRead(ProjectBase):
     stage_raw: str | None = None
     id: uuid.UUID
     owner_user_id: uuid.UUID | None = None
+    # G-B07: организация проекта (аддитивно). `null` — не задана: для
+    # не-администратора такой проект закрыт (fail-closed).
+    organization_id: uuid.UUID | None = None
     created_at: datetime
     updated_at: datetime

@@ -269,6 +269,24 @@ rfis, actions/cross-tasks, projects, import (Excel), agents, matrix, tasks
 (изоляция переедет на членство в проекте отдельным шагом). Матрица — ролевой
 слой поверх существующей изоляции.
 
+**Изоляция Organization поверх членства (G-B07).** Единая политика —
+`domain/services/project_access.py` (`can_access_project`,
+`same_organization`): `ADMIN` — любой проект (глобальная роль владельца,
+осознанное исключение без границы организации); остальные — только при
+заданной и совпадающей организации пользователя и проекта (`NULL` → отказ,
+fail-closed) плюс строка `project_members`; `ORG_HEAD` своей организации
+видит её проекты и без членства. Ту же политику применяют список проектов
+(`get_by_member` фильтрует организацию в SQL, `ORG_HEAD` —
+`get_by_organization`), `_ensure_project_access`/`_ensure_stage_access`
+спайна, `raise_unreadable_stage` (доступ к 409 дефекта стадии — только своя
+организация) и `GatewayAccessGuard.authorize` (организация субъекта, проекта
+и владельца обязана быть задана и совпадать; затем прежние проверки G-B03:
+членство, роль, профиль, scope). `POST /api/projects` берёт
+`organization_id` только из актора; в `ProjectRead` добавлено аддитивное
+поле `organization_id`. Миграция `e0b7c1d2a3f4` безопасно заполняет
+`projects.organization_id` из организации владельца только при `NULL`.
+Тесты: `backend/tests/test_organization_isolation.py`.
+
 ### 2.4.1. Где живёт refresh-токен (httpOnly-cookie)
 
 | Что | Где | Почему |

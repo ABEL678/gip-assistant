@@ -106,7 +106,7 @@ class ProjectRepository(ABC):
     async def get_by_member(
         self, user_id: UUID, limit: int = 100, offset: int = 0
     ) -> list[Project]:
-        """Проекты, в которых у пользователя есть членство (`project_members`).
+        """Проекты, в которых у пользователя есть членство и та же организация.
 
         Заменил `get_by_owner` в R2.3: изоляция и список проектов решаются
         членством, а не колонкой `projects.owner_user_id` (deprecated, D2).
@@ -114,6 +114,33 @@ class ProjectRepository(ABC):
         которое пишет двойная запись (П-1). Проекты без членства не видны
         никому, кроме администратора (fail-closed, П-3). Стадия читается
         терпимо — как у `get_all` (S-1).
+
+        G-B07: поверх членства — организация. Выборка связывает пользователя
+        (`users.organization_id`) и проект (`projects.organization_id`);
+        `NULL` у любой стороны или несовпадение — строка не возвращается
+        (fail-closed, а не «все компании»).
+        """
+        ...
+
+    @abstractmethod
+    async def get_by_organization(
+        self, organization_id: UUID | None, limit: int = 100, offset: int = 0
+    ) -> list[Project]:
+        """Проекты организации — область `ORG_HEAD` (G-B07).
+
+        `None` — организации нет: пустой список (fail-closed). Стадия
+        читается терпимо — как у `get_all` (S-1).
+        """
+        ...
+
+    @abstractmethod
+    async def get_organization_id(self, project_id: UUID) -> UUID | None:
+        """`projects.organization_id` без декодирования стадии (G-B07).
+
+        Нужен гейту доступа для строки с нечитаемой стадией: решение о доступе
+        принимается по организации и членству **до** декодирования стадии
+        (`access.raise_unreadable_stage`). `None` — строки нет или организация
+        не задана; оба случая для не-администратора означают отказ (404).
         """
         ...
 
@@ -1044,9 +1071,15 @@ class AgentLogRepository(ABC):
         self,
         *,
         project_id: UUID | None = None,
+        organization_id: UUID | None = None,
         limit: int = 50,
     ) -> list[AgentLogEntry]:
-        """Последние записи журнала, сортировка по created_at DESC."""
+        """Последние записи журнала, сортировка по created_at DESC.
+
+        G-B07: `organization_id` сужает «глобальный» журнал (без `project_id`)
+        до проектов этой организации; `None` — без сужения (только `ADMIN`
+        либо вызов по уже проверенному `project_id`).
+        """
 
 
 class LLMSettingsRepository(ABC):

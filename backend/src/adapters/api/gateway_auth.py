@@ -58,6 +58,10 @@ from backend.src.domain.ports.repositories import (
     UserRepository,
 )
 from backend.src.domain.services.permission_service import PermissionService
+from backend.src.domain.services.project_access import (
+    can_access_project,
+    same_organization,
+)
 from backend.src.domain.value_objects.enums import ProjectMemberRole
 from backend.src.domain.value_objects.mcp_security import McpSubjectStatus
 from backend.src.domain.value_objects.permissions import Operation
@@ -230,7 +234,10 @@ class GatewayAccessGuard:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=PROJECT_NOT_FOUND_DETAIL,
             )
-        if project.organization_id != self.subject.organization_id:
+        # G-B07: организация субъекта и проекта обязана быть задана и
+        # совпадать. `NULL` с любой стороны — отказ (раньше NULL == NULL
+        # проходило как равенство — fail-open).
+        if not same_organization(project, self.subject.organization_id):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="organization mismatch",
@@ -245,10 +252,20 @@ class GatewayAccessGuard:
         membership = await self._member_repo.get_by_project_and_user(
             project.id, owner.id
         )
+        # G-B03 сохранён: сервисный субъект действует только за владельца,
+        # который фактически состоит в проекте.
         if membership is None:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="project membership required",
+            )
+        # G-B07: владелец проходит ту же политику организации, что и человек
+        # в API (`can_access_project`): чужая организация / NULL → 403,
+        # `ADMIN` — существующее глобальное исключение владельца.
+        if not can_access_project(project, owner, membership):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="organization mismatch",
             )
         if not _PERMISSIONS.can(owner.role, operation):
             raise HTTPException(

@@ -153,7 +153,7 @@ async def _ensure_stage_access(
         project = await project_repo.get_by_id(stage.project_id)
     except UnknownStageError as err:
         await raise_unreadable_stage(
-            stage.project_id, user, member_repo, err
+            stage.project_id, user, member_repo, err, project_repo
         )
         raise  # pragma: no cover - хелпер всегда бросает исключение
     if project is None:
@@ -186,7 +186,9 @@ async def _project_by_code_for_access(
             raise _ambiguous_code(project_code) from dup
         if project_id is None:
             raise _not_found(NOT_FOUND_DETAIL) from err
-        await raise_unreadable_stage(project_id, user, member_repo, err)
+        await raise_unreadable_stage(
+            project_id, user, member_repo, err, project_repo
+        )
         raise  # pragma: no cover - хелпер всегда бросает исключение
     if project is None:
         raise _not_found(NOT_FOUND_DETAIL)
@@ -557,7 +559,11 @@ async def _run_pull(
     )
     await _ensure_project_access(project, user, member_repo)
     stage = await stage_for_access(
-        stage_repo, payload.release_stage_id, user, member_repo
+        stage_repo,
+        payload.release_stage_id,
+        user,
+        member_repo,
+        project_repo,
     )
     if stage is None:
         raise _not_found(NOT_FOUND_DETAIL)

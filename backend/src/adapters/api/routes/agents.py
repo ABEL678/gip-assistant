@@ -109,12 +109,33 @@ async def list_rfi_overdue(
 )
 async def list_agent_log(
     service: RfiAgentServiceDep,
+    current_user: CurrentUserDep,
     project_id: Annotated[
         UUID | None, Query(description="Проект (по умолчанию — все)")
     ] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[AgentLogRead]:
-    entries = await service.list_log(project_id=project_id, limit=limit)
+    """Журнал агента: с `project_id` — проект (гвард уже проверил доступ),
+    без него — «глобальный» в пределах своей организации (G-B07).
+
+    `ADMIN` — глобальная роль владельца: видит журнал всех проектов.
+    Не-администратору (роль допущена матрицей `READ_GLOBAL_JOURNALS`) журнал
+    сужается до проектов его организации; `organization_id = NULL` → 403
+    (fail-closed, а не «все компании»).
+    """
+    organization_id: UUID | None = None
+    if project_id is None and not current_user.is_administrator():
+        if current_user.organization_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Организация пользователя не задана",
+            )
+        organization_id = current_user.organization_id
+    entries = await service.list_log(
+        project_id=project_id,
+        organization_id=organization_id,
+        limit=limit,
+    )
     return [
         AgentLogRead.model_validate(entry, from_attributes=True)
         for entry in entries

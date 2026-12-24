@@ -24,6 +24,7 @@ from backend.src.domain.entities.project import ProjectCodeAlreadyExistsError
 from backend.src.domain.services.project_section_seed_service import (
     ensure_project_sections,
 )
+from backend.src.domain.value_objects.enums import UserRole
 from backend.src.domain.value_objects.section_presets import preset_for
 
 router = APIRouter(
@@ -75,6 +76,11 @@ async def create_project(
             contract_number=payload.contract_number,
             data_security_level=payload.data_security_level,
             owner_user_id=current_user.id,
+            # G-B07: организация проекта — из актора, а не из тела запроса
+            # (IDOR через organization_id закрыт). `NULL` у актора → `NULL`
+            # у проекта: для остальных ролей такой проект закрыт (fail-closed),
+            # создать его с чужой/выдуманной организацией нельзя.
+            organization_id=current_user.organization_id,
         )
     except ProjectCodeAlreadyExistsError as err:
         raise HTTPException(
@@ -100,16 +106,30 @@ async def list_projects(
     limit: int = 100,
     offset: int = 0,
 ) -> list[ProjectRead]:
-    """Проекты, где актор участник; администратор видит все.
+    """Проекты актора: администратор — все, ORG_HEAD — своей организации.
 
     Выборка — по **членству** (`repo.get_by_member`), а не по
     `projects.owner_user_id` (R2.3, решение D2): участник `group_lead`/
     `observer` своего проекта обязан видеть его в списке, а владелец видит
     проект потому, что двойная запись (П-1) дала ему членство `gip`. Проект
     без членства не видит никто, кроме администратора (fail-closed, П-3).
+    G-B07: поверх членства — организация. `get_by_member` отдаёт только
+    проекты организации пользователя (NULL-организация → пустой список);
+    `ORG_HEAD` видит все проекты своей организации (`get_by_organization`,
+    NULL → пустой список). `ADMIN` — глобальная роль владельца (без границы
+    организации, см. `project_access`), поэтому получает `get_all`.
     """
     if current_user.is_administrator():
         projects = await repo.get_all(limit=limit, offset=offset)
+    elif current_user.role == UserRole.ORG_HEAD:
+        # NULL-организация → пустой список, а не «все компании» (G-B07).
+        projects = (
+            await repo.get_by_organization(
+                current_user.organization_id, limit=limit, offset=offset
+            )
+            if current_user.organization_id is not None
+            else []
+        )
     else:
         projects = await repo.get_by_member(
             current_user.id, limit=limit, offset=offset

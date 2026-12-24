@@ -479,12 +479,20 @@ class RfiAgentService:
         self,
         *,
         project_id: UUID | None = None,
+        organization_id: UUID | None = None,
         limit: int = 50,
     ) -> list[AgentLogEntry]:
-        """Последние записи журнала агента."""
-        return await self._log_repo.list_recent(
-            project_id=project_id, limit=limit
-        )
+        """Последние записи журнала агента.
+
+        G-B07: для «глобального» журнала (без `project_id`) не-администратор
+        передаёт `organization_id` — выборка сужается до проектов его
+        организации. Ключ передаётся только когда задан: существующие
+        in-memory фейки репозитория без этого параметра не ломаются.
+        """
+        kwargs: dict = {"project_id": project_id, "limit": limit}
+        if organization_id is not None:
+            kwargs["organization_id"] = organization_id
+        return await self._log_repo.list_recent(**kwargs)
 
     async def _write_log(
         self,

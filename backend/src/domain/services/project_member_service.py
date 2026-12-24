@@ -79,6 +79,7 @@ from backend.src.domain.ports.repositories import (
     ProjectSectionRepository,
     UserRepository,
 )
+from backend.src.domain.services.project_access import same_organization
 from backend.src.domain.value_objects.enums import ProjectMemberRole, UserRole
 
 #: Предупреждение: руководитель группы не закреплён ни за одним разделом.
@@ -441,16 +442,15 @@ class ProjectMemberService:
         """`ORG_HEAD` в проекте **своей** организации (решение D1, план §2.6).
 
         Организации реализованы схемой (`projects.organization_id`,
-        `users.organization_id`), поэтому область сравнима и проверяется
-        здесь. Оговорка для HTTP: `enforce_ownership` пока не даёт `ORG_HEAD`
-        доступа к проекту без членства, поэтому через API правило начнёт
-        действовать вместе с областью организации в изоляции; на прямом
-        вызове сервиса оно уже действует.
+        `users.organization_id`). Сравнение — то же, что у политики доступа
+        (`project_access.same_organization`, G-B07: NULL с любой стороны —
+        не совпадение). С G-B07 `enforce_ownership` пускает `ORG_HEAD` в
+        проекты своей организации и без членства, поэтому правило действует
+        и через API, и на прямом вызове сервиса.
         """
         return (
             actor.role == UserRole.ORG_HEAD
-            and project.organization_id is not None
-            and project.organization_id == actor.organization_id
+            and same_organization(project, actor.organization_id)
         )
 
     async def _ensure_can_read(self, project: Project, actor: User) -> None:

@@ -182,7 +182,7 @@ async def _project(
     except UnknownStageError as err:
         # Доступа ещё не проверили — но он проверяется здесь же, по членству,
         # без декодирования стадии (`raise_unreadable_stage`).
-        await raise_unreadable_stage(project_id, user, member_repo, err)
+        await raise_unreadable_stage(project_id, user, member_repo, err, repo)
         raise err  # pragma: no cover - хелпер всегда бросает исключение
     if project is None:
         raise _not_found()
@@ -234,7 +234,7 @@ async def _project_by_code(
             raise _ambiguous_code(code) from dup
         if project_id is None:
             raise _not_found() from err
-        await raise_unreadable_stage(project_id, user, member_repo, err)
+        await raise_unreadable_stage(project_id, user, member_repo, err, repo)
         raise err  # pragma: no cover - хелпер всегда бросает исключение
     if project is None:
         raise _not_found()
@@ -251,6 +251,7 @@ async def raise_unreadable_stage(
     user: User,
     member_repo,
     err: UnknownStageError,
+    project_repo,
 ) -> None:
     """Дефект стадии строки проекта наружу — только тому, кому проект доступен.
 
@@ -259,9 +260,14 @@ async def raise_unreadable_stage(
     становиться источником данных о чужом объекте. Порядок такой:
 
     1. администратор — да, видит дефект (`409`) по любому проекту;
-    2. есть членство в проекте — да, видит дефект (`409`);
-    3. членства нет — тот же `404` с телом `NOT_FOUND_DETAIL`, что и у
-       здорового чужого/отсутствующего проекта.
+    2. G-B07: у не-администратора обязана быть задана организация, совпадающая
+       с организацией проекта (читается `project_repo.get_organization_id`
+       без декодирования стадии); `NULL` или другая организация — тот же `404`;
+    3. `ORG_HEAD` своей организации — да, видит дефект (`409`) по любому
+       проекту своей организации;
+    4. иначе нужно членство в проекте — да, видит дефект (`409`); нет —
+       тот же `404` с телом `NOT_FOUND_DETAIL`, что и у здорового
+       чужого/отсутствующего проекта.
 
     Членство читается по `project_id`, то есть **до** декодирования стадии —
     поэтому проверка выполнима и тогда, когда строку проекта прочитать как
@@ -274,10 +280,19 @@ async def raise_unreadable_stage(
         HTTPException: доступа нет — унифицированный `404`.
     """
     if not user.is_administrator():
-        membership = await member_repo.get_by_project_and_user(
-            project_id, user.id
+        project_org = await project_repo.get_organization_id(project_id)
+        org_ok = (
+            user.organization_id is not None
+            and project_org is not None
+            and project_org == user.organization_id
         )
-        if membership is None:
+        allowed = org_ok and user.role == UserRole.ORG_HEAD
+        if org_ok and not allowed:
+            membership = await member_repo.get_by_project_and_user(
+                project_id, user.id
+            )
+            allowed = membership is not None
+        if not allowed:
             logger.warning(
                 "дефект стадии в недоступном проекте %s: %r — ответ 404",
                 project_id,
@@ -287,7 +302,9 @@ async def raise_unreadable_stage(
     raise err
 
 
-async def stage_for_access(stage_repo, stage_id: UUID, user: User, member_repo):
+async def stage_for_access(
+    stage_repo, stage_id: UUID, user: User, member_repo, project_repo
+):
     """Прочитать этап для решения о доступе; дефект стадии — после гейта.
 
     Как и у проекта, дефект строки этапа не должен отвечать раньше проверки
@@ -301,7 +318,9 @@ async def stage_for_access(stage_repo, stage_id: UUID, user: User, member_repo):
         project_id = await stage_repo.project_id_of(stage_id)
         if project_id is None:
             raise _not_found() from err
-        await raise_unreadable_stage(project_id, user, member_repo, err)
+        await raise_unreadable_stage(
+            project_id, user, member_repo, err, project_repo
+        )
 
 
 
@@ -543,7 +562,11 @@ async def enforce_ownership(
 
     if "stage_id" in params:
         stage = await stage_for_access(
-            stage_repo, UUID(str(params["stage_id"])), user, member_repo
+            stage_repo,
+            UUID(str(params["stage_id"])),
+            user,
+            member_repo,
+            project_repo,
         )
         if stage is None:
             raise _not_found()
@@ -575,6 +598,7 @@ async def enforce_ownership(
             _query_uuid(release_stage_id, "release_stage_id"),
             user,
             member_repo,
+            project_repo,
         )
         if stage is None:
             raise _not_found()

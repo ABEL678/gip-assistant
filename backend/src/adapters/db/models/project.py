@@ -57,7 +57,9 @@ class Project(Base, TimestampMixin):
         nullable=True,
     )
     # Организация-заказчик работ по проекту (пакет R1.2, решение D1).
-    # Пока не читается проверками прав: область ORG_HEAD — следующий шаг.
+    # G-B07: участвует в проверках прав — организация проекта обязана быть
+    # задана и совпадать с организацией пользователя/сервисного субъекта;
+    # NULL — fail-closed (доступ только у ADMIN, см. project_access).
     organization_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("organizations.id", ondelete="RESTRICT"),

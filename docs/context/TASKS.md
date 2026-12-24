@@ -4491,3 +4491,16 @@ Worklog: `C:\Users\abelo\Stream Harness\frontend-step8-worklog.md`.
 - Проверки: ruff по изменённым Python-файлам — чисто (включая исправленный предсуществующий F821 `GoalPremiseModel` через `TYPE_CHECKING`); compileall — 0; целевые pytest (unit + PostgreSQL на `test_mpi_wave0_integrated`, БД удалена) — зелёные; frontend `tsc -b`, `npm run test` (15/15), `npm run lint` (0 ошибок, 12 предсуществующих предупреждений), `npm run build` — зелёные; `alembic upgrade/downgrade/upgrade`, `alembic check` — чисто.
 - Auth-покрытие: `test_auth_coverage.py` — счётчик 20 роутеров 118 → 121 (G-B06: `goals|decisions|rfis/proposals/reject`), функция переименована в `test_collected_121_operations`; новые маршруты волны 0 (agent_proposals, decision_journal, transitions, ручной escalate) сведены в явный реестр `WAVE0_ROUTES` с классами `member_read`/`member_write`/`gip_admin` и проверкой guard'ов.
 - Отчёт: `_analysis/mpi_wave0_gip_integration.md`. Push/merge в `main` не выполнялись.
+
+---
+
+### MPI P2: G-B07 — изоляция Organization/Company поверх членства — 23.12.2026 (ветка `feat/mpi-gip-p2-org-isolation`, от `fix/mpi-wave0-gip-integrated` @d64054c)
+
+Основание: план MPI P2 G-B07 (FR-8, P1-02 backend), аудит backend P1-02.
+
+- **Политика:** `domain/services/project_access.py` — `same_organization` + `can_access_project`: не-администратору нужна заданная и совпадающая организация пользователя и проекта (`NULL` → отказ, fail-closed), затем членство; `ORG_HEAD` — все проекты своей организации и без членства; `ADMIN` — прежняя глобальная роль владельца (осознанное исключение, задокументировано).
+- **Маршруты:** та же политика в `enforce_ownership`/`_project`/`_project_by_code`/`raise_unreadable_stage` (организация проекта читается без декодирования стадии — `ProjectRepository.get_organization_id`), в `_ensure_project_access`/`_ensure_stage_access` спайна; список проектов — `get_by_member` фильтрует организацию в SQL, `ORG_HEAD` → новый `get_by_organization`, `ADMIN` → `get_all`; `POST /api/projects` берёт `organization_id` только из актора; `ProjectRead.organization_id` — аддитивно.
+- **Сервисный субъект MCP:** `GatewayAccessGuard.authorize` — организация субъекта, проекта и владельца обязана быть задана и совпадать (`NULL` больше не равен `NULL`); проверки G-B03 (профиль/scope/членство/роль) сохранены.
+- **Миграция:** `e0b7c1d2a3f4` (down `d9e0f1a2b3c4`, один head) — data-backfill `projects.organization_id` из организации владельца (`owner_user_id`) только при `NULL`; без выдуманных организаций; downgrade — no-op по данным/схеме. Проверена upgrade/downgrade на отдельной `test_*` БД.
+- **Тесты:** новый `backend/tests/test_organization_isolation.py` (политика, HTTP cross-org/NULL/ORG_HEAD/ADMIN, список, SQL на тестовой БД, gateway NULL/чужая org/положительный); существующие фикстуры живого гварда приведены к общей организации (без ослабления проверок). LLM-настройки (`/api/admin/llm/*`) — глобальный ADMIN-only контур, организации не имеют.
+- Отчёт: `_analysis/mpi_gip_GB07_report.md`. Push/merge не выполнялись.

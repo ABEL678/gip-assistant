@@ -50,6 +50,8 @@ class User(Base):
     email: Mapped[str | None] = mapped_column(String(200), nullable=True)
     # Организация сотрудника (пакет R1.2, решение D1). RESTRICT: организацию с
     # живыми пользователями удалить нельзя — они остались бы без области прав.
+    # G-B07: область действия прав — NULL означает отказ не-администратору
+    # (fail-closed), а не «все компании» (см. domain/services/project_access).
     organization_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("organizations.id", ondelete="RESTRICT"),

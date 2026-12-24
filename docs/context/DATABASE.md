@@ -4,7 +4,8 @@
 > **Автогенерация:** в MVP-2 файл обновляется автоматически через
 > `sqlacodegen` + GitHub Actions. Пока — вручную.
 
-**Версия:** 2.12
+**Версия:** 2.13
+**Изменения 2.13 (23.12.2026, MPI P2 — G-B07, ветка `feat/mpi-gip-p2-org-isolation`):** схема не менялась; `organization_id` (`users`, `projects`) теперь участвует в проверках прав (обязателен и должен совпадать, `NULL` → fail-closed; `ADMIN` — глобальное исключение). Ревизия `e0b7c1d2a3f4` (down `d9e0f1a2b3c4`) — data-backfill: `projects.organization_id` ← `users.organization_id` владельца (`projects.owner_user_id`) только там, где `NULL`; downgrade данные не обнуляет (схема не менялась).
 **Изменения 2.12 (21.12.2026, MPI wave 0 — G-B03/G-B04, ветка `fix/mpi-wave0-gip-mcp`):** новые таблицы MCP-безопасности: `mcp_service_subjects`, `mcp_agent_tokens`, `gateway_service_tokens`, `tool_call_logs` (PG-типы `mcp_subject_status`, `tool_call_decision`, `tool_call_status`), ревизия `c8d1e2f3a4b5`. Миграция проверена только offline-SQL; на БД не накатывалась.
 **Изменения 2.11 (21.12.2026, MPI wave 0, ветка `fix/mpi-wave0-gip`):** уточнено разделение токенов и стоимости в §2.47: без `usage` отсутствующие токены NULL; при отсутствии тарифа/цены токены остаются записанными, `cost_est=NULL`, `cost_status='unknown'`. Схема БД не менялась.
 **Изменения 2.10 (21.12.2026, MPI wave 0 — G-B01/G-B02, ветка `fix/mpi-wave0-gip`):**
@@ -146,7 +147,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | client | VARCHAR(300) | nullable | Заказчик |
 | contract_number | VARCHAR(100) | nullable | № договора |
 | owner_user_id | UUID | nullable, **deprecated**, FK → users.id ON DELETE RESTRICT | Владелец проекта; вытесняется членством `project_members(role_in_project='gip')` (решение D2), но пока продолжает писаться (П-1) |
-| organization_id | UUID | nullable, FK → organizations.id ON DELETE RESTRICT | Организация-заказчик работ (R1.2, D1); проверками прав пока не читается |
+| organization_id | UUID | nullable, FK → organizations.id ON DELETE RESTRICT | Организация-заказчик работ (R1.2, D1). **G-B07:** участвует в проверках прав — обязана быть задана и совпадать с организацией пользователя/сервисного субъекта; `NULL` → доступ только у `ADMIN` (fail-closed). Backfill из организации владельца — ревизия `e0b7c1d2a3f4` |
 | data_security_level | data_security_level | **nullable, без default** (G-B01, `8f2a4c6d1b90`) | enum green/yellow/red (светофор для LLM). `NULL` — уровень не задан → отказ `unknown_classification` (fail-closed). При накате G-B01 прежние `green` (в т.ч. явно выставленные) обнулены как недоверенный default; `yellow`/`red` сохранены. `downgrade` заполняет все NULL обратно `green` — **данные необратимы**, до наката нужен бэкап `projects(id, data_security_level)` и план переклассификации |
 | object_type | object_type | nullable | enum residential/public/industrial/linear — **тип объекта**, зеркало значения СОД (контракт спайна ред. 2.1, §3.1/§3.3, шаг Г4): вторая половина ключа пресета разделов `(стадия, тип объекта)`. Пишет только pull К0-a; `NULL` — СОД тип ещё не сообщал |
 | object_type_source | object_type_source | nullable | enum `sod`/`gip` — **кем задано** значение `object_type` (контракт ред. 2.5, §3.1, шаг Г5, миграция `8d4b2f7c1a90`): `sod` — человеком в СОД (норма), `gip` — разовым заданием ГИП (§3.7). Пишет только pull К0-a; `NULL` — признак ещё не приходил. Права менять тип повторно не даёт; ручная правка в СОД снимает признак (`sod`) следующим pull'ом |
@@ -278,7 +279,7 @@ R1.2 (M2): +8 — `organizations_pkey`, `project_members_pkey`,
 | id | UUID | PK, default=uuid4 | ID |
 | name | VARCHAR(300) | NOT NULL | Имя |
 | email | VARCHAR(200) | nullable, частичный UNIQUE | Email (уникален среди не-NULL) |
-| organization_id | UUID | nullable, FK → organizations.id ON DELETE RESTRICT | Организация сотрудника (R1.2, D1) — область действия `ORG_HEAD` следующих шагов |
+| organization_id | UUID | nullable, FK → organizations.id ON DELETE RESTRICT | Организация сотрудника (R1.2, D1). **G-B07:** область действия прав — `ORG_HEAD` видит проекты своей организации; для остальных не-администраторов `NULL` → отказ (fail-closed), не «все компании» |
 | password_hash | VARCHAR(255) | nullable | Argon2-хеш (NULL — вход по паролю недоступен) |
 | telegram_id | BIGINT | UNIQUE, nullable | Telegram ID |
 | role | VARCHAR(20) | NOT NULL, default='OBSERVER' | GIP / ORG_HEAD / GROUP_LEAD / ADMIN / OBSERVER |
@@ -1299,6 +1300,7 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `a7c1e9d4b2f8` | enum `verification_status` += `changed_silently` (агент-валидатор, DOMAIN.md §4.4.1, §2.45): пятый статус проверки — «изменено молча». `ALTER TYPE ... ADD VALUE IF NOT EXISTS` в autocommit-блоке, идемпотентно. Откат переводит данные в `requires_check` (значение enum PostgreSQL удалить не умеет, тип остаётся пятизначным) | 2026-12-16 |
 | `8f2a4c6d1b90` | G-B01 (MPI wave 0): тип `llm_provider_placement` (`local`/`external`, идемпотентный DO-блок) + nullable `llm_settings.placement`; `projects.data_security_level` — снять `NOT NULL`/`server_default 'green'`, `UPDATE ... SET NULL WHERE = 'green'`. Откат: NULL → `green`, вернуть `NOT NULL`/default, удалить `placement` и тип. **Данные `green` необратимы** (бэкап/переклассификация до наката). На dev-базе не применялась | 2026-12-18 |
 | `b7c1d2e3f4a5` | G-B02 (MPI wave 0): новая append-only таблица `llm_call_logs` + PG-типы `llm_call_status` (`success`/`error`/`denied`/`stopped`), `llm_call_cost_status` (`known`/`unknown`); 3 индекса + CHECK `latency_ms >= 0`. Откат: drop index ×3 → drop table → drop types. На dev-базе не применялась | 2026-12-18 |
+| `e0b7c1d2a3f4` | G-B07 (MPI P2, down `d9e0f1a2b3c4`, один head): схема не меняется. Data-backfill `projects.organization_id` = `users.organization_id` владельца для строк, где `organization_id IS NULL` и у владельца организация задана; остальные остаются `NULL` (fail-closed). Downgrade — no-op по данным и схеме (значение — легитимные данные, старый код его в правах не читает). Проверено upgrade/downgrade на отдельной `test_*` БД | 2026-12-23 |
 
 **Голова:** `a7c1e9d4b2f8` (агент-валидатор, 16.12.2026: `verification_status`
 += `changed_silently`). До неё — `e2f3a4b5c6d7` (`k4_data_state_in_stage_progress`),

@@ -11,6 +11,7 @@ from backend.src.adapters.db.models.project import Project as ProjectModel
 from backend.src.adapters.db.models.project_member import (
     ProjectMember as ProjectMemberModel,
 )
+from backend.src.adapters.db.models.user import User as UserModel
 from backend.src.domain.entities.project import (
     DuplicateProjectCodeError,
     Project,
@@ -83,6 +84,19 @@ class SqlAlchemyProjectRepository(ProjectRepository):
             raise DuplicateProjectCodeError(code)
         return ids[0] if ids else None
 
+    async def get_organization_id(self, project_id: UUID) -> UUID | None:
+        """Организация проекта без декодирования стадии (G-B07).
+
+        Гейт доступа решает вопрос по организации и членству ещё до того, как
+        строка проекта станет доменным объектом (`raise_unreadable_stage`).
+        `None` — строки нет либо `organization_id` не задан.
+        """
+        stmt = select(ProjectModel.organization_id).where(
+            ProjectModel.id == project_id
+        )
+        result = await self._session.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def get_all(self, limit: int = 100, offset: int = 0) -> list[Project]:
         """Все проекты; стадия читается терпимо (S-1, аудит Г12).
 
@@ -105,10 +119,13 @@ class SqlAlchemyProjectRepository(ProjectRepository):
     async def get_by_member(
         self, user_id: UUID, limit: int = 100, offset: int = 0
     ) -> list[Project]:
-        """Проекты пользователя по членству (R2.3), а не по владельцу.
+        """Проекты пользователя по членству и организации (R2.3, G-B07).
 
         `UNIQUE(project_id, user_id)` в `project_members` не даёт дублей,
         поэтому `DISTINCT` не нужен: одна строка членства — один проект.
+        Организация берётся из строки пользователя (`users.organization_id`)
+        и обязана совпадать с организацией проекта; `NULL` у любой стороны —
+        строка не возвращается (fail-closed, а не «все компании»).
         Стадия читается терпимо — как в `get_all` (S-1).
         """
         stmt = (
@@ -117,7 +134,38 @@ class SqlAlchemyProjectRepository(ProjectRepository):
                 ProjectMemberModel,
                 ProjectMemberModel.project_id == ProjectModel.id,
             )
-            .where(ProjectMemberModel.user_id == user_id)
+            .join(
+                UserModel,
+                UserModel.id == ProjectMemberModel.user_id,
+            )
+            .where(
+                ProjectMemberModel.user_id == user_id,
+                UserModel.organization_id.is_not(None),
+                ProjectModel.organization_id == UserModel.organization_id,
+            )
+            .order_by(ProjectModel.created_at)
+            .limit(limit)
+            .offset(offset)
+        )
+        result = await self._session.execute(stmt)
+        return [
+            self._to_domain(m, tolerant_stage=True)
+            for m in result.scalars().all()
+        ]
+
+    async def get_by_organization(
+        self, organization_id: UUID | None, limit: int = 100, offset: int = 0
+    ) -> list[Project]:
+        """Проекты организации — область `ORG_HEAD` (G-B07).
+
+        `organization_id = NULL` не означает «все проекты»: пустой список
+        (fail-closed). Стадия читается терпимо — как в `get_all` (S-1).
+        """
+        if organization_id is None:
+            return []
+        stmt = (
+            select(ProjectModel)
+            .where(ProjectModel.organization_id == organization_id)
             .order_by(ProjectModel.created_at)
             .limit(limit)
             .offset(offset)

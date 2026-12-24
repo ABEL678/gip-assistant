@@ -35,6 +35,7 @@ import { DecisionLinkPage } from "@/pages/DecisionLinkPage"
 import { RfiPage } from "@/pages/RfiPage"
 import { AdminLLMPage } from "@/pages/AdminLLMPage"
 import { ReleaseStagePage } from "@/pages/ReleaseStagePage"
+import { DeadlineDashboardPage } from "@/pages/DeadlineDashboardPage"
 import { NotFoundPage } from "@/pages/NotFoundPage"
 import { ToastHost } from "@/components/ToastHost"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -98,6 +99,7 @@ function App() {
                 <Route path="projects/:id/goals" element={<GoalsPage />} />
                 <Route path="projects/:id/decisions" element={<DecisionsPage />} />
                 <Route path="projects/:id/stages/:stageId" element={<ReleaseStagePage />} />
+                <Route path="projects/:id/deadlines" element={<DeadlineDashboardPage />} />
                 <Route path="projects/:id/rfis" element={<RfiPage />} />
                 <Route path="projects/:id/norms" element={<NormsPage />} />
                 <Route path="projects/:id/decision-links" element={<DecisionLinkPage />} />

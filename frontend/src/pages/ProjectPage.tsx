@@ -350,6 +350,13 @@ export function ProjectPage() {
           </p>
         </div>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {/* G-F09: вход в дашборд «Что горит» — просрочки и сроки этапов. */}
+          <Button asChild variant="outline" size="sm">
+            <Link to={`/projects/${id}/deadlines`}>
+              <TriangleAlert aria-hidden="true" />
+              Что горит
+            </Link>
+          </Button>
           {/* G-F03: светофор данных проекта — текст + иконка + цвет.
               `null` с API — «не задан», не зелёный. */}
           <DataSecurityLevelBadge level={project.data_security_level ?? null} />

@@ -22,6 +22,7 @@ import {
 import type {
   ImplementationPlan,
   ImplementationPlanItem,
+  ImplementationPlanItemCreate,
   ImplementationPlanItemUpdate,
   ImplementationPlanUpdate,
   ManagementDecision,
@@ -360,6 +361,11 @@ export function planItemInputFrom(
   }
 }
 
+/** Поля формы создания строки плана: `PlanItemInput` + элемент состава. */
+export interface PlanItemCreateInput extends PlanItemInput {
+  backlog_item_id: string
+}
+
 function isValidIsoDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
   const [year, month, day] = value.split("-").map(Number)
@@ -378,24 +384,26 @@ function sameStringList(left: string[], right: string[]): boolean {
   )
 }
 
+interface ParsedPlanItemFields {
+  start: string
+  end: string
+  hours: number
+  dod: string[]
+  priority: number | null
+  orderIndex: number
+  reason: string | null
+}
+
 /**
- * `PATCH .../implementation-plans/{plan_id}/items/{item_id}`.
- * В тело попадают только изменённые поля DTO `ImplementationPlanItemUpdate`;
- * `priority: null` передаётся явно, если приоритет снят. `backlog_item_id`
- * не редактируется и не отправляется. `payload: null` — изменений нет.
+ * Общая проверка полей строки плана для POST и PATCH (границы backend DTO
+ * `ImplementationPlanItemCreate` / `ImplementationPlanItemUpdate`):
+ * даты ISO ГГГГ-ММ-ДД и начало ≤ окончание, часы > 0 (запятая/точка),
+ * минимум один критерий DoD, приоритет 1–5 или пусто → `null`,
+ * порядок — целое ≥ 0, основание ≤ 2000.
  */
-export function buildPlanItemPatch(
-  original: Pick<
-    ImplementationPlanItem,
-    | "plan_start_date"
-    | "plan_end_date"
-    | "man_hours"
-    | "dod_criteria"
-    | "priority"
-    | "order_index"
-  >,
+function parsePlanItemFields(
   input: PlanItemInput,
-): PayloadResult<ImplementationPlanItemUpdate | null> {
+): PayloadResult<ParsedPlanItemFields> {
   const start = input.plan_start_date.trim()
   const end = input.plan_end_date.trim()
   if (!isValidIsoDate(start) || !isValidIsoDate(end)) {
@@ -444,6 +452,66 @@ export function buildPlanItemPatch(
   if (reason && reason.length > PLAN_REASON_MAX) {
     return fail(`Основание — не более ${PLAN_REASON_MAX} символов.`)
   }
+  return {
+    ok: true,
+    payload: { start, end, hours, dod, priority, orderIndex, reason },
+  }
+}
+
+/**
+ * `POST .../implementation-plans/{plan_id}/items` — новая строка плана
+ * (`ImplementationPlanItemCreate`). `priority` — 1–5 или `null` (не задан),
+ * `order_index` — целое ≥ 0; `backlog_item_id` обязателен. Статусы, id плана
+ * и прочие поля DTO не выдумываются.
+ */
+export function buildPlanItemCreate(
+  input: PlanItemCreateInput,
+): PayloadResult<ImplementationPlanItemCreate> {
+  const backlogItemId = (input.backlog_item_id ?? "").trim()
+  if (!backlogItemId) {
+    return fail("Выберите элемент состава работ.")
+  }
+  const parsed = parsePlanItemFields(input)
+  if (!parsed.ok) return parsed
+  const { start, end, hours, dod, priority, orderIndex, reason } =
+    parsed.payload
+  return {
+    ok: true,
+    payload: {
+      backlog_item_id: backlogItemId,
+      plan_start_date: start,
+      plan_end_date: end,
+      man_hours: hours,
+      dod_criteria: dod,
+      priority,
+      order_index: orderIndex,
+      ...(reason ? { reason } : {}),
+    },
+  }
+}
+
+/**
+ * `PATCH .../implementation-plans/{plan_id}/items/{item_id}`.
+ * В тело попадают только изменённые поля DTO `ImplementationPlanItemUpdate`;
+ * `priority: null` передаётся явно, если приоритет снят. `backlog_item_id`
+ * не редактируется и не отправляется. `payload: null` — изменений нет.
+ */
+export function buildPlanItemPatch(
+  original: Pick<
+    ImplementationPlanItem,
+    | "plan_start_date"
+    | "plan_end_date"
+    | "man_hours"
+    | "dod_criteria"
+    | "priority"
+    | "order_index"
+  >,
+  input: PlanItemInput,
+): PayloadResult<ImplementationPlanItemUpdate | null> {
+  const parsed = parsePlanItemFields(input)
+  if (!parsed.ok) return parsed
+  const { start, end, hours, dod, priority, orderIndex, reason } =
+    parsed.payload
 
   const payload: ImplementationPlanItemUpdate = {}
   if (start !== original.plan_start_date) payload.plan_start_date = start

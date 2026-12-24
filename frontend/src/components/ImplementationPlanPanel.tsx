@@ -21,6 +21,7 @@ import {
   type ManagementDecisionStatus,
 } from "@/api/releaseStageApi"
 import { toApiError } from "@/lib/apiError"
+import { buildPlanItemCreate } from "@/lib/gipDecisionForms"
 import {
   canEditImplementationPlan,
   canManageDecisionTransitions,
@@ -33,6 +34,9 @@ interface BacklogOption {
   id: string
   formulation: string
 }
+
+const FIELD_CLASS =
+  "h-ctl-sm rounded-md border border-input bg-background px-2 text-foreground focus-visible:outline-none focus-visible:shadow-ring disabled:opacity-50"
 
 interface ImplementationPlanPanelProps {
   projectId: string
@@ -50,9 +54,11 @@ interface AddPlanItemFormProps {
 }
 
 /**
- * Форма строки плана: элемент состава этапа, плановый период, часы, DoD.
- * Валидация повторяет серверные правила, чтобы не отправлять заведомо
- * неверный запрос; окончательно проверяет сервер (400/409 → понятный текст).
+ * Форма строки плана: элемент состава этапа, плановый период, часы, DoD,
+ * приоритет (1–5 | не задан → `null`), порядок строки (целое ≥ 0; по умолчанию
+ * 0 — как дефолт backend DTO `ImplementationPlanItemCreate`).
+ * Проверку и сборку тела делает `buildPlanItemCreate` (те же границы, что у
+ * backend), окончательно проверяет сервер (400/409/422 → понятный текст).
  */
 function AddPlanItemForm({
   backlogItems,
@@ -66,46 +72,22 @@ function AddPlanItemForm({
     if (pending) return
     const form = event.currentTarget
     const fd = new FormData(form)
-    const backlogItemId = String(fd.get("backlog_item_id") ?? "")
-    const start = String(fd.get("plan_start_date") ?? "")
-    const end = String(fd.get("plan_end_date") ?? "")
-    const hoursRaw = String(fd.get("man_hours") ?? "")
-      .trim()
-      .replace(",", ".")
-    const hours = Number(hoursRaw)
-    const dod = String(fd.get("dod_criteria") ?? "")
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean)
-
-    if (!backlogItemId) {
-      setError("Выберите элемент состава работ.")
-      return
-    }
-    if (!start || !end) {
-      setError("Укажите плановые начало и окончание.")
-      return
-    }
-    if (start > end) {
-      setError("Дата начала позже даты окончания.")
-      return
-    }
-    if (!Number.isFinite(hours) || hours <= 0) {
-      setError("Человеко-часы должны быть числом больше 0.")
-      return
-    }
-    if (dod.length === 0) {
-      setError("Укажите хотя бы один критерий DoD — каждый с новой строки.")
+    const built = buildPlanItemCreate({
+      backlog_item_id: String(fd.get("backlog_item_id") ?? ""),
+      plan_start_date: String(fd.get("plan_start_date") ?? ""),
+      plan_end_date: String(fd.get("plan_end_date") ?? ""),
+      man_hours: String(fd.get("man_hours") ?? ""),
+      dod_criteria: String(fd.get("dod_criteria") ?? ""),
+      priority: String(fd.get("priority") ?? ""),
+      order_index: String(fd.get("order_index") ?? ""),
+      reason: "",
+    })
+    if (!built.ok) {
+      setError(built.error)
       return
     }
     setError(null)
-    const ok = await onAdd({
-      backlog_item_id: backlogItemId,
-      plan_start_date: start,
-      plan_end_date: end,
-      man_hours: hours,
-      dod_criteria: dod,
-    })
+    const ok = await onAdd(built.payload)
     if (ok) form.reset()
   }
 
@@ -172,6 +154,39 @@ function AddPlanItemForm({
             disabled={pending}
             className="h-ctl-sm rounded-md border border-input bg-background px-2 text-foreground focus-visible:outline-none focus-visible:shadow-ring disabled:opacity-50"
           />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span>Приоритет (необязательно)</span>
+          <select
+            name="priority"
+            defaultValue=""
+            disabled={pending}
+            className={FIELD_CLASS}
+          >
+            <option value="">— не задан —</option>
+            {[1, 2, 3, 4, 5].map((priority) => (
+              <option key={priority} value={String(priority)}>
+                {priority}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1">
+          <span>Порядок строки</span>
+          <input
+            name="order_index"
+            type="number"
+            inputMode="numeric"
+            min="0"
+            step="1"
+            defaultValue="0"
+            required
+            disabled={pending}
+            className={FIELD_CLASS}
+          />
+          <span className="text-muted-foreground">
+            Целое число ≥ 0; по умолчанию 0.
+          </span>
         </label>
       </div>
       <label className="flex flex-col gap-1">
@@ -486,6 +501,14 @@ export function ImplementationPlanPanel({
                               <p>
                                 Период: {item.plan_start_date} — {item.plan_end_date};
                                 часы: {String(item.man_hours)}
+                              </p>
+                              <p>
+                                Приоритет:{" "}
+                                {item.priority === null ||
+                                item.priority === undefined
+                                  ? "не задан"
+                                  : item.priority}
+                                ; порядок: {item.order_index}
                               </p>
                               <p className="break-words">
                                 DoD: {item.dod_criteria.join("; ")}

@@ -8,6 +8,7 @@ import {
 import {
   buildDecisionDraftCreate,
   buildDecisionDraftPatch,
+  buildPlanItemCreate,
   buildPlanItemPatch,
   buildPlanPatch,
   decisionDraftInputFrom,
@@ -672,6 +673,120 @@ test("строка плана: PATCH валидирует даты, часы, Do
     dod_criteria: "Один критерий",
   })
   assert.equal(boundary.ok, true)
+})
+
+// ---------------------------------------------------------------------------
+// Строка плана: POST items (priority 1–5 | null, order_index ≥ 0)
+// ---------------------------------------------------------------------------
+
+const NEW_PLAN_ITEM_BASE = {
+  backlog_item_id: "44444444-4444-4444-8444-444444444444",
+  plan_start_date: "2026-02-01",
+  plan_end_date: "2026-02-10",
+  man_hours: "8,5",
+  dod_criteria: "Акт подписан\n\n Раздел передан ",
+  priority: "",
+  order_index: "0",
+  reason: "",
+}
+
+test("строка плана: POST по умолчанию шлёт priority=null и order_index=0 (как дефолты DTO)", () => {
+  const built = buildPlanItemCreate(NEW_PLAN_ITEM_BASE)
+  assert.equal(built.ok, true)
+  if (!built.ok) return
+  assert.deepEqual(built.payload, {
+    backlog_item_id: NEW_PLAN_ITEM_BASE.backlog_item_id,
+    plan_start_date: "2026-02-01",
+    plan_end_date: "2026-02-10",
+    man_hours: 8.5,
+    dod_criteria: ["Акт подписан", "Раздел передан"],
+    priority: null,
+    order_index: 0,
+  })
+  for (const forbidden of [
+    "status",
+    "id",
+    "implementation_plan_id",
+    "created_at",
+    "updated_at",
+    "reason",
+  ]) {
+    assert.equal(forbidden in built.payload, false, forbidden)
+  }
+})
+
+test("строка плана: POST передаёт выбранные priority и order_index и основание", () => {
+  const built = buildPlanItemCreate({
+    ...NEW_PLAN_ITEM_BASE,
+    backlog_item_id: `  ${NEW_PLAN_ITEM_BASE.backlog_item_id}  `,
+    priority: " 3 ",
+    order_index: " 7 ",
+    reason: "  Плановая оценка  ",
+  })
+  assert.equal(built.ok, true)
+  if (!built.ok) return
+  assert.deepEqual(built.payload, {
+    backlog_item_id: NEW_PLAN_ITEM_BASE.backlog_item_id,
+    plan_start_date: "2026-02-01",
+    plan_end_date: "2026-02-10",
+    man_hours: 8.5,
+    dod_criteria: ["Акт подписан", "Раздел передан"],
+    priority: 3,
+    order_index: 7,
+    reason: "Плановая оценка",
+  })
+})
+
+test("строка плана: POST принимает границы priority 1/5 и order_index 0/большой", () => {
+  for (const [priority, order] of [
+    ["1", "0"],
+    ["5", "10"],
+    ["5", "9007199254740991"],
+  ] as const) {
+    const built = buildPlanItemCreate({
+      ...NEW_PLAN_ITEM_BASE,
+      priority,
+      order_index: order,
+    })
+    assert.equal(built.ok, true, `${priority}/${order}`)
+    if (built.ok) {
+      assert.equal(built.payload.priority, Number(priority))
+      assert.equal(built.payload.order_index, Number(order))
+    }
+  }
+})
+
+test("строка плана: POST отклоняет пустой состав, неверные priority/order_index, даты, часы, DoD, reason", () => {
+  const cases: Array<[string, Record<string, string>]> = [
+    ["элемент состава пуст", { backlog_item_id: "   " }],
+    ["приоритет 0", { priority: "0" }],
+    ["приоритет 6", { priority: "6" }],
+    ["приоритет отрицательный", { priority: "-1" }],
+    ["приоритет дробный", { priority: "2.5" }],
+    ["приоритет не число", { priority: "high" }],
+    ["порядок отрицательный", { order_index: "-1" }],
+    ["порядок дробный", { order_index: "1.5" }],
+    ["порядок пустой", { order_index: "" }],
+    ["порядок не число", { order_index: "abc" }],
+    ["порядок вне safe integer", { order_index: "9007199254740992" }],
+    ["несуществующая дата", { plan_start_date: "2026-02-30" }],
+    ["начало позже окончания", { plan_start_date: "2026-03-01" }],
+    ["часы 0", { man_hours: "0" }],
+    ["часы отрицательные", { man_hours: "-2" }],
+    ["часы не число", { man_hours: "abc" }],
+    ["DoD пуст", { dod_criteria: " \n \n " }],
+    ["reason длиннее 2000", { reason: "я".repeat(2001) }],
+  ]
+  for (const [name, patch] of cases) {
+    const built = buildPlanItemCreate({ ...NEW_PLAN_ITEM_BASE, ...patch })
+    assert.equal(built.ok, false, name)
+  }
+  const minusZero = buildPlanItemCreate({
+    ...NEW_PLAN_ITEM_BASE,
+    priority: "",
+    order_index: "-0",
+  })
+  assert.equal(minusZero.ok, false)
 })
 
 // ---------------------------------------------------------------------------

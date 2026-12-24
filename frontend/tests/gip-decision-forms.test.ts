@@ -8,11 +8,17 @@ import {
 import {
   buildDecisionDraftCreate,
   buildDecisionDraftPatch,
+  buildPlanItemCreate,
   buildPlanItemPatch,
   buildPlanPatch,
   decisionDraftInputFrom,
   EMPTY_DECISION_DRAFT_INPUT,
+  formatDecisionDraftFailure,
+  isUuid,
+  MANUAL_PROPOSAL_OPTION,
   planItemInputFrom,
+  proposalOptionLabel,
+  proposalSelectValue,
 } from "../src/lib/gipDecisionForms.ts"
 import { gipApiPaths } from "../src/lib/gipApiPaths.ts"
 
@@ -84,13 +90,14 @@ test("G-B08: план и строки правит только GIP/ADMIN при
 
 const STAGE_ID = "11111111-1111-1111-1111-111111111111"
 
-test("черновик: POST собирает ManagementDecisionCreateIn, чистит пробелы и не шлёт status/proposal_id", () => {
+test("черновик: POST собирает ManagementDecisionCreateIn, чистит пробелы и не шлёт status", () => {
   const built = buildDecisionDraftCreate(STAGE_ID, {
     formulation: "  Принять проектное решение по разделу  ",
     rationale: "  Обоснование из среза  ",
     basis: "rule",
     basis_ref: "  П-01  ",
     reason: "   ",
+    proposal_id: "",
   })
   assert.equal(built.ok, true)
   if (!built.ok) return
@@ -306,6 +313,7 @@ test("черновик: пустая форма создания и началь
     basis: "rule",
     basis_ref: ORIGINAL_DECISION.basis_ref,
     reason: "",
+    proposal_id: "",
   })
   assert.deepEqual(
     decisionDraftInputFrom({
@@ -319,8 +327,141 @@ test("черновик: пустая форма создания и началь
       basis: "rule",
       basis_ref: "",
       reason: "",
+      proposal_id: "",
     },
   )
+})
+
+// ---------------------------------------------------------------------------
+// Черновик решения: proposal_id (POST только при выборе; PATCH не принимает)
+// ---------------------------------------------------------------------------
+
+const PROPOSAL_ID = "3f2c1a9e-7b4d-4c8a-9e21-5d6f7a8b9c0d"
+const OTHER_PROPOSAL_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+
+test("черновик: proposal_id выбран из списка — уходит в POST без искажения ручного ввода", () => {
+  const input = {
+    ...EMPTY_DECISION_DRAFT_INPUT,
+    formulation: "  Ручная формулировка остаётся как введена  ",
+    rationale: "  Ручное обоснование  ",
+    basis: "llm_proposal",
+    proposal_id: `  ${PROPOSAL_ID}  `,
+  }
+  const built = buildDecisionDraftCreate(STAGE_ID, input)
+  assert.equal(built.ok, true)
+  if (!built.ok) return
+  assert.deepEqual(built.payload, {
+    release_stage_id: STAGE_ID,
+    formulation: "Ручная формулировка остаётся как введена",
+    basis: "llm_proposal",
+    rationale: "Ручное обоснование",
+    basis_ref: null,
+    proposal_id: PROPOSAL_ID,
+  })
+  assert.equal("status" in built.payload, false)
+})
+
+test("черновик: пустой/пробельный proposal_id не отправляется; не-UUID отклоняется до запроса", () => {
+  const base = {
+    ...EMPTY_DECISION_DRAFT_INPUT,
+    formulation: "Достаточно длинная формулировка",
+    basis: "rule",
+  }
+  for (const proposalId of ["", "   "]) {
+    const built = buildDecisionDraftCreate(STAGE_ID, {
+      ...base,
+      proposal_id: proposalId,
+    })
+    assert.equal(built.ok, true)
+    if (built.ok) assert.equal("proposal_id" in built.payload, false)
+  }
+  for (const proposalId of [
+    "not-a-uuid",
+    "3f2c1a9e7b4d4c8a9e215d6f7a8b9c0d",
+    `${PROPOSAL_ID}-extra`,
+    "zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz",
+  ]) {
+    const built = buildDecisionDraftCreate(STAGE_ID, {
+      ...base,
+      proposal_id: proposalId,
+    })
+    assert.equal(built.ok, false, proposalId)
+  }
+})
+
+test("черновик: PATCH не отправляет proposal_id и не считает его изменением", () => {
+  const withProposal = decisionDraftInputFrom({
+    ...ORIGINAL_DECISION,
+    rationale: null,
+    basis_ref: null,
+  })
+  const built = buildDecisionDraftPatch(
+    { ...ORIGINAL_DECISION, rationale: null, basis_ref: null },
+    { ...withProposal, proposal_id: OTHER_PROPOSAL_ID, reason: "без правок" },
+  )
+  assert.deepEqual(built, { ok: true, payload: null })
+  const changed = buildDecisionDraftPatch(ORIGINAL_DECISION, {
+    ...decisionDraftInputFrom(ORIGINAL_DECISION),
+    proposal_id: OTHER_PROPOSAL_ID,
+    rationale: "Новое обоснование",
+  })
+  assert.equal(changed.ok, true)
+  if (!changed.ok) return
+  assert.deepEqual(changed.payload, { rationale: "Новое обоснование" })
+  assert.equal("proposal_id" in (changed.payload ?? {}), false)
+})
+
+test("черновик: isUuid и выбор предложения из фактического списка (активные/неизвестный→вручную)", () => {
+  assert.equal(isUuid(PROPOSAL_ID), true)
+  assert.equal(isUuid(PROPOSAL_ID.toUpperCase()), true)
+  assert.equal(isUuid(" "), false)
+  const proposals = [{ id: PROPOSAL_ID }, { id: OTHER_PROPOSAL_ID }]
+  assert.equal(proposalSelectValue("", proposals), "")
+  assert.equal(proposalSelectValue("   ", proposals), "")
+  assert.equal(proposalSelectValue(PROPOSAL_ID, proposals), PROPOSAL_ID)
+  assert.equal(
+    proposalSelectValue(` ${PROPOSAL_ID} `, proposals),
+    PROPOSAL_ID,
+  )
+  assert.equal(
+    proposalSelectValue("11111111-2222-4333-8444-555555555555", proposals),
+    MANUAL_PROPOSAL_OPTION,
+  )
+  assert.equal(
+    proposalSelectValue(PROPOSAL_ID, []),
+    MANUAL_PROPOSAL_OPTION,
+  )
+  assert.equal(
+    proposalOptionLabel({ id: PROPOSAL_ID, formulation: "Решение из цели" }),
+    "Решение из цели — 3f2c1a9e…",
+  )
+})
+
+test("черновик: 404 при выбранном предложении объясняет чужое/несуществующее предложение", () => {
+  const failure = formatDecisionDraftFailure(
+    404,
+    "предложение решения 3f2c1a9e не найдено в проекте p1",
+    "Не удалось создать черновик решения",
+    true,
+  )
+  assert.equal(failure.conflict, false)
+  assert.match(failure.message, /Предложение-источник не найдено \(404\)/)
+  assert.match(failure.message, /не найдено в проекте p1/)
+  assert.match(failure.message, /Черновик не создан/)
+  // Без proposal_id 404 обрабатывается общей веткой; 409/403 — как раньше.
+  const plain404 = formatDecisionDraftFailure(404, null, "fallback", false)
+  assert.match(plain404.message, /^Объект не найден \(404\)/)
+  assert.equal(plain404.conflict, false)
+  const conflict = formatDecisionDraftFailure(
+    409,
+    "Предложение решения отклонено — создать по нему черновик нельзя",
+    "fallback",
+    true,
+  )
+  assert.equal(conflict.conflict, true)
+  assert.match(conflict.message, /Конфликт состояния \(409\)/)
+  const forbidden = formatDecisionDraftFailure(403, null, "fallback", true)
+  assert.match(forbidden.message, /Недостаточно прав \(403\)/)
 })
 
 // ---------------------------------------------------------------------------
@@ -532,6 +673,120 @@ test("строка плана: PATCH валидирует даты, часы, Do
     dod_criteria: "Один критерий",
   })
   assert.equal(boundary.ok, true)
+})
+
+// ---------------------------------------------------------------------------
+// Строка плана: POST items (priority 1–5 | null, order_index ≥ 0)
+// ---------------------------------------------------------------------------
+
+const NEW_PLAN_ITEM_BASE = {
+  backlog_item_id: "44444444-4444-4444-8444-444444444444",
+  plan_start_date: "2026-02-01",
+  plan_end_date: "2026-02-10",
+  man_hours: "8,5",
+  dod_criteria: "Акт подписан\n\n Раздел передан ",
+  priority: "",
+  order_index: "0",
+  reason: "",
+}
+
+test("строка плана: POST по умолчанию шлёт priority=null и order_index=0 (как дефолты DTO)", () => {
+  const built = buildPlanItemCreate(NEW_PLAN_ITEM_BASE)
+  assert.equal(built.ok, true)
+  if (!built.ok) return
+  assert.deepEqual(built.payload, {
+    backlog_item_id: NEW_PLAN_ITEM_BASE.backlog_item_id,
+    plan_start_date: "2026-02-01",
+    plan_end_date: "2026-02-10",
+    man_hours: 8.5,
+    dod_criteria: ["Акт подписан", "Раздел передан"],
+    priority: null,
+    order_index: 0,
+  })
+  for (const forbidden of [
+    "status",
+    "id",
+    "implementation_plan_id",
+    "created_at",
+    "updated_at",
+    "reason",
+  ]) {
+    assert.equal(forbidden in built.payload, false, forbidden)
+  }
+})
+
+test("строка плана: POST передаёт выбранные priority и order_index и основание", () => {
+  const built = buildPlanItemCreate({
+    ...NEW_PLAN_ITEM_BASE,
+    backlog_item_id: `  ${NEW_PLAN_ITEM_BASE.backlog_item_id}  `,
+    priority: " 3 ",
+    order_index: " 7 ",
+    reason: "  Плановая оценка  ",
+  })
+  assert.equal(built.ok, true)
+  if (!built.ok) return
+  assert.deepEqual(built.payload, {
+    backlog_item_id: NEW_PLAN_ITEM_BASE.backlog_item_id,
+    plan_start_date: "2026-02-01",
+    plan_end_date: "2026-02-10",
+    man_hours: 8.5,
+    dod_criteria: ["Акт подписан", "Раздел передан"],
+    priority: 3,
+    order_index: 7,
+    reason: "Плановая оценка",
+  })
+})
+
+test("строка плана: POST принимает границы priority 1/5 и order_index 0/большой", () => {
+  for (const [priority, order] of [
+    ["1", "0"],
+    ["5", "10"],
+    ["5", "9007199254740991"],
+  ] as const) {
+    const built = buildPlanItemCreate({
+      ...NEW_PLAN_ITEM_BASE,
+      priority,
+      order_index: order,
+    })
+    assert.equal(built.ok, true, `${priority}/${order}`)
+    if (built.ok) {
+      assert.equal(built.payload.priority, Number(priority))
+      assert.equal(built.payload.order_index, Number(order))
+    }
+  }
+})
+
+test("строка плана: POST отклоняет пустой состав, неверные priority/order_index, даты, часы, DoD, reason", () => {
+  const cases: Array<[string, Record<string, string>]> = [
+    ["элемент состава пуст", { backlog_item_id: "   " }],
+    ["приоритет 0", { priority: "0" }],
+    ["приоритет 6", { priority: "6" }],
+    ["приоритет отрицательный", { priority: "-1" }],
+    ["приоритет дробный", { priority: "2.5" }],
+    ["приоритет не число", { priority: "high" }],
+    ["порядок отрицательный", { order_index: "-1" }],
+    ["порядок дробный", { order_index: "1.5" }],
+    ["порядок пустой", { order_index: "" }],
+    ["порядок не число", { order_index: "abc" }],
+    ["порядок вне safe integer", { order_index: "9007199254740992" }],
+    ["несуществующая дата", { plan_start_date: "2026-02-30" }],
+    ["начало позже окончания", { plan_start_date: "2026-03-01" }],
+    ["часы 0", { man_hours: "0" }],
+    ["часы отрицательные", { man_hours: "-2" }],
+    ["часы не число", { man_hours: "abc" }],
+    ["DoD пуст", { dod_criteria: " \n \n " }],
+    ["reason длиннее 2000", { reason: "я".repeat(2001) }],
+  ]
+  for (const [name, patch] of cases) {
+    const built = buildPlanItemCreate({ ...NEW_PLAN_ITEM_BASE, ...patch })
+    assert.equal(built.ok, false, name)
+  }
+  const minusZero = buildPlanItemCreate({
+    ...NEW_PLAN_ITEM_BASE,
+    priority: "",
+    order_index: "-0",
+  })
+  assert.equal(minusZero.ok, false)
 })
 
 // ---------------------------------------------------------------------------

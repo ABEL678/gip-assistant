@@ -404,8 +404,10 @@ export interface ManagementDecision {
 /**
  * Тело `POST /api/projects/{project_id}/management-decisions` (G-B08,
  * `ManagementDecisionCreateIn`). Статус телом не принимается — создание
- * всегда `proposed`. `proposal_id` поддержан контрактом, но форма UI его
- * не передаёт (след «из предложения» остаётся у существующих сценариев).
+ * всегда `proposed`. `proposal_id` — необязательный id предложения-источника
+ * из `GET /projects/{project_id}/decisions/proposals`; форма передаёт его
+ * только когда предложение выбрано или введено вручную (чужое/несуществующее
+ * → 404, отклонённое → 409).
  */
 export interface ManagementDecisionDraftCreate {
   release_stage_id: string
@@ -421,6 +423,8 @@ export interface ManagementDecisionDraftCreate {
  * Тело `PATCH /api/projects/{project_id}/management-decisions/{decision_id}`
  * (G-B08, `ManagementDecisionUpdateIn`): все поля необязательны, меняется
  * только переданное; допустимо только для `proposed` (иначе 409).
+ * `proposal_id` в DTO отсутствует — связь с предложением-источником задаётся
+ * только при создании черновика.
  */
 export interface ManagementDecisionDraftUpdate {
   formulation?: string

@@ -883,6 +883,11 @@ export function ProjectPage() {
           <Button asChild variant="outline">
             <Link to={`/projects/${id}/decisions`}>Все решения</Link>
           </Button>
+          <Button asChild variant="outline">
+            <Link to={`/projects/${id}/management-decisions`}>
+              Управленческие решения
+            </Link>
+          </Button>
         </SectionHeader>
 
         {decisionsPending ? (

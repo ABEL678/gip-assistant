@@ -30,6 +30,7 @@ import { TimelinePage } from "@/pages/TimelinePage"
 import { GoalGraph } from "@/pages/CanvasDemoPage"
 import { SkeletonDemoPage } from "@/pages/SkeletonDemoPage"
 import { DecisionsPage } from "@/pages/DecisionsPage"
+import { ManagementDecisionsPage } from "@/pages/ManagementDecisionsPage"
 import { NormsPage } from "@/pages/NormsPage"
 import { DecisionLinkPage } from "@/pages/DecisionLinkPage"
 import { RfiPage } from "@/pages/RfiPage"
@@ -98,6 +99,7 @@ function App() {
                 )}
                 <Route path="projects/:id/goals" element={<GoalsPage />} />
                 <Route path="projects/:id/decisions" element={<DecisionsPage />} />
+                <Route path="projects/:id/management-decisions" element={<ManagementDecisionsPage />} />
                 <Route path="projects/:id/stages/:stageId" element={<ReleaseStagePage />} />
                 <Route path="projects/:id/deadlines" element={<DeadlineDashboardPage />} />
                 <Route path="projects/:id/rfis" element={<RfiPage />} />

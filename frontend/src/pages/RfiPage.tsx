@@ -1,5 +1,5 @@
-import { useState } from "react"
-import { useParams, Link } from "react-router-dom"
+import { useEffect, useState } from "react"
+import { useParams, Link, useLocation } from "react-router-dom"
 import { ArrowLeft, MessageSquare, Plus } from "lucide-react"
 import { useQuery } from "@tanstack/react-query"
 import { projectsApi } from "@/api/projectsApi"
@@ -107,6 +107,18 @@ export function RfiPage() {
 
   const rows = rfis ?? []
   const count = rows.length
+  const location = useLocation()
+
+  // G-F09: переход с дашборда «Что горит» по якорю `#rfi-<id>` к карточке RFI.
+  // Список приходит асинхронно, поэтому браузерного перехода по hash мало —
+  // прокручиваем к карточке, когда реестр загружен.
+  useEffect(() => {
+    if (!location.hash || !rfis) return
+    // Идентификаторы RFI — UUID, экранирование не требуется; сырой hash
+    // безопаснее decodeURIComponent (битый `%` не должен ронять страницу).
+    const anchorId = location.hash.slice(1)
+    document.getElementById(anchorId)?.scrollIntoView({ block: "center" })
+  }, [location.hash, rfis])
 
   const decisionLabels = new Map((decisions ?? []).map((d) => [d.id, d.formulation]))
   const goalLabels = new Map((goals ?? []).map((g) => [g.id, g.formulation]))
@@ -451,22 +463,23 @@ export function RfiPage() {
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
             {rows.map((rfi) => (
-              <RfiCard
-                key={rfi.id}
-                rfi={rfi}
-                causeLabel={getCauseLabel(rfi)}
-                causeHref={getCauseHref(rfi)}
-                premiseLabels={getPremiseLabels(rfi)}
-                canWrite={allowWrite}
-                onEdit={openEditRfi}
-                onDelete={() => {
-                  setDeleteTarget(rfi)
-                }}
-                deleting={
-                  deleteMutation.isPending &&
-                  deleteMutation.variables === rfi.id
-                }
-              />
+              <div key={rfi.id} id={`rfi-${rfi.id}`}>
+                <RfiCard
+                  rfi={rfi}
+                  causeLabel={getCauseLabel(rfi)}
+                  causeHref={getCauseHref(rfi)}
+                  premiseLabels={getPremiseLabels(rfi)}
+                  canWrite={allowWrite}
+                  onEdit={openEditRfi}
+                  onDelete={() => {
+                    setDeleteTarget(rfi)
+                  }}
+                  deleting={
+                    deleteMutation.isPending &&
+                    deleteMutation.variables === rfi.id
+                  }
+                />
+              </div>
             ))}
           </div>
         )}

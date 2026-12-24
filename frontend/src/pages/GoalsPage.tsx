@@ -13,6 +13,8 @@ import {
 } from "@/components/ui/dialog"
 import { CardSkeleton } from "@/components/CardSkeleton"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
+import { ProposalApprovalDialog } from "@/components/ProposalApprovalDialog"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { EmptyState } from "@/components/EmptyState"
 import { RegistryError } from "@/components/RegistryError"
 import { useToast } from "@/components/ToastHost"
@@ -45,6 +47,11 @@ import {
 } from "@/api/goalApi"
 import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
 import { canWrite } from "@/lib/permissions"
+import {
+  formatActionFailure,
+  proposalRuleLabel,
+  type KeyValueLine,
+} from "@/lib/managementActions"
 
 const GOAL_FORM_FIELDS: GoalFormField[] = [
   "formulation",
@@ -57,6 +64,14 @@ const GOAL_FORM_FIELDS: GoalFormField[] = [
 
 type GoalFormInitialData = GoalUpdate & {
   verification_status?: VerificationStatus
+}
+
+/** G-F04: подтверждение утверждения предложения цели (в т.ч. после «Править»). */
+interface GoalApprovalTarget {
+  payload: GoalProposalApprove
+  label: string
+  edited: boolean
+  basis: KeyValueLine[]
 }
 
 export function GoalsPage() {
@@ -83,6 +98,10 @@ export function GoalsPage() {
     id: string
     label: string
   } | null>(null)
+  const [approveTarget, setApproveTarget] = useState<GoalApprovalTarget | null>(
+    null,
+  )
+  const [actionError, setActionError] = useState<string | null>(null)
   const [validations, setValidations] = useState<Record<string, ValidationResult>>({})
 
   const {
@@ -128,6 +147,33 @@ export function GoalsPage() {
   allPremises?.forEach((premise) => {
     premiseNameMap.set(premise.id, premise.name)
   })
+
+  const buildGoalApprovalBasis = (
+    proposal: GoalProposal | undefined,
+    payload: GoalProposalApprove,
+  ): KeyValueLine[] => [
+    {
+      label: "Правило",
+      value: proposal ? proposalRuleLabel("goal", proposal.rule) : "—",
+    },
+    { label: "Формулировка", value: payload.formulation },
+    { label: "Срок", value: payload.deadline || "не указан" },
+    {
+      label: "Приоритет",
+      value: payload.priority !== null && payload.priority !== undefined
+        ? String(payload.priority)
+        : "не указан",
+    },
+    {
+      label: "Вводные",
+      value:
+        payload.premise_ids.length > 0
+          ? payload.premise_ids
+              .map((pid) => premiseNameMap.get(pid) ?? "Вводная (нет в списке)")
+              .join(", ")
+          : "нет данных",
+    },
+  ]
 
   const resetFormState = () => {
     setFormError(null)
@@ -207,6 +253,8 @@ export function GoalsPage() {
     try {
       if (editingProposal) {
         // «Править» у предложения: правки утверждаются как цель from-proposal.
+        // G-F04: мутация не отправляется из формы — сначала ConfirmDialog с
+        // основанием, последствиями и необратимостью (approveTarget).
         const payload: GoalProposalApprove = {
           formulation: data.formulation?.trim() || editingProposal.formulation,
           deadline: data.deadline ?? null,
@@ -215,11 +263,16 @@ export function GoalsPage() {
           // След «утверждено из предложения» (G-B06).
           proposal_id: editingProposal.id,
         }
-        const created = await approveMutation.mutateAsync(payload)
-        toast.success(
-          "Цель утверждена из предложения",
-          `«${created.formulation}» добавлена в реестр`,
-        )
+        const target: GoalApprovalTarget = {
+          payload,
+          label: payload.formulation,
+          edited: true,
+          basis: buildGoalApprovalBasis(editingProposal, payload),
+        }
+        closeForm()
+        setActionError(null)
+        setApproveTarget(target)
+        return
       } else if (editingId) {
         // PATCH цели через хук: он инвалидирует карточку, список реестра
         // и канвас, который зависит от цели.
@@ -260,16 +313,31 @@ export function GoalsPage() {
     }
   }
 
-  const handleApprove = async (data: GoalProposalApprove) => {
-    if (approveMutation.isPending) return
+  // G-F04: подтверждение утверждения предложения. Мутация вызывается только
+  // из onConfirm диалога; отмена/закрытие ничего не меняют.
+  const confirmApprove = async () => {
+    const target = approveTarget
+    if (!target || approveMutation.isPending) return
+    setActionError(null)
     try {
-      const created = await approveMutation.mutateAsync(data)
+      const created = await approveMutation.mutateAsync(target.payload)
       toast.success(
-        "Цель утверждена",
+        target.edited ? "Цель утверждена из предложения" : "Цель утверждена",
         `«${created.formulation}» добавлена в реестр`,
       )
+      setApproveTarget(null)
     } catch (err) {
-      toast.error("Предложение не утверждено", errorMessage(err))
+      const apiErr = toApiError(err)
+      const failure = formatActionFailure(
+        apiErr.status,
+        apiErr.detail,
+        "Предложение не утверждено — повторите попытку",
+      )
+      setApproveTarget(null)
+      setActionError(failure.message)
+      toast.error("Предложение не утверждено", failure.message)
+      // 409 — предложение уже отклонено или основание отпало: список устарел.
+      void refetchProposals()
     }
   }
 
@@ -374,6 +442,11 @@ export function GoalsPage() {
       </div>
 
       <div className="space-y-6">
+        {actionError ? (
+          <Alert variant="destructive">
+            <AlertDescription>{actionError}</AlertDescription>
+          </Alert>
+        ) : null}
         {/* Утверждённые цели — реестр карточками */}
         {goalsPending ? (
           <CardSkeleton count={6} />
@@ -450,7 +523,16 @@ export function GoalsPage() {
             }
             canWrite={allowWrite}
             onApprove={(data) => {
-              void handleApprove(data)
+              const proposal = proposals?.find(
+                (p) => data.proposal_id != null && p.id === data.proposal_id,
+              )
+              setActionError(null)
+              setApproveTarget({
+                payload: data,
+                label: data.formulation,
+                edited: false,
+                basis: buildGoalApprovalBasis(proposal, data),
+              })
             }}
             onReject={(proposalId) => {
               const proposal = proposals?.find((p) => p.id === proposalId)
@@ -534,6 +616,21 @@ export function GoalsPage() {
         }}
         onCancel={() => {
           if (!deleteMutation.isPending) setDeleteTarget(null)
+        }}
+      />
+
+      <ProposalApprovalDialog
+        kind="goal"
+        label={approveTarget?.label ?? ""}
+        edited={approveTarget?.edited ?? false}
+        basis={approveTarget?.basis}
+        open={approveTarget !== null}
+        pending={approveMutation.isPending}
+        onConfirm={() => {
+          void confirmApprove()
+        }}
+        onCancel={() => {
+          if (!approveMutation.isPending) setApproveTarget(null)
         }}
       />
     </div>

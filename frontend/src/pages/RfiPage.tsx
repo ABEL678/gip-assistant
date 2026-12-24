@@ -13,6 +13,8 @@ import {
 } from "@/components/ui/dialog"
 import { CardSkeleton } from "@/components/CardSkeleton"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
+import { ProposalApprovalDialog } from "@/components/ProposalApprovalDialog"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { EmptyState } from "@/components/EmptyState"
 import { RegistryError } from "@/components/RegistryError"
 import { useToast } from "@/components/ToastHost"
@@ -44,6 +46,11 @@ import {
 } from "@/api/rfiApi"
 import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
 import { canDecideEscalation, canWrite } from "@/lib/permissions"
+import {
+  formatActionFailure,
+  proposalRuleLabel,
+  type KeyValueLine,
+} from "@/lib/managementActions"
 
 const RFI_FORM_FIELDS: RfiFormField[] = [
   "title",
@@ -52,6 +59,28 @@ const RFI_FORM_FIELDS: RfiFormField[] = [
   "rfi_due_date",
   "rfi_state",
 ]
+
+/**
+ * G-F04: подтверждаемое действие по предложению RFI.
+ * `rfi` — утверждение (создание RFI), `rfi_escalation` — ручная эскалация
+ * существующего RFI (только ГИП/ADMIN, `canEscalate`).
+ */
+type RfiActionTarget =
+  | {
+      kind: "rfi"
+      payload: RfiProposalApprove
+      label: string
+      edited: boolean
+      key: string
+      basis: KeyValueLine[]
+    }
+  | {
+      kind: "rfi_escalation"
+      rfiId: string
+      label: string
+      key: string
+      basis: KeyValueLine[]
+    }
 
 export function RfiPage() {
   const { id: projectId } = useParams<{ id: string }>()
@@ -73,6 +102,8 @@ export function RfiPage() {
   const [saving, setSaving] = useState(false)
   const [handledProposals, setHandledProposals] = useState<Set<string>>(new Set())
   const [rejectTarget, setRejectTarget] = useState<RfiProposal | null>(null)
+  const [actionTarget, setActionTarget] = useState<RfiActionTarget | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
 
   const {
     data: rfis,
@@ -111,6 +142,45 @@ export function RfiPage() {
   const decisionLabels = new Map((decisions ?? []).map((d) => [d.id, d.formulation]))
   const goalLabels = new Map((goals ?? []).map((g) => [g.id, g.formulation]))
   const premiseNames = new Map((premises ?? []).map((p) => [p.id, p.name]))
+
+  const buildRfiCreateBasis = (
+    proposal: RfiProposal | null,
+    payload: RfiProposalApprove,
+  ): KeyValueLine[] => {
+    const cause = payload.rfi_cause_decision_id
+      ? `Решение: ${
+          decisionLabels.get(payload.rfi_cause_decision_id) ??
+          payload.rfi_cause_decision_id
+        }`
+      : payload.rfi_cause_goal_id
+        ? `Цель: ${
+            goalLabels.get(payload.rfi_cause_goal_id) ??
+            payload.rfi_cause_goal_id
+          }`
+        : "не указана"
+    return [
+      {
+        label: "Правило",
+        value: proposal ? proposalRuleLabel("rfi", proposal.rule) : "—",
+      },
+      { label: "Заголовок", value: payload.formulation },
+      { label: "Срок", value: payload.rfi_due_date },
+      { label: "Причина", value: cause },
+      { label: "Обоснование", value: payload.rationale || "не указано" },
+    ]
+  }
+
+  const buildRfiEscalationBasis = (proposal: RfiProposal): KeyValueLine[] => [
+    {
+      label: "Правило",
+      value: proposalRuleLabel("rfi_escalation", proposal.rule),
+    },
+    {
+      label: "Существующий RFI",
+      value: proposal.existing_rfi_id ?? "не указан",
+    },
+    { label: "Обоснование", value: proposal.rationale || "не указано" },
+  ]
 
   const getCauseLabel = (rfi: Rfi): string | null => {
     if (rfi.rfi_cause_decision_id) {
@@ -231,6 +301,7 @@ export function RfiPage() {
     try {
       if (editingProposal) {
         // «Править» у предложения: правки утверждаются как RFI from-proposal.
+        // G-F04: мутация не отправляется из формы — сначала ConfirmDialog.
         const proposal = editingProposal
         const dueDate = payload.rfi_due_date ?? proposal.rfi_due_date
         const hasDecision = Boolean(payload.rfi_cause_decision_id)
@@ -251,14 +322,18 @@ export function RfiPage() {
           // След «утверждено из предложения» (G-B06).
           proposal_id: proposal.id,
         }
-        const created = await createFromProposalMutation.mutateAsync(approvePayload)
-        toast.success(
-          "RFI утверждён из предложения",
-          `«${created.title}» добавлен в реестр`,
-        )
-        setHandledProposals((prev) =>
-          new Set(prev).add(proposalKey(proposal)),
-        )
+        const target: RfiActionTarget = {
+          kind: "rfi",
+          payload: approvePayload,
+          label: approvePayload.formulation,
+          edited: true,
+          key: proposalKey(proposal),
+          basis: buildRfiCreateBasis(proposal, approvePayload),
+        }
+        closeForm()
+        setActionError(null)
+        setActionTarget(target)
+        return
       } else if (editingId) {
         const updated = await updateMutation.mutateAsync({
           rfiId: editingId,
@@ -301,8 +376,10 @@ export function RfiPage() {
     }
   }
 
-  const handleCreateFromProposal = async (proposal: RfiProposal) => {
-    if (createFromProposalMutation.isPending) return
+  // G-F04: «Утвердить» у предложения создания RFI — только открывает
+  // ConfirmDialog; мутация уходит из confirmAction после подтверждения.
+  const openCreateFromProposal = (proposal: RfiProposal) => {
+    if (!allowWrite || createFromProposalMutation.isPending) return
     // Причина ровно одна: решение или цель («когда данных нет» — цель)
     const hasDecision = Boolean(proposal.reason_decision_id)
     const hasGoal = Boolean(proposal.reason_goal_id)
@@ -317,32 +394,70 @@ export function RfiPage() {
       // След «утверждено из предложения» (G-B06).
       proposal_id: proposal.id,
     }
-    try {
-      const created = await createFromProposalMutation.mutateAsync(payload)
-      toast.success(
-        "RFI утверждён",
-        `«${created.title}» добавлен в реестр`,
-      )
-      setHandledProposals((prev) =>
-        new Set(prev).add(proposalKey(proposal)),
-      )
-    } catch (err) {
-      toast.error("Предложение не утверждено", errorMessage(err))
-      void refetchProposals()
-    }
+    setActionError(null)
+    setActionTarget({
+      kind: "rfi",
+      payload,
+      label: payload.formulation,
+      edited: false,
+      key: proposalKey(proposal),
+      basis: buildRfiCreateBasis(proposal, payload),
+    })
   }
 
-  const handleEscalate = async (proposal: RfiProposal) => {
-    if (escalateMutation.isPending) return
-    if (!proposal.existing_rfi_id) return
+  // G-F04: «Эскалировать» у предложения — подтверждение с последствиями и
+  // необратимостью; доступно только ГИП/ADMIN (canEscalate).
+  const openEscalate = (proposal: RfiProposal) => {
+    if (!canDecide || !proposal.existing_rfi_id || escalateMutation.isPending) {
+      return
+    }
+    setActionError(null)
+    setActionTarget({
+      kind: "rfi_escalation",
+      rfiId: proposal.existing_rfi_id,
+      label: proposal.formulation,
+      key: proposalKey(proposal),
+      basis: buildRfiEscalationBasis(proposal),
+    })
+  }
+
+  const confirmAction = async () => {
+    const target = actionTarget
+    if (!target || createFromProposalMutation.isPending || escalateMutation.isPending) {
+      return
+    }
+    setActionError(null)
     try {
-      await escalateMutation.mutateAsync(proposal.existing_rfi_id)
-      toast.success("RFI эскалирован")
-      setHandledProposals((prev) =>
-        new Set(prev).add(proposalKey(proposal)),
-      )
+      if (target.kind === "rfi") {
+        const created = await createFromProposalMutation.mutateAsync(target.payload)
+        toast.success(
+          target.edited ? "RFI утверждён из предложения" : "RFI утверждён",
+          `«${created.title}» добавлен в реестр`,
+        )
+      } else {
+        await escalateMutation.mutateAsync(target.rfiId)
+        toast.success("RFI эскалирован")
+      }
+      setHandledProposals((prev) => new Set(prev).add(target.key))
+      setActionTarget(null)
     } catch (err) {
-      toast.error("Не удалось эскалировать RFI", errorMessage(err))
+      const apiErr = toApiError(err)
+      const title =
+        target.kind === "rfi"
+          ? "Предложение не утверждено"
+          : "Не удалось эскалировать RFI"
+      const failure = formatActionFailure(
+        apiErr.status,
+        apiErr.detail,
+        target.kind === "rfi"
+          ? "RFI не создан — повторите попытку"
+          : "RFI не эскалирован — повторите попытку",
+      )
+      setActionTarget(null)
+      setActionError(failure.message)
+      toast.error(title, failure.message)
+      // 409/404 — предложение устарело или основание отпало: перечитываем.
+      void refetchProposals()
     }
   }
 
@@ -426,6 +541,11 @@ export function RfiPage() {
       </div>
 
       <div className="space-y-6">
+        {actionError ? (
+          <Alert variant="destructive">
+            <AlertDescription>{actionError}</AlertDescription>
+          </Alert>
+        ) : null}
         {/* Утверждённые RFI — реестр карточками */}
         {rfisPending ? (
           <CardSkeleton count={6} />
@@ -494,10 +614,10 @@ export function RfiPage() {
             canWrite={allowWrite}
             canEscalate={canDecide}
             onCreateFromProposal={(proposal) => {
-              void handleCreateFromProposal(proposal)
+              openCreateFromProposal(proposal)
             }}
             onEscalate={(proposal) => {
-              void handleEscalate(proposal)
+              openEscalate(proposal)
             }}
             onRefresh={handleRefreshProposals}
             onReject={(proposal) => {
@@ -587,6 +707,28 @@ export function RfiPage() {
         }}
         onCancel={() => {
           if (!deleteMutation.isPending) setDeleteTarget(null)
+        }}
+      />
+
+      <ProposalApprovalDialog
+        kind={actionTarget?.kind ?? "rfi"}
+        label={actionTarget?.label ?? ""}
+        edited={actionTarget?.kind === "rfi" ? actionTarget.edited : false}
+        basis={actionTarget?.basis}
+        open={actionTarget !== null}
+        pending={
+          createFromProposalMutation.isPending || escalateMutation.isPending
+        }
+        onConfirm={() => {
+          void confirmAction()
+        }}
+        onCancel={() => {
+          if (
+            !createFromProposalMutation.isPending &&
+            !escalateMutation.isPending
+          ) {
+            setActionTarget(null)
+          }
         }}
       />
     </div>

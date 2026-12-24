@@ -24,6 +24,7 @@ import { useAuth } from "@/auth/AuthContext"
 import { PremiseNode } from "@/components/canvas/PremiseNode"
 import { GoalNode } from "@/components/canvas/GoalNode"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
+import { ProposalApprovalDialog } from "@/components/ProposalApprovalDialog"
 import { ChartSkeleton } from "@/components/ChartSkeleton"
 import { EmptyState } from "@/components/EmptyState"
 import { RegistryError } from "@/components/RegistryError"
@@ -32,8 +33,15 @@ import { EvidenceCitationCard } from "@/components/EvidenceCitationCard"
 import { useToast } from "@/components/ToastHost"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import type { GoalProposalApprove } from "@/api/goalApi"
 import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
 import { canWrite } from "@/lib/permissions"
+import {
+  formatActionFailure,
+  proposalRuleLabel,
+  type KeyValueLine,
+} from "@/lib/managementActions"
 
 const nodeTypes = {
   premise: PremiseNode,
@@ -42,6 +50,13 @@ const nodeTypes = {
 
 /** Линия связи — токен `border-strong` (Спека §4.8), не жёсткий цвет. */
 const EDGE_STROKE = "var(--c-border-strong)"
+
+/** G-F04: подтверждение утверждения предложения цели на канвасе. */
+interface CanvasGoalApprovalTarget {
+  payload: GoalProposalApprove
+  label: string
+  basis: KeyValueLine[]
+}
 
 /** Человеческий текст ошибки мутации, включая разбор 422 (ТЗ §7.6). */
 function errorMessage(err: unknown): string {
@@ -81,6 +96,9 @@ export function ProjectCanvasPage() {
   const [edgeToDelete, setEdgeToDelete] = useState<Edge | null>(null)
   const [goalToDelete, setGoalToDelete] = useState<string | null>(null)
   const [premiseToDelete, setPremiseToDelete] = useState<string | null>(null)
+  const [approveTarget, setApproveTarget] =
+    useState<CanvasGoalApprovalTarget | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
 
   const handleDeletePremise = useCallback((premiseId: string) => {
     setPremiseToDelete(premiseId)
@@ -288,27 +306,74 @@ export function ProjectCanvasPage() {
     [allowWrite, data, updateGoal, setEdges, toast],
   )
 
-  const handleApprove = async (proposalId: string) => {
+  // G-F04: клик только открывает ConfirmDialog; мутация — в confirmApprove.
+  const openApprove = (proposalId: string) => {
     if (!allowWrite || approveProposal.isPending) return
     const proposal = data?.proposals.find((p) => p.id === proposalId)
     if (!proposal) return
+    const payload: GoalProposalApprove = {
+      formulation: proposal.formulation,
+      deadline: proposal.deadline ?? null,
+      priority: proposal.priority ?? 3,
+      premise_ids: proposal.premise_ids,
+      // След «утверждено из предложения» (G-B06).
+      proposal_id: proposal.id,
+    }
+    const premiseNames = new Map(
+      (data?.premises ?? []).map((premise) => [premise.id, premise.name]),
+    )
+    const basis: KeyValueLine[] = [
+      { label: "Правило", value: proposalRuleLabel("goal", proposal.rule) },
+      { label: "Формулировка", value: payload.formulation },
+      { label: "Срок", value: payload.deadline || "не указан" },
+      {
+        label: "Приоритет",
+        value:
+          payload.priority !== null && payload.priority !== undefined
+            ? String(payload.priority)
+            : "не указан",
+      },
+      {
+        label: "Вводные",
+        value:
+          payload.premise_ids.length > 0
+            ? payload.premise_ids
+                .map(
+                  (pid) => premiseNames.get(pid) ?? "Вводная (нет в списке)",
+                )
+                .join(", ")
+            : "нет данных",
+      },
+    ]
+    setActionError(null)
+    setApproveTarget({ payload, label: payload.formulation, basis })
+  }
+
+  const confirmApprove = async () => {
+    const target = approveTarget
+    if (!target || !allowWrite || approveProposal.isPending) return
+    setActionError(null)
     try {
-      await approveProposal.mutateAsync({
-        formulation: proposal.formulation,
-        deadline: proposal.deadline ?? null,
-        priority: proposal.priority ?? 3,
-        premise_ids: proposal.premise_ids,
-        // След «утверждено из предложения» (G-B06).
-        proposal_id: proposal.id,
-      })
+      await approveProposal.mutateAsync(target.payload)
       toast.success(
         "Цель утверждена",
-        `«${proposal.formulation}» добавлена в реестр`,
+        `«${target.label}» добавлена в реестр`,
       )
+      setApproveTarget(null)
       // Обновляем канвас — новая цель должна появиться со связями
       await refetch()
     } catch (err) {
-      toast.error("Предложение не утверждено", errorMessage(err))
+      const apiErr = toApiError(err)
+      const failure = formatActionFailure(
+        apiErr.status,
+        apiErr.detail,
+        "Предложение не утверждено — повторите попытку",
+      )
+      setApproveTarget(null)
+      setActionError(failure.message)
+      toast.error("Предложение не утверждено", failure.message)
+      // 409 — предложение уже отклонено или основание отпало: канвас устарел.
+      void refetch()
     }
   }
 
@@ -382,6 +447,11 @@ export function ProjectCanvasPage() {
                 связей и удаление недоступны.
               </p>
             ) : null}
+            {actionError ? (
+              <Alert variant="destructive" className="mb-3">
+                <AlertDescription>{actionError}</AlertDescription>
+              </Alert>
+            ) : null}
 
             {proposalsCount === 0 ? (
               <p className="text-body text-muted-foreground">Нет предложений</p>
@@ -422,7 +492,7 @@ export function ProjectCanvasPage() {
                           size="sm"
                           disabled={approveProposal.isPending}
                           onClick={() => {
-                            void handleApprove(p.id)
+                            openApprove(p.id)
                           }}
                         >
                           <Check aria-hidden="true" />
@@ -543,6 +613,20 @@ export function ProjectCanvasPage() {
         }}
         onCancel={() => {
           if (!deletePremise.isPending) setPremiseToDelete(null)
+        }}
+      />
+
+      <ProposalApprovalDialog
+        kind="goal"
+        label={approveTarget?.label ?? ""}
+        basis={approveTarget?.basis}
+        open={approveTarget !== null}
+        pending={approveProposal.isPending}
+        onConfirm={() => {
+          void confirmApprove()
+        }}
+        onCancel={() => {
+          if (!approveProposal.isPending) setApproveTarget(null)
         }}
       />
     </div>

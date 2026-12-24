@@ -13,6 +13,8 @@ import {
 } from "@/components/ui/dialog"
 import { CardSkeleton } from "@/components/CardSkeleton"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
+import { ProposalApprovalDialog } from "@/components/ProposalApprovalDialog"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { EmptyState } from "@/components/EmptyState"
 import { RegistryError } from "@/components/RegistryError"
 import { useToast } from "@/components/ToastHost"
@@ -44,6 +46,11 @@ import {
 } from "@/api/decisionApi"
 import { API_ERROR_MESSAGES, toApiError } from "@/lib/apiError"
 import { canWrite } from "@/lib/permissions"
+import {
+  formatActionFailure,
+  proposalRuleLabel,
+  type KeyValueLine,
+} from "@/lib/managementActions"
 
 const DECISION_FORM_FIELDS: DecisionFormField[] = [
   "formulation",
@@ -52,6 +59,14 @@ const DECISION_FORM_FIELDS: DecisionFormField[] = [
   "deadline",
   "state",
 ]
+
+/** G-F04: подтверждение утверждения предложения решения (в т.ч. после «Править»). */
+interface DecisionApprovalTarget {
+  payload: DecisionProposalApprove
+  label: string
+  edited: boolean
+  basis: KeyValueLine[]
+}
 
 export function DecisionsPage() {
   const { id: projectId } = useParams<{ id: string }>()
@@ -75,6 +90,9 @@ export function DecisionsPage() {
     id: string
     label: string
   } | null>(null)
+  const [approveTarget, setApproveTarget] =
+    useState<DecisionApprovalTarget | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
 
   const {
     data: decisions,
@@ -116,6 +134,42 @@ export function DecisionsPage() {
   allGoals?.forEach((goal) => {
     goalNameMap.set(goal.id, goal.formulation)
   })
+
+  const buildDecisionApprovalBasis = (
+    proposal: DecisionProposal | undefined,
+    payload: DecisionProposalApprove,
+  ): KeyValueLine[] => {
+    const premiseIds = payload.premise_ids ?? proposal?.premise_ids ?? []
+    const goalIds = payload.goal_ids ?? proposal?.goal_ids ?? []
+    return [
+      {
+        label: "Правило",
+        value: proposal ? proposalRuleLabel("decision", proposal.rule) : "—",
+      },
+      { label: "Формулировка", value: payload.formulation },
+      { label: "Обоснование", value: payload.rationale || "не указано" },
+      {
+        label: "Вводные",
+        value:
+          premiseIds.length > 0
+            ? premiseIds
+                .map(
+                  (pid) => premiseNameMap.get(pid) ?? "Вводная (нет в списке)",
+                )
+                .join(", ")
+            : "нет данных",
+      },
+      {
+        label: "Цели",
+        value:
+          goalIds.length > 0
+            ? goalIds
+                .map((gid) => goalNameMap.get(gid) ?? "Цель (нет в списке)")
+                .join(", ")
+            : "нет данных",
+      },
+    ]
+  }
 
   const resetFormState = () => {
     setFormError(null)
@@ -195,6 +249,7 @@ export function DecisionsPage() {
     try {
       if (editingProposal) {
         // «Править» у предложения: правки утверждаются как решение from-proposal.
+        // G-F04: сначала ConfirmDialog с основанием и последствиями.
         const payload: DecisionProposalApprove = {
           formulation: data.formulation?.trim() || editingProposal.formulation,
           rationale: data.rationale ?? null,
@@ -203,11 +258,16 @@ export function DecisionsPage() {
           // След «утверждено из предложения» (G-B06).
           proposal_id: editingProposal.id,
         }
-        const created = await approveMutation.mutateAsync(payload)
-        toast.success(
-          "Решение утверждено из предложения",
-          `«${created.formulation}» добавлено в реестр`,
-        )
+        const target: DecisionApprovalTarget = {
+          payload,
+          label: payload.formulation,
+          edited: true,
+          basis: buildDecisionApprovalBasis(editingProposal, payload),
+        }
+        closeForm()
+        setActionError(null)
+        setApproveTarget(target)
+        return
       } else if (editingId) {
         const updated = await updateMutation.mutateAsync({
           decisionId: editingId,
@@ -233,16 +293,32 @@ export function DecisionsPage() {
     }
   }
 
-  const handleApprove = async (data: DecisionProposalApprove) => {
-    if (approveMutation.isPending) return
+  // G-F04: мутация только из onConfirm диалога; отмена ничего не меняет.
+  const confirmApprove = async () => {
+    const target = approveTarget
+    if (!target || approveMutation.isPending) return
+    setActionError(null)
     try {
-      const created = await approveMutation.mutateAsync(data)
+      const created = await approveMutation.mutateAsync(target.payload)
       toast.success(
-        "Решение утверждено",
+        target.edited
+          ? "Решение утверждено из предложения"
+          : "Решение утверждено",
         `«${created.formulation}» добавлено в реестр`,
       )
+      setApproveTarget(null)
     } catch (err) {
-      toast.error("Предложение не утверждено", errorMessage(err))
+      const apiErr = toApiError(err)
+      const failure = formatActionFailure(
+        apiErr.status,
+        apiErr.detail,
+        "Предложение не утверждено — повторите попытку",
+      )
+      setApproveTarget(null)
+      setActionError(failure.message)
+      toast.error("Предложение не утверждено", failure.message)
+      // 409 — предложение уже отклонено/основание отпало: список устарел.
+      void refetchProposals()
     }
   }
 
@@ -349,6 +425,11 @@ export function DecisionsPage() {
       </div>
 
       <div className="space-y-6">
+        {actionError ? (
+          <Alert variant="destructive">
+            <AlertDescription>{actionError}</AlertDescription>
+          </Alert>
+        ) : null}
         {/* Утверждённые решения — реестр карточками */}
         {decisionsPending ? (
           <CardSkeleton count={6} />
@@ -412,7 +493,16 @@ export function DecisionsPage() {
             }
             canWrite={allowWrite}
             onApprove={(data) => {
-              void handleApprove(data)
+              const proposal = proposals?.find(
+                (p) => data.proposal_id != null && p.id === data.proposal_id,
+              )
+              setActionError(null)
+              setApproveTarget({
+                payload: data,
+                label: data.formulation,
+                edited: false,
+                basis: buildDecisionApprovalBasis(proposal, data),
+              })
             }}
             onReject={(proposalId) => {
               const proposal = proposals?.find((p) => p.id === proposalId)
@@ -490,6 +580,21 @@ export function DecisionsPage() {
         }}
         onCancel={() => {
           if (!deleteMutation.isPending) setDeleteTarget(null)
+        }}
+      />
+
+      <ProposalApprovalDialog
+        kind="decision"
+        label={approveTarget?.label ?? ""}
+        edited={approveTarget?.edited ?? false}
+        basis={approveTarget?.basis}
+        open={approveTarget !== null}
+        pending={approveMutation.isPending}
+        onConfirm={() => {
+          void confirmApprove()
+        }}
+        onCancel={() => {
+          if (!approveMutation.isPending) setApproveTarget(null)
         }}
       />
     </div>

@@ -13,10 +13,13 @@
   scope и чужому проекту, неизвестный Tool → durable ``tool_call_logs``,
   запись create_rfi без ПД в журнале, немедленный отзыв, прямой HTTP
   backend (401/403/404), запись ``LLMCallLog`` (denied red-external) без
-  сырых текстов. Без стенда/конфигурации печатает ``blocked`` и exit 2.
+  сырых текстов. Fail-closed: без ``database_url`` с именем БД ``test_*``
+  (или с невалидным DSN) ``run`` печатает ``blocked`` и exit 2 ДО любых
+  действий — ни MCP-вызовов, ни HTTP-запросов к стенду. Без
+  стенда/конфигурации — тоже ``blocked`` и exit 2.
 
-Коды выхода: 0 passed, 1 failed, 2 blocked, 3 partial (часть проверок БД
-пропущена, т.к. не задан DSN тестовой БД).
+Коды выхода: 0 passed, 1 failed, 2 blocked, 3 partial (часть проверок
+пропущена: например, не передан внешний --gateway-log или readonly-токен).
 
 Подробности проверок — ``smoke_mcp_live_checks.py``, общие утилиты —
 ``smoke_live_common.py``.

@@ -504,25 +504,41 @@ async def _llm_call_log_check(engine, project_id: str, marker: str) -> str:
 
 async def run_smoke(args) -> int:
     cfg = resolve_config(args)
+    json_out = getattr(args, "json_out", None)
+    # Fail-closed (G-B12, MINOR): run выполняет записи в стенд (create_rfi,
+    # HTTP-вызовы backend) и читает журнал в БД, поэтому без test_*-DSN
+    # отказываем ДО любых действий. Раньше отсутствие/не-test DSN молча
+    # пропускало DB-проверки и всё равно шло писать в стенд.
+    dsn = cfg.get("database_url")
+    if not dsn:
+        return blocked_result(
+            "refused: database_url (test_* DSN) is required for run; "
+            "no actions performed",
+            json_out=json_out,
+        )
+    try:
+        url = parse_dsn(dsn)
+    except Exception as err:  # noqa: BLE001
+        return blocked_result(
+            f"refused: invalid database_url ({type(err).__name__}); "
+            "no actions performed",
+            json_out=json_out,
+        )
+    if not is_test_db(url):
+        return blocked_result(
+            "refused: database_url database name must start with 'test_' "
+            "(dev DB never touched); no actions performed",
+            json_out=json_out,
+        )
     missing = [k for k in ("mcp_url", "backend_url", "agent_token", "project_id", "goal_id") if not cfg.get(k)]
     if missing:
         return blocked_result(
             "missing configuration: " + ", ".join(missing)
             + " (use --prepared-file or GIP_SMOKE_* env; see module docstring)",
-            json_out=getattr(args, "json_out", None),
+            json_out=json_out,
         )
-    dsn = cfg.get("database_url")
-    engine = None
-    if dsn:
-        try:
-            url = parse_dsn(dsn)
-            if is_test_db(url):
-                apply_db_env(url)
-                engine = make_engine(dsn)
-            else:
-                engine = None
-        except Exception:  # noqa: BLE001
-            engine = None
+    apply_db_env(url)
+    engine = make_engine(dsn)
 
     marker = args.marker or f"GB12-SMOKE-PII-{uuid4().hex[:12]}"
     checks: list[dict[str, Any]] = []
@@ -554,7 +570,7 @@ async def run_smoke(args) -> int:
             else "all DB writes stayed inside the test_* database"
         ),
     }
-    emit_result(result, getattr(args, "json_out", None))
+    emit_result(result, json_out)
     if overall == "passed":
         return 0
     if overall == "failed":

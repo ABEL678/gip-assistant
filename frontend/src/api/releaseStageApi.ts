@@ -404,6 +404,14 @@ export interface BacklogItemRfiLink {
   sla_type: SlaType
   affects_forecast: boolean
   impact_days: number | null
+  /**
+   * Поля проекции чтения (`BacklogItemRfiLinkRead` в обзоре этапа и ответе
+   * создания): срок RFI, его состояние и признак просрочки на дату обзора.
+   * В строгом DTO создания они необязательны — отсюда `?`.
+   */
+  rfi_due_date?: string | null
+  rfi_state?: string | null
+  is_overdue?: boolean
   created_at?: string | null
   updated_at?: string | null
 }

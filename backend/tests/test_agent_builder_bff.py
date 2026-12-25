@@ -396,6 +396,55 @@ async def test_foreign_run_404_no_proxy():
 
 
 @pytest.mark.asyncio
+async def test_foreign_run_404_all_proxied_ops():
+    """Чужой запуск (другой project_external_id): 404 на всех операциях, в СОД — только get_run."""
+    port = FakePort(
+        run={
+            "id": "7",
+            "status": "paused_human",
+            "context": {"project_external_id": "other"},
+        }
+    )
+    app = _app(port, actor=make_actor(role=UserRole.GIP))
+    for method, suffix, body in [
+        ("GET", "/runs/7", None),
+        ("GET", "/runs/7/events", None),
+        ("GET", "/runs/7/trace", None),
+        ("POST", "/runs/7/cancel", None),
+        ("POST", "/runs/7/resume", {"decision": "approve"}),
+    ]:
+        response = await _call(app, method, _url(suffix), json=body)
+        assert response.status_code == 404, (method, suffix)
+    assert [c[0] for c in port.calls] == ["get_run"] * 5
+
+
+@pytest.mark.asyncio
+async def test_no_project_access_404_all_project_routes_without_sod_call():
+    """Нет доступа к проекту GIP: 404 на всех проектных маршрутах, СОД не вызывается."""
+    port = FakePort()
+    app = _app(port, member_project_id=None, actor=make_actor(role=UserRole.GIP))
+    routes = [
+        ("GET", "/graphs", None, None),
+        ("POST", "/graphs", {"name": "G", "graph": {}}, None),
+        ("GET", "/graphs/1", None, None),
+        ("PUT", "/graphs/1", {"graph_json": {}, "base_version": 1}, None),
+        ("GET", "/templates", None, None),
+        ("POST", "/validate", {"graph_json": {}}, None),
+        ("POST", "/runs", {"graph_version": 1}, {"Idempotency-Key": "k"}),
+        ("GET", "/runs", None, None),
+        ("GET", "/runs/7", None, None),
+        ("GET", "/runs/7/events", None, None),
+        ("GET", "/runs/7/trace", None, None),
+        ("POST", "/runs/7/cancel", None, None),
+        ("POST", "/runs/7/resume", {"decision": "approve"}, None),
+    ]
+    for method, suffix, body, headers in routes:
+        response = await _call(app, method, _url(suffix), json=body, headers=headers)
+        assert response.status_code == 404, (method, suffix)
+    assert port.calls == []
+
+
+@pytest.mark.asyncio
 async def test_no_catch_all_proxy_route():
     app = _app(FakePort())
     paths = [getattr(route, "path", "") for route in app.routes]

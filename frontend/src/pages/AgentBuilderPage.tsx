@@ -1,4 +1,4 @@
-import { useMemo } from "react"
+import { useEffect, useMemo } from "react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Bot, Plus } from "lucide-react"
@@ -13,7 +13,9 @@ import {
 import { canWrite } from "@/lib/permissions"
 import { describeApiError } from "@/lib/apiError"
 import { agentBuilderRoute } from "@/lib/agentBuilderAdapter"
+import { setAgentBuilderAvailability } from "@/lib/agentBuilderAvailability"
 import { AgentBuilderHost } from "@/components/agent-builder/AgentBuilderHost"
+import { AgentWorkspaceTabs } from "@/components/agent-builder/AgentWorkspaceTabs"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -80,6 +82,13 @@ export function AgentBuilderPage() {
     retry: false,
   })
   const enabled = metaQuery.isSuccess && metaQuery.data.enabled === true
+
+  // Флаг К7 опубликован для ленты разделов проекта: выключенная интеграция
+  // скрывает вкладку «Агенты» (волна 2.5, 6.5).
+  useEffect(() => {
+    if (!projectId || !metaQuery.isSuccess) return
+    setAgentBuilderAvailability(projectId, metaQuery.data.enabled === true)
+  }, [projectId, metaQuery.isSuccess, metaQuery.data])
 
   const graphsQuery = useQuery({
     queryKey: ["agent-builder", "graphs", projectId],
@@ -164,21 +173,24 @@ export function AgentBuilderPage() {
   const projectName = projectQuery.data?.name ?? "Проект"
 
   const header = (
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="space-y-1">
-        <h1 className="flex items-center gap-2 text-heading">
-          <Bot aria-hidden="true" className="size-5 text-muted-foreground" />
-          Агенты
-        </h1>
-        <p className="text-body text-muted-foreground">
-          Визуальный конструктор ИИ-агентов СОД для проекта «{projectName}».
-        </p>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h1 className="flex items-center gap-2 text-heading">
+            <Bot aria-hidden="true" className="size-5 text-muted-foreground" />
+            Агенты
+          </h1>
+          <p className="text-body text-muted-foreground">
+            Визуальный конструктор ИИ-агентов СОД для проекта «{projectName}».
+          </p>
+        </div>
+        {!allowWrite ? (
+          <Badge variant="secondary" data-testid="agent-builder-readonly">
+            Только просмотр
+          </Badge>
+        ) : null}
       </div>
-      {!allowWrite ? (
-        <Badge variant="secondary" data-testid="agent-builder-readonly">
-          Только просмотр
-        </Badge>
-      ) : null}
+      <AgentWorkspaceTabs projectId={projectId} active="editor" />
     </div>
   )
 

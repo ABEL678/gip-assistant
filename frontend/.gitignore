@@ -12,6 +12,12 @@ dist
 dist-ssr
 *.local
 
+# Playwright (волна 2.5): отчёты, артефакты, кэш
+test-results
+playwright-report
+blob-report
+playwright/.cache
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

@@ -236,9 +236,20 @@ export const agentBuilderApi = {
     return data
   },
 
+  async getRun(
+    projectId: string,
+    runId: number | string,
+    signal?: AbortSignal,
+  ): Promise<AgentBuilderRunResponse> {
+    const { data } = await apiClient.get<AgentBuilderRunResponse>(runPath(projectId, runId), {
+      signal,
+    })
+    return data
+  },
+
   async getRunEvents(
     projectId: string,
-    runId: number,
+    runId: number | string,
     afterSeq: number,
     signal?: AbortSignal,
   ): Promise<AgentBuilderEventsResponse> {
@@ -251,7 +262,7 @@ export const agentBuilderApi = {
 
   async getRunTrace(
     projectId: string,
-    runId: number,
+    runId: number | string,
     signal?: AbortSignal,
   ): Promise<AgentBuilderTraceResponse> {
     const { data } = await apiClient.get<AgentBuilderTraceResponse>(
@@ -263,7 +274,7 @@ export const agentBuilderApi = {
 
   async cancelRun(
     projectId: string,
-    runId: number,
+    runId: number | string,
     signal?: AbortSignal,
   ): Promise<AgentBuilderRunResponse> {
     const { data } = await apiClient.post<AgentBuilderRunResponse>(
@@ -276,7 +287,7 @@ export const agentBuilderApi = {
 
   async resumeRun(
     projectId: string,
-    runId: number,
+    runId: number | string,
     payload: AgentBuilderResumePayload,
     signal?: AbortSignal,
   ): Promise<AgentBuilderRunResponse> {

@@ -1,5 +1,9 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useSyncExternalStore } from "react"
 import { Link, useLocation } from "react-router-dom"
+import {
+  getAgentBuilderAvailability,
+  subscribeAgentBuilderAvailability,
+} from "@/lib/agentBuilderAvailability"
 
 /**
  * Лента разделов проекта (шаг 4 Спеки, §5.1/§7.1).
@@ -62,6 +66,17 @@ export function ProjectSectionNav() {
   const projectId = match?.[1]
   const base = projectId ? `/projects/${projectId}` : ""
 
+  // Интеграция К7 выключена (meta.enabled=false) → вкладка «Агенты» скрыта.
+  // Пока флаг неизвестен (undefined), вкладка остаётся видимой.
+  const agentBuilderAvailability = useSyncExternalStore(
+    subscribeAgentBuilderAvailability,
+    () => (projectId ? getAgentBuilderAvailability(projectId) : undefined),
+    () => undefined,
+  )
+  const sections = PROJECT_SECTIONS.filter(
+    (section) => !(section.key === "agents" && agentBuilderAvailability === false),
+  )
+
   const activeKey = projectId
     ? (PROJECT_SECTIONS.find((section) =>
         isSectionActive(location.pathname, base, section),
@@ -81,7 +96,7 @@ export function ProjectSectionNav() {
     >
       <div className="container mx-auto px-4">
         <div className="flex min-h-row-comfort items-center gap-1 overflow-x-auto overflow-y-hidden py-2">
-          {PROJECT_SECTIONS.map((section) => {
+          {sections.map((section) => {
             const isActive = section.key === activeKey
             return (
               <Link

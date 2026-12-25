@@ -35,6 +35,7 @@ import { NormsPage } from "@/pages/NormsPage"
 import { DecisionLinkPage } from "@/pages/DecisionLinkPage"
 import { RfiPage } from "@/pages/RfiPage"
 import { AgentBuilderPage } from "@/pages/AgentBuilderPage"
+import { AgentWorkspacePage } from "@/pages/AgentWorkspacePage"
 import { AdminLLMPage } from "@/pages/AdminLLMPage"
 import { ReleaseStagePage } from "@/pages/ReleaseStagePage"
 import { DeadlineDashboardPage } from "@/pages/DeadlineDashboardPage"
@@ -106,6 +107,8 @@ function App() {
                 <Route path="projects/:id/rfis" element={<RfiPage />} />
                 {/* Конструктор ИИ-агентов СОД (К7): вкладка «Агенты» (5.5). */}
                 <Route path="projects/:projectId/agents" element={<AgentBuilderPage />} />
+                {/* Рабочее место «Агенты» (волна 2.5): запуски, история, трасса, HITL. */}
+                <Route path="projects/:projectId/agents/runs" element={<AgentWorkspacePage />} />
                 <Route path="projects/:id/norms" element={<NormsPage />} />
                 <Route path="projects/:id/decision-links" element={<DecisionLinkPage />} />
 

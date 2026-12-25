@@ -245,7 +245,11 @@ Idempotency-Key: approval-123-action-1
 не меняется; пишется аудит-запись `status="replayed"`. Тот же ключ с другим
 телом → `409 {"detail": "Idempotency-Key уже использован с другим телом
 запроса"}`. Уникальность `(project_id, idempotency_key_hash)` в БД —
-частичный UNIQUE-индекс.
+частичный UNIQUE-индекс. Гонка одинаковых запросов (F-6а, 26.12.2026): вставка
+задачи и записи ключа идёт в SAVEPOINT; при `IntegrityError` от частичного
+UNIQUE вложенная транзакция откатывается (дубль задачи не остаётся), запись
+перечитывается по ключу/проекту и возвращается сохранённый replay-ответ — как
+при обычном повторе, без `500`; тот же ключ с другим телом в гонке → `409`.
 
 Аудит (`agent_tool_audit`): каждая успешная операция чтения/записи и повтор
 — запись с полями `actor` (сервисный субъект токена), `token_jti`, `tool`
@@ -288,7 +292,9 @@ CLI допускает `agent-tools:*` в `ALLOWED_SERVICE_SCOPES`; для ми�
 **Пакет.** `@sod/agent-builder-editor@0.1.0` — вендоренный tarball
 `frontend/vendor/sod-agent-builder-editor-0.1.0.tgz` (копия
 `frontend/agent-builder/vendor/sod-agent-builder-editor-0.1.0.tgz` из СОД,
-SHA-256 `DA3AD7BD401B31F8991912269DD470BC38BA24FD6DB94A4B44A70EB537F1A4CF`).
+SHA-256 `573288CF44F386874F62A78AF4BE44ECA342A367C672FFEB89950C77AD389A59`,
+67 917 байт; перепакован 26.12.2026 по F-1 — `GraphEditor.tsx` 780 строк,
+вынесен `src/canvas/flowView.ts`).
 Зависимость в `frontend/package.json`:
 `"@sod/agent-builder-editor": "file:vendor/sod-agent-builder-editor-0.1.0.tgz"`;
 `frontend/package-lock.json` фиксирует resolved/integrity → `npm ci` ставит пакет
@@ -576,3 +582,44 @@ external_api.tests.test_k7_agent_builder_api agent_builder --parallel 4
 окружении этой сессии не заданы (проверка значений из env стража выполнена с
 синтетической канарейкой); пуш не выполнялся — только после подтверждения
 владельца.
+
+## 9. Необязательные находки аудита этапа 2 (26.12.2026, F-1/F-2/F-3/F-6а)
+
+Необязательные находки аудита этапа 2 закрыты отдельными коммитами в
+`feat/agent-builder-integration` (ГИП) и `feat/agent-builder-k7` (СОД); `main` не
+трогался, change не архивировался.
+
+- **F-1 (MINOR, СОД) — ядро редактора ≤ 800 строк.** `GraphEditor.tsx` 803 → 780
+  строк: чистые проекции холста вынесены в новый `src/canvas/flowView.ts`
+  (`buildFlowNodes`, `buildFlowEdges`, `issueLevelForNode`, 93 строки), поведение
+  не менялось. Пакет пересобран (`lint`/`typecheck`/`test` 266/`build`), tarball
+  перепакован: SHA-256 `573288CF44F386874F62A78AF4BE44ECA342A367C672FFEB89950C77AD389A59`,
+  67 917 байт — идентичен в `frontend/agent-builder/vendor/` СОД и `frontend/vendor/` ГИП;
+  `integrity` обновлён в обоих lock-файлах, `npm ci` ставит новый tarball.
+- **F-2 (MINOR, спека) — шаблоны своей компании вне объёма v1.**
+  `openspec/changes/gip-agent-builder-integration/specs/agent-builder-external-api/spec.md`
+  (Requirement «Чтение графов и шаблонов», сценарий «Список шаблонов»): `GET templates/`
+  отдаёт только глобальные встроенные шаблоны; шаблоны своей компании — вне объёма v1
+  (отдельное изменение). Синхронно: `docs/SPINE_CONTRACTS_K7_AGENT_BUILDER.md` СОД
+  (ред. 1.3, §3, §3.1, журнал). `openspec validate gip-agent-builder-integration` — valid.
+- **F-3 (INFO, СОД) — фактический порядок проверок `POST runs/`.** Код не менялся; в
+  `docs/SPINE_CONTRACTS_K7_AGENT_BUILDER.md` §5.1 (ред. 1.3) зафиксировано: токен (`401`)
+  → scope `agent:run` (`403`) → `Idempotency-Key` (нет/пуст → `422 idempotency_key_required`,
+  длиннее 100 → `422 payload_rejected`) → `parse_run_create` (схема тела → `422`) → хеш
+  `payload_hash` и поиск ключа (`200` повтор с тем же хешем / `409 idempotency_conflict` с
+  другим) → `parse_context` (`422`) → `project_external_id` по реестру (`404`) → версия
+  графа (`404`) → валидация графа и создание запуска (`422 invalid_graph` / `201`). Повтор
+  с невалидным телом → `422`, а не `409`.
+- **F-6а (INFO, ГИП) — гонка `Idempotency-Key` в gateway.** `agent_gateway_tools.py`
+  (`create_task`, `update_task`): запись задачи и аудит-запись ключа выполняются внутри
+  `session.begin_nested()` (SAVEPOINT); `IntegrityError` частичного UNIQUE
+  `uq_agent_tool_audit_idem` → SAVEPOINT откатывается (дубля задачи нет), запись
+  перечитывается `find_by_idempotency_key` и возвращается сохранённый replay-ответ
+  (`_replay_write`: тот же хеш → ответ победителя + аудит `replayed`, другой хеш → `409`).
+  Ручного `commit` нет — сессией управляет зависимость. Тесты
+  `test_agent_gateway_tools.py`: `test_create_task_idempotency_race_returns_replay_not_500`,
+  `test_create_task_idempotency_race_other_body_409`,
+  `test_update_task_idempotency_race_returns_replay_not_500` (эмуляция гонки: запись
+  победителя скрыта от проверки проигравшего, вставка ключа → `IntegrityError`).
+- **Остаётся в бэклоге (принятые наблюдения, не исправлялись):** F-4 (`sod_core/settings.py`
+  850 строк), F-5 (`backend/src/adapters/api/dependencies.py` 1446 строк), F-6б–з.

@@ -2,6 +2,7 @@
 
 from backend.src.adapters.db.models.action import ActionModel
 from backend.src.adapters.db.models.agent_log import AgentLogModel
+from backend.src.adapters.db.models.agent_tool_audit import AgentToolAuditModel
 from backend.src.adapters.db.models.backlog_item import BacklogItemModel
 from backend.src.adapters.db.models.backlog_item_premise import BacklogItemPremiseModel
 from backend.src.adapters.db.models.backlog_item_rfi_link import (
@@ -87,6 +88,7 @@ from backend.src.adapters.db.models.user import User
 __all__ = [
     "ActionModel",
     "AgentLogModel",
+    "AgentToolAuditModel",
     "BacklogItemModel",
     "BacklogItemPremiseModel",
     "BacklogItemRfiLinkModel",

@@ -74,7 +74,19 @@ from backend.src.domain.value_objects.mcp_security import (  # noqa: E402
 )
 from backend.src.domain.value_objects.permissions import Operation  # noqa: E402
 
-ALLOWED_SERVICE_SCOPES = frozenset({"gateway:proxy", "audit:write"})
+#: Scope сервисных токенов gateway→backend. `agent-tools:*` — инструменты
+#: GIP для агентов СОД (задачи 4.1–4.2): выпускаются отдельным токеном без
+#: `gateway:proxy`, чтобы адаптер СОД не получал лишних прав MCP-контура.
+ALLOWED_SERVICE_SCOPES = frozenset(
+    {
+        "gateway:proxy",
+        "audit:write",
+        "agent-tools:project:read",
+        "agent-tools:tasks:read",
+        "agent-tools:tasks:write",
+        "agent-tools:rfi:read",
+    }
+)
 DEFAULT_TTL_DAYS = 30
 _PERMISSIONS = PermissionService()
 

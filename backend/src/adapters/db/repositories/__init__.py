@@ -6,6 +6,9 @@ from backend.src.adapters.db.repositories.action_repository import (
 from backend.src.adapters.db.repositories.agent_log_repository import (
     SqlAlchemyAgentLogRepository,
 )
+from backend.src.adapters.db.repositories.agent_tool_audit_repo import (
+    SqlAlchemyAgentToolAuditRepository,
+)
 from backend.src.adapters.db.repositories.backlog_item_repo import (
     SqlAlchemyBacklogItemRepository,
 )
@@ -155,6 +158,7 @@ from backend.src.adapters.db.repositories.user_repo import (
 __all__ = [
     "SqlAlchemyActionRepository",
     "SqlAlchemyAgentLogRepository",
+    "SqlAlchemyAgentToolAuditRepository",
     "SqlAlchemyBacklogItemRepository",
     "SqlAlchemyBacklogItemRfiLinkRepository",
     "SqlAlchemyChangeRepository",

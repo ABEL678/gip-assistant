@@ -350,3 +350,88 @@ Backend-прокси 409/422 покрыт `backend/tests/test_agent_builder_bff.
 `test_route_access_guards.py` и `test_permission_gate.py`. Ручной сценарий в
 реальном браузере не выполнялся (нет живого контура СОД/LLM в этой сессии) —
 не проверено.
+
+## 7. Рабочее место «Агенты» GIP (волна 2.5, задачи 6.1–6.6)
+
+**Маршрут и доступ.** `frontend/src/App.tsx`: `projects/:projectId/agents/runs` —
+`frontend/src/pages/AgentWorkspacePage.tsx` (внутри `ProtectedRoute` → `Layout`).
+Вкладки раздела — `frontend/src/components/agent-builder/AgentWorkspaceTabs.tsx`:
+«Запуски и история» (`/agents/runs`) и «Конструктор графов» (`/agents`); пункт
+ленты проекта «Агенты» активен на обеих. Гейты те же, что у конструктора:
+`GET /api/projects/{id}` → доступ к проекту (403/404 → экран ошибки, в BFF/СОД
+запросов нет) → `GET /api/agent-builder/meta` (`enabled=false` → заглушка
+«Сервис агентов не подключён»; флаг публикуется в
+`frontend/src/lib/agentBuilderAvailability.ts`, и `ProjectSectionNav` скрывает
+вкладку «Агенты»; пока флаг неизвестен — вкладка видима) → `GET .../graphs`,
+`GET .../templates`, `GET .../runs`. Новых BFF-маршрутов нет, backend-прокси
+не менялся; добавлены только точечные backend-тесты прав.
+
+**6.1 Запуск и история.** `AgentRunLauncher.tsx`: выбор цели (граф `graph:<id>`
+или шаблон `template:<id>`), JSON-вход (`parseRunInput`: только JSON-объект),
+кнопка «Запустить». Граф → `POST .../runs` `{graph, version, input}`; шаблон →
+`POST .../graphs` (один раз) → запуск созданной версии. `Idempotency-Key`
+детерминирован по черновику (`deterministicIdempotencyKey` в
+`frontend/src/lib/agentRuns.ts`: проект + цель + версия + канонический JSON
+входа) → повторный клик/тот же черновик не создаёт второй запуск; кнопка
+блокируется на время запроса (+ синхронный `inFlightRef`). 409/422 показываются
+понятным сообщением (`describeAgentServiceError`). `AgentRunHistory.tsx`:
+история запусков с фильтрами «статус» и «граф» (`status`, `graph` уходят в
+`GET .../runs`), строки кликабельны → монитор.
+
+**6.2 Опрос.** `frontend/src/hooks/useAgentRuns.ts` (`useAgentRunEvents`,
+TanStack Query): ключ `["agent-builder","run-events",project,run,cursor]`,
+`queryFn` → `GET .../runs/{id}/events?after_seq=<cursor>`; `refetchInterval`
+(1500 мс) пока статус не терминальный (`succeeded/failed/cancelled/
+budget_exceeded/guardrail_blocked`) и нет ошибки; курсор — максимум из
+текущего, `next_after_seq` и `seq` событий (не уменьшается); `has_more` →
+следующая порция; склейка по `seq` без дублей; ошибка → опрос остановлен,
+сообщение и «Повторить» с последнего `seq`; терминальный `initialStatus` →
+опрос не стартует. `AgentRunMonitor.tsx`: статус, активный шаг, токены, итог,
+ошибка запуска, отмена (`POST .../cancel`), форма HITL, трасса.
+
+**6.3 Трасса и replay.** `AgentRunTrace.tsx` + `buildReplaySteps`
+(`frontend/src/lib/agentRuns.ts`): данные только из `GET .../runs/{id}/trace`
+(события + спаны: длительность, токены, статус, модель; сырые тексты LLM и
+секреты не запрашиваются и не рендерятся), шаги сортируются по `seq`,
+навигация «назад/вперёд» и выбор шага. Replay — чистая функция по сохранённым
+данным: никаких POST запуска/cancel/resume и вызовов инструментов/LLM.
+
+**6.4 HITL.** `AgentHitlForm.tsx` при `paused_human`: «Одобрить / Отклонить /
+Отредактировать» (+ комментарий; для «Отредактировать» — JSON-данные
+`data` с валидацией) → `POST .../runs/{id}/resume` `{decision, data?, comment?}`
+→ опрос до терминального статуса. 409 (`human_timeout` / пауза уже завершена)
+→ сообщение «Время ожидания решения истекло» + актуальный статус через
+`GET .../runs/{id}`, без повторного запуска.
+
+**6.5 Деградация.** `describeAgentServiceError`: 503 «Сервис агентов временно
+недоступен» (повтор), 504 «Сервер СОД не ответил вовремя» (повтор), сеть «Нет
+связи с сервером» (повтор), 403/404 — без повтора, 409/422 — конфликт/замечания
+сервера. Ошибки графов/шаблонов/истории локализованы в своих блоках — форма,
+история и вкладки проекта продолжают работать; бесконечной загрузки нет.
+
+**6.6 Права.** Frontend: `canWrite(user.role)` (OBSERVER/неизвестная роль) →
+бейдж «Только просмотр» и строка-предупреждение, форма запуска отключена,
+кнопки запуска/отмены скрыты, HITL-форма только для чтения, POST не уходят.
+Backend (без изменений, guard уже был): `ROLE_GUARD` → 403 OBSERVER на
+`POST/PUT` графов, `POST /runs`, `cancel`, `resume` при чтении 200; нет доступа
+к проекту → 404 без вызова СОД; чужой запуск → 404 (в СОД только `get_run`).
+
+**Тесты.** Vitest+RTL (`frontend/tests/agent-builder/`): `workspace.test.tsx`
+(10: списки/фильтры, Idempotency-Key + двойной клик, 409/422, шаблон, meta
+503/504, графы 503, disabled → вкладка скрыта, OBSERVER, нет доступа к
+проекту), `polling.test.tsx` (8: after_seq, has_more, сбой/повтор без дублей,
+терминальный initialStatus + чистые помощники), `run-monitor.test.tsx` (5:
+approve/reject/edit, 409 human_timeout, replay только GET). Итого Vitest 54 в
+7 файлах, `node --test` 159. Playwright:
+`frontend/e2e/agent-workspace.spec.ts` + `frontend/playwright.config.ts`
+(`@playwright/test`, chromium, Vite dev-server `127.0.0.1:4317`, весь `/api/**`
+замокан `page.route`, без СОД/LLM и прод-`.env`) — сценарий «запуск шаблона →
+`paused_human` → одобрение → `succeeded`; replay только читает GET».
+Запуск: `cd frontend && npx playwright install chromium && npm run test:e2e`.
+Backend: `pytest backend/tests/test_agent_builder_bff.py
+backend/tests/test_route_access_guards.py backend/tests/test_permission_gate.py -q`
+— 118 passed (добавлены `test_foreign_run_404_all_proxied_ops`,
+`test_no_project_access_404_all_project_routes_without_sod_call`).
+
+**Не проверено:** живой контур СОД/LLM (реальные запуски, реальный BFF-прокси)
+в этой сессии не поднимался; Playwright идёт на замоканном BFF.

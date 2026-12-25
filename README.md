@@ -181,7 +181,17 @@ NULL-организацией, строк членства с NULL хотя бы
 (переменные `--ab-*` → токены GIP/shadcn, Bootstrap не подключается),
 адаптер `EditorApi` — `src/lib/agentBuilderAdapter.ts` поверх BFF
 `/api/agent-builder/*`. Подробности — `docs/AGENT_BUILDER_INTEGRATION.md` §6.
-Тесты фронтенда: `npm test` (`node --test` + Vitest/RTL), `npm run lint`.
+
+Рабочее место «Агенты» — `/projects/:projectId/agents/runs` (волна 2.5): запуск
+графов и шаблонов, история запусков с фильтрами, наблюдение за запуском (опрос
+событий с `after_seq`), трасса и пошаговый replay, HITL-форма одобрения. Вход из
+вкладки «Агенты» → «Запуски и история»; при выключенной интеграции вкладка
+скрывается. Подробности — `docs/AGENT_BUILDER_INTEGRATION.md` §7.
+
+Тесты фронтенда: `npm test` (`node --test` + Vitest/RTL), `npm run lint`,
+`npm run test:e2e` (Playwright; один раз `npx playwright install chromium`;
+стенд — Vite на `127.0.0.1:4317` с замоканным через `page.route` BFF, без
+СОД/LLM и прод-`.env`).
 
 **Тесты:**
 

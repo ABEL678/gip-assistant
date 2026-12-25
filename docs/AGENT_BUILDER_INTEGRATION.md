@@ -1,10 +1,10 @@
 # Интеграция GIP-Assistant ↔ конструктор агентов СОД (К7)
 
-> change `gip-agent-builder-integration`, волна 2.2 (GIP-сторона): задачи
-> 3.1–3.7, 4.1–4.2. Контракт СОД: `SPINE_CONTRACTS_K7_AGENT_BUILDER.md`
-> (ред. 1.1, репозиторий СОД). Фронтенд (5.x/6.x) и адаптер `gip_tools.py`
-> СОД (4.3–4.6) — отдельные волны; ниже — **точный контракт**, по которому
-> СОД-сторона делает адаптер.
+> change `gip-agent-builder-integration`; волна 2.2 (GIP-сторона): задачи
+> 3.1–3.7, 4.1–4.2; волна 2.4B: фронтенд GIP — задачи 5.4–5.6 (раздел 6).
+> Контракт СОД: `SPINE_CONTRACTS_K7_AGENT_BUILDER.md` (ред. 1.1, репозиторий
+> СОД). Адаптер `gip_tools.py` СОД (4.3–4.6) и пакет ядра редактора (5.1–5.3) —
+> волна 2.4A; ниже — **точный контракт** и описание GIP-стороны.
 
 ## 1. Состав GIP-стороны
 
@@ -270,3 +270,83 @@ CLI допускает `agent-tools:*` в `ALLOWED_SERVICE_SCOPES`; для ми�
 
 Миграция: `alembic upgrade head` (из `backend/`) — head `b1c2d3e4f5a6`
 (`agent_tool_audit`).
+
+## 6. Фронтенд GIP: вкладка «Агенты» (волна 2.4B, задачи 5.4–5.6)
+
+**Пакет.** `@sod/agent-builder-editor@0.1.0` — вендоренный tarball
+`frontend/vendor/sod-agent-builder-editor-0.1.0.tgz` (копия
+`frontend/agent-builder/vendor/sod-agent-builder-editor-0.1.0.tgz` из СОД,
+SHA-256 `DA3AD7BD401B31F8991912269DD470BC38BA24FD6DB94A4B44A70EB537F1A4CF`).
+Зависимость в `frontend/package.json`:
+`"@sod/agent-builder-editor": "file:vendor/sod-agent-builder-editor-0.1.0.tgz"`;
+`frontend/package-lock.json` фиксирует resolved/integrity → `npm ci` ставит пакет
+из tarball. Ядро не меняется; Bootstrap в GIP не подключается — в бандле нет
+импортов bootstrap, семантические классы ядра (`btn`, `card`, `alert`,
+`form-control`, …) стилизует тема хоста.
+
+**Обёртка и тема.** `frontend/src/components/agent-builder/AgentBuilderHost.tsx`
+рендерит `AgentBuilderEditor` с GIP-адаптером `EditorApi` (`theme="gip"`) и
+показывает баннер последней ошибки API (`onApiError`, `data-testid="agent-builder-host-error"`).
+Стили: `agent-builder-theme.css` — селектор `.agent-builder[data-ab-theme="gip"]`
+маппит CSS-переменные `--ab-*` на токены GIP (`--foreground`, `--muted-foreground`,
+`--card`, `--muted`, `--border`, `--primary`, `--accent`, `--destructive`,
+`--s-review-*`, `--s-done-*`, `--s-wait-*`, `--s-attention-*`, радиусы/фокус-кольцо
+`--focus-ring`) и оформляет классы-обёртки ядра в духе shadcn/ui (без
+CSS-модулей и Bootstrap); стили и React Flow пакета подключаются импортом
+`@sod/agent-builder-editor/style.css`.
+
+**Адаптер.** `frontend/src/lib/agentBuilderAdapter.ts` — `createGipEditorApi({projectId, graphId, onNavigate})`
+поверх `frontend/src/api/agentBuilderApi.ts` (HTTP — только `frontend/src/api/client.ts`):
+
+| EditorApi | BFF `/api/agent-builder` |
+|---|---|
+| `validateGraph` | `POST .../projects/{id}/validate` → `{valid, errors, warnings}` → `{is_valid, issues}` |
+| `saveGraphVersion` | `PUT .../projects/{id}/graphs/{graphId}` `{graph_json, base_version}` |
+| `getGraphDetail` | `GET .../graphs/{graphId}` → `current_version` (из `version`) |
+| `getGraphVersion(n)` | `GET .../graphs/{graphId}?version=n` → `{version: {graph_json, …}}` |
+| `importGraph` (новый граф) | `POST .../graphs` `{name, mode?, graph}` → `created: true` |
+| `importGraph` (target_graph_id) | `PUT .../graphs/{target}`; `base_version` < 1 → берётся `current_version` |
+| `createRun` | `POST .../runs` `{graph: "<id>", version, input}` + `Idempotency-Key` (генерируется адаптером) |
+| `listRuns` / `getRunEvents` / `getRunTrace` | `GET .../runs?graph=<id>`, `GET .../runs/{run}/events?after_seq=N`, `GET .../runs/{run}/trace` |
+| `cancelRun` / `resumeRun` | `POST .../runs/{run}/cancel` `{}` / `POST .../runs/{run}/resume` `{decision, data?, comment?}` |
+| `editorUrlForGraph` / `navigate` | `/projects/{projectId}/agents?graph=<id>` / `onNavigate` хоста (React Router) |
+
+Новых BFF-маршрутов не потребовалось (бэкенд не менялся).
+
+**Ошибки.** `toEditorApiError` разбирает конверт BFF `{detail, code, sod_code, reason, issues}`:
+409 (`reason`/`sod_code` = `version_conflict`) → `EditorApiError(409, 'version_conflict')` →
+ядро показывает выбор «Загрузить актуальную версию» / «Сохранить как новую»
+(вторая ветка берёт актуальный `current_version` через `GET .../graphs/{id}` и
+повторяет `PUT` с локальными правками); 422 `invalid_graph` →
+`EditorApiError(422, 'invalid_graph', issues[])` → сообщение и список замечаний,
+подсветка узла/поля по `node_id`/`path`; граф и введённые значения остаются в
+состоянии, dirty не сбрасывается. Отмена (`AbortSignal`) пробрасывается как есть;
+сеть → `EditorApiError(0, 'network_error')`.
+
+**Маршрут и доступ.** `frontend/src/App.tsx`: `projects/:projectId/agents` внутри
+`<Route element={<ProtectedRoute />}>` → `<Layout />`; пункт «Агенты» —
+`ProjectSectionNav`. Страница `frontend/src/pages/AgentBuilderPage.tsx`:
+1) `GET /api/projects/{id}` (существующая проверка доступа GIP; 403/404 → экран
+ошибки, запросы в BFF/СОД не уходят); 2) `GET /api/agent-builder/meta` (флаг К7,
+`enabled=false` → заглушка); 3) `GET .../graphs` + `GET .../templates`; 4) выбранный
+граф `?graph=<id>` (по умолчанию первый) → `GET .../graphs/{id}` → хост.
+Без графов показываются встроенные шаблоны СОД: «Создать граф» → `POST .../graphs`
+→ переход на `?graph=<id>`. Роли без права записи (`canWrite(user.role)` —
+OBSERVER/неизвестная роль): бейдж «Только просмотр», кнопка создания скрыта,
+редактор получает `canWrite=false` (сохранение/HITL скрыты ядром; backend
+`ROLE_GUARD` остаётся последним рубежом).
+
+**Тесты.** `frontend/tests/agent-builder/`: `adapter.test.tsx` (маршруты BFF и
+маппинг ответов/ошибок 409/422/403/404/503/сеть/отмена), `host.test.tsx` (холст
+React Flow, инспектор, `data-ab-theme="gip"`, режим только чтения),
+`persistence.test.tsx` (успех, 409 + обе ветки, 422 с подсветкой, данные не
+потеряны), `page.test.tsx` (загрузка проекта/meta/графов/шаблонов, нет доступа →
+нет запросов в BFF, `enabled=false`, OBSERVER, создание из шаблона, вкладка в
+навигации). Запуск: `cd frontend && npm ci && npm run build && npm test`
+(`node --test` — 159, Vitest — 31 в 4 файлах; `npm run lint` — 0 ошибок).
+Backend-прокси 409/422 покрыт `backend/tests/test_agent_builder_bff.py`
+(`test_sod_error_mapping`, `test_422_invalid_graph_issues_passed_through`,
+`test_409_human_timeout_reason`) — 116 passed вместе с
+`test_route_access_guards.py` и `test_permission_gate.py`. Ручной сценарий в
+реальном браузере не выполнялся (нет живого контура СОД/LLM в этой сессии) —
+не проверено.

@@ -34,6 +34,7 @@ import { ManagementDecisionsPage } from "@/pages/ManagementDecisionsPage"
 import { NormsPage } from "@/pages/NormsPage"
 import { DecisionLinkPage } from "@/pages/DecisionLinkPage"
 import { RfiPage } from "@/pages/RfiPage"
+import { AgentBuilderPage } from "@/pages/AgentBuilderPage"
 import { AdminLLMPage } from "@/pages/AdminLLMPage"
 import { ReleaseStagePage } from "@/pages/ReleaseStagePage"
 import { DeadlineDashboardPage } from "@/pages/DeadlineDashboardPage"
@@ -103,6 +104,8 @@ function App() {
                 <Route path="projects/:id/stages/:stageId" element={<ReleaseStagePage />} />
                 <Route path="projects/:id/deadlines" element={<DeadlineDashboardPage />} />
                 <Route path="projects/:id/rfis" element={<RfiPage />} />
+                {/* Конструктор ИИ-агентов СОД (К7): вкладка «Агенты» (5.5). */}
+                <Route path="projects/:projectId/agents" element={<AgentBuilderPage />} />
                 <Route path="projects/:id/norms" element={<NormsPage />} />
                 <Route path="projects/:id/decision-links" element={<DecisionLinkPage />} />
 

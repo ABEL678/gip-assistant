@@ -6,8 +6,8 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.27
-**Обновлено:** 24.12.2026 (MPI P2: G-B12 — контрактные матрицы и живой MCP/live smoke)
+**Версия:** 2.28
+**Обновлено:** 25.12.2026 (волна 2.4B — вкладка «Агенты» GIP: пакет редактора, тема, BFF-адаптер, 409/422)
 **Автор:** ГИП, руководитель разработки
 
 ---
@@ -1189,6 +1189,15 @@ DecisionLink), не смешиваются с 6.11a–e.
   содержит (проверяется тестом `test_sod_only_sections.py`).
 
 ## 5. Журнал (Changelog)
+
+### 25.12.2026 — конструктор агентов СОД (К7), волна 2.4B, фронтенд GIP (ветка `feat/agent-builder-integration`, задачи 5.4–5.6 + отметка 4.3–4.6, 5.1–5.3)
+
+- ✅ **5.4** Пакет `@sod/agent-builder-editor@0.1.0` вендорен в GIP: `frontend/vendor/sod-agent-builder-editor-0.1.0.tgz` (sha256 `DA3AD7BD…A4CF`), зависимость `file:vendor/sod-agent-builder-editor-0.1.0.tgz` в `frontend/package.json`, lock обновлён (`npm ci` ставит из tarball). Хост `frontend/src/components/agent-builder/AgentBuilderHost.tsx` + тема `agent-builder-theme.css` (`.agent-builder[data-ab-theme="gip"]`: `--ab-*` → токены GIP/shadcn, классы btn/card/alert/form-control без Bootstrap); в собранном GIP-бандле импортов bootstrap нет (только идентификатор `isBootstrapping` сессии). Тесты `host.test.tsx`: холст React Flow, узлы, инспектор «Промпт», тема `gip`, только чтение.
+- ✅ **5.5** GIP-адаптер `EditorApi` — `frontend/src/lib/agentBuilderAdapter.ts` поверх `frontend/src/api/agentBuilderApi.ts` (`apiClient` GIP): validate, сохранение (PUT graph), getGraphDetail/Version, importGraph (POST graphs / PUT target), createRun (Idempotency-Key), listRuns/events/trace/cancel/resume; новых BFF-маршрутов не потребовалось (backend не менялся). Маршрут `/projects/:projectId/agents` — `frontend/src/App.tsx` (внутри ProtectedRoute → Layout), вкладка «Агенты» — `ProjectSectionNav`; страница `frontend/src/pages/AgentBuilderPage.tsx`: доступ к проекту через `GET /api/projects/{id}` (403/404 → ошибка, запросов в BFF/СОД нет), meta (`enabled=false` → заглушка), graphs + templates, выбор графа `?graph=<id>`, создание из шаблона (POST graphs), OBSERVER — «Только просмотр», `canWrite=false`. Тесты `page.test.tsx`.
+- ✅ **5.6** Сохранение через BFF: 409 `version_conflict` → выбор «Загрузить актуальную версию / Сохранить как новую» (повтор PUT с актуальным `current_version`), 422 `invalid_graph` → сообщение + issues с подсветкой узла/поля, граф и введённые данные не теряются. Тесты `persistence.test.tsx` (успех, 409 обе ветки, 422), `adapter.test.tsx` (16 тестов). Backend-прокси 409/422 уже покрыт `test_agent_builder_bff.py` (`test_sod_error_mapping`, `test_422_invalid_graph_issues_passed_through`, `test_409_human_timeout_reason`).
+- ✅ **Отметки tasks.md:** 4.3–4.6, 5.1–5.3 — по read-only проверке ветки СОД `feat/agent-builder-k7`: `1a3ba25` (4.3–4.6), `edb1d86` (PROGRESS), `a3a1ea8` (5.1–5.3), `f2967e4`; 5.4–5.6 — эта волна.
+- ✅ **Проверки:** `npm ci` — ok; `npm run build` — ok (`tsc -b` + vite, 3234 modules); `npm test` — `node --test` 159/159 + Vitest 31/31 (4 файла); `npm run lint` — 0 errors, 13 предсуществующих warnings (новые файлы — 0); `pytest backend/tests/test_agent_builder_bff.py test_route_access_guards.py test_permission_gate.py -q` — 116 passed. Ручной браузерный сценарий (живой СОД) не выполнялся. Push/merge не выполнялись.
+- ➖ **Новые npm devDeps (только для тестов):** `vitest`, `jsdom`, `@testing-library/react`, `@testing-library/user-event`; добавлен `vitest.config.ts` (jsdom, `tests/agent-builder/**/*.test.tsx`).
 
 ### 25.12.2026 — конструктор агентов СОД (К7), волна 2.2, GIP-сторона (ветка `feat/agent-builder-integration`, задачи 3.1–4.2)
 

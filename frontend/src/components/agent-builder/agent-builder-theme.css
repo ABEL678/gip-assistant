@@ -1,0 +1,274 @@
+/*
+ * Тема конструктора агентов GIP (волна 2.4B, задача 5.4).
+ *
+ * Ядро @sod/agent-builder-editor рисует себя CSS-переменными --ab-* на корне
+ * .agent-builder[data-ab-theme]. Здесь они маппятся на дизайн-токены GIP
+ * (index.css: --c-*, --s-*, shadcn-переменные), а семантические классы-обёртки
+ * ядра (btn/card/alert/form-control/... — в СОД их стилизует Bootstrap)
+ * получают оформление в духе shadcn/ui. Bootstrap в GIP не подключается и в
+ * бандл не попадает: все правила ниже — собственные, замкнутые в .agent-builder.
+ */
+
+.agent-builder[data-ab-theme="gip"] {
+  /* Поверхности, текст, границы */
+  --ab-text: var(--foreground);
+  --ab-muted: var(--muted-foreground);
+  --ab-muted-soft: var(--c-text-faint);
+  --ab-border: var(--border);
+  --ab-border-strong: var(--c-border-strong);
+  --ab-surface: var(--muted);
+  --ab-panel: var(--card);
+  /* Акцент и статусы GIP */
+  --ab-accent: var(--primary);
+  --ab-accent-soft: var(--accent);
+  --ab-danger: var(--destructive);
+  --ab-warning: var(--s-review-solid);
+  --ab-success: var(--s-done-solid);
+  --ab-font-family: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ab-color-scheme: light;
+  padding: 0;
+}
+
+/* ===== Карточки ===== */
+.agent-builder[data-ab-theme="gip"] .card {
+  background-color: var(--card);
+  color: var(--card-foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.agent-builder[data-ab-theme="gip"] .card-body {
+  padding: 0.875rem;
+}
+
+/* ===== Кнопки (аналог shadcn Button) ===== */
+.agent-builder[data-ab-theme="gip"] .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  height: var(--ctl-md);
+  padding: 0 0.625rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-fast) var(--motion-ease);
+}
+.agent-builder[data-ab-theme="gip"] .btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.agent-builder[data-ab-theme="gip"] .btn:disabled,
+.agent-builder[data-ab-theme="gip"] .btn[aria-disabled="true"] {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.agent-builder[data-ab-theme="gip"] .btn-sm {
+  height: var(--ctl-sm);
+  padding: 0 0.5rem;
+  font-size: 12px;
+}
+.agent-builder[data-ab-theme="gip"] .btn-primary {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+.agent-builder[data-ab-theme="gip"] .btn-primary:hover {
+  background-color: var(--c-accent-hover);
+}
+.agent-builder[data-ab-theme="gip"] .btn-warning {
+  background-color: var(--s-review-solid);
+  color: #ffffff;
+}
+.agent-builder[data-ab-theme="gip"] .btn-outline-primary {
+  border-color: var(--primary);
+  color: var(--primary);
+  background-color: var(--card);
+}
+.agent-builder[data-ab-theme="gip"] .btn-outline-primary:hover {
+  background-color: var(--accent);
+}
+.agent-builder[data-ab-theme="gip"] .btn-outline-secondary {
+  border-color: var(--border);
+  color: var(--foreground);
+  background-color: var(--card);
+}
+.agent-builder[data-ab-theme="gip"] .btn-outline-secondary:hover {
+  background-color: var(--muted);
+}
+.agent-builder[data-ab-theme="gip"] .btn-outline-danger {
+  border-color: var(--destructive);
+  color: var(--destructive);
+  background-color: var(--card);
+}
+.agent-builder[data-ab-theme="gip"] .btn-outline-danger:hover {
+  background-color: var(--s-attention-subtle);
+}
+.agent-builder[data-ab-theme="gip"] .btn-link {
+  height: auto;
+  padding: 0 0.25rem;
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ===== Уведомления (alert) ===== */
+.agent-builder[data-ab-theme="gip"] .alert {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background-color: var(--muted);
+  color: var(--foreground);
+  font-size: 13px;
+}
+.agent-builder[data-ab-theme="gip"] .alert-danger {
+  background-color: var(--s-attention-subtle);
+  border-color: var(--s-attention-solid);
+  color: var(--s-attention-on);
+}
+.agent-builder[data-ab-theme="gip"] .alert-warning {
+  background-color: var(--s-review-subtle);
+  border-color: var(--s-review-solid);
+  color: var(--s-review-on);
+}
+.agent-builder[data-ab-theme="gip"] .alert-info {
+  background-color: var(--s-wait-subtle);
+  border-color: var(--s-wait-solid);
+  color: var(--s-wait-on);
+}
+.agent-builder[data-ab-theme="gip"] .alert-success {
+  background-color: var(--s-done-subtle);
+  border-color: var(--s-done-solid);
+  color: var(--s-done-on);
+}
+
+/* ===== Поля ввода ===== */
+.agent-builder[data-ab-theme="gip"] .form-control {
+  display: block;
+  width: 100%;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-sm);
+  background-color: var(--card);
+  color: var(--foreground);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.agent-builder[data-ab-theme="gip"] .form-control:focus-visible {
+  outline: none;
+  border-color: var(--c-accent);
+  box-shadow: var(--focus-ring);
+}
+.agent-builder[data-ab-theme="gip"] .form-control-sm {
+  padding: 0.25rem 0.45rem;
+  font-size: 12px;
+}
+.agent-builder[data-ab-theme="gip"] .form-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 13px;
+}
+
+/* ===== Бейджи ===== */
+.agent-builder[data-ab-theme="gip"] .badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background-color: var(--muted);
+  color: var(--c-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.agent-builder[data-ab-theme="gip"] .text-bg-light {
+  background-color: var(--muted);
+  color: var(--foreground);
+}
+
+/* ===== Типографика и утилиты сетки, которые использует ядро ===== */
+.agent-builder[data-ab-theme="gip"] .small,
+.agent-builder[data-ab-theme="gip"] small {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.agent-builder[data-ab-theme="gip"] .h5 {
+  margin: 0 0 0.25rem;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.agent-builder[data-ab-theme="gip"] .h6 {
+  margin: 0 0 0.25rem;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.agent-builder[data-ab-theme="gip"] .text-secondary {
+  color: var(--muted-foreground);
+}
+.agent-builder[data-ab-theme="gip"] .text-danger {
+  color: var(--destructive);
+}
+.agent-builder[data-ab-theme="gip"] .list-unstyled {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+.agent-builder[data-ab-theme="gip"] .d-flex {
+  display: flex;
+}
+.agent-builder[data-ab-theme="gip"] .d-block {
+  display: block;
+}
+.agent-builder[data-ab-theme="gip"] .flex-wrap {
+  flex-wrap: wrap;
+}
+.agent-builder[data-ab-theme="gip"] .align-items-center {
+  align-items: center;
+}
+.agent-builder[data-ab-theme="gip"] .justify-content-between {
+  justify-content: space-between;
+}
+.agent-builder[data-ab-theme="gip"] .gap-2 {
+  gap: 0.5rem;
+}
+.agent-builder[data-ab-theme="gip"] .gap-3 {
+  gap: 0.75rem;
+}
+.agent-builder[data-ab-theme="gip"] .mb-0 {
+  margin-bottom: 0;
+}
+.agent-builder[data-ab-theme="gip"] .mb-1 {
+  margin-bottom: 0.25rem;
+}
+.agent-builder[data-ab-theme="gip"] .mb-2 {
+  margin-bottom: 0.5rem;
+}
+.agent-builder[data-ab-theme="gip"] .mt-2 {
+  margin-top: 0.5rem;
+}
+
+/* Заголовок редактора — как заголовок карточки GIP, без Bootstrap-отступов. */
+.agent-builder[data-ab-theme="gip"] .agent-builder__header {
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+/* Конфликт версий и черновик — surface-подложка как у shadcn Dialog/Alert. */
+.agent-builder[data-ab-theme="gip"] .agent-builder__conflict,
+.agent-builder[data-ab-theme="gip"] .agent-builder__draft {
+  border-radius: var(--radius-md);
+}

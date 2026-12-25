@@ -171,8 +171,17 @@ NULL-организацией, строк членства с NULL хотя бы
 **Frontend:**
 
     cd frontend
-    npm install
+    npm ci
     npm run dev
+
+Вкладка «Агенты» — `/projects/:projectId/agents` (конструктор ИИ-агентов СОД, К7):
+пакет `@sod/agent-builder-editor@0.1.0` ставится из вендоренного tarball
+`frontend/vendor/sod-agent-builder-editor-0.1.0.tgz` (`npm ci`), тема —
+`data-ab-theme="gip"` в `src/components/agent-builder/agent-builder-theme.css`
+(переменные `--ab-*` → токены GIP/shadcn, Bootstrap не подключается),
+адаптер `EditorApi` — `src/lib/agentBuilderAdapter.ts` поверх BFF
+`/api/agent-builder/*`. Подробности — `docs/AGENT_BUILDER_INTEGRATION.md` §6.
+Тесты фронтенда: `npm test` (`node --test` + Vitest/RTL), `npm run lint`.
 
 **Тесты:**
 

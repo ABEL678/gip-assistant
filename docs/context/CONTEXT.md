@@ -4,7 +4,7 @@
 > **Главный документ — `DOMAIN.md`.** При противоречии верен он.
 > Карта документации — `docs/README.md`.
 
-**Версия:** 2.23 (21.12.2026)
+**Версия:** 2.24 (25.12.2026)
 **Актуально на:** MPI wave 0 — G-B01/G-B02 (ветка `fix/mpi-wave0-gip`, на приёмке; документация синхронизирована с кодом ветки)
 **Стек:** FastAPI + SQLAlchemy 2.0 async + PostgreSQL 15 + React 19 + Vite 8 + TS 6 + Tailwind 3.4
 
@@ -143,6 +143,8 @@ Refresh-cookie работает и на кросс-origin топологии (`S
 ---
 
 | 14. Конструктор агентов СОД (К7) — GIP-сторона (change `gip-agent-builder-integration`, задачи 3.1–4.2) | Порт `AgentBuilderPort` + DTO, httpx-адаптер `AgentBuilderClient` (Bearer, preflight scope, ретраи только GET/идемпотентный POST, whitelist путей, `follow_redirects=False`), настройки `SOD_AGENT_BUILDER_*` (fail-closed), use case привязки проекта (`SOD_AGENT_BUILDER_PROJECT_MAP`) и серверного контекста запуска, BFF `/api/agent-builder/*` с маппингом ошибок СОД (403/404/422/409/503/504), сервисные инструменты GIP `/api/agent-gateway/agent-tools/*` (только сервисный JWT, scopes `agent-tools:*`, чтение проекта/задач/RFI и запись задач с `approval_id` + `Idempotency-Key`, идемпотентность, аудит `agent_tool_audit`, миграция `b1c2d3e4f5a6`). Полный контракт — `docs/AGENT_BUILDER_INTEGRATION.md`. 25.12.2026. |
+
+| 15. Конструктор агентов СОД (К7) — фронтенд GIP (волна 2.4B, задачи 5.4–5.6) | Вкладка «Агенты» `/projects/:projectId/agents` (ProtectedRoute + доступ к проекту через `GET /api/projects/{id}`, `meta`/графы/шаблоны через BFF `/api/agent-builder/*`, без графов — шаблоны СОД и создание графа), хост `frontend/src/components/agent-builder/AgentBuilderHost.tsx` с темой `data-ab-theme="gip"` (переменные `--ab-*` → токены GIP/shadcn, без Bootstrap), вендоренный пакет `@sod/agent-builder-editor@0.1.0` (`frontend/vendor/sod-agent-builder-editor-0.1.0.tgz`), GIP-адаптер `EditorApi` (`frontend/src/lib/agentBuilderAdapter.ts` → `frontend/src/api/agentBuilderApi.ts` → `apiClient`), сохранение через BFF: 409 `version_conflict` → «Загрузить актуальную версию / Сохранить как новую», 422 `invalid_graph` → issues с подсветкой без потери данных; OBSERVER — только просмотр (`canWrite=false`). Тесты Vitest+RTL (31) + `node --test` (159), backend-прокси 409/422 — 116 pytest. Полный контракт — `docs/AGENT_BUILDER_INTEGRATION.md` §6. 25.12.2026. |
 
 ## 5. Что в работе / следующий шаг
 

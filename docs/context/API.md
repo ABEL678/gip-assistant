@@ -2933,4 +2933,15 @@ approval_id/статус, без секретов), миграция `b1c2d3e4f5
 `SOD_AGENT_BUILDER_BACKOFF_BASE_SECONDS`, `SOD_AGENT_BUILDER_BACKOFF_MAX_SECONDS`,
 `SOD_AGENT_BUILDER_COMPANY`, `SOD_AGENT_BUILDER_PROJECT_MAP`.
 
+**Потребитель BFF — фронтенд GIP (волна 2.4B, задачи 5.4–5.6):** новых
+маршрутов не добавлено. Вкладка «Агенты» — `frontend/src/pages/AgentBuilderPage.tsx`
+(маршрут `/projects/:projectId/agents`), транспорт — `frontend/src/api/agentBuilderApi.ts`
+(`apiClient` GIP), адаптер `EditorApi` ядра `@sod/agent-builder-editor` —
+`frontend/src/lib/agentBuilderAdapter.ts` (маппинг на перечисленные выше BFF-
+маршруты, 409 `version_conflict` → выбор «Загрузить актуальную версию / Сохранить
+как новую», 422 `invalid_graph` → `issues[]` с подсветкой узла/поля без потери
+введённых данных). Доступ к проекту — существующий `GET /api/projects/{id}` до
+первого запроса в `agent-builder/*`. Подробности и таблица соответствия —
+[`docs/AGENT_BUILDER_INTEGRATION.md`](../AGENT_BUILDER_INTEGRATION.md) §6.
+
 **Конец API.md.**

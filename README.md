@@ -207,6 +207,7 @@ Dev-БД и `.env` локально не используются: `prepare` о�
 - `docs/context/CONTEXT.md` — резюме продукта (2 страницы).
 - `docs/context/TASKS.md` — статус и журнал.
 - `docs/specs/` — спеки вех.
+- `docs/AGENT_BUILDER_INTEGRATION.md` — интеграция с конструктором агентов СОД (К7): BFF `/api/agent-builder/*`, сервисные инструменты `/api/agent-gateway/agent-tools/*`, переменные `SOD_AGENT_BUILDER_*` и `SOD_BASE_URL`.
 - `AGENTS.md` — правила для ИИ-агентов.
 
 ---

@@ -1,0 +1,272 @@
+# Интеграция GIP-Assistant ↔ конструктор агентов СОД (К7)
+
+> change `gip-agent-builder-integration`, волна 2.2 (GIP-сторона): задачи
+> 3.1–3.7, 4.1–4.2. Контракт СОД: `SPINE_CONTRACTS_K7_AGENT_BUILDER.md`
+> (ред. 1.1, репозиторий СОД). Фронтенд (5.x/6.x) и адаптер `gip_tools.py`
+> СОД (4.3–4.6) — отдельные волны; ниже — **точный контракт**, по которому
+> СОД-сторона делает адаптер.
+
+## 1. Состав GIP-стороны
+
+| Слой | Файл |
+|---|---|
+| Порт + DTO/исключения (чистый домен, stdlib) | `backend/src/domain/ports/agent_builder_port.py` |
+| DTO BFF (Pydantic) | `backend/src/application/dto/agent_builder.py` |
+| Use case (привязка проекта, контекст запуска, периметр) | `backend/src/application/use_cases/agent_builder_service.py` |
+| HTTP-адаптер К7 к СОД (httpx) | `backend/src/adapters/agent_builder/client.py` |
+| BFF `/api/agent-builder/*` | `backend/src/adapters/api/routes/agent_builder.py` |
+| Маппинг ошибок СОД → коды GIP | `backend/src/adapters/api/errors.py` (`register_agent_builder_exception_handlers`) |
+| Инструменты GIP для агентов СОД (`/api/agent-gateway/agent-tools/*`) | `backend/src/adapters/api/routes/agent_gateway_tools.py` |
+| DTO инструментов | `backend/src/application/dto/agent_tools.py` |
+| Аудит инструментов | `backend/src/domain/entities/agent_tool_audit.py`, `adapters/db/models/agent_tool_audit.py`, `adapters/db/repositories/agent_tool_audit_repo.py`, миграция `b1c2d3e4f5a6` |
+
+Прямых HTTP-вызовов СОД из роутов/фронтенда нет: только `AgentBuilderPort`
+(реализация — `AgentBuilderClient`). Клиент умеет обращаться только к
+whitelist путей К7 (`/graphs/`, `/graphs/{id}/`, `/templates/`, `/validate/`,
+`/runs/`, `/runs/{id}/`, `.../events/`, `.../trace/`, `.../cancel/`,
+`.../resume/`) и только разрешёнными методами; whitelist «метод + путь»
+проверяется в `_request`.
+
+## 2. Настройки (только окружение; `.env` не коммитится)
+
+| Переменная | Назначение | По умолчанию |
+|---|---|---|
+| `SOD_AGENT_BUILDER_ENABLED` | флаг интеграции К7 | `false` |
+| `SOD_BASE_URL` | корень API СОД **включая `/api/v1`** (как `SPINE_BASE_URL`), напр. `https://sod.example.ru/api/v1` | пусто |
+| `SOD_AGENT_BUILDER_TOKEN` | Bearer `ApiToken` СОД со scope `agent:read,agent:write,agent:run,agent:resume`; только секреты деплоя | пусто |
+| `SOD_AGENT_BUILDER_SCOPES` | ожидаемые scope токена (CSV); preflight: нет scope → 403 без сети; пусто → ни один вызов не разрешён | `agent:read,agent:write,agent:run,agent:resume` |
+| `SOD_AGENT_BUILDER_TIMEOUT_SECONDS` | таймаут одной попытки | `10.0` |
+| `SOD_AGENT_BUILDER_MAX_ATTEMPTS` | попыток для GET и идемпотентных POST | `3` |
+| `SOD_AGENT_BUILDER_BACKOFF_BASE_SECONDS` / `..._MAX_SECONDS` | backoff ретраев | `0.5` / `8.0` |
+| `SOD_AGENT_BUILDER_COMPANY` | привязка компании **только для диагностики**; в запросы не уходит (компания = токен СОД) | пусто |
+| `SOD_AGENT_BUILDER_PROJECT_MAP` | привязка проектов GIP → `project_external_id` СОД: CSV пар `gip_project_uuid=sod_project_external_id` | пусто |
+
+Fail-closed: флаг выключен, или пуст токен, или пуст `SOD_BASE_URL` →
+`AgentBuilderClient` не создаётся вовсе (`Container.agent_builder_port is
+None`), BFF-маршруты отвечают `503 {"code": "agent_builder_disabled"}` без
+сетевых вызовов. `GET /api/agent-builder/meta` вернёт `{"enabled": false}`.
+
+Ретраи клиента: только `GET` и `POST /runs/` (тот же `Idempotency-Key` и то же
+тело), `POST /validate/`; `POST /graphs/`, `PUT /graphs/{id}/`, `cancel/`,
+`resume/` — одна попытка. Повторяются таймауты, транспортные ошибки, `429` и
+`5xx`. `follow_redirects=False`; редирект → ошибка контура (не следуем).
+Токен не логируется (заголовки/тела не пишутся; текст ошибки санитизируется).
+
+## 3. BFF `/api/agent-builder/*` (браузер → GIP)
+
+Аутентификация — существующие `get_current_user` (JWT GIP; без токена —
+`401`), изоляция проекта — `enforce_ownership` по `project_id` пути
+(нет доступа/проекта → `404 {"detail": "Объект не найден"}` **до** вызова
+СОД), ролевой гейт `ROLE_GUARD` по матрице GIP (наблюдатель/чтение:
+`POST`/`PUT` → `403` до вызова СОД).
+
+Проект и инициатор подставляются сервером:
+- `project_external_id` — из `SOD_AGENT_BUILDER_PROJECT_MAP` по `project_id`
+  пути; проект вне привязки → `409 {"detail": "Проект не привязан к СОД",
+  "code": "project_not_bound"}` без вызова СОД (для запусков/наблюдения);
+- `actor_external_id` = UUID текущего пользователя GIP;
+- `on_behalf_of` = email пользователя (иначе имя, иначе UUID).
+
+Тело запроса строгое (`extra="forbid"`): `context`, `project_external_id`,
+`actor_external_id`, `project_id`, `source` в теле → `422`; проект берётся
+только из пути.
+
+| Метод | Путь | Тело / query | Ответ СОД (проксируется) |
+|---|---|---|---|
+| GET | `/api/agent-builder/meta` | — | `200 {enabled, schema_version}` (без СОД) |
+| GET | `/api/agent-builder/projects/{project_id}/graphs` | — | `200 {schema_version, graphs[], count}` |
+| POST | `/api/agent-builder/projects/{project_id}/graphs` | `{name, description?, mode?, graph}` | `201 {schema_version, graph, version}` |
+| GET | `/api/agent-builder/projects/{project_id}/graphs/{graph_id}` | `?version=N` | `200 {schema_version, graph, version?}` |
+| PUT | `/api/agent-builder/projects/{project_id}/graphs/{graph_id}` | `{graph_json, base_version}` | `200 {schema_version, graph, version}` |
+| GET | `/api/agent-builder/projects/{project_id}/templates` | — | `200 {schema_version, templates[], count}` |
+| POST | `/api/agent-builder/projects/{project_id}/validate` | `{graph_json}` | `200 {schema_version, valid, errors[], warnings[]}` |
+| POST | `/api/agent-builder/projects/{project_id}/runs` | заголовок `Idempotency-Key` (обяз.), тело `{graph_version}` **или** `{graph, version}` + `input{}` | `201 {schema_version, run}`; повтор ключа у СОД → `200` с тем же `run` (BFF отдаёт статус СОД) |
+| GET | `/api/agent-builder/projects/{project_id}/runs` | `?status=&graph=` | `200 {schema_version, runs[], count}`; отфильтровано BFF по `run.context.project_external_id == project_external_id` проекта |
+| GET | `/api/agent-builder/projects/{project_id}/runs/{run_id}` | — | `200 {schema_version, run}` (только запуск своего проекта, иначе 404) |
+| GET | `/api/agent-builder/projects/{project_id}/runs/{run_id}/events` | `?after_seq=N` (≥0) | `200 {schema_version, run_id, status, is_terminal, events[], next_after_seq, has_more}` |
+| GET | `/api/agent-builder/projects/{project_id}/runs/{run_id}/trace` | — | `200 {schema_version, run_id, ...трасса}` |
+| POST | `/api/agent-builder/projects/{project_id}/runs/{run_id}/cancel` | тело необязательно (лишние поля → 422) | `200 {schema_version, run}`; в СОД уходит `{actor_external_id, on_behalf_of}` |
+| POST | `/api/agent-builder/projects/{project_id}/runs/{run_id}/resume` | `{decision: approve\|reject\|edit, data?, comment?}` (≤500) | `200 {schema_version, run}`; в СОД уходит тело + `actor_external_id`, `on_behalf_of` |
+
+Пример запуска:
+
+```http
+POST /api/agent-builder/projects/<project_uuid>/runs
+Authorization: Bearer <user-access-jwt GIP>
+Content-Type: application/json
+Idempotency-Key: 8f4c2d1e-...-action-1
+
+{"graph_version": 12, "input": {"query": "Проверь просроченные RFI"}}
+```
+
+В СОД уходит `{"graph_version": 12, "input": {...}, "context": {"source":
+"gip", "project_external_id": "<sod project ext id>", "actor_external_id":
+"<user uuid>", "on_behalf_of": "user@example.com"}}`.
+
+Без `Idempotency-Key` на создании запуска → `422 {"detail": "Требуется
+заголовок Idempotency-Key"}`.
+
+### 3.1. Коды ошибок BFF (конверт `{detail, code, ...}`)
+
+| Ситуация | HTTP | `code` |
+|---|---|---|
+| нет JWT GIP | 401 | (стандартный ответ GIP) |
+| нет доступа к проекту / проекта нет | 404 | (стандартный `detail: Объект не найден`) |
+| нет роли на запись | 403 | (стандартный ответ GIP) |
+| СОД 401/403 или scope не настроен локально | 403 | `agent_builder_forbidden` |
+| СОД 404 (`graph_not_found`, `graph_version_not_found`, `run_not_found`, `project_not_found`) | 404 | `agent_builder_not_found`, `sod_code` |
+| СОД 422 (`validation_error`, `invalid_graph`, `payload_rejected`) | 422 | `agent_builder_validation_error`, `sod_code`, `issues[]`, `reason?` |
+| СОД 409 (`state_conflict`, `idempotency_conflict`, `human_timeout`) | 409 | `agent_builder_conflict`, `sod_code`, `reason` |
+| таймаут СОД | 504 | `agent_builder_timeout` |
+| СОД недоступен (5xx/транспорт после попыток) | 503 | `agent_builder_unavailable` |
+| интеграция выключена/не настроена | 503 | `agent_builder_disabled` |
+| проект GIP не привязан к СОД | 409 | `project_not_bound` |
+| прочий сбой контура | 502 | `agent_builder_error` |
+
+В ответах нет стека, внутренних деталей СОД и сервисного токена: тексты
+`detail` фиксированы, `issues` — безопасные замечания валидации (обрезаны).
+Остальные разделы GIP не затрагиваются (отдельные обработчики исключений).
+
+## 4. Сервисные инструменты GIP (`/api/agent-gateway/agent-tools/*`) — для СОД
+
+Базовый префикс: `{GIP_BASE_URL}/api/agent-gateway/agent-tools` (порт
+backend GIP, по умолчанию `8000`; сервисный маршрут той же поверхности
+`/api/agent-gateway`, что уже использует MCP-шлюз). Порт в docker-сети —
+порт backend-сервиса GIP (см. `docker/`), путь — как в таблице.
+
+Авторизация — **только** сервисный JWT HS256 (как в существующем gateway):
+`Authorization: Bearer <service token>`, `iss=gip-assistant`,
+`aud=gip-backend`, подпись `GATEWAY_TOKEN_SECRET`, `jti` в реестре
+`gateway_service_tokens` (не отозван, не истёк), scope из пересечения
+claim-скопов и скопов записи реестра. Пользовательский JWT GIP (другой
+секрет/audience) → `401`. Нет нужного scope → `403 {"detail": "scope
+required: ..."}` без чтения данных.
+
+Scope:
+
+| Маршрут | Scope |
+|---|---|
+| `GET  /projects/{project_id}` | `agent-tools:project:read` |
+| `GET  /projects/{project_id}/tasks` | `agent-tools:tasks:read` |
+| `GET  /projects/{project_id}/tasks/{task_id}` | `agent-tools:tasks:read` |
+| `GET  /projects/{project_id}/rfis/overdue` | `agent-tools:rfi:read` |
+| `POST /projects/{project_id}/tasks` | `agent-tools:tasks:write` |
+| `PATCH /projects/{project_id}/tasks/{task_id}` | `agent-tools:tasks:write` |
+
+Периметр проекта: `project_id` пути обязан быть в `SOD_AGENT_BUILDER_PROJECT_MAP`
+(GIP-проект, привязанный к проекту СОД). Проект вне привязки → `404 {"detail":
+"Объект не найден"}` без чтения данных (существование не раскрывается).
+Задача вне `project_id` пути → `404`. Удаления задачи нет (`DELETE` → 405).
+
+### 4.1. Чтение — схемы ответов
+
+`GET /projects/{project_id}` → `200`:
+
+```json
+{"id": "<uuid>", "name": "Проект GIP", "code": "P-1", "status": "PD"}
+```
+
+`status` — стадия проекта GIP (`PP`/`PD`/`RD`), `null` если не задана.
+
+`GET /projects/{project_id}/tasks?` (без параметров; до 200 задач) → `200`:
+
+```json
+[{"id": "<uuid>", "project_id": "<uuid>", "title": "Задача",
+  "description": null, "status": "IN_PROGRESS", "deadline": "2026-12-31"}]
+```
+
+`status` — `TaskStatus` GIP (`NOT_STARTED`, `IN_PROGRESS`, `REVIEW`, `REWORK`,
+`DONE`, `CANCELLED`) или `null` (терпимое чтение); `deadline` — дата или
+`null`. Пустой список — `200 []` (не ошибка).
+
+`GET /projects/{project_id}/tasks/{task_id}` → `200` один объект той же
+схемы; чужая/несуществующая задача → `404`.
+
+`GET /projects/{project_id}/rfis/overdue` → `200`:
+
+```json
+[{"id": "<uuid>", "project_id": "<uuid>", "title": "RFI",
+  "rfi_due_date": "2026-12-01", "rfi_state": "OPEN"}]
+```
+
+Просроченные RFI проекта (`rfi_due_date < today`, состояние не терминальное).
+Пустой список — `200 []`.
+
+### 4.2. Запись — запросы/ответы, HITL, идемпотентность
+
+Обязательные заголовок **`Idempotency-Key`** (≤100 символов) и поле тела
+**`approval_id`** (строка 1…200 — идентификатор одобренного решения HITL
+СОД). Нет `Idempotency-Key` (или пустой/длиннее 100) → `422 {"detail": "..."}`;
+нет/пустой `approval_id` или лишние поля тела → `422` (стандартный конверт
+валидации FastAPI `{"detail": [...]}`). Без одобрения данные не меняются.
+
+`POST /projects/{project_id}/tasks` → `201`:
+
+```http
+Authorization: Bearer <service-jwt>
+Idempotency-Key: approval-123-action-1
+
+{"approval_id": "approval-123", "title": "Новая задача",
+ "description": "описание", "status": "IN_PROGRESS", "deadline": "2027-01-15"}
+```
+
+`status` необязателен (по умолчанию `NOT_STARTED`), `description`/`deadline`
+— `null` допустимы. Ответ — `AgentToolTaskRead` (та же схема, что элемент
+списка задач), `status_code=201`.
+
+`PATCH /projects/{project_id}/tasks/{task_id}` → `200`:
+
+```json
+{"approval_id": "approval-124", "title": "Новое название",
+ "status": "DONE", "deadline": "2027-02-01"}
+```
+
+Меняемые поля: `title`, `description`, `status`, `deadline` (только явно
+переданные; `title`/`status` не могут быть `null`; хотя бы одно поле — иначе
+422). Ответ — `AgentToolTaskRead`.
+
+Идемпотентность: ключ области `(project_id, SHA-256(Idempotency-Key))` —
+хранится в аудите (`agent_tool_audit.idempotency_key_hash`, сырой ключ не
+пишется). Повтор с тем же ключом и **тем же** телом (`request_hash` включает
+`approval_id`, поля и `task_id` для PATCH) → возвращается сохранённый
+ответ (`200`/`201` как у первого вызова), задача повторно не создаётся/
+не меняется; пишется аудит-запись `status="replayed"`. Тот же ключ с другим
+телом → `409 {"detail": "Idempotency-Key уже использован с другим телом
+запроса"}`. Уникальность `(project_id, idempotency_key_hash)` в БД —
+частичный UNIQUE-индекс.
+
+Аудит (`agent_tool_audit`): каждая успешная операция чтения/записи и повтор
+— запись с полями `actor` (сервисный субъект токена), `token_jti`, `tool`
+(`get_project`, `list_tasks`, `get_task`, `list_overdue_rfis`, `create_task`,
+`update_task`), `operation` (`read`/`write`), `scope`, `project_id`,
+`approval_id`, `entity_type`/`entity_id`, `status` (`ok`/`replayed`/`error`),
+`idempotency_key_hash`, `request_hash`, `response` (снимок DTO задачи),
+`details` (`count`, `fields`, `replayed_of`, ...), `error_code` (для
+`update_task` вне проекта: `task_not_found`). Секреты, токен и сырые тела
+не пишутся. Запись аудита идёт в транзакции запроса (без ручного
+`commit`); отказ по токену/scope/привязке проекта — до аудита.
+
+### 4.3. Выпуск сервисного токена для адаптера СОД
+
+```cmd
+.venv\Scripts\python.exe backend\scripts\manage_mcp_access.py issue-service-token ^
+  --subject sod-agent-builder ^
+  --scopes agent-tools:project:read,agent-tools:tasks:read,agent-tools:tasks:write,agent-tools:rfi:read
+```
+
+CLI допускает `agent-tools:*` в `ALLOWED_SERVICE_SCOPES`; для минимальных
+прав выпускайте отдельный токен без `gateway:proxy`/`audit:write`. Отзыв:
+`revoke-service-token --jti <jti>`. Срок — `--ttl-days` (по умолчанию 30).
+
+## 5. Проверка
+
+```cmd
+.venv\Scripts\python.exe -m pytest backend/tests/test_agent_builder_port.py ^
+  backend/tests/test_agent_builder_client.py backend/tests/test_agent_builder_settings.py ^
+  backend/tests/test_agent_builder_service.py backend/tests/test_agent_builder_bff.py ^
+  backend/tests/test_agent_gateway_tools.py backend/tests/test_route_access_guards.py ^
+  backend/tests/test_permission_gate.py -q
+```
+
+Миграция: `alembic upgrade head` (из `backend/`) — head `b1c2d3e4f5a6`
+(`agent_tool_audit`).

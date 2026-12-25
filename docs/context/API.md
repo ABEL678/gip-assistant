@@ -2872,4 +2872,65 @@ IDOR через `project_id`/`decision_id`/`plan_id` пути: `decision` и `pl
 контур). В интеграции G-B07×G-B08 (`feat/mpi-gip-p2-integrated`) единственный
 Alembic head — `e0b7c1d2a3f4` (G-B07, после `d9e0f1a2b3c4`).
 
+---
+
+## Конструктор агентов СОД (К7) и сервисные инструменты GIP
+
+change `gip-agent-builder-integration`, задачи 3.1–4.2 (ветка
+`feat/agent-builder-integration`).
+
+**BFF `/api/agent-builder/*`** — пользовательский JWT GIP (`get_current_user`),
+доступ к проекту по `project_id` пути (`enforce_ownership`, нет доступа → 404
+без вызова СОД), `ROLE_GUARD`:
+
+| Метод | Путь (после `/api/agent-builder`) |
+|---|---|
+| GET | `/meta` — `{enabled, schema_version}` (без СОД) |
+| GET, POST | `/projects/{project_id}/graphs` |
+| GET, PUT | `/projects/{project_id}/graphs/{graph_id}` (`GET ?version=N`) |
+| GET | `/projects/{project_id}/templates` |
+| POST | `/projects/{project_id}/validate` |
+| POST, GET | `/projects/{project_id}/runs` (POST: `Idempotency-Key` обязателен) |
+| GET | `/projects/{project_id}/runs/{run_id}` |
+| GET | `/projects/{project_id}/runs/{run_id}/events?after_seq=N` |
+| GET | `/projects/{project_id}/runs/{run_id}/trace` |
+| POST | `/projects/{project_id}/runs/{run_id}/cancel` |
+| POST | `/projects/{project_id}/runs/{run_id}/resume` (`{decision, data?, comment?}`) |
+
+Сервер подставляет `project_external_id` (из `SOD_AGENT_BUILDER_PROJECT_MAP`),
+`actor_external_id` (UUID пользователя), `on_behalf_of` (email/имя); подмена
+из тела → 422. Сервисный токен СОД в ответы не попадает. Маппинг ошибок СОД:
+401/403 → 403 `agent_builder_forbidden`; 404 → 404 `agent_builder_not_found`
+(`sod_code`); 422 → 422 `agent_builder_validation_error` (`issues[]`);
+409 → 409 `agent_builder_conflict` (`sod_code`, `reason`); таймаут → 504
+`agent_builder_timeout`; недоступность/выключенная интеграция → 503
+`agent_builder_unavailable` / `agent_builder_disabled`; проект без привязки →
+409 `project_not_bound` без вызова СОД.
+
+**Сервисные инструменты GIP** (`/api/agent-gateway/agent-tools/*`; только
+сервисный JWT HS256, пользовательский JWT → 401; scopes
+`agent-tools:project:read`, `agent-tools:tasks:read`,
+`agent-tools:tasks:write`, `agent-tools:rfi:read`; проект вне привязки → 404):
+
+| Метод | Путь (после `/api/agent-gateway/agent-tools`) | Scope |
+|---|---|---|
+| GET | `/projects/{project_id}` | `agent-tools:project:read` |
+| GET | `/projects/{project_id}/tasks` | `agent-tools:tasks:read` |
+| GET | `/projects/{project_id}/tasks/{task_id}` | `agent-tools:tasks:read` |
+| GET | `/projects/{project_id}/rfis/overdue` | `agent-tools:rfi:read` |
+| POST | `/projects/{project_id}/tasks` | `agent-tools:tasks:write` |
+| PATCH | `/projects/{project_id}/tasks/{task_id}` | `agent-tools:tasks:write` |
+
+Пишущие вызовы: обязательны `approval_id` в теле и `Idempotency-Key` (нет →
+422); повтор ключа с тем же телом → сохранённый ответ без дубля, с другим
+телом → 409; удаления нет (405). Аудит — `agent_tool_audit` (кто/что/проект/
+approval_id/статус, без секретов), миграция `b1c2d3e4f5a6`. Полные схемы,
+примеры, семантика идемпотентности и выпуск сервисного токена —
+[`docs/AGENT_BUILDER_INTEGRATION.md`](../AGENT_BUILDER_INTEGRATION.md).
+Переменные окружения: `SOD_AGENT_BUILDER_ENABLED`, `SOD_BASE_URL`,
+`SOD_AGENT_BUILDER_TOKEN`, `SOD_AGENT_BUILDER_SCOPES`,
+`SOD_AGENT_BUILDER_TIMEOUT_SECONDS`, `SOD_AGENT_BUILDER_MAX_ATTEMPTS`,
+`SOD_AGENT_BUILDER_BACKOFF_BASE_SECONDS`, `SOD_AGENT_BUILDER_BACKOFF_MAX_SECONDS`,
+`SOD_AGENT_BUILDER_COMPANY`, `SOD_AGENT_BUILDER_PROJECT_MAP`.
+
 **Конец API.md.**

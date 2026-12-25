@@ -142,6 +142,8 @@ Refresh-cookie работает и на кросс-origin топологии (`S
 
 ---
 
+| 14. Конструктор агентов СОД (К7) — GIP-сторона (change `gip-agent-builder-integration`, задачи 3.1–4.2) | Порт `AgentBuilderPort` + DTO, httpx-адаптер `AgentBuilderClient` (Bearer, preflight scope, ретраи только GET/идемпотентный POST, whitelist путей, `follow_redirects=False`), настройки `SOD_AGENT_BUILDER_*` (fail-closed), use case привязки проекта (`SOD_AGENT_BUILDER_PROJECT_MAP`) и серверного контекста запуска, BFF `/api/agent-builder/*` с маппингом ошибок СОД (403/404/422/409/503/504), сервисные инструменты GIP `/api/agent-gateway/agent-tools/*` (только сервисный JWT, scopes `agent-tools:*`, чтение проекта/задач/RFI и запись задач с `approval_id` + `Idempotency-Key`, идемпотентность, аудит `agent_tool_audit`, миграция `b1c2d3e4f5a6`). Полный контракт — `docs/AGENT_BUILDER_INTEGRATION.md`. 25.12.2026. |
+
 ## 5. Что в работе / следующий шаг
 
 **Фронтенд-редизайн (18.12.2026, ветка `feat/frontend-design-system`, head

@@ -133,3 +133,6 @@ backend/uv.lock
 # ============ GigaCode ============
 .gigacode/
 .gigaide/
+# ============ Локальные каталоги агентных сессий ============
+.dsh/
+.expert-routing/

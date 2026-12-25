@@ -1,0 +1,430 @@
+"""Контракт К7 «Конструктор агентов»: общие фикстуры (волна 2.6, задача 7.1).
+
+Те же файлы и тот же ``manifest.json`` (SHA-256), что в СОД
+(``agent_builder/contracts/k7/``). Здесь DTO, адаптер и httpx-клиент GIP
+разбирают эти фикстуры: форма запросов/ответов, ``schema_version``
+``agent-builder-v1``, коды ошибок. Негативная самопроверка: намеренное
+изменение поля в фикстуре (в памяти, файлы не меняются) ломает контрактную
+проверку GIP.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+
+from backend.src.adapters.agent_builder.client import AgentBuilderClient
+from backend.src.application.dto.agent_builder import (
+    AgentBuilderEventsResponse,
+    AgentBuilderGraphListResponse,
+    AgentBuilderGraphResponse,
+    AgentBuilderResumeRequest,
+    AgentBuilderRunCreateRequest,
+    AgentBuilderRunListResponse,
+    AgentBuilderRunResponse,
+    AgentBuilderValidateResponse,
+)
+from backend.src.domain.ports.agent_builder_port import (
+    SCOPE_READ,
+    SCOPE_RESUME,
+    SCOPE_RUN,
+    SCOPE_WRITE,
+    AgentBuilderAuthError,
+    AgentBuilderConflictError,
+    AgentBuilderForbiddenError,
+    AgentBuilderNotFoundError,
+    AgentBuilderResumeDecision,
+    AgentBuilderRunContext,
+    AgentBuilderRunRequest,
+    AgentBuilderValidationError,
+)
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "k7"
+SCHEMA_VERSION = "agent-builder-v1"
+BASE = "https://sod.example.ru/api/v1"
+TOKEN = "sod-contract-test-token"
+SCOPES = {SCOPE_READ, SCOPE_WRITE, SCOPE_RUN, SCOPE_RESUME}
+
+
+def load_fixture(name: str) -> dict:
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+def fixture_sha256(path: Path) -> str:
+    """SHA-256 содержимого с нормализацией переводов строк (LF), чтобы
+    autocrlf-выкладка на Windows не ломала сверку с manifest.json."""
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def skeleton(value):
+    """Рекурсивная форма JSON: ключи/порядок элементов и типы значений."""
+    if isinstance(value, dict):
+        return {key: skeleton(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return [skeleton(item) for item in value]
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int):
+        return "int"
+    if isinstance(value, float):
+        return "float"
+    if isinstance(value, str):
+        return "str"
+    if value is None:
+        return "null"
+    return type(value).__name__
+
+
+def assert_contract_shape(payload: dict, fixture: dict, name: str = "") -> None:
+    """Форма ответа СОД обязана совпадать с общей фикстурой (иначе — падение)."""
+    assert skeleton(payload) == skeleton(fixture), (
+        f"Форма ответа К7 разошлась с фикстурой {name or '<fixture>'}"
+    )
+    if "schema_version" in fixture:
+        assert payload["schema_version"] == SCHEMA_VERSION
+
+
+def assert_schema_version(payload: dict) -> None:
+    assert payload.get("schema_version") == SCHEMA_VERSION
+
+
+async def _noop(_: float) -> None:
+    return None
+
+
+def _client(handler) -> AgentBuilderClient:
+    return AgentBuilderClient(
+        base_url=BASE,
+        api_token=TOKEN,
+        scopes=SCOPES,
+        max_attempts=1,
+        backoff_base_seconds=0.0,
+        transport=httpx.MockTransport(handler),
+        sleep=_noop,
+    )
+
+
+def _json(status: int, payload: dict) -> httpx.Response:
+    return httpx.Response(status, json=payload)
+
+
+# ── реестр фикстур ──────────────────────────────────────────────────────────
+def test_manifest_hashes_match_files():
+    manifest = load_fixture("manifest.json")
+    assert manifest["schema_version"] == SCHEMA_VERSION
+    listed = manifest["files"]
+    actual = {path.name for path in FIXTURES.glob("*.json")} - {"manifest.json"}
+    assert set(listed) == actual
+    for name, digest in listed.items():
+        assert fixture_sha256(FIXTURES / name) == digest, name
+
+
+def test_success_fixtures_carry_schema_version():
+    for name in (
+        "graph_list.response.json",
+        "graph_detail.response.json",
+        "validate.response.json",
+        "validate_invalid.response.json",
+        "run_create.response.json",
+        "run_detail.response.json",
+        "run_list.response.json",
+        "events.response.json",
+        "resume.response.json",
+    ):
+        assert_schema_version(load_fixture(name))
+
+
+# ── запросы: DTO GIP собирают ровно то, что ждёт СОД ────────────────────────
+def test_run_request_dto_matches_fixture():
+    fixture = load_fixture("run_create.request.json")
+    context = AgentBuilderRunContext(**fixture["context"])
+    request = AgentBuilderRunRequest(
+        graph_version=fixture["graph_version"],
+        input=fixture["input"],
+        context=context,
+    )
+    assert request.to_dict() == fixture
+    assert_contract_shape(request.to_dict(), fixture, "run_create.request.json")
+
+    dto = AgentBuilderRunCreateRequest.model_validate(
+        {key: fixture[key] for key in ("graph_version", "input")}
+    )
+    assert dto.graph_version == fixture["graph_version"]
+    assert dto.input == fixture["input"]
+    assert dto.graph is None and dto.version is None
+
+
+def test_resume_request_dto_matches_fixture():
+    fixture = load_fixture("resume.request.json")
+    dto = AgentBuilderResumeRequest.model_validate(
+        {"decision": fixture["decision"], "comment": fixture["comment"]}
+    )
+    decision = AgentBuilderResumeDecision(decision=dto.decision, comment=dto.comment)
+    payload = decision.to_dict()
+    payload.update(
+        {
+            "actor_external_id": fixture["actor_external_id"],
+            "on_behalf_of": fixture["on_behalf_of"],
+        }
+    )
+    assert payload == fixture
+
+
+# ── ответы: DTO BFF принимают фикстуры ──────────────────────────────────────
+def test_response_dtos_validate_fixtures():
+    graph_list = AgentBuilderGraphListResponse.model_validate(
+        load_fixture("graph_list.response.json")
+    )
+    assert graph_list.schema_version == SCHEMA_VERSION
+    assert graph_list.count == 1 and len(graph_list.graphs) == 1
+    assert isinstance(graph_list.graphs[0]["id"], int)
+
+    graph = AgentBuilderGraphResponse.model_validate(
+        load_fixture("graph_detail.response.json")
+    )
+    assert graph.graph["version"] == 1
+    assert isinstance(graph.graph["graph_json"], dict)
+
+    valid = AgentBuilderValidateResponse.model_validate(
+        load_fixture("validate.response.json")
+    )
+    assert valid.valid is True and valid.errors == [] and valid.warnings == []
+
+    invalid = AgentBuilderValidateResponse.model_validate(
+        load_fixture("validate_invalid.response.json")
+    )
+    assert invalid.valid is False and len(invalid.errors) == 1
+
+    for name in (
+        "run_create.response.json",
+        "run_detail.response.json",
+        "resume.response.json",
+    ):
+        run = AgentBuilderRunResponse.model_validate(load_fixture(name))
+        assert isinstance(run.run["id"], int)
+        assert run.run["context"]["source"] == "gip"
+
+    run_list = AgentBuilderRunListResponse.model_validate(
+        load_fixture("run_list.response.json")
+    )
+    assert run_list.count == 1 and len(run_list.runs) == 1
+
+    events = AgentBuilderEventsResponse.model_validate(
+        load_fixture("events.response.json")
+    )
+    assert events.status == "paused_human"
+    assert events.is_terminal is False
+    assert events.next_after_seq == 1
+    assert events.events[0]["type"] == "human.requested"
+
+
+# ── адаптер (httpx-клиент) разбирает те же фикстуры ─────────────────────────
+@pytest.mark.asyncio
+async def test_client_parses_success_fixtures_and_sends_contract_requests():
+    fixtures = {
+        "graph_list": load_fixture("graph_list.response.json"),
+        "graph_detail": load_fixture("graph_detail.response.json"),
+        "validate": load_fixture("validate.response.json"),
+        "run_create": load_fixture("run_create.response.json"),
+        "run_list": load_fixture("run_list.response.json"),
+        "run_detail": load_fixture("run_detail.response.json"),
+        "events": load_fixture("events.response.json"),
+        "resume": load_fixture("resume.response.json"),
+    }
+    run_request = load_fixture("run_create.request.json")
+    resume_request = load_fixture("resume.request.json")
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        path = request.url.path
+        if path == "/api/v1/agent-builder/graphs/":
+            return _json(200, fixtures["graph_list"])
+        if path == "/api/v1/agent-builder/graphs/7/":
+            return _json(200, fixtures["graph_detail"])
+        if path == "/api/v1/agent-builder/validate/":
+            return _json(200, fixtures["validate"])
+        if path == "/api/v1/agent-builder/runs/" and request.method == "POST":
+            return _json(201, fixtures["run_create"])
+        if path == "/api/v1/agent-builder/runs/":
+            return _json(200, fixtures["run_list"])
+        if path == "/api/v1/agent-builder/runs/1/":
+            return _json(200, fixtures["run_detail"])
+        if path == "/api/v1/agent-builder/runs/1/events/":
+            return _json(200, fixtures["events"])
+        if path == "/api/v1/agent-builder/runs/1/resume/":
+            return _json(200, fixtures["resume"])
+        raise AssertionError(f"неожиданный запрос {request.method} {path}")
+
+    client = _client(handler)
+
+    graph_list = await client.list_graphs()
+    assert_contract_shape(graph_list.to_dict(), fixtures["graph_list"], "graph_list")
+    assert graph_list.count == 1 and graph_list.graphs[0]["name"] == "Граф A"
+
+    graph = await client.get_graph("7")
+    assert_contract_shape(graph.to_dict(), fixtures["graph_detail"], "graph_detail")
+    assert graph.graph["version"] == 1
+    assert graph.graph["graph_json"]["nodes"]
+
+    validation = await client.validate_graph({"graph_json": graph.graph["graph_json"]})
+    assert_contract_shape(
+        validation.to_dict(), fixtures["validate"], "validate"
+    )
+    assert validation.valid is True
+
+    created = await client.create_run(
+        AgentBuilderRunRequest(
+            graph_version=run_request["graph_version"],
+            input=run_request["input"],
+            context=AgentBuilderRunContext(**run_request["context"]),
+        ),
+        "k7-contract-key",
+    )
+    assert_contract_shape(created.to_dict(), fixtures["run_create"], "run_create")
+    assert created.run_id == 1
+
+    runs = await client.list_runs()
+    assert_contract_shape(runs.to_dict(), fixtures["run_list"], "run_list")
+    assert runs.count == 1
+
+    detail = await client.get_run("1")
+    assert_contract_shape(detail.to_dict(), fixtures["run_detail"], "run_detail")
+
+    page = await client.list_run_events("1", after_seq=0)
+    assert_contract_shape(page.to_dict(), fixtures["events"], "events")
+    assert page.next_after_seq == 1 and page.is_terminal is False
+    assert page.events[0]["type"] == "human.requested"
+
+    resumed = await client.resume_run("1", resume_request)
+    assert_contract_shape(resumed.to_dict(), fixtures["resume"], "resume")
+    assert resumed.run["id"] == 2
+
+    # исходящие запросы GIP → СОД: пути К7, Bearer, тело запуска и HITL
+    run_call = next(
+        r for r in seen
+        if r.method == "POST" and r.url.path == "/api/v1/agent-builder/runs/"
+    )
+    assert json.loads(run_call.content) == run_request
+    assert run_call.headers["idempotency-key"] == "k7-contract-key"
+    resume_call = next(
+        r for r in seen if r.url.path == "/api/v1/agent-builder/runs/1/resume/"
+    )
+    assert json.loads(resume_call.content) == resume_request
+    events_call = next(r for r in seen if r.url.path.endswith("/events/"))
+    assert events_call.url.params["after_seq"] == "0"
+    assert all(r.headers["authorization"] == f"Bearer {TOKEN}" for r in seen)
+    assert all(r.url.path.startswith("/api/v1/agent-builder/") for r in seen)
+
+
+# ── коды ошибок: фикстуры → типизированные исключения порта ─────────────────
+ERROR_CASES = [
+    (
+        "error_401_unauthorized.response.json",
+        401,
+        AgentBuilderAuthError,
+        "unauthorized",
+        None,
+    ),
+    (
+        "error_403_forbidden.response.json",
+        403,
+        AgentBuilderForbiddenError,
+        "forbidden",
+        None,
+    ),
+    (
+        "error_404_graph_not_found.response.json",
+        404,
+        AgentBuilderNotFoundError,
+        "graph_not_found",
+        None,
+    ),
+    (
+        "error_409_idempotency_conflict.response.json",
+        409,
+        AgentBuilderConflictError,
+        "idempotency_conflict",
+        "idempotency_conflict",
+    ),
+    (
+        "error_409_state_conflict.response.json",
+        409,
+        AgentBuilderConflictError,
+        "state_conflict",
+        "run_not_paused",
+    ),
+    (
+        "error_422_validation_error.response.json",
+        422,
+        AgentBuilderValidationError,
+        "validation_error",
+        "graph_version_required",
+    ),
+    (
+        "error_422_invalid_graph.response.json",
+        422,
+        AgentBuilderValidationError,
+        "invalid_graph",
+        "invalid_graph",
+    ),
+    (
+        "error_422_invalid_human_decision.response.json",
+        422,
+        AgentBuilderValidationError,
+        "validation_error",
+        "invalid_human_decision",
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "status", "error_cls", "code", "reason"), ERROR_CASES
+)
+async def test_client_maps_error_fixtures(name, status, error_cls, code, reason):
+    fixture = load_fixture(name)
+    with pytest.raises(error_cls) as exc:
+        await _client(lambda r: _json(status, fixture)).list_graphs()
+    err = exc.value
+    assert err.code == code
+    assert err.http_status == status
+    if reason is not None:
+        assert err.reason == reason
+    if "details" in fixture:
+        assert err.details == fixture["details"]
+    if name == "error_422_invalid_graph.response.json":
+        assert isinstance(err.issues, list) and err.issues[0]["code"] == "invalid_graph"
+
+
+# ── негативная самопроверка: мутация поля в памяти ломает контракт GIP ──────
+def test_mutating_fixture_field_breaks_gip_contract_check():
+    fixture = load_fixture("graph_list.response.json")
+    assert_contract_shape(json.loads(json.dumps(fixture)), fixture, "graph_list")
+
+    renamed = json.loads(json.dumps(fixture))
+    renamed["items"] = renamed.pop("graphs")
+    with pytest.raises(AssertionError):
+        assert_contract_shape(renamed, fixture, "graph_list")
+
+    changed_version = json.loads(json.dumps(fixture))
+    changed_version["schema_version"] = "agent-builder-v2"
+    with pytest.raises(AssertionError):
+        assert_contract_shape(changed_version, fixture, "graph_list")
+
+    # DTO/адаптер тоже замечает подмену: графов нет, count не сходится
+    mutated_dto = AgentBuilderGraphListResponse.model_validate(renamed)
+    assert mutated_dto.graphs == []
+    assert len(mutated_dto.graphs) != fixture["count"]
+
+
+def test_mutating_event_field_breaks_contract_check():
+    fixture = load_fixture("events.response.json")
+    mutated = json.loads(json.dumps(fixture))
+    mutated["events"][0]["type"] = "human.requested.v2"
+    mutated["events"][0].pop("payload")
+    with pytest.raises(AssertionError):
+        assert_contract_shape(mutated, fixture, "events")

@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.exc import IntegrityError
 
 from backend.src.adapters.api.dependencies import (
     get_app_settings,
@@ -73,14 +74,35 @@ class FakeTaskRepo:
 
 
 class FakeAuditRepo:
+    """Журнал аудита + эмуляция частичного UNIQUE (project_id, idempotency_key_hash)."""
+
     def __init__(self) -> None:
         self.entries: list = []
+        self.hide_next_find = False
+        self.integrity_errors = 0
 
     async def add(self, entry):
+        if entry.idempotency_key_hash is not None and any(
+            e.project_id == entry.project_id
+            and e.idempotency_key_hash == entry.idempotency_key_hash
+            for e in self.entries
+        ):
+            # Гонка: параллельный запрос уже записал ключ
+            # (uq_agent_tool_audit_idem) — как IntegrityError у Postgres.
+            self.integrity_errors += 1
+            raise IntegrityError(
+                "INSERT INTO agent_tool_audit",
+                {},
+                Exception('duplicate key violates "uq_agent_tool_audit_idem"'),
+            )
         self.entries.append(entry)
         return entry
 
     async def find_by_idempotency_key(self, project_id: UUID, key_hash: str):
+        if self.hide_next_find:
+            # Гонка: проверка «до» победителя — его запись ещё не видна.
+            self.hide_next_find = False
+            return None
         for entry in self.entries:
             if (
                 entry.project_id == project_id
@@ -89,6 +111,45 @@ class FakeAuditRepo:
             ):
                 return entry
         return None
+
+
+class _FakeSavepoint:
+    """Эмуляция SAVEPOINT: при исключении откатывает изменения фейковых хранилищ."""
+
+    def __init__(self, session: _FakeSession) -> None:
+        self._session = session
+        self._tasks_before: dict[UUID, Task] = {}
+        self._save_calls_before = 0
+        self._audit_len_before = 0
+
+    async def __aenter__(self):
+        stores = self._session.stores
+        self._tasks_before = dict(stores.tasks.items)
+        self._save_calls_before = stores.tasks.save_calls
+        self._audit_len_before = len(stores.audit.entries)
+        self._session.nested_calls += 1
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> bool:
+        if exc_type is not None:
+            stores = self._session.stores
+            stores.tasks.items = self._tasks_before
+            stores.tasks.save_calls = self._save_calls_before
+            stores.audit.entries = stores.audit.entries[: self._audit_len_before]
+            self._session.rollbacks += 1
+        return False
+
+
+class _FakeSession:
+    """Мини-сессия для тестов: только SAVEPOINT (`begin_nested`), без commit."""
+
+    def __init__(self, stores: Stores) -> None:
+        self.stores = stores
+        self.nested_calls = 0
+        self.rollbacks = 0
+
+    def begin_nested(self) -> _FakeSavepoint:
+        return _FakeSavepoint(self)
 
 
 class FakeRfiService:
@@ -108,6 +169,7 @@ class Stores:
         self.tasks = FakeTaskRepo()
         self.audit = FakeAuditRepo()
         self.rfis = FakeRfiService()
+        self.session = _FakeSession(self)
         self.projects.items[PROJECT_ID] = SimpleNamespace(
             id=PROJECT_ID, name="Проект GIP", code="P-1", stage=StageType.PD
         )
@@ -145,15 +207,11 @@ def _settings() -> SimpleNamespace:
     )
 
 
-async def _empty_session():
-    yield None
-
-
 def _app(stores: Stores, settings=None) -> FastAPI:
     app = FastAPI()
     app.include_router(agent_tools_router)
     app.dependency_overrides[get_app_settings] = lambda: settings or _settings()
-    app.dependency_overrides[get_db_session] = _empty_session
+    app.dependency_overrides[get_db_session] = lambda: stores.session
     app.dependency_overrides[get_gateway_service_token_repo] = (
         lambda: stores.service_tokens
     )
@@ -470,6 +528,67 @@ async def test_repeat_key_returns_same_task_no_duplicate():
 
 
 @pytest.mark.asyncio
+async def test_create_task_idempotency_race_returns_replay_not_500():
+    """F-6а: IntegrityError на вставке ключа → SAVEPOINT откатан, ответ replay."""
+    stores = Stores()
+    token, _ = stores.mint()
+    app = _app(stores)
+    payload = {"approval_id": "a-race", "title": "Одновременно", "description": "о"}
+    winner = await _call(
+        app, "POST", _tasks_url(), token=token, json=payload,
+        headers={"Idempotency-Key": "race-key-1"},
+    )
+    assert winner.status_code == 201
+    winner_id = winner.json()["id"]
+    # Гонка: проверка проигравшего запроса не видит запись победителя,
+    # а его вставка ключа упирается в частичный UNIQUE.
+    stores.audit.hide_next_find = True
+    loser = await _call(
+        app, "POST", _tasks_url(), token=token, json=payload,
+        headers={"Idempotency-Key": "race-key-1"},
+    )
+    assert loser.status_code == 201
+    assert loser.json()["id"] == winner_id
+    assert stores.audit.integrity_errors == 1
+    assert stores.session.nested_calls == 2
+    assert stores.session.rollbacks == 1
+    # Дубля задачи нет: задача проигравшего откачена SAVEPOINT-ом.
+    assert len(stores.tasks.items) == 1
+    assert stores.tasks.save_calls == 1
+    # Дубля ключа нет: одна ok-запись + аудит replayed.
+    statuses = [e.status for e in stores.audit.entries]
+    assert statuses == ["ok", "replayed"]
+    assert stores.audit.entries[1].details == {
+        "replayed_of": str(stores.audit.entries[0].id)
+    }
+
+
+@pytest.mark.asyncio
+async def test_create_task_idempotency_race_other_body_409():
+    """F-6а: гонка с тем же ключом и другим телом → 409, не 500."""
+    stores = Stores()
+    token, _ = stores.mint()
+    app = _app(stores)
+    winner = await _call(
+        app, "POST", _tasks_url(), token=token,
+        json={"approval_id": "a-race", "title": "Первое"},
+        headers={"Idempotency-Key": "race-key-2"},
+    )
+    assert winner.status_code == 201
+    stores.audit.hide_next_find = True
+    loser = await _call(
+        app, "POST", _tasks_url(), token=token,
+        json={"approval_id": "a-race", "title": "Другое"},
+        headers={"Idempotency-Key": "race-key-2"},
+    )
+    assert loser.status_code == 409
+    assert stores.audit.integrity_errors == 1
+    assert stores.session.rollbacks == 1
+    assert len(stores.tasks.items) == 1
+    assert [e.status for e in stores.audit.entries] == ["ok"]
+
+
+@pytest.mark.asyncio
 async def test_repeat_key_different_body_409():
     stores = Stores()
     token, _ = stores.mint()
@@ -573,6 +692,40 @@ async def test_update_repeat_key_applies_once():
     assert second.json() == first.json()
     assert stores.tasks.save_calls == 1
     assert stores.tasks.items[task.id].title == "B"
+
+
+@pytest.mark.asyncio
+async def test_update_task_idempotency_race_returns_replay_not_500():
+    """F-6а (PATCH): IntegrityError на вставке ключа → откат SAVEPOINT, replay."""
+    stores = Stores()
+    task = _task(title="A")
+    stores.tasks.items[task.id] = task
+    token, _ = stores.mint()
+    app = _app(stores)
+    url = f"{_tasks_url()}/{task.id}"
+    payload = {"approval_id": "a-race", "title": "B"}
+    winner = await _call(
+        app, "PATCH", url, token=token, json=payload,
+        headers={"Idempotency-Key": "upd-race"},
+    )
+    assert winner.status_code == 200
+    stores.audit.hide_next_find = True
+    loser = await _call(
+        app, "PATCH", url, token=token, json=payload,
+        headers={"Idempotency-Key": "upd-race"},
+    )
+    assert loser.status_code == 200
+    assert loser.json() == winner.json()
+    assert stores.audit.integrity_errors == 1
+    assert stores.session.nested_calls == 2
+    assert stores.session.rollbacks == 1
+    assert stores.tasks.save_calls == 1
+    assert stores.tasks.items[task.id].title == "B"
+    statuses = [e.status for e in stores.audit.entries]
+    assert statuses == ["ok", "replayed"]
+    assert stores.audit.entries[1].details == {
+        "replayed_of": str(stores.audit.entries[0].id)
+    }
 
 
 @pytest.mark.asyncio

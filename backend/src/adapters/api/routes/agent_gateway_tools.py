@@ -16,7 +16,12 @@ Scopes:
 
 Пишущие вызовы: обязательны `approval_id` в теле и `Idempotency-Key`
 (нет → 422); повтор ключа с тем же телом возвращает сохранённый ответ и не
-создаёт дубль; ключ с другим телом → 409. Каждый выполненный вызов (чтение,
+создаёт дубль; ключ с другим телом → 409. Гонка одинаковых запросов (F-6а):
+вставка задачи и записи ключа идёт в SAVEPOINT; при `IntegrityError` от
+частичного UNIQUE `uq_agent_tool_audit_idem` вложенная транзакция
+откатывается, запись перечитывается и возвращается сохранённый replay-ответ
+(как при обычном повторе; ручного `commit` нет — сессией управляет
+зависимость). Каждый выполненный вызов (чтение,
 успешная запись, повтор) пишется в аудит `agent_tool_audit`: кто
 (сервисный субъект и `jti`), что (инструмент, операция, сущность), проект,
 `approval_id`, SHA-256 ключа, статус; без секретов и сырых тел.
@@ -31,6 +36,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 
 from backend.src.adapters.api.dependencies import (
     DbSession,
@@ -110,6 +116,9 @@ def _sha256(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+IDEMPOTENCY_CONFLICT_DETAIL = "Idempotency-Key уже использован с другим телом запроса"
+
+
 def _request_hash(payload: dict[str, Any]) -> str:
     canonical = json.dumps(
         payload,
@@ -176,6 +185,42 @@ async def _audit(
         response=response,
     )
     return await repo.add(entry)
+
+
+async def _replay_write(
+    audit_repo: AgentToolAuditRepository,
+    principal: GatewayPrincipal,
+    existing: AgentToolAudit,
+    *,
+    project_id: UUID,
+    tool: str,
+    request_hash: str,
+    approval_id: str | None,
+) -> AgentToolTaskRead:
+    """Повтор пишущего вызова по уже сохранённой записи идемпотентности.
+
+    Тот же ключ с другим хешем тела → 409; тот же хеш → сохранённый ответ и
+    запись аудита ``replayed`` (без новой строки ключа).
+    """
+    if existing.request_hash != request_hash:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=IDEMPOTENCY_CONFLICT_DETAIL,
+        )
+    await _audit(
+        audit_repo,
+        principal,
+        project_id=project_id,
+        tool=tool,
+        operation="write",
+        scope=SCOPE_TASKS_WRITE,
+        status_value="replayed",
+        approval_id=approval_id,
+        entity_type="task",
+        entity_id=existing.entity_id,
+        details={"replayed_of": str(existing.id)},
+    )
+    return AgentToolTaskRead.model_validate(existing.response or {})
 
 
 def _project_status(project: Any) -> str | None:
@@ -361,6 +406,7 @@ async def create_task(
         Depends(require_gateway_service_scope(SCOPE_TASKS_WRITE)),
     ],
     app_settings: SettingsDep,
+    session: DbSession,
     task_repo: TaskRepoDep,
     audit_repo: AgentToolAuditRepoDep,
     idempotency_key: Annotated[
@@ -382,25 +428,15 @@ async def create_task(
     _require_bound_project(project_id, app_settings)
     existing = await audit_repo.find_by_idempotency_key(project_id, key_hash)
     if existing is not None:
-        if existing.request_hash != request_hash:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Idempotency-Key уже использован с другим телом запроса",
-            )
-        await _audit(
+        return await _replay_write(
             audit_repo,
             principal,
+            existing,
             project_id=project_id,
             tool="create_task",
-            operation="write",
-            scope=SCOPE_TASKS_WRITE,
-            status_value="replayed",
+            request_hash=request_hash,
             approval_id=payload.approval_id,
-            entity_type="task",
-            entity_id=existing.entity_id,
-            details={"replayed_of": str(existing.id)},
         )
-        return AgentToolTaskRead.model_validate(existing.response or {})
 
     task = Task(
         project_id=project_id,
@@ -410,23 +446,45 @@ async def create_task(
         status=payload.status or TaskStatus.NOT_STARTED,
         source="agent_gateway",
     )
-    saved = await task_repo.save(task)
-    result = AgentToolTaskRead.model_validate(saved, from_attributes=True)
-    await _audit(
-        audit_repo,
-        principal,
-        project_id=project_id,
-        tool="create_task",
-        operation="write",
-        scope=SCOPE_TASKS_WRITE,
-        approval_id=payload.approval_id,
-        idempotency_key_hash=key_hash,
-        request_hash=request_hash,
-        entity_type="task",
-        entity_id=saved.id,
-        details={"idempotency_key_hash": key_hash},
-        response=result.model_dump(mode="json"),
-    )
+    try:
+        # SAVEPOINT: при гонке откатываются только вставка задачи и запись
+        # ключа; внешняя транзакция запроса остаётся рабочей (её коммитит
+        # зависимость get_db_session, ручного commit здесь нет).
+        async with session.begin_nested():
+            saved = await task_repo.save(task)
+            result = AgentToolTaskRead.model_validate(saved, from_attributes=True)
+            await _audit(
+                audit_repo,
+                principal,
+                project_id=project_id,
+                tool="create_task",
+                operation="write",
+                scope=SCOPE_TASKS_WRITE,
+                approval_id=payload.approval_id,
+                idempotency_key_hash=key_hash,
+                request_hash=request_hash,
+                entity_type="task",
+                entity_id=saved.id,
+                details={"idempotency_key_hash": key_hash},
+                response=result.model_dump(mode="json"),
+            )
+    except IntegrityError:
+        # Гонка одинаковых запросов (F-6а): частичный UNIQUE
+        # uq_agent_tool_audit_idem не дал дубль — параллельный запрос успел
+        # первым. Своя задача и запись откатились SAVEPOINT-ом; перечитываем
+        # сохранённую запись и отвечаем replay-ответом (или 409 на другое тело).
+        existing = await audit_repo.find_by_idempotency_key(project_id, key_hash)
+        if existing is None:
+            raise
+        return await _replay_write(
+            audit_repo,
+            principal,
+            existing,
+            project_id=project_id,
+            tool="create_task",
+            request_hash=request_hash,
+            approval_id=payload.approval_id,
+        )
     return result
 
 
@@ -444,6 +502,7 @@ async def update_task(
         Depends(require_gateway_service_scope(SCOPE_TASKS_WRITE)),
     ],
     app_settings: SettingsDep,
+    session: DbSession,
     task_repo: TaskRepoDep,
     audit_repo: AgentToolAuditRepoDep,
     idempotency_key: Annotated[
@@ -473,25 +532,15 @@ async def update_task(
     _require_bound_project(project_id, app_settings)
     existing = await audit_repo.find_by_idempotency_key(project_id, key_hash)
     if existing is not None:
-        if existing.request_hash != request_hash:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Idempotency-Key уже использован с другим телом запроса",
-            )
-        await _audit(
+        return await _replay_write(
             audit_repo,
             principal,
+            existing,
             project_id=project_id,
             tool="update_task",
-            operation="write",
-            scope=SCOPE_TASKS_WRITE,
-            status_value="replayed",
+            request_hash=request_hash,
             approval_id=payload.approval_id,
-            entity_type="task",
-            entity_id=existing.entity_id,
-            details={"replayed_of": str(existing.id)},
         )
-        return AgentToolTaskRead.model_validate(existing.response or {})
 
     task = await task_repo.get_by_id(task_id)
     if task is None or task.project_id != project_id:
@@ -511,26 +560,43 @@ async def update_task(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=TASK_NOT_FOUND_DETAIL
         )
-    for field, value in changes.items():
-        setattr(task, field, value)
-    saved = await task_repo.save(task)
-    result = AgentToolTaskRead.model_validate(saved, from_attributes=True)
-    await _audit(
-        audit_repo,
-        principal,
-        project_id=project_id,
-        tool="update_task",
-        operation="write",
-        scope=SCOPE_TASKS_WRITE,
-        approval_id=payload.approval_id,
-        idempotency_key_hash=key_hash,
-        request_hash=request_hash,
-        entity_type="task",
-        entity_id=saved.id,
-        details={
-            "idempotency_key_hash": key_hash,
-            "fields": sorted(changes),
-        },
-        response=result.model_dump(mode="json"),
-    )
+    try:
+        # SAVEPOINT: изменения задачи вносятся внутри него, чтобы при гонке
+        # ключа откатились и UPDATE, и запись ключа (F-6а).
+        async with session.begin_nested():
+            for field, value in changes.items():
+                setattr(task, field, value)
+            saved = await task_repo.save(task)
+            result = AgentToolTaskRead.model_validate(saved, from_attributes=True)
+            await _audit(
+                audit_repo,
+                principal,
+                project_id=project_id,
+                tool="update_task",
+                operation="write",
+                scope=SCOPE_TASKS_WRITE,
+                approval_id=payload.approval_id,
+                idempotency_key_hash=key_hash,
+                request_hash=request_hash,
+                entity_type="task",
+                entity_id=saved.id,
+                details={
+                    "idempotency_key_hash": key_hash,
+                    "fields": sorted(changes),
+                },
+                response=result.model_dump(mode="json"),
+            )
+    except IntegrityError:
+        existing = await audit_repo.find_by_idempotency_key(project_id, key_hash)
+        if existing is None:
+            raise
+        return await _replay_write(
+            audit_repo,
+            principal,
+            existing,
+            project_id=project_id,
+            tool="update_task",
+            request_hash=request_hash,
+            approval_id=payload.approval_id,
+        )
     return result

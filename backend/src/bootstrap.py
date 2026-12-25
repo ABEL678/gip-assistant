@@ -4,6 +4,7 @@ import logging
 from functools import lru_cache
 from uuid import UUID
 
+from backend.src.adapters.agent_builder.client import AgentBuilderClient
 from backend.src.adapters.db.repositories import (
     SqlAlchemyLLMCallLogRepository,
     SqlAlchemyLLMSettingsRepository,
@@ -18,6 +19,7 @@ from backend.src.config import Settings, settings
 from backend.src.domain.entities.llm_call_log import LLMCallLog
 from backend.src.domain.entities.llm_settings import LLMSettings
 from backend.src.domain.entities.project import Project
+from backend.src.domain.ports.agent_builder_port import AgentBuilderPort
 from backend.src.domain.ports.ai_port import AIPort
 from backend.src.domain.ports.ai_stub import AIStub
 from backend.src.domain.ports.llm_provider import LLMProviderPort
@@ -82,6 +84,26 @@ def build_llm_cost_estimator(app_settings: Settings) -> LLMCostEstimator:
         return LLMCostEstimator()
 
 
+def build_agent_builder_port(app_settings: Settings) -> AgentBuilderPort | None:
+    """Клиент конструктора агентов СОД (К7) или None — fail-closed.
+
+    Клиент не создаётся, если флаг выключен, токен или `SOD_BASE_URL`
+    пусты: сетевых вызовов тогда нет вовсе (BFF отвечает 503).
+    """
+    if not app_settings.agent_builder_ready:
+        return None
+    return AgentBuilderClient(
+        base_url=app_settings.SOD_BASE_URL,
+        api_token=app_settings.SOD_AGENT_BUILDER_TOKEN,
+        scopes=app_settings.agent_builder_scopes_set,
+        enabled=True,
+        timeout_seconds=app_settings.SOD_AGENT_BUILDER_TIMEOUT_SECONDS,
+        max_attempts=app_settings.SOD_AGENT_BUILDER_MAX_ATTEMPTS,
+        backoff_base_seconds=app_settings.SOD_AGENT_BUILDER_BACKOFF_BASE_SECONDS,
+        backoff_max_seconds=app_settings.SOD_AGENT_BUILDER_BACKOFF_MAX_SECONDS,
+    )
+
+
 class Container:
     """Простой DI-контейнер для MVP. Без сторонних библиотек."""
 
@@ -101,6 +123,9 @@ class Container:
             backoff_factor=app_settings.SPINE_BACKOFF_FACTOR,
             backoff_max_seconds=app_settings.SPINE_BACKOFF_MAX_SECONDS,
             backoff_jitter=app_settings.SPINE_BACKOFF_JITTER,
+        )
+        self._agent_builder_port: AgentBuilderPort | None = (
+            build_agent_builder_port(app_settings)
         )
         self._llm_provider: LLMProviderPort = RuntimeLLMAdapter(
             load_active_settings=load_active_llm_settings,
@@ -128,6 +153,11 @@ class Container:
     def spine_port(self) -> SpinePort:
         """Транспорт спайна (СОД); журнал — в доменном SpineCallService."""
         return self._spine_port
+
+    @property
+    def agent_builder_port(self) -> AgentBuilderPort | None:
+        """Клиент К7 или None (интеграция выключена — fail-closed)."""
+        return self._agent_builder_port
 
     @property
     def llm_provider(self) -> LLMProviderPort:

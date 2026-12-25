@@ -161,10 +161,61 @@ class Settings(BaseSettings):
     SPINE_OUTBOX_BACKOFF_MAX_SECONDS: int = 3600
     SPINE_PROJECT_STRUCTURES_PATH: str = ""  # GET 4A–4D; пусто = pull выкл.
 
+    # --- Конструктор агентов СОД (К7, change gip-agent-builder-integration) ---
+    # Fail-closed: выключенный флаг, пустой токен или пустой SOD_BASE_URL →
+    # клиент не создаётся, BFF-маршруты отвечают 503 без сетевых вызовов.
+    SOD_AGENT_BUILDER_ENABLED: bool = False
+    # Корень API СОД, ВКЛЮЧАЯ /api/v1 (как SPINE_BASE_URL): например
+    # https://sod.example.ru/api/v1. Клиент добавляет /agent-builder/...
+    SOD_BASE_URL: str = ""
+    # Bearer-токен ApiToken СОД со scope agent:*; только из секретов окружения.
+    SOD_AGENT_BUILDER_TOKEN: str = ""
+    # Ожидаемые scope токена (CSV); пусто = ни один вызов не разрешён.
+    SOD_AGENT_BUILDER_SCOPES: str = "agent:read,agent:write,agent:run,agent:resume"
+    SOD_AGENT_BUILDER_TIMEOUT_SECONDS: float = 10.0
+    SOD_AGENT_BUILDER_MAX_ATTEMPTS: int = 3
+    SOD_AGENT_BUILDER_BACKOFF_BASE_SECONDS: float = 0.5
+    SOD_AGENT_BUILDER_BACKOFF_MAX_SECONDS: float = 8.0
+    # Привязка компании СОД для диагностики; в запросы не передаётся
+    # (компания определяется токеном СОД, К7 §1).
+    SOD_AGENT_BUILDER_COMPANY: str = ""
+    # Привязка проектов GIP → project_external_id СОД (реестр external_id):
+    # CSV пар `gip_project_uuid=sod_project_external_id` через запятую.
+    # Проект вне привязки → 409/404 без вызова СОД.
+    SOD_AGENT_BUILDER_PROJECT_MAP: str = ""
+
     @property
     def spine_scopes_set(self) -> set[str]:
         """Ожидаемые scope токена спайна (CSV → set)."""
         return {s.strip() for s in self.SPINE_SCOPES.split(",") if s.strip()}
+
+    @property
+    def agent_builder_scopes_set(self) -> frozenset[str]:
+        """Ожидаемые scope сервисного токена К7 (CSV → frozenset)."""
+        return frozenset(
+            s.strip() for s in self.SOD_AGENT_BUILDER_SCOPES.split(",") if s.strip()
+        )
+
+    @property
+    def agent_builder_project_map(self) -> dict[str, str]:
+        """Привязка проектов GIP → project_external_id СОД (fail-closed)."""
+        mapping: dict[str, str] = {}
+        for pair in self.SOD_AGENT_BUILDER_PROJECT_MAP.split(","):
+            key, sep, value = pair.partition("=")
+            key = key.strip().lower()
+            value = value.strip()
+            if sep and key and value:
+                mapping[key] = value
+        return mapping
+
+    @property
+    def agent_builder_ready(self) -> bool:
+        """Интеграция К7 включена и настроена (флаг + токен + адрес СОД)."""
+        return bool(
+            self.SOD_AGENT_BUILDER_ENABLED
+            and self.SOD_AGENT_BUILDER_TOKEN.strip()
+            and self.SOD_BASE_URL.strip()
+        )
 
     @property
     def llm_external_allowed_hosts(self) -> frozenset[str]:

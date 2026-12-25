@@ -73,6 +73,9 @@ from backend.src.adapters.security.argon2_password_hasher import (
 )
 from backend.src.adapters.security.fernet_cipher import FernetCipher
 from backend.src.adapters.security.jose_token_service import JoseTokenService
+from backend.src.application.use_cases.agent_builder_service import (
+    AgentBuilderService,
+)
 from backend.src.bootstrap import get_container
 from backend.src.config import Settings, get_settings, settings
 from backend.src.domain.entities.user import User
@@ -1423,4 +1426,21 @@ def get_section_executor_plan_service(
 
 SectionExecutorPlanServiceDep = Annotated[
     SectionExecutorPlanService, Depends(get_section_executor_plan_service)
+]
+
+
+def get_agent_builder_service(app_settings: SettingsDep) -> AgentBuilderService:
+    """BFF конструктора агентов СОД (К7): порт из Composition Root или None.
+
+    Порт `None` (интеграция выключена/не настроена) → use case отвечает
+    `AgentBuilderDisabledError` (503) без сетевых вызовов.
+    """
+    return AgentBuilderService(
+        port=get_container().agent_builder_port,
+        project_map=app_settings.agent_builder_project_map,
+    )
+
+
+AgentBuilderServiceDep = Annotated[
+    AgentBuilderService, Depends(get_agent_builder_service)
 ]

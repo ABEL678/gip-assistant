@@ -58,6 +58,34 @@ UNGUARDED_PATH_PARAMS: dict[tuple[str, str], str] = {
         "адресуется вместе с project_id: гвард проверяет проект, "
         "сервис — пару (member_id, project_id)"
     ),
+    # BFF конструктора агентов СОД (К7): доступ к проекту GIP проверяет
+    # `project_id` того же пути (гвард), а `graph_id`/`run_id` — идентификаторы
+    # объектов компании СОД, не ресурсы GIP. Принадлежность запуска проекту
+    # дополнительно сверяет use case по `context.project_external_id` (404).
+    (
+        "graph_id",
+        "/api/agent-builder/projects/{project_id}/graphs/{graph_id}",
+    ): "объект СОД (граф компании); владение — по project_id пути и токену СОД",
+    (
+        "run_id",
+        "/api/agent-builder/projects/{project_id}/runs/{run_id}",
+    ): "объект СОД (запуск компании); проект сверяет use case по контексту",
+    (
+        "run_id",
+        "/api/agent-builder/projects/{project_id}/runs/{run_id}/events",
+    ): "объект СОД (запуск компании); проект сверяет use case по контексту",
+    (
+        "run_id",
+        "/api/agent-builder/projects/{project_id}/runs/{run_id}/trace",
+    ): "объект СОД (запуск компании); проект сверяет use case по контексту",
+    (
+        "run_id",
+        "/api/agent-builder/projects/{project_id}/runs/{run_id}/cancel",
+    ): "объект СОД (запуск компании); проект сверяет use case по контексту",
+    (
+        "run_id",
+        "/api/agent-builder/projects/{project_id}/runs/{run_id}/resume",
+    ): "объект СОД (запуск компании); проект сверяет use case по контексту",
 }
 
 # Виды пунктов инвентаризации (машинно-читаемый тег причины).
@@ -162,6 +190,11 @@ NO_OWNERSHIP_PARAM_ROUTES = {
     ("GET", "/api/spine/health"): (
         "инфраструктура",
         "health-панель спайна (не проектный объект): доступ _require_gip_or_admin",
+    ),
+    ("GET", "/api/agent-builder/meta"): (
+        "инфраструктура",
+        "флаг доступности раздела «Агенты» (enabled) для любого "
+        "аутентифицированного; данных проекта/СОД не отдаёт и сети не зовёт",
     ),
 }
 
@@ -389,16 +422,16 @@ def test_no_ownership_inventory_size():
     в прозе и в `docs/context/TASKS.md` не должна расходиться с фактом.
     """
     without_param = _routes_without_ownership_param()
-    assert len(without_param) == len(NO_OWNERSHIP_PARAM_ROUTES) == 17, (
+    assert len(without_param) == len(NO_OWNERSHIP_PARAM_ROUTES) == 18, (
         f"маршрутов без параметра владения: {len(without_param)}, "
         f"пунктов инвентаризации: {len(NO_OWNERSHIP_PARAM_ROUTES)} — "
         "обновите NO_OWNERSHIP_PARAM_ROUTES и пересмотрите решения R3.1"
     )
     # Размер реестра исключений зафиксирован: 4 → 3 после перевода
     # `…/assignments` на гвардский `project_code` (MAJOR-3 аудита 15.12.2026).
-    assert len(UNGUARDED_PATH_PARAMS) == 3, (
+    assert len(UNGUARDED_PATH_PARAMS) == 9, (
         f"пар в UNGUARDED_PATH_PARAMS: {len(UNGUARDED_PATH_PARAMS)}, "
-        "ожидалось 3 (code, document_type_id, member_id) — обновите число "
+        "ожидалось 9 (code, document_type_id, member_id + graph_id/run_id BFF) — обновите число "
         "в докстринге и в docs/context/TASKS.md, если исключение добавлено "
         "или снято осознанно"
     )

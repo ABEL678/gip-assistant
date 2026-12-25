@@ -45,6 +45,18 @@ from fastapi.responses import JSONResponse
 from backend.src.domain.entities.external_id_link import (
     ExternalIdLinkConflictError,
 )
+from backend.src.domain.ports.agent_builder_port import (
+    AgentBuilderAuthError,
+    AgentBuilderConflictError,
+    AgentBuilderDisabledError,
+    AgentBuilderError,
+    AgentBuilderForbiddenError,
+    AgentBuilderNotFoundError,
+    AgentBuilderProjectNotBoundError,
+    AgentBuilderTimeoutError,
+    AgentBuilderUnavailableError,
+    AgentBuilderValidationError,
+)
 from backend.src.domain.ports.spine_port import (
     SpineAuthError,
     SpineError,
@@ -153,6 +165,129 @@ async def _unknown_stage(_: Request, exc: Exception) -> JSONResponse:
             "reason": UNKNOWN_STAGE_REASON,
         },
     )
+
+
+# ---------- Конструктор агентов СОД (К7): коды GIP, без секретов ----------
+
+_AB_FORBIDDEN_DETAIL = "Доступ к конструктору агентов СОД запрещён"
+_AB_NOT_FOUND_DETAIL = "Объект не найден"
+_AB_VALIDATION_DETAIL = "Запрос отклонён валидацией СОД"
+_AB_CONFLICT_DETAIL = "Конфликт состояния конструктора агентов"
+_AB_NOT_BOUND_DETAIL = "Проект не привязан к СОД"
+_AB_DISABLED_DETAIL = "Интеграция конструктора агентов выключена или не настроена"
+_AB_TIMEOUT_DETAIL = "СОД не ответил вовремя"
+_AB_UNAVAILABLE_DETAIL = "Конструктор агентов СОД временно недоступен"
+_AB_GENERIC_DETAIL = "Ошибка контура конструктора агентов СОД"
+
+
+def _ab_safe_issues(exc: AgentBuilderError) -> list[object]:
+    """Замечания валидации СОД в безопасном виде (строки обрезаны)."""
+    result: list[object] = []
+    for item in exc.issues[:50]:
+        if isinstance(item, dict):
+            result.append(
+                {
+                    str(key)[:80]: (str(value)[:500] if value is not None else None)
+                    for key, value in item.items()
+                }
+            )
+        else:
+            result.append(str(item)[:500])
+    return result
+
+
+async def _ab_forbidden(_: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(
+        status_code=403,
+        content={"detail": _AB_FORBIDDEN_DETAIL, "code": "agent_builder_forbidden"},
+    )
+
+
+async def _ab_not_found(_: Request, exc: Exception) -> JSONResponse:
+    sod_code = exc.code if isinstance(exc, AgentBuilderError) else None
+    return JSONResponse(
+        status_code=404,
+        content={
+            "detail": _AB_NOT_FOUND_DETAIL,
+            "code": "agent_builder_not_found",
+            "sod_code": sod_code,
+        },
+    )
+
+
+async def _ab_validation(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, AgentBuilderError)
+    content: dict[str, object] = {
+        "detail": _AB_VALIDATION_DETAIL,
+        "code": "agent_builder_validation_error",
+        "sod_code": exc.code,
+        "issues": _ab_safe_issues(exc),
+    }
+    if exc.reason:
+        content["reason"] = exc.reason[:100]
+    return JSONResponse(status_code=422, content=content)
+
+
+async def _ab_conflict(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, AgentBuilderError)
+    return JSONResponse(
+        status_code=409,
+        content={
+            "detail": _AB_CONFLICT_DETAIL,
+            "code": "agent_builder_conflict",
+            "sod_code": exc.code,
+            "reason": exc.reason,
+        },
+    )
+
+
+async def _ab_not_bound(_: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(
+        status_code=409,
+        content={"detail": _AB_NOT_BOUND_DETAIL, "code": "project_not_bound"},
+    )
+
+
+async def _ab_disabled(_: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={"detail": _AB_DISABLED_DETAIL, "code": "agent_builder_disabled"},
+    )
+
+
+async def _ab_timeout(_: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(
+        status_code=504,
+        content={"detail": _AB_TIMEOUT_DETAIL, "code": "agent_builder_timeout"},
+    )
+
+
+async def _ab_unavailable(_: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={"detail": _AB_UNAVAILABLE_DETAIL, "code": "agent_builder_unavailable"},
+    )
+
+
+async def _ab_generic(_: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(
+        status_code=502,
+        content={"detail": _AB_GENERIC_DETAIL, "code": "agent_builder_error"},
+    )
+
+
+def register_agent_builder_exception_handlers(app: FastAPI) -> None:
+    """Коды GIP для ошибок конструктора агентов СОД (К7, design §3)."""
+    app.add_exception_handler(AgentBuilderAuthError, _ab_forbidden)
+    app.add_exception_handler(AgentBuilderForbiddenError, _ab_forbidden)
+    app.add_exception_handler(AgentBuilderNotFoundError, _ab_not_found)
+    app.add_exception_handler(AgentBuilderValidationError, _ab_validation)
+    app.add_exception_handler(AgentBuilderConflictError, _ab_conflict)
+    app.add_exception_handler(AgentBuilderProjectNotBoundError, _ab_not_bound)
+    app.add_exception_handler(AgentBuilderDisabledError, _ab_disabled)
+    app.add_exception_handler(AgentBuilderTimeoutError, _ab_timeout)
+    app.add_exception_handler(AgentBuilderUnavailableError, _ab_unavailable)
+    app.add_exception_handler(AgentBuilderError, _ab_generic)
 
 
 def register_spine_exception_handlers(app: FastAPI) -> None:

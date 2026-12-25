@@ -2,8 +2,14 @@
 
 from backend.src.adapters.api.routes.actions import router as actions_router
 from backend.src.adapters.api.routes.admin_llm import router as admin_llm_router
+from backend.src.adapters.api.routes.agent_builder import (
+    router as agent_builder_router,
+)
 from backend.src.adapters.api.routes.agent_gateway import (
     router as agent_gateway_router,
+)
+from backend.src.adapters.api.routes.agent_gateway_tools import (
+    router as agent_gateway_tools_router,
 )
 from backend.src.adapters.api.routes.agent_proposals import (
     router as agent_proposals_router,
@@ -61,7 +67,9 @@ from backend.src.adapters.api.routes.timeline import router as timeline_router
 __all__ = [
     "actions_router",
     "admin_llm_router",
+    "agent_builder_router",
     "agent_gateway_router",
+    "agent_gateway_tools_router",
     "agent_proposals_router",
     "agents_router",
     "auth_router",

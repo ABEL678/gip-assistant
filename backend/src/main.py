@@ -10,6 +10,7 @@ from sqlalchemy import text
 from backend.src.adapters.api.cors import configure_cors
 from backend.src.adapters.api.dependencies import CurrentUserDep
 from backend.src.adapters.api.errors import (
+    register_agent_builder_exception_handlers,
     register_domain_exception_handlers,
     register_spine_exception_handlers,
 )
@@ -17,7 +18,9 @@ from backend.src.adapters.db.session import AsyncSessionLocal
 from backend.src.adapters.api.routes import (
     actions_router,
     admin_llm_router,
+    agent_builder_router,
     agent_gateway_router,
+    agent_gateway_tools_router,
     agent_proposals_router,
     agents_router,
     auth_router,
@@ -113,6 +116,8 @@ app.include_router(admin_llm_router)
 app.include_router(agents_router)
 app.include_router(agent_proposals_router)
 app.include_router(agent_gateway_router)
+app.include_router(agent_gateway_tools_router)
+app.include_router(agent_builder_router)
 app.include_router(actions_router)
 app.include_router(import_excel_router)
 app.include_router(tasks_router)
@@ -142,6 +147,8 @@ app.include_router(spine_router)
 register_spine_exception_handlers(app)
 # Дефект данных домена (неизвестная стадия в БД) — 409, не 500 (Д2).
 register_domain_exception_handlers(app)
+# Ошибки конструктора агентов СОД (К7) — коды GIP без секретов (3.6).
+register_agent_builder_exception_handlers(app)
 
 
 # ---------- System routes ----------

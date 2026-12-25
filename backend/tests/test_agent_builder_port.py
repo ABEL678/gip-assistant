@@ -68,8 +68,15 @@ def test_run_request_by_graph_version():
 
 
 def test_run_request_by_graph_and_version():
-    body = AgentBuilderRunRequest(graph="g-1", version=3).to_dict()
-    assert body == {"graph": "g-1", "version": 3, "input": {}}
+    body = AgentBuilderRunRequest(graph=7, version=3).to_dict()
+    assert body == {"graph": 7, "version": 3, "input": {}}
+    assert type(body["graph"]) is int and type(body["version"]) is int
+
+
+def test_run_request_by_graph_and_version_coerces_legacy_strings():
+    body = AgentBuilderRunRequest(graph="7", version=3).to_dict()
+    assert body == {"graph": 7, "version": 3, "input": {}}
+    assert type(body["graph"]) is int
 
 
 def test_resume_decision_serialization():

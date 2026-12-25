@@ -18,6 +18,7 @@ import type {
 } from "@sod/agent-builder-editor"
 import type { EditorGraphJson } from "@sod/agent-builder-editor"
 import { agentBuilderApi, type AgentBuilderGraphCard, type AgentBuilderGraphResponse } from "@/api/agentBuilderApi"
+import { canonicalJson } from "@/lib/agentRuns"
 
 /**
  * GIP-адаптер `EditorApi` (волна 2.4B, задача 5.5): ядро
@@ -36,7 +37,11 @@ import { agentBuilderApi, type AgentBuilderGraphCard, type AgentBuilderGraphResp
  *   (`graph.graph_json` + `version` → `VersionDetail`);
  * - `importGraph` — `POST .../graphs` (новый граф из шаблона) или
  *   `PUT .../graphs/{target}` (новая версия открытого графа);
- * - запуски — `POST .../runs` (заголовок `Idempotency-Key` генерируется здесь),
+ * - запуски — `POST .../runs` `{graph: number, version, input}`; заголовок
+ *   `Idempotency-Key` мемоизируется по отпечатку действия (граф + версия +
+ *   канонический вход): повтор после ошибки/таймаута и одновременный двойной
+ *   клик несут тот же ключ (и один запрос), изменённый запрос — новый ключ,
+ *   успешный ответ закрывает действие,
  *   `GET .../runs?graph=`, `GET .../runs/{id}/events?after_seq=`,
  *   `GET .../runs/{id}/trace`, `POST .../runs/{id}/cancel|resume`.
  */
@@ -170,6 +175,16 @@ function newIdempotencyKey(): string {
 export function createGipEditorApi(options: GipEditorApiOptions): EditorApi {
   const { projectId, graphId, onNavigate } = options
   const numericGraphId = graphId
+  // Идемпотентность запуска — свойство действия, а не HTTP-вызова.
+  // `runKeys`: отпечаток действия → ключ (живёт до успешного ответа, на ошибке
+  // не сбрасывается); `runsInFlight`: одновременные одинаковые вызовы
+  // разделяют один POST (двойной клик → один запуск).
+  const runKeys = new Map<string, string>()
+  const runsInFlight = new Map<string, Promise<{ run: RunSummary }>>()
+
+  function runFingerprint(graph: number, version: number, input: Record<string, unknown>): string {
+    return canonicalJson({ projectId, graph, version, input })
+  }
 
   async function currentGraphDetail(signal?: AbortSignal): Promise<GraphDetailResponse> {
     const res = await call(() => agentBuilderApi.getGraph(projectId, numericGraphId, { signal }))
@@ -272,20 +287,45 @@ export function createGipEditorApi(options: GipEditorApiOptions): EditorApi {
       }
     },
 
-    async createRun(payload: CreateRunPayload, signal?: AbortSignal): Promise<{ run: RunSummary }> {
-      const res = await call(() =>
+    createRun(payload: CreateRunPayload, signal?: AbortSignal): Promise<{ run: RunSummary }> {
+      const graph = Number(payload.graph)
+      const version = Number(payload.version)
+      if (!Number.isInteger(graph) || graph < 1 || !Number.isInteger(version) || version < 1) {
+        return Promise.reject(
+          new EditorApiError(
+            422,
+            "invalid_run_selector",
+            "Номер графа и версии должны быть целыми положительными числами.",
+          ),
+        )
+      }
+      const fingerprint = runFingerprint(graph, version, payload.input ?? {})
+      const inFlight = runsInFlight.get(fingerprint)
+      if (inFlight) return inFlight
+      let key = runKeys.get(fingerprint)
+      if (!key) {
+        key = newIdempotencyKey()
+        runKeys.set(fingerprint, key)
+      }
+      const request: Promise<{ run: RunSummary }> = call(() =>
         agentBuilderApi.createRun(
           projectId,
-          {
-            graph: String(payload.graph),
-            version: payload.version,
-            input: payload.input,
-          },
-          newIdempotencyKey(),
+          { graph, version, input: payload.input },
+          key as string,
           signal,
         ),
       )
-      return { run: res.run as unknown as RunSummary }
+        .then((res) => {
+          // Успех (201 или повторный 200 с тем же run) закрывает действие:
+          // следующий явный запуск с теми же данными — новое действие.
+          runKeys.delete(fingerprint)
+          return { run: res.run as unknown as RunSummary }
+        })
+        .finally(() => {
+          if (runsInFlight.get(fingerprint) === request) runsInFlight.delete(fingerprint)
+        })
+      runsInFlight.set(fingerprint, request)
+      return request
     },
 
     async listRuns(signal?: AbortSignal): Promise<RunListResponse> {

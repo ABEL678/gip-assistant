@@ -123,7 +123,7 @@ class AgentBuilderRunRequest:
     """Тело создания запуска: граф/версия, вход и серверный контекст."""
 
     graph_version: int | None = None
-    graph: str | None = None
+    graph: int | None = None
     version: int | None = None
     input: dict[str, Any] = field(default_factory=dict)
     context: AgentBuilderRunContext | None = None
@@ -133,8 +133,10 @@ class AgentBuilderRunRequest:
         if self.graph_version is not None:
             body["graph_version"] = self.graph_version
         if self.graph is not None:
-            body["graph"] = self.graph
-            body["version"] = self.version
+            # К7 требует целые числа; приводим и здесь, чтобы в СОД не ушла
+            # строка, даже если запрос собрали в обход DTO.
+            body["graph"] = int(self.graph)
+            body["version"] = int(self.version) if self.version is not None else None
         if self.context is not None:
             body["context"] = self.context.to_dict()
         return body

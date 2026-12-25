@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from backend.src.domain.ports.agent_builder_port import (
     AGENT_BUILDER_SCHEMA_VERSION,
@@ -52,9 +52,18 @@ class AgentBuilderRunCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     graph_version: int | None = Field(default=None, ge=1)
-    graph: str | None = None
+    # К7: `graph` — номер (id) графа, целое число (как `IntegerField` СОД).
+    graph: int | None = Field(default=None, ge=1)
     version: int | None = Field(default=None, ge=1)
     input: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("graph", "version", "graph_version", mode="before")
+    @classmethod
+    def _reject_bool_selector(cls, value: Any) -> Any:
+        """`bool` — подкласс `int`, но СОД К7 его отвергает (`_is_int`)."""
+        if isinstance(value, bool):
+            raise ValueError("селектор версии графа должен быть целым числом")
+        return value
 
     @model_validator(mode="after")
     def _exactly_one_graph(self) -> AgentBuilderRunCreateRequest:

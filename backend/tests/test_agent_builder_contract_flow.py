@@ -310,6 +310,40 @@ async def test_bff_to_mock_sod_full_scenario_graphs_run_events_hitl_succeeded():
         assert BASE_URL not in response.text
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("graph_value", "version_value"), [(7, 2), ("7", "2")])
+async def test_bff_run_with_graph_pair_sends_numeric_selector_to_sod(
+    graph_value, version_value
+):
+    """BFF → СОД: пара graph + version уходит целыми числами (К7)."""
+    sod = MockSod()
+    actor = make_actor(role=UserRole.GIP)
+    app = _build_app(sod, actor)
+    key = f"gip-flow-idem-graph-{type(graph_value).__name__}"
+    created = await _call(
+        app,
+        "POST",
+        "/runs",
+        json={
+            "graph": graph_value,
+            "version": version_value,
+            "input": {"query": "Проверь RFI"},
+        },
+        headers={"Idempotency-Key": key},
+    )
+    assert created.status_code == 201, created.text
+    create_calls = [
+        c for c in sod.calls if c["method"] == "POST" and c["path"] == API_PREFIX + "/runs/"
+    ]
+    assert len(create_calls) == 1
+    body = create_calls[0]["body"]
+    assert body["graph"] == 7 and type(body["graph"]) is int
+    assert body["version"] == 2 and type(body["version"]) is int
+    assert "graph_version" not in body
+    assert body["context"]["source"] == "gip"
+    assert create_calls[0]["idempotency_key"] == key
+
+
 # ── фронтенд GIP не обращается к СОД напрямую ──────────────────────────────
 AGENT_FRONTEND_FILES = [
     "api/agentBuilderApi.ts",

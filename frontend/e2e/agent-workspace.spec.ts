@@ -318,7 +318,11 @@ test("запуск шаблона → paused_human → одобрение → su
   const runPost = writes.find((item) => item.path === `${BASE}/runs`)
   expect(graphPost).toBeTruthy()
   expect(runPost?.idempotencyKey).toMatch(/^gip-run-[0-9a-f]+$/)
-  expect(runPost?.body).toEqual({ graph: "9", version: 1, input: { query: "Проверь RFI" } })
+  // К7: graph/version — целые числа (строка "9" даёт 422 invalid_field в СОД).
+  const runBody = runPost ? (runPost.body as { graph?: unknown; version?: unknown }) : undefined
+  expect(runBody).toEqual({ graph: 9, version: 1, input: { query: "Проверь RFI" } })
+  expect(typeof runBody?.graph).toBe("number")
+  expect(typeof runBody?.version).toBe("number")
   expect(writes.filter((item) => item.path === `${BASE}/graphs`)).toHaveLength(1)
 
   // Одобрение с комментарием.

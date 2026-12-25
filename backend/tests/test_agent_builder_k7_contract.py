@@ -15,6 +15,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from backend.src.adapters.agent_builder.client import AgentBuilderClient
 from backend.src.application.dto.agent_builder import (
@@ -155,6 +156,82 @@ def test_run_request_dto_matches_fixture():
     assert dto.graph_version == fixture["graph_version"]
     assert dto.input == fixture["input"]
     assert dto.graph is None and dto.version is None
+
+
+def test_run_request_both_selectors_carry_sod_k7_integer_types():
+    """Оба варианта селектора К7, которые строит GIP, проходят требования СОД.
+
+    SOD К7 (`external_api/k7_serializers.py::parse_run_create`) принимает
+    только ``int``: ``graph_version`` — целое, либо пара ``graph`` + ``version``
+    — целые (как ``IntegerField`` внутреннего API). Строка ``"9"`` → 422
+    ``invalid_field``. Здесь тело, собранное DTO BFF и портом, проверяется на
+    те же типы/форму, что и общая фикстура ``run_create.request.json``.
+    """
+    fixture = load_fixture("run_create.request.json")
+    context = AgentBuilderRunContext(**fixture["context"])
+
+    # вариант 1: graph_version (общая фикстура СОД) — целое
+    by_version = AgentBuilderRunCreateRequest.model_validate(
+        {"graph_version": fixture["graph_version"], "input": fixture["input"]}
+    )
+    body_version = AgentBuilderRunRequest(
+        graph_version=by_version.graph_version,
+        input=by_version.input,
+        context=context,
+    ).to_dict()
+    assert body_version == fixture
+    assert type(body_version["graph_version"]) is int
+
+    # вариант 2: пара graph + version — оба целые
+    by_graph = AgentBuilderRunCreateRequest.model_validate(
+        {"graph": 7, "version": fixture["graph_version"], "input": fixture["input"]}
+    )
+    assert by_graph.graph == 7 and type(by_graph.graph) is int
+    assert type(by_graph.version) is int
+    assert by_graph.graph_version is None
+    body_graph = AgentBuilderRunRequest(
+        graph=by_graph.graph,
+        version=by_graph.version,
+        input=by_graph.input,
+        context=context,
+    ).to_dict()
+    assert body_graph == {
+        "graph": 7,
+        "version": fixture["graph_version"],
+        "input": fixture["input"],
+        "context": fixture["context"],
+    }
+    assert type(body_graph["graph"]) is int
+    assert type(body_graph["version"]) is int
+    assert "graph_version" not in body_graph
+
+    # форма — как у фикстуры СОД, только селектор заменён на graph + version
+    expected_shape = skeleton(fixture)
+    expected_shape.pop("graph_version")
+    expected_shape["graph"] = "int"
+    expected_shape["version"] = "int"
+    assert skeleton(body_graph) == expected_shape
+
+    # после JSON-сериализации по проводу типы не меняются (не "7"/"5")
+    wire = json.loads(json.dumps(body_graph))
+    assert wire == body_graph
+    assert type(wire["graph"]) is int and type(wire["version"]) is int
+
+    # устаревший клиент со строкой: DTO приводит к int до отправки в СОД
+    legacy = AgentBuilderRunCreateRequest.model_validate(
+        {"graph": "9", "version": "2", "input": {}}
+    )
+    assert legacy.graph == 9 and type(legacy.graph) is int
+    assert legacy.version == 2 and type(legacy.version) is int
+    legacy_body = AgentBuilderRunRequest(
+        graph=legacy.graph, version=legacy.version, input=legacy.input
+    ).to_dict()
+    assert legacy_body == {"graph": 9, "version": 2, "input": {}}
+    assert type(legacy_body["graph"]) is int and type(legacy_body["version"]) is int
+
+    # нечисловая строка отвергается DTO (422 BFF), в СОД не уходит
+    with pytest.raises(ValidationError):
+        AgentBuilderRunCreateRequest.model_validate({"graph": "g-1", "version": 2})
 
 
 def test_resume_request_dto_matches_fixture():

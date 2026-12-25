@@ -156,7 +156,9 @@ describe("Рабочее место «Агенты»: списки, форма �
       { headers: Record<string, string> },
     ]
     expect(url).toBe(`${BASE}/runs`)
-    expect(body).toEqual({ graph: "7", version: 2, input: { query: "Проверь" } })
+    // К7: graph/version — целые числа, не строки из select/input.
+    expect(body).toEqual({ graph: 7, version: 2, input: { query: "Проверь" } })
+    expect(typeof (body as { graph: unknown }).graph).toBe("number")
     const key = config.headers["Idempotency-Key"]
     expect(key).toMatch(/^gip-run-[0-9a-f]+$/)
     expect(key.length).toBeLessThanOrEqual(100)
@@ -251,7 +253,8 @@ describe("Рабочее место «Агенты»: списки, форма �
     await waitFor(() => expect(runPosts).toBe(1))
     expect(graphPosts).toBe(1)
     const runCall = client.post.mock.calls.find((call) => call[0] === `${BASE}/runs`)!
-    expect(runCall[1]).toEqual({ graph: "9", version: 1, input: {} })
+    expect(runCall[1]).toEqual({ graph: 9, version: 1, input: {} })
+    expect(typeof (runCall[1] as { graph: unknown }).graph).toBe("number")
     expect((runCall[2] as { headers: Record<string, string> }).headers["Idempotency-Key"]).toMatch(
       /^gip-run-/,
     )

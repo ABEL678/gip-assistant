@@ -129,12 +129,15 @@ describe("GIP-адаптер EditorApi: маршруты BFF и маппинг �
     expect(res.version.version).toBe(5)
   })
 
-  it("createRun → POST .../runs с Idempotency-Key, {graph, version, input}", async () => {
+  it("createRun → POST .../runs с Idempotency-Key, {graph: number, version, input}", async () => {
     client.post.mockReturnValue(ok({ run: { id: 12, status: "queued" } }))
     const res = await makeApi().createRun({ graph: 7, version: 5, input: { query: "Проверь RFI" } })
     const [url, body, config] = client.post.mock.calls[0]
     expect(url).toBe(`/agent-builder/projects/${PROJECT}/runs`)
-    expect(body).toEqual({ graph: "7", version: 5, input: { query: "Проверь RFI" } })
+    // К7: graph/version — целые числа; строка даёт 422 invalid_field в СОД.
+    expect(body).toEqual({ graph: 7, version: 5, input: { query: "Проверь RFI" } })
+    expect(typeof (body as { graph: unknown }).graph).toBe("number")
+    expect(typeof (body as { version: unknown }).version).toBe("number")
     const key = (config as { headers?: Record<string, string> }).headers?.["Idempotency-Key"]
     expect(typeof key).toBe("string")
     expect((key as string).length).toBeGreaterThan(0)
@@ -270,5 +273,131 @@ describe("GIP-адаптер EditorApi: ошибки BFF → EditorApiError", ()
     expect(issues).toHaveLength(2)
     expect(issues[0]).toMatchObject({ severity: "error", code: "validation_error", message: "Без кода" })
     expect(issues[1]).toMatchObject({ severity: "warning", code: "w", message: "Ок" })
+  })
+})
+
+function idempotencyKeyOf(call: unknown[] | undefined): string {
+  const config = call?.[2] as { headers?: Record<string, string> } | undefined
+  return config?.headers?.["Idempotency-Key"] ?? ""
+}
+
+describe("GIP-адаптер EditorApi: идемпотентность запуска редактора", () => {
+  it("createRun шлёт номер графа числом, даже если вызывающий передал строку", async () => {
+    client.post.mockReturnValue(ok({ run: { id: 12, status: "queued" } }))
+    const api = makeApi()
+    await api.createRun({ graph: "7" as unknown as number, version: "5" as unknown as number, input: {} })
+    const body = client.post.mock.calls[0][1] as { graph: unknown; version: unknown }
+    expect(body.graph).toBe(7)
+    expect(body.version).toBe(5)
+    expect(typeof body.graph).toBe("number")
+    expect(typeof body.version).toBe("number")
+  })
+
+  it("нечисловой селектор → EditorApiError(422) без запроса в BFF", async () => {
+    const api = makeApi()
+    const error = await api
+      .createRun({ graph: "g-1" as unknown as number, version: 5, input: {} })
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(EditorApiError)
+    expect((error as EditorApiError).status).toBe(422)
+    expect((error as EditorApiError).code).toBe("invalid_run_selector")
+    expect(client.post).not.toHaveBeenCalled()
+  })
+
+  it("ретрай после таймаута (504) → тот же ключ; повторный ответ 200 с тем же run обрабатывается; явный новый запуск после успеха → новый ключ", async () => {
+    client.post.mockRejectedValueOnce(
+      bffError(504, { detail: "Таймаут СОД", code: "agent_builder_timeout" }),
+    )
+    // SOD уже создал запуск: повтор с тем же ключом отвечает 200 с тем же run.
+    client.post.mockReturnValueOnce(ok({ run: { id: 12, status: "queued" } }))
+    client.post.mockReturnValueOnce(ok({ run: { id: 13, status: "queued" } }))
+    const api = makeApi()
+    const payload = { graph: 7, version: 5, input: { query: "Проверь RFI" } }
+
+    const failed = await api.createRun(payload).catch((e: unknown) => e)
+    expect(failed).toBeInstanceOf(EditorApiError)
+    expect((failed as EditorApiError).status).toBe(504)
+
+    const replayed = await api.createRun({ graph: 7, version: 5, input: { query: "Проверь RFI" } })
+    expect(replayed.run).toMatchObject({ id: 12, status: "queued" })
+    expect(client.post).toHaveBeenCalledTimes(2)
+    expect(idempotencyKeyOf(client.post.mock.calls[1])).toBe(idempotencyKeyOf(client.post.mock.calls[0]))
+    expect(client.post.mock.calls[1][1]).toEqual(payload)
+
+    // Ответ получен — действие закрыто: следующий явный запуск тех же данных
+    // получает новый ключ и новый запуск.
+    const explicitAgain = await api.createRun(payload)
+    expect(explicitAgain.run).toMatchObject({ id: 13 })
+    expect(client.post).toHaveBeenCalledTimes(3)
+    expect(idempotencyKeyOf(client.post.mock.calls[2])).not.toBe(idempotencyKeyOf(client.post.mock.calls[0]))
+  })
+
+  it("изменённый запрос (ввод / версия / граф) → новый Idempotency-Key", async () => {
+    client.post.mockRejectedValue(bffError(504, { detail: "Таймаут СОД", code: "agent_builder_timeout" }))
+    const api = makeApi()
+    const base = { graph: 7, version: 5, input: { query: "Проверь RFI" } }
+    await api.createRun(base).catch(() => undefined)
+    await api.createRun({ ...base, input: { query: "Другой запрос" } }).catch(() => undefined)
+    await api.createRun({ ...base, version: 6 }).catch(() => undefined)
+    await api.createRun({ ...base, graph: 8 }).catch(() => undefined)
+    expect(client.post).toHaveBeenCalledTimes(4)
+    const keys = client.post.mock.calls.map((call) => idempotencyKeyOf(call))
+    expect(keys.every((key) => key.length > 0)).toBe(true)
+    expect(new Set(keys).size).toBe(4)
+  })
+
+  it("тот же запрос с другим порядком ключей input → тот же ключ", async () => {
+    client.post.mockRejectedValueOnce(
+      bffError(504, { detail: "Таймаут СОД", code: "agent_builder_timeout" }),
+    )
+    client.post.mockReturnValueOnce(ok({ run: { id: 12, status: "queued" } }))
+    const api = makeApi()
+    await api.createRun({ graph: 7, version: 5, input: { query: "q", depth: 2 } }).catch(() => undefined)
+    await api.createRun({ graph: 7, version: 5, input: { depth: 2, query: "q" } })
+    expect(idempotencyKeyOf(client.post.mock.calls[1])).toBe(idempotencyKeyOf(client.post.mock.calls[0]))
+  })
+
+  it("двойной клик: два одновременных createRun с тем же телом → один POST и один запуск", async () => {
+    let resolvePost!: (value: { data: unknown }) => void
+    client.post.mockReturnValueOnce(
+      new Promise<{ data: unknown }>((resolve) => {
+        resolvePost = resolve
+      }),
+    )
+    const api = makeApi()
+    const payload = { graph: 7, version: 5, input: { query: "Проверь RFI" } }
+    const first = api.createRun(payload)
+    const second = api.createRun(payload)
+    expect(client.post).toHaveBeenCalledTimes(1)
+    resolvePost({ data: { run: { id: 12, status: "queued" } } })
+    const [a, b] = await Promise.all([first, second])
+    expect(a.run).toMatchObject({ id: 12, status: "queued" })
+    expect(b.run).toMatchObject({ id: 12, status: "queued" })
+    expect(client.post).toHaveBeenCalledTimes(1)
+    expect(client.post.mock.calls[0][1]).toEqual(payload)
+    expect(idempotencyKeyOf(client.post.mock.calls[0]).length).toBeGreaterThan(0)
+  })
+
+  it("после ошибки одновременный повтор использует тот же ключ (один in-flight POST)", async () => {
+    client.post.mockRejectedValueOnce(
+      bffError(504, { detail: "Таймаут СОД", code: "agent_builder_timeout" }),
+    )
+    let resolveRetry!: (value: { data: unknown }) => void
+    client.post.mockReturnValueOnce(
+      new Promise<{ data: unknown }>((resolve) => {
+        resolveRetry = resolve
+      }),
+    )
+    const api = makeApi()
+    const payload = { graph: 7, version: 5, input: { query: "Проверь RFI" } }
+    await api.createRun(payload).catch(() => undefined)
+    const retryA = api.createRun(payload)
+    const retryB = api.createRun(payload)
+    expect(client.post).toHaveBeenCalledTimes(2)
+    resolveRetry({ data: { run: { id: 12, status: "queued" } } })
+    const [a, b] = await Promise.all([retryA, retryB])
+    expect(a.run).toMatchObject({ id: 12 })
+    expect(b.run).toMatchObject({ id: 12 })
+    expect(idempotencyKeyOf(client.post.mock.calls[1])).toBe(idempotencyKeyOf(client.post.mock.calls[0]))
   })
 })

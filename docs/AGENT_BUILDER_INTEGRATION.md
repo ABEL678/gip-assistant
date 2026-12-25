@@ -82,7 +82,7 @@ None`), BFF-маршруты отвечают `503 {"code": "agent_builder_disab
 | PUT | `/api/agent-builder/projects/{project_id}/graphs/{graph_id}` | `{graph_json, base_version}` | `200 {schema_version, graph, version}` |
 | GET | `/api/agent-builder/projects/{project_id}/templates` | — | `200 {schema_version, templates[], count}` |
 | POST | `/api/agent-builder/projects/{project_id}/validate` | `{graph_json}` | `200 {schema_version, valid, errors[], warnings[]}` |
-| POST | `/api/agent-builder/projects/{project_id}/runs` | заголовок `Idempotency-Key` (обяз.), тело `{graph_version}` **или** `{graph, version}` + `input{}` | `201 {schema_version, run}`; повтор ключа у СОД → `200` с тем же `run` (BFF отдаёт статус СОД) |
+| POST | `/api/agent-builder/projects/{project_id}/runs` | заголовок `Idempotency-Key` (обяз.), тело `{graph_version: int}` **или** `{graph: int, version: int}` + `input{}` | `201 {schema_version, run}`; повтор ключа у СОД → `200` с тем же `run` (BFF отдаёт статус СОД) |
 | GET | `/api/agent-builder/projects/{project_id}/runs` | `?status=&graph=` | `200 {schema_version, runs[], count}`; отфильтровано BFF по `run.context.project_external_id == project_external_id` проекта |
 | GET | `/api/agent-builder/projects/{project_id}/runs/{run_id}` | — | `200 {schema_version, run}` (только запуск своего проекта, иначе 404) |
 | GET | `/api/agent-builder/projects/{project_id}/runs/{run_id}/events` | `?after_seq=N` (≥0) | `200 {schema_version, run_id, status, is_terminal, events[], next_after_seq, has_more}` |
@@ -104,6 +104,16 @@ Idempotency-Key: 8f4c2d1e-...-action-1
 В СОД уходит `{"graph_version": 12, "input": {...}, "context": {"source":
 "gip", "project_external_id": "<sod project ext id>", "actor_external_id":
 "<user uuid>", "on_behalf_of": "user@example.com"}}`.
+
+**Типы селектора запуска (К7).** `graph`, `version`, `graph_version` — целые
+числа (в СОД `parse_run_create` принимает только `int`, строка `"9"` → `422
+invalid_field`). GIP DTO `AgentBuilderRunCreateRequest` объявляет
+`graph: int | None` (ge=1), `version/graph_version: int | None` (ge=1), `bool`
+отвергается; устаревшая строка `"9"` от клиента приводится Pydantic к `9`,
+нечисловая — `422` BFF. Порт `AgentBuilderRunRequest.graph: int | None`, а
+`to_dict()` приводит пару к `int` перед отправкой в СОД. Фронтенд
+(`AgentRunLauncher`, `agentBuilderAdapter.createRun`) отправляет номер графа
+числом. Фильтр списка `GET .../runs?graph=<id>` остаётся строкой query.
 
 Без `Idempotency-Key` на создании запуска → `422 {"detail": "Требуется
 заголовок Idempotency-Key"}`.
@@ -308,12 +318,23 @@ CSS-модулей и Bootstrap); стили и React Flow пакета подк
 | `getGraphVersion(n)` | `GET .../graphs/{graphId}?version=n` → `{version: {graph_json, …}}` |
 | `importGraph` (новый граф) | `POST .../graphs` `{name, mode?, graph}` → `created: true` |
 | `importGraph` (target_graph_id) | `PUT .../graphs/{target}`; `base_version` < 1 → берётся `current_version` |
-| `createRun` | `POST .../runs` `{graph: "<id>", version, input}` + `Idempotency-Key` (генерируется адаптером) |
+| `createRun` | `POST .../runs` `{graph: <id числом>, version, input}` + `Idempotency-Key` (мемоизируется по отпечатку действия, см. ниже) |
 | `listRuns` / `getRunEvents` / `getRunTrace` | `GET .../runs?graph=<id>`, `GET .../runs/{run}/events?after_seq=N`, `GET .../runs/{run}/trace` |
 | `cancelRun` / `resumeRun` | `POST .../runs/{run}/cancel` `{}` / `POST .../runs/{run}/resume` `{decision, data?, comment?}` |
 | `editorUrlForGraph` / `navigate` | `/projects/{projectId}/agents?graph=<id>` / `onNavigate` хоста (React Router) |
 
 Новых BFF-маршрутов не потребовалось (бэкенд не менялся).
+
+**Идемпотентность запуска из редактора.** `EditorApi.createRun(payload, signal)`
+не несёт ключ, поэтому адаптер мемоизирует `Idempotency-Key` по отпечатку
+действия `(projectId, graph, version, канонический input)`: повтор после
+ошибки/таймаута (SOD уже создал запуск) и одновременный двойной вызов несут
+тот же ключ (одновременный — один POST, двойной клик → один запуск);
+изменённый запрос (ввод/версия/граф) — новый ключ. Успешный ответ (201 или
+повторный `200` с тем же `run`) закрывает действие: следующий явный запуск с
+теми же данными — новое действие с новым ключом. Форма запуска
+`AgentRunLauncher` по-прежнему использует детерминированный `gip-run-<hash>`
+по черновику.
 
 **Ошибки.** `toEditorApiError` разбирает конверт BFF `{detail, code, sod_code, reason, issues}`:
 409 (`reason`/`sod_code` = `version_conflict`) → `EditorApiError(409, 'version_conflict')` →

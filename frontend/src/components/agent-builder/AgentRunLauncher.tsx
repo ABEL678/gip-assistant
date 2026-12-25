@@ -42,7 +42,7 @@ interface TargetOption {
   value: string
   kind: "graph" | "template"
   label: string
-  graphId?: string
+  graphId?: number
   version?: number
   template?: AgentBuilderTemplate
 }
@@ -60,7 +60,8 @@ function buildOptions(
   const options: TargetOption[] = []
   for (const graph of graphs) {
     if (typeof graph.current_version !== "number" || graph.current_version < 1) continue
-    const id = String(graph.id)
+    const id = Number(graph.id)
+    if (!Number.isInteger(id) || id < 1) continue
     options.push({
       value: `graph:${id}`,
       kind: "graph",
@@ -96,7 +97,7 @@ export function AgentRunLauncher({
   const [inputError, setInputError] = useState<string | null>(null)
   const [launchError, setLaunchError] = useState<AgentServiceErrorView | null>(null)
   const inFlightRef = useRef(false)
-  const createdGraphsRef = useRef(new Map<string, { graphId: string; version: number }>())
+  const createdGraphsRef = useRef(new Map<string, { graphId: number; version: number }>())
 
   const effectiveTarget =
     options.find((option) => option.value === target)?.value ?? options[0]?.value ?? ""
@@ -106,7 +107,7 @@ export function AgentRunLauncher({
 
   const mutation = useMutation({
     mutationFn: async ({ option, input, key }: LaunchVars) => {
-      let graphId: string
+      let graphId: number
       let version: number
       if (option.kind === "graph") {
         if (!option.graphId || !option.version) throw new Error("У графа нет сохранённой версии")
@@ -133,7 +134,11 @@ export function AgentRunLauncher({
           if (createdId === undefined || createdId === null) {
             throw new Error("Сервер не вернул идентификатор созданного из шаблона графа")
           }
-          created = { graphId: String(createdId), version: createdVersion }
+          const createdIdNumber = Number(createdId)
+          if (!Number.isInteger(createdIdNumber) || createdIdNumber < 1) {
+            throw new Error("Сервер вернул некорректный идентификатор созданного из шаблона графа")
+          }
+          created = { graphId: createdIdNumber, version: createdVersion }
           createdGraphsRef.current.set(key, created)
         }
         graphId = created.graphId

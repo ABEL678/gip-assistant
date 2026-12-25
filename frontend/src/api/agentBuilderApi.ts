@@ -76,7 +76,8 @@ export interface AgentBuilderValidateResponse {
 }
 
 export interface AgentBuilderRunCreatePayload {
-  graph?: string
+  /** Номер (id) графа СОД — целое число (К7: `IntegerField`, не строка). */
+  graph?: number
   version?: number
   graph_version?: number
   input: Record<string, unknown>

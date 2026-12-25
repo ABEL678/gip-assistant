@@ -179,6 +179,37 @@ async def test_create_run_server_side_context_and_idempotency_key():
     assert result.http_status == 201
 
 
+@pytest.mark.asyncio
+async def test_create_run_graph_pair_sends_numeric_selector():
+    """Селектор `graph + version`: в СОД уходят целые числа (требование К7)."""
+    port = FakePort()
+    service = _service(port=port)
+    dto = AgentBuilderRunCreateRequest.model_validate(
+        {"graph": "9", "version": "2", "input": {"query": "q"}}
+    )
+    assert dto.graph == 9 and type(dto.graph) is int
+    assert dto.version == 2 and type(dto.version) is int
+    await service.create_run(PROJECT_ID, _actor(), dto, "idem-43")
+    body = port.last_request.to_dict()
+    assert body["graph"] == 9 and type(body["graph"]) is int
+    assert body["version"] == 2 and type(body["version"]) is int
+    assert "graph_version" not in body
+    assert body["context"] == {
+        "source": "gip",
+        "project_external_id": EXTERNAL_ID,
+        "actor_external_id": "22222222-2222-2222-2222-222222222222",
+        "on_behalf_of": "ivan@example.com",
+    }
+
+
+@pytest.mark.parametrize("bad_graph", ["g-1", 0, -1, True])
+def test_run_request_rejects_non_numeric_or_non_positive_graph(bad_graph):
+    with pytest.raises(ValidationError):
+        AgentBuilderRunCreateRequest.model_validate(
+            {"graph": bad_graph, "version": 2}
+        )
+
+
 @pytest.mark.parametrize(
     "extra",
     [
@@ -203,8 +234,8 @@ def test_body_cannot_override_resume_actor():
     "fields",
     [
         {},
-        {"graph_version": 1, "graph": "g-1", "version": 2},
-        {"graph": "g-1"},
+        {"graph_version": 1, "graph": 7, "version": 2},
+        {"graph": 7},
         {"version": 2},
     ],
 )

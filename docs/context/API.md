@@ -2562,6 +2562,16 @@ Query-параметры:
 `agents/rfi/proposals/confirm|reject` и ручной `POST /api/rfis/{rfi_id}/escalate` —
 только `GIP`/`ADMIN` (остальные роли → 403).
 
+### GET /api/ready (деплой 25.12.2026, VPS 217.28.221.254)
+
+Readiness-check для мониторинга: `200` с
+`{"status":"ok","checks":{"db":"ok","storage":"ok","llm":"ok|down"}}`,
+когда БД и хранилище доступны; `503` и `status:"unavailable"`, если
+упала БД или проверка записи в хранилище. Статус LLM справочный и не
+переводит сервис в `503` (пилот может работать без LLM).
+В `APP_ENV=prod` маршруты `/api/docs`, `/api/redoc` и `/api/openapi.json`
+не публикуются (`404`); в dev они остаются.
+
 **Конец API.md.**
 ## 24. Приём конверта К4/К5 ред. 2.7 (ветка `feat/spine-k4-k5-new-contract`)
 

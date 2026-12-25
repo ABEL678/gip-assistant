@@ -1,8 +1,11 @@
 """FastAPI-приложение ГИП-Ассистента."""
 
 import logging
+from pathlib import Path
 
+from fastapi import Response
 from fastapi_offline import FastAPIOffline
+from sqlalchemy import text
 
 from backend.src.adapters.api.cors import configure_cors
 from backend.src.adapters.api.dependencies import CurrentUserDep
@@ -10,6 +13,7 @@ from backend.src.adapters.api.errors import (
     register_domain_exception_handlers,
     register_spine_exception_handlers,
 )
+from backend.src.adapters.db.session import AsyncSessionLocal
 from backend.src.adapters.api.routes import (
     actions_router,
     admin_llm_router,
@@ -57,6 +61,7 @@ logging.basicConfig(
 
 container = get_container()
 settings = container.settings
+_IS_PROD = settings.APP_ENV == "prod"
 
 # Fail-fast: в prod нельзя стартовать с плейсхолдером/коротким секретом JWT.
 # В dev (APP_ENV != "prod") старт не блокируется.
@@ -80,10 +85,18 @@ app = FastAPIOffline(
     version="0.1.0",
     description="GIP Assistant — backend (MVP)",
     debug=settings.APP_DEBUG,
-    docs_url="/api/docs",
-    redoc_url="/api/redoc",
+    docs_url=None if _IS_PROD else "/api/docs",
+    redoc_url=None if _IS_PROD else "/api/redoc",
+    # FastAPIOffline требует openapi_url строкой даже в prod; сам маршрут
+    # схемы закрываем ниже после сборки приложения.
     openapi_url="/api/openapi.json",
 )
+if _IS_PROD:
+    app.router.routes = [
+        route
+        for route in app.router.routes
+        if getattr(route, "path", None) != "/api/openapi.json"
+    ]
 
 # CORS: явный белый список origin'ов фронта + credentials (refresh-cookie).
 # Проводка — в `adapters/api/cors.py`, чтобы тесты cross-origin поднимали ту же
@@ -142,6 +155,48 @@ async def health() -> dict:
         "app": settings.APP_NAME,
         "env": settings.APP_ENV,
     }
+
+
+@app.get("/api/ready", tags=["system"])
+async def ready(response: Response) -> dict:
+    """Readiness-check: БД и хранилище обязательны, LLM — справочно.
+
+    Внутренний контур может работать без настроенного LLM (например, на
+    старте пилота), поэтому деградация LLM не переводит весь сервис в 503.
+    """
+    checks: dict[str, str] = {}
+    core_ok = True
+    try:
+        async with AsyncSessionLocal() as session:
+            await session.execute(text("SELECT 1"))
+        checks["db"] = "ok"
+    except Exception:
+        checks["db"] = "error"
+        core_ok = False
+        logger.exception("readiness: database check failed")
+
+    try:
+        if settings.STORAGE_BACKEND == "local":
+            probe = Path(settings.STORAGE_LOCAL_DIR) / ".ready_probe"
+            probe.parent.mkdir(parents=True, exist_ok=True)
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink()
+        else:
+            await container.storage_port.exists("__ready_probe__")
+        checks["storage"] = "ok"
+    except Exception:
+        checks["storage"] = "error"
+        core_ok = False
+        logger.exception("readiness: storage check failed")
+
+    try:
+        checks["llm"] = "ok" if await container.llm_provider.health_check() else "down"
+    except Exception:
+        checks["llm"] = "down"
+
+    if not core_ok:
+        response.status_code = 503
+    return {"status": "ok" if core_ok else "unavailable", "checks": checks}
 
 
 @app.get("/api/version", tags=["system"])

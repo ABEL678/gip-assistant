@@ -4551,3 +4551,22 @@ Worklog: `C:\Users\abelo\Stream Harness\frontend-step8-worklog.md`.
 - ✅ **CI маска эфемерного DSN:** `SMOKE_DSN` и пароль тестовой БД маскируются `::add-mask::` до записи в `GITHUB_ENV` (INFO-11 ревью) | `.github/workflows/ci.yml`
 - ✅ **Документация:** API.md — подраздел «Конкурентные изменения решения и плана (G-B08, блокировки)».
 - **Проверки:** целевые decision/plan/route/org/smoke тесты на отдельной `test_*` БД (одноразовый контейнер), ruff/compileall, `git diff --check`, status clean — см. отчёт `_analysis/mpi_gip_p2_final_fixes2.md`. Push/merge не выполнялись.
+
+---
+
+### Деплой на VPS 217.28.221.254 — 25.12.2026 (ветка-кандидат `feat/mpi-gip-p2-final3` @ `f0cf254`)
+
+- ✅ **Минимальный прод-контур на существующем VPS** (без Docker и без локальной LLM — на сервере 2 vCPU, 3.7 GiB RAM, свободно ~1.7 GiB и ~3.9 GiB диска; уже работают SOD, Витро, MySQL):
+  - релиз `/opt/gip-assistant/releases/f0cf254` (симлинк `/opt/gip-assistant/current`);
+  - backend — systemd `gip-assistant.service`, `uvicorn backend.src.main:app` на `127.0.0.1:8000`, пользователь `gip`, `MemoryMax=900M`;
+  - PostgreSQL 16 — существующий кластер, отдельная БД `gip_assistant` и роль `gip_app`;
+  - фронтенд — статика `frontend/dist` (сборка `fada371`, дерево совпадает с `f0cf254`);
+  - nginx-сайт `/etc/nginx/sites-available/gip-assistant.ru` (TLS Let's Encrypt после удаления AAAA парковки).
+- ✅ **Код (деплой-правки):** `backend/src/main.py` — в prod отключены `/api/docs` и `/api/redoc`, маршрут `/api/openapi.json` удалён из роутера (FastAPIOffline требует строку в конструкторе); добавлен `GET /api/ready` (БД + запись в хранилище обязательны, LLM справочно; 503 при отказе ядра).
+- ✅ **Данные:** администратор `abelov67@yandex.ru` (роль ADMIN, email подтверждён), демо-проект `DEMO-2026` (13 разделов, 2 релиз-этапа); пароль в репозитории не хранится. Первичный `owner@gip-assistant.ru` деактивирован (`is_active=false`) по решению владельца.
+- ✅ **Фикс входа (25.12.2026):** `frontend/src/pages/LoginPage.tsx` — убран ошибочный guard `if (form.formState.isSubmitting) return` внутри `onValid` (RHF выставляет `isSubmitting` до вызова `onValid`, поэтому вход молча завершался без запроса); добавлен `useRef`-лок. Фронтенд пересобран (`assets/index-DmbW20Vy.js`); 159/159 frontend-тестов; headless Chrome с реальным вводом и кликом: `POST /api/auth/login` 200 → `/api/projects` 200 → редирект на `/`. Причина найдена по логам nginx (ни одного `POST /api/auth/login` от браузера) и CDP-трассировке.
+- ✅ **Эксплуатация:** `/opt/gip-assistant/.env` (600, только на сервере); бэкапы `pg_dump` + uploads в `/var/backups/gip-assistant` (cron 03:30, хранение 14 дней); healthcheck `/api/ready` каждые 2 мин (cron, запись в syslog); восстановление из бэкапа проверено на `test_gip_restore_20261225001123` (65 таблиц, head `e0b7c1d2a3f4`, 1 пользователь; БД удалена). Подробности — `docs/DEPLOY_VPS_217.md`.
+- ✅ **Smoke:** `/api/health` 200 (`env=prod`), `/api/ready` 200, `/api/docs|redoc|openapi.json` 404, `/api/projects` и `/api/auth/me` без токена 401; вход `owner@gip-assistant.ru` 200, `/api/auth/me` 200, `/api/projects` → `DEMO-2026`.
+- ✅ **GigaChat включён (25.12.2026):** `gigachat-proxy.service` (gpt2giga 0.3.0, `127.0.0.1:8090`, PROD + API-key auth, ключ СОД `AI_GIGACHAT_AUTH_KEY`, модель `GigaChat-2-Max`, scope `GIGACHAT_API_PERS`, TLS с `russian_trusted_root_ca.pem`); nginx `/gigachat-proxy/` → loopback (без ключа 401). В GIP создана и активна настройка `openai_compatible / GigaChat-2-Max / https://gip-assistant.ru/gigachat-proxy/v1 / placement=external`; `LLM_EXTERNAL_ALLOWED_HOSTS=gip-assistant.ru`; `DEMO-2026.data_security_level=green`. Проверено: реальный вызов через runtime → «Да», `/api/admin/llm/status` `healthy=true`, `/api/ready` `checks.llm=ok`. Внешняя модель разрешена политикой только для green; жёлтые/красные — только локальная Qwen (её нет).
+- ⚠️ **Не входит в контур:** Docker Compose, S3/MinIO (зоны/SSE/versioning), локальная Qwen 2.5 7B, MCP gateway, Telegram-сводка. SMTP настроен и проверен (25.12.2026: `smtp.timeweb.ru:587` STARTTLS, `noreply@gip-assistant.ru` — login 235, IMAP 993 OK, тестовое письмо через приложение отправлено). Приложение не поддерживает неявный TLS 465; рабочий канал — 587 STARTTLS. Регистрация открыта; перед публичным пилотом — решение владельца (allowlist/инвайты). AAAA-записи удалены, DNS переключён на VPS.
+- **Статус:** минимальный контур работает; push/merge в `main` не выполнялись.

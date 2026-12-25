@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Navigate, Link, useLocation, useNavigate } from "react-router-dom"
 import { useForm, useWatch } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -104,6 +104,7 @@ export function LoginPage() {
   const from = (location.state as LoginLocationState | null)?.from ?? "/"
 
   const [serverError, setServerError] = useState<string | null>(null)
+  const submitLock = useRef(false)
 
   const form = useForm<AuthFormValues>({
     resolver: zodResolver(authFormSchema),
@@ -136,9 +137,11 @@ export function LoginPage() {
   }
 
   const handleSubmit = async (values: AuthFormValues) => {
-    // Пока запрос в полёте, кнопка disabled (`formState.isSubmitting`) —
-    // повторный submit с клавиатуры отсекается той же проверкой.
-    if (form.formState.isSubmitting) return
+    // RHF выставляет `formState.isSubmitting` до вызова onValid, поэтому
+    // проверять его здесь нельзя — вход завершался бы молча. Повторную
+    // отправку отсекает собственный ref-лок; кнопка дополнительно disabled.
+    if (submitLock.current) return
+    submitLock.current = true
     setServerError(null)
 
     try {
@@ -156,6 +159,8 @@ export function LoginPage() {
         }
       }
       setServerError(resolveAuthError(err))
+    } finally {
+      submitLock.current = false
     }
   }
 

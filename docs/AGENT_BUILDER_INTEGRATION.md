@@ -5,6 +5,8 @@
 > Контракт СОД: `SPINE_CONTRACTS_K7_AGENT_BUILDER.md` (ред. 1.1, репозиторий
 > СОД). Адаптер `gip_tools.py` СОД (4.3–4.6) и пакет ядра редактора (5.1–5.3) —
 > волна 2.4A; ниже — **точный контракт** и описание GIP-стороны.
+> Волна 2.6 (задачи 7.1–7.8): общие фикстуры К7, сквозной сценарий
+> BFF → мок СОД, страж токена/URL СОД, выкатка/откат — раздел 8.
 
 ## 1. Состав GIP-стороны
 
@@ -435,3 +437,121 @@ backend/tests/test_route_access_guards.py backend/tests/test_permission_gate.py 
 
 **Не проверено:** живой контур СОД/LLM (реальные запуски, реальный BFF-прокси)
 в этой сессии не поднимался; Playwright идёт на замоканном BFF.
+
+## 8. Волна 2.6: контрактные фикстуры, страж, выкатка и откат (задачи 7.1–7.8)
+
+**Общие фикстуры К7 (7.1).** `backend/tests/fixtures/k7/` — 19 JSON-файлов +
+`manifest.json` (SHA-256 каждого файла); байт-в-байт копия
+`agent_builder/contracts/k7/` из СОД. Состав: ответы `graph_list`, `graph_detail`,
+`validate`, `validate_invalid`, `run_create`, `run_detail`, `run_list`, `events`,
+`resume`; запросы GIP→СОД `run_create.request.json` (граф/версия, вход, `context`:
+`source='gip'`, `project_external_id`, `actor_external_id`, `on_behalf_of`) и
+`resume.request.json` (`decision`, `comment`, инициатор); 8 конвертов ошибок —
+`401 unauthorized`, `403 forbidden`, `404 graph_not_found`,
+`409 idempotency_conflict`, `409 state_conflict` (`reason=run_not_paused`),
+`422 validation_error` (`reason=graph_version_required`), `422 invalid_graph`,
+`422 invalid_human_decision`. `schema_version` всех успешных ответов —
+`agent-builder-v1`. Тесты: `backend/tests/test_agent_builder_k7_contract.py`
+(16 тестов) — хеши `manifest.json`; DTO запросов собирают ровно фикстуру; DTO
+ответов BFF и httpx-клиент (`AgentBuilderClient` + `httpx.MockTransport`)
+разбирают те же файлы; ошибки маппятся в типизированные исключения порта с
+`code`/`reason`/`http_status`; негативная самопроверка — мутация поля фикстуры
+в памяти (переименование `graphs`, смена `schema_version`, удаление `payload`
+события) роняет контрактную проверку, файлы не изменяются. СОД-сторона:
+`external_api/tests/test_k7_contract_fixtures.py` (16 тестов) сверяет с этими же
+фикстурами форму реальных ответов К7.
+
+**Сквозной сценарий BFF → мок СОД (7.2).**
+`backend/tests/test_agent_builder_contract_flow.py` (3 теста): реальные BFF-роуты
+GIP + `AgentBuilderService` + настоящий `AgentBuilderClient`, вместо СОД —
+`httpx.MockTransport` (без сети, реального СОД и LLM). Сценарий: `GET graphs` →
+`POST runs` с `Idempotency-Key` → `GET events?after_seq=0` (`paused_human`,
+`human.requested`) → `POST resume` `{decision: approve, comment}` → `GET events?
+after_seq=1` (`succeeded`, `is_terminal=true`, `run.succeeded`), `GET run` —
+`succeeded`. Проверено по исходящим запросам GIP→СОД: только
+`{SOD_BASE_URL}/agent-builder/*` с `Authorization: Bearer`, тело запуска несёт
+`context` (`source='gip'`, `project_external_id` из `SOD_AGENT_BUILDER_PROJECT_MAP`,
+`actor_external_id` = id текущего пользователя GIP, `on_behalf_of` = email),
+тело resume — `decision`, `comment`, `actor_external_id`, `on_behalf_of`, курсор
+`after_seq` растёт `0 → 1`; токен и URL СОД не попадают в ответы BFF. Статическая
+проверка фронтенда: `frontend/src/api/agentBuilderApi.ts` вызывает только
+`apiClient` GIP по путям `/agent-builder/...` (база `/api`), в agent-builder-коде
+фронтенда нет `SOD_BASE_URL`, `SOD_AGENT_BUILDER_TOKEN`, `SOD_AGENT_BUILDER_PROJECT_MAP`,
+`/api/v1/agent-builder`, `fetch`/`axios`/`XMLHttpRequest`.
+
+**Страж (7.3).** `backend/tests/test_agent_builder_secret_guard.py`. Порядок:
+`cd frontend; npm run build` → `pytest backend/tests/test_agent_builder_secret_guard.py`.
+Нет `frontend/dist/assets` или в нём нет `*.js|*.css` — явный fail с сообщением
+(не тихий pass). Проверки: (а) в каждом `dist/assets/*.js|css` нет имён
+`SOD_AGENT_BUILDER_TOKEN`, `SOD_BASE_URL`, `SOD_AGENT_BUILDER_PROJECT_MAP`, пути
+`/api/v1/agent-builder` и абсолютных URL `…/api/v1/agent-builder`; (б) нет значений
+`SOD_AGENT_BUILDER_TOKEN`/`SOD_BASE_URL` из окружения (если обе переменные не
+заданы — явный `pytest.skip` только этой проверки значений, структурный страж
+выполняется; на стенде с настроенным окружением проверка выполняется); (в) ответы
+BFF (`/meta`, `graphs`, `runs` 201, ошибка 404 СОД) содержат токен/URL? — нет:
+клиент на `MockTransport` с канарейкой/значением из env, ответы проверяются
+целиком; (г) негативная самопроверка — подстановка синтетических канареек
+токена/URL/имени переменной в синтетический код, фикстуру и текст ответа роняет
+страж. Реальный токен в тестах не используется и не печатается. Прогон без env —
+3 passed, 2 skipped; с синтетическими `SOD_AGENT_BUILDER_TOKEN`/`SOD_BASE_URL` —
+5 passed.
+
+**Выкатка (7.4; прод-действия — только владелец, в волне 2.6 не выполнялись).**
+1. **СОД API (+миграции):** выкатить ветку `feat/agent-builder-k7`; `manage.py migrate`
+   (`external_api.0002` — choices scope, `external_api.0003` — `AgentRunIdempotency`,
+   `storage.0076` — choices `object_type=project`, `agent_builder.0005` — контекст
+   запуска); `GET {SPINE_BASE_URL}/agent-builder/graphs/` → `200`, `schema_version:
+   "agent-builder-v1"`.
+2. **Сервисный токен со scopes:** `ApiToken` СОД со scope `agent:read`, `agent:write`,
+   `agent:run`, `agent:resume`; значение — только в окружение GIP
+   (`SOD_AGENT_BUILDER_TOKEN`). Для инструментов GIP — отдельный сервисный токен
+   GIP (`agent-tools:*`) и `SOD_AGENT_BUILDER_PROJECT_MAP` (привязка проекта GIP →
+   `project_external_id` в реестре СОД).
+3. **GIP backend (+alembic):** выкатить ветку `feat/agent-builder-integration`;
+   из `backend/` — `alembic upgrade head` (голова `b1c2d3e4f5a6`, таблица
+   `agent_tool_audit`; в этой сессии к БД не применялась); задать `SOD_BASE_URL`,
+   `SOD_AGENT_BUILDER_TOKEN`, `SOD_AGENT_BUILDER_SCOPES`,
+   `SOD_AGENT_BUILDER_PROJECT_MAP`; флаг `SOD_AGENT_BUILDER_ENABLED=false` на
+   первом шаге.
+4. **GIP frontend:** `cd frontend; npm ci; npm run build` → выкатить `dist/`;
+   страж 7.3 (build→test) подтверждает отсутствие токена/URL СОД в бандле.
+5. **Включение флага:** `SOD_AGENT_BUILDER_ENABLED=true` → перезапуск GIP backend;
+   при использовании инструментов GIP — `AGENT_BUILDER_GIP_ENABLED=true` и
+   `AGENT_BUILDER_GIP_*` в СОД.
+
+**Откат.** Быстрый: `SOD_AGENT_BUILDER_ENABLED=false` → вкладка «Агенты» скрыта
+(`meta.enabled=false`), BFF отвечает `503 agent_builder_disabled`, запросов в СОД
+нет. Полный: деактивировать сервисный токен СОД (`ApiToken.is_active=false`) →
+`401` СОД → `403`/`503` BFF; при необходимости снять `SOD_AGENT_BUILDER_PROJECT_MAP`
+и выкатить предыдущие версии GIP/СОД. **Данные в СОД остаются** (графы, версии,
+запуски, события, аудит, идемпотентность), откат миграций и удаление данных не
+выполняются. При выключенном флаге вкладка/действия недоступны (тесты 6.5,
+`workspace.test.tsx`), при включённом сценарий проходит в тестах (Playwright 1 passed,
+контрактный сценарий 7.2).
+
+**Smoke после включения флага:** вкладка «Агенты» → список графов → запуск →
+опрос `after_seq` → HITL-одобрение → `succeeded`; на стенде — глазами владельца,
+в тестах — `frontend/e2e/agent-workspace.spec.ts` и
+`backend/tests/test_agent_builder_contract_flow.py`.
+
+**Проверки волны 2.6 (факт, 25.12.2026).** `pytest` по 12 модулям
+(`test_agent_builder_port`, `test_agent_builder_client`, `test_agent_builder_settings`,
+`test_agent_builder_service`, `test_agent_builder_bff`, `test_agent_builder_k7_contract`,
+`test_agent_builder_contract_flow`, `test_agent_builder_secret_guard`,
+`test_agent_gateway_routes`, `test_agent_gateway_tools`, `test_route_access_guards`,
+`test_permission_gate`) — 277 passed, 2 skipped (skip — env-значения стража не
+заданы; с синтетическими env-значениями страж — 5 passed); `npm run build` — OK
+(`index-*.js` 2 065.17 kB / gzip 577.07 kB, `index-*.css` 117.01 kB / gzip 19.41 kB);
+`npm test` — `node --test` 159 passed + Vitest 54 passed (7 файлов); `npm run
+test:e2e` — Playwright 1 passed (chromium); `ruff check` по новым тестам —
+`All checks passed!`. СОД: `manage.py check` — 0 issues; `makemigrations --check
+--dry-run` — `No changes detected`; `manage.py test
+external_api.tests.test_k7_agent_builder_api agent_builder --parallel 4
+--verbosity=1` — Ran 915, `OK (skipped=1)`.
+
+**Не проверено / риски.** Живой СОД и LLM, живой браузер на реальном стенде,
+реальный CI и прод-выкатка — не выполнялись; миграция `b1c2d3e4f5a6` к БД не
+применялась; фактические значения `SOD_AGENT_BUILDER_TOKEN`/`SOD_BASE_URL` в
+окружении этой сессии не заданы (проверка значений из env стража выполнена с
+синтетической канарейкой); пуш не выполнялся — только после подтверждения
+владельца.

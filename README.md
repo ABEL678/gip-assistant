@@ -188,6 +188,15 @@ NULL-организацией, строк членства с NULL хотя бы
 вкладки «Агенты» → «Запуски и история»; при выключенной интеграции вкладка
 скрывается. Подробности — `docs/AGENT_BUILDER_INTEGRATION.md` §7.
 
+Волна 2.6 (задачи 7.1–7.8): общие JSON-фикстуры К7 — `backend/tests/fixtures/k7/`
+(копия `agent_builder/contracts/k7/` СОД, `manifest.json` SHA-256), сквозной
+сценарий BFF → мок СОД (`backend/tests/test_agent_builder_contract_flow.py`),
+страж отсутствия токена/URL СОД в собранном бандле и ответах BFF
+(`backend/tests/test_agent_builder_secret_guard.py`; порядок `cd frontend; npm run
+build` → `pytest`), порядок выкатки/отката и smoke — `docs/AGENT_BUILDER_INTEGRATION.md`
+§8 (данные в СОД при откате остаются; миграция `b1c2d3e4f5a6` — голова alembic,
+к БД в этой сессии не применялась).
+
 Тесты фронтенда: `npm test` (`node --test` + Vitest/RTL), `npm run lint`,
 `npm run test:e2e` (Playwright; один раз `npx playwright install chromium`;
 стенд — Vite на `127.0.0.1:4317` с замоканным через `page.route` BFF, без

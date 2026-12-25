@@ -6,8 +6,8 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.28
-**Обновлено:** 25.12.2026 (волна 2.5 — рабочее место «Агенты» GIP: запуск графов/шаблонов, опрос `after_seq`, трасса/replay, HITL, деградация и права, Playwright)
+**Версия:** 2.29
+**Обновлено:** 25.12.2026 (волна 2.6 — финальные контрактные проверки К7: общие фикстуры, сценарий BFF → мок СОД, страж токена/URL СОД, выкатка/откат, приёмка; 44/44)
 **Автор:** ГИП, руководитель разработки
 
 ---
@@ -500,6 +500,8 @@
 
 
 ---
+
+- ✅ **Волна 2.6 (25.12.2026, `feat/agent-builder-integration`):** общие фикстуры К7 `backend/tests/fixtures/k7/` (19 JSON + `manifest.json` SHA-256, копия `agent_builder/contracts/k7/` СОД) и `test_agent_builder_k7_contract.py` (16, негативная самопроверка); сквозной сценарий `test_agent_builder_contract_flow.py` (3: графы → запуск с `context`/`actor_external_id` → события `after_seq` → `resume approve` → `succeeded`, без прямых вызовов СОД из фронтенда); страж `test_agent_builder_secret_guard.py` (бандл `frontend/dist/assets` + ответы BFF, self-check); `docs/AGENT_BUILDER_INTEGRATION.md` §8 (выкатка/откат/smoke), README, `CONTEXT.md` (17), `DATABASE.md` (`b1c2d3e4f5a6`, к БД не применялась); tasks.md 7.1–7.8 → `[x]`, 44/44, `openspec validate` — valid. Проверки: pytest 277 passed / 2 skipped (skip — env-значения стража; с канарейкой 5 passed), `npm test` 159 + 54, Playwright 1 passed, `npm run build` OK, ruff OK. Пуш не выполнялся.
 
 ## 2. В работе (In Progress)
 
@@ -1189,6 +1191,16 @@ DecisionLink), не смешиваются с 6.11a–e.
   содержит (проверяется тестом `test_sod_only_sections.py`).
 
 ## 5. Журнал (Changelog)
+
+### 25.12.2026 — конструктор агентов СОД (К7), волна 2.6, финальные контрактные проверки и приёмка (ветка `feat/agent-builder-integration`, задачи 7.1–7.8)
+
+- ✅ **7.1** Общие JSON-фикстуры К7: `backend/tests/fixtures/k7/` — 19 файлов (ответы графов/шаблонов/validate/запуска/событий/resume, запросы `run_create.request.json`/`resume.request.json`, 8 конвертов ошибок `401/403/404/409×2/422×3`) + `manifest.json` SHA-256; байт-в-байт копия `agent_builder/contracts/k7/` СОД. `backend/tests/test_agent_builder_k7_contract.py` (16): DTO запросов/ответов, httpx-клиент на `MockTransport` разбирают те же фикстуры, `schema_version: "agent-builder-v1"`, коды ошибок → типизированные исключения порта; негативная самопроверка — мутация поля фикстуры в памяти роняет контрактную проверку. СОД: `external_api/tests/test_k7_contract_fixtures.py` (16) сверяет с фикстурами реальные ответы К7.
+- ✅ **7.2** `backend/tests/test_agent_builder_contract_flow.py` (3): реальные BFF-роуты + `AgentBuilderService` + `AgentBuilderClient` с `httpx.MockTransport` вместо СОД — список графов → запуск (`Idempotency-Key`, `context.source='gip'`, `project_external_id`, `actor_external_id`, `on_behalf_of`) → события `after_seq=0` (`paused_human`, `human.requested`) → `resume approve` → события `after_seq=1` (`succeeded`, `is_terminal=true`) → `GET run` `succeeded`. Проверено: `context`/`actor_external_id` в исходящих запросах, курсор `0→1`, Bearer, токен/URL не в ответах BFF; фронтенд — только `apiClient` на `/agent-builder/...` (без `SOD_BASE_URL`/`SOD_AGENT_BUILDER_TOKEN`/`/api/v1/agent-builder`/`fetch`/`axios`).
+- ✅ **7.3** `backend/tests/test_agent_builder_secret_guard.py`: сканирование `frontend/dist/assets/*.js|css` после `npm run build` (нет `dist` — явный fail) на имена `SOD_AGENT_BUILDER_TOKEN`/`SOD_BASE_URL`/`SOD_AGENT_BUILDER_PROJECT_MAP`, путь `/api/v1/agent-builder`, абсолютные URL СОД и значения токена/URL из env (нет env — явный skip проверки значений, структурный страж идёт всегда); ответы BFF (meta/graphs/runs 201/404) — без токена/URL; негативная самопроверка на синтетических канарейках (токен/URL/имя переменной в коде/фикстуре → падение). Без env: 3 passed, 2 skipped; с синтетическими env-значениями: 5 passed.
+- ✅ **7.4** Выкатка/откат: `docs/AGENT_BUILDER_INTEGRATION.md` §8 (порядок СОД API + миграции → токен со scopes → GIP backend + alembic → GIP frontend → флаг; откат — выключение флага/деактивация токена, данные в СОД остаются; smoke: вкладка «Агенты» → список → запуск → HITL → `succeeded`; при выключенном флаге вкладка/действия недоступны — тесты 6.5, при включённом сценарий проходит в Playwright и контрактном сценарии). СОД-сторона — `docs/SPINE_CONTRACTS_K7_AGENT_BUILDER.md` §12. Прод-действий не было.
+- ✅ **7.5/7.6 (факт)** GIP: pytest по 12 модулям (port/client/settings/service/bff/k7_contract/contract_flow/secret_guard/gateway_routes/gateway_tools/route_access_guards/permission_gate) — **277 passed, 2 skipped**; `npm run build` — OK (`index-*.js` 2 065.17 kB / gzip 577.07 kB, `index-*.css` 117.01 kB); `npm test` — `node --test` 159 + Vitest 54 (7 файлов); `npm run test:e2e` — Playwright 1 passed (chromium, запуск шаблона → `paused_human` → одобрение → `succeeded`); `ruff check` новых тестов — `All checks passed!`. СОД: `manage.py check` — 0 issues; `makemigrations --check --dry-run` — `No changes detected`; `manage.py test external_api.tests.test_k7_agent_builder_api agent_builder --parallel 4 --verbosity=1` — Ran 915, `OK (skipped=1)`; `test_k7_contract_fixtures` — 16 OK.
+- ✅ **7.7** `docs/AGENT_BUILDER_INTEGRATION.md` §8, `README.md`, `CONTEXT.md` (строка 17), `DATABASE.md` (миграция `b1c2d3e4f5a6` — `agent_tool_audit`; к БД не применялась), этот журнал. `API.md` не менялся — маршруты BFF прежние.
+- ✅ **7.8** Пакет на приёмочный аудит — `C:\Users\abelo\Stream Harness\_analysis\agent-builder-integration-acceptance-package.md` (вне git). `tasks.md`: 7.1–7.8 → `[x]`, итого 44/44; `openspec validate gip-agent-builder-integration` — valid. Пуш/аудит — только после подтверждения владельца.
 
 ### 25.12.2026 — конструктор агентов СОД (К7), волна 2.5, рабочее место «Агенты» GIP (ветка `feat/agent-builder-integration`, задачи 6.1–6.6)
 

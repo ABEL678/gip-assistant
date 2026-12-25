@@ -1301,6 +1301,7 @@ PG-тип `decision_link_type` приведён к меткам `sequential`/`pa
 | `8f2a4c6d1b90` | G-B01 (MPI wave 0): тип `llm_provider_placement` (`local`/`external`, идемпотентный DO-блок) + nullable `llm_settings.placement`; `projects.data_security_level` — снять `NOT NULL`/`server_default 'green'`, `UPDATE ... SET NULL WHERE = 'green'`. Откат: NULL → `green`, вернуть `NOT NULL`/default, удалить `placement` и тип. **Данные `green` необратимы** (бэкап/переклассификация до наката). На dev-базе не применялась | 2026-12-18 |
 | `b7c1d2e3f4a5` | G-B02 (MPI wave 0): новая append-only таблица `llm_call_logs` + PG-типы `llm_call_status` (`success`/`error`/`denied`/`stopped`), `llm_call_cost_status` (`known`/`unknown`); 3 индекса + CHECK `latency_ms >= 0`. Откат: drop index ×3 → drop table → drop types. На dev-базе не применялась | 2026-12-18 |
 | `e0b7c1d2a3f4` | G-B07 (MPI P2, down `d9e0f1a2b3c4`, один head): схема не меняется. Data-backfill `projects.organization_id` = `users.organization_id` владельца для строк, где `organization_id IS NULL` и у владельца организация задана; остальные остаются `NULL` (fail-closed). Downgrade — no-op по данным и схеме (значение — легитимные данные, старый код его в правах не читает). Проверено upgrade/downgrade на отдельной `test_*` БД | 2026-12-23 |
+| `b1c2d3e4f5a6` | GIP-сторона К7 (волна 2.2, задачи 4.1–4.2; `down_revision = e0b7c1d2a3f4`, голова): новая append-only таблица `agent_tool_audit` (аудит сервисных инструментов GIP `/api/agent-gateway/agent-tools/*`: `project_id` FK CASCADE, `tool`, `operation`, `status`, `actor`, `token_jti`, `scope`, `approval_id`, `idempotency_key_hash` (SHA-256), `request_hash`, `entity_type`, `entity_id`, `error_code`, `details` JSONB, `response` JSONB, `created_at`/`updated_at`), индексы `idx_agent_tool_audit_project_created` и уникальный частичный `uq_agent_tool_audit_idem (project_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL`. Обратима (drop index ×2 → drop table). **К БД не применялась** (в волнах 2.2–2.6 `alembic upgrade head` не выполнялся; прод-выкатка — на владельце) | 2026-12-25 |
 
 **Голова:** `a7c1e9d4b2f8` (агент-валидатор, 16.12.2026: `verification_status`
 += `changed_silently`). До неё — `e2f3a4b5c6d7` (`k4_data_state_in_stage_progress`),
@@ -2159,3 +2160,24 @@ UUID FK users SET NULL, `proposal_approved_at` timestamptz.
 **Поведение:** `RfiAgentService.run` только создаёт строку предложения и пишет
 `AgentLog`/`decision_journal` — `tasks.rfi_state` не меняется; эскалацию применяет
 `confirm` (ГИП/ADMIN) в одной транзакции запроса (откат при ошибке — `get_db_session`).
+
+---
+
+## 2.50. GIP-сторона К7: `agent_tool_audit` (миграция `b1c2d3e4f5a6`, волна 2.2; зафиксировано в волне 2.6)
+
+**Статус:** миграция есть в репозитории (`backend/alembic/versions/b1c2d3e4f5a6_agent_tool_audit.py`,
+`down_revision = e0b7c1d2a3f4`, голова цепочки), обратима (downgrade удаляет индексы и
+таблицу). **К реальной БД не применялась** — `alembic upgrade head` в волнах 2.2–2.6 не
+запускался; накат выполняет владелец при выкатке (порядок —
+`docs/AGENT_BUILDER_INTEGRATION.md` §8).
+
+**Таблица `agent_tool_audit`** — append-only журнал вызовов сервисных инструментов GIP
+(`/api/agent-gateway/agent-tools/*`, контракт — `docs/AGENT_BUILDER_INTEGRATION.md` §4):
+кто (`actor`, `token_jti`, `scope`), что (`tool`, `operation`, `entity_type`, `entity_id`),
+проект (`project_id` FK `projects.id` CASCADE), `approval_id` (одобрение HITL СОД),
+`idempotency_key_hash` (SHA-256 ключа, не сырой ключ), `request_hash`, `status`,
+`error_code`, `details`/`response` JSONB (снимок ответа), `created_at`/`updated_at`.
+Уникальный частичный индекс `uq_agent_tool_audit_idem (project_id, idempotency_key_hash)
+WHERE idempotency_key_hash IS NOT NULL` — однократное выполнение пишущего вызова при
+повторе `Idempotency-Key`; индекс `idx_agent_tool_audit_project_created (project_id,
+created_at)`.

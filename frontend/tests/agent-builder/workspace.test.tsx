@@ -260,6 +260,80 @@ describe("Рабочее место «Агенты»: списки, форма �
     )
     await screen.findByTestId("agent-run-monitor")
   })
+
+  it("запуск institute-шаблона: цель «Шаблон (Институт)», граф должности уходит в POST .../graphs как есть", async () => {
+    const instituteGraph = {
+      schema_version: 1,
+      name: "Агент должности: Инженер железнодорожных путей",
+      mode: "workflow",
+      nodes: [
+        { id: "start_1", type: "start", data: {}, position: { x: 80, y: 160 } },
+        {
+          id: "llm_1",
+          type: "llm",
+          data: { model: "GigaChat-4-708B-A41", system_prompt: "Ты — ИИ-агент должности", prompt: "{{ query }}" },
+          position: { x: 360, y: 160 },
+        },
+        { id: "end_1", type: "end", data: {}, position: { x: 660, y: 160 } },
+      ],
+      edges: [
+        { id: "edge_1", source: "start_1", target: "llm_1" },
+        { id: "edge_2", source: "llm_1", target: "end_1" },
+      ],
+    }
+    const instituteTemplate = {
+      id: "institute:rail-engineer",
+      name: "Агент должности: Инженер железнодорожных путей",
+      description: "Шаблон графа должности «Инженер железнодорожных путей»",
+      mode: "workflow",
+      builtin: true,
+      graph_json: instituteGraph,
+      metadata: { position_code: "rail-engineer", title: "Инженер железнодорожных путей", origin: "matrix-v2" },
+    }
+    let graphPosts = 0
+    let runPosts = 0
+    const state: WorkspaceState = {
+      graphs: [],
+      templates: [instituteTemplate],
+      runs: [],
+      events: (runId) => terminalEvents(runId),
+      runDetail: (runId) => makeRun({ id: runId, status: "succeeded", graph_id: 9, graph_version: 1 }),
+    }
+    installClient(client, {
+      get: workspaceGet(state),
+      post: (url) => {
+        if (url === `${BASE}/graphs`) {
+          graphPosts += 1
+          return ok({ graph: { id: 9, name: instituteTemplate.name, current_version: 1 }, version: 1 })
+        }
+        if (url === `${BASE}/runs`) {
+          runPosts += 1
+          return ok({ run: makeRun({ id: 10, status: "running", graph_id: 9, graph_version: 1 }) })
+        }
+        return undefined
+      },
+    })
+    renderWorkspace()
+    await waitFor(() => expect(submitButton().disabled).toBe(false))
+    expect(
+      within(screen.getByTestId("agent-run-target")).getByRole("option", {
+        name: "Шаблон (Институт): Агент должности: Инженер железнодорожных путей",
+      }),
+    ).toBeTruthy()
+    fireEvent.click(submitButton())
+
+    await waitFor(() => expect(runPosts).toBe(1))
+    expect(graphPosts).toBe(1)
+    const graphCall = client.post.mock.calls.find((call) => call[0] === `${BASE}/graphs`)!
+    const graphBody = graphCall[1] as { name: string; description: string; mode: string; graph: unknown }
+    expect(graphBody.name).toBe(instituteTemplate.name)
+    expect(graphBody.mode).toBe("workflow")
+    expect(graphBody.graph).toEqual(instituteGraph)
+    expect(graphBody).not.toHaveProperty("id")
+    const runCall = client.post.mock.calls.find((call) => call[0] === `${BASE}/runs`)!
+    expect(runCall[1]).toEqual({ graph: 9, version: 1, input: {} })
+    await screen.findByTestId("agent-run-monitor")
+  })
 })
 
 describe("Деградация и права рабочего места (6.5–6.6)", () => {

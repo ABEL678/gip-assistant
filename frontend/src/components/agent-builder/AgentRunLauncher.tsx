@@ -10,6 +10,7 @@ import {
   parseRunInput,
   type AgentServiceErrorView,
 } from "@/lib/agentRuns"
+import { templateOptionLabel } from "@/lib/agentTemplates"
 import { Button } from "@/components/ui/button"
 import { ErrorState } from "@/components/ErrorState"
 
@@ -75,7 +76,7 @@ function buildOptions(
       value: `template:${template.id}`,
       kind: "template",
       template,
-      label: `Шаблон: ${template.name}`,
+      label: templateOptionLabel(template),
     })
   }
   return options

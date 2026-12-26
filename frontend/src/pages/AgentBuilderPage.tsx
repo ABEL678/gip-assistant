@@ -14,6 +14,7 @@ import { canWrite } from "@/lib/permissions"
 import { describeApiError } from "@/lib/apiError"
 import { agentBuilderRoute } from "@/lib/agentBuilderAdapter"
 import { setAgentBuilderAvailability } from "@/lib/agentBuilderAvailability"
+import { groupAgentTemplates, templateSourceLabel } from "@/lib/agentTemplates"
 import { AgentBuilderHost } from "@/components/agent-builder/AgentBuilderHost"
 import { AgentWorkspaceTabs } from "@/components/agent-builder/AgentWorkspaceTabs"
 import { Badge } from "@/components/ui/badge"
@@ -258,6 +259,9 @@ export function AgentBuilderPage() {
   // Нет графов: выбор встроенного шаблона СОД (BFF .../templates) → POST .../graphs.
   if (!selectedGraph) {
     const templates = templatesQuery.data?.templates ?? []
+    // 3 builtin + 24 institute (или только 3 builtin в старом ответе К7):
+    // группируем по источнику, порядок карточек внутри групп — как в ответе.
+    const templateSections = groupAgentTemplates(templates)
     return (
       <div className="space-y-6">
         {header}
@@ -287,7 +291,9 @@ export function AgentBuilderPage() {
                 Создать граф из шаблона СОД
               </h2>
               <p className="text-body text-muted-foreground">
-                Шаблон станет новым графом компании; после создания откроется редактор.
+                Шаблон станет новым графом компании; после создания откроется редактор.{" "}
+                Доступно шаблонов:{" "}
+                <span data-testid="agent-template-count">{templates.length}</span>.
               </p>
             </div>
             {createFromTemplate.isError ? (
@@ -296,30 +302,61 @@ export function AgentBuilderPage() {
                 detail={describeApiError(createFromTemplate.error, "Не удалось создать граф из шаблона").detail}
               />
             ) : null}
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {templates.map((template) => (
-                <Card key={template.id} data-testid={`agent-template-${template.id}`}>
-                  <CardHeader>
-                    <CardTitle className="text-base">{template.name}</CardTitle>
-                    {template.description ? (
-                      <CardDescription>{template.description}</CardDescription>
-                    ) : null}
-                  </CardHeader>
-                  <CardContent className="flex items-center justify-between gap-2">
-                    <Badge variant="outline">{template.mode ?? "workflow"}</Badge>
-                    {allowWrite ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={createFromTemplate.isPending}
-                        onClick={() => createFromTemplate.mutate(template)}
+            <div className="space-y-5">
+              {templateSections.map((section) => (
+                <div
+                  key={section.origin}
+                  className="space-y-2"
+                  data-testid={`agent-template-group-${section.origin}`}
+                >
+                  <h3 className="text-body font-medium">
+                    {section.title}{" "}
+                    <span className="text-muted-foreground">({section.templates.length})</span>
+                  </h3>
+                  <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                    {section.templates.map((template) => (
+                      <Card
+                        key={template.id}
+                        data-testid={`agent-template-${template.id}`}
+                        data-origin={section.origin}
                       >
-                        <Plus aria-hidden="true" className="size-4" />
-                        Создать граф
-                      </Button>
-                    ) : null}
-                  </CardContent>
-                </Card>
+                        <CardHeader>
+                          <CardTitle className="text-base">{template.name}</CardTitle>
+                          {template.description ? (
+                            <CardDescription>{template.description}</CardDescription>
+                          ) : null}
+                        </CardHeader>
+                        <CardContent className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge
+                              variant="secondary"
+                              data-testid={`agent-template-source-${template.id}`}
+                            >
+                              {templateSourceLabel(template)}
+                            </Badge>
+                            <Badge variant="outline">{template.mode ?? "workflow"}</Badge>
+                            {section.origin === "institute" && template.metadata?.position_code ? (
+                              <span className="text-caption text-muted-foreground">
+                                {template.metadata.position_code}
+                              </span>
+                            ) : null}
+                          </div>
+                          {allowWrite ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={createFromTemplate.isPending}
+                              onClick={() => createFromTemplate.mutate(template)}
+                            >
+                              <Plus aria-hidden="true" className="size-4" />
+                              Создать граф
+                            </Button>
+                          ) : null}
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+                </div>
               ))}
             </div>
           </section>

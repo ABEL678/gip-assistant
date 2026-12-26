@@ -52,6 +52,18 @@ export interface AgentBuilderGraphUpdatePayload {
   base_version: number
 }
 
+/** Метаданные шаблона должности института (К7, волна 2 СОД); у builtin отсутствуют. */
+export interface AgentBuilderTemplateMetadata {
+  position_code?: string
+  title?: string
+  origin?: string
+  functions?: string[]
+  disciplines?: string[]
+  stages?: string[]
+  catalog_url?: string
+  [key: string]: unknown
+}
+
 export interface AgentBuilderTemplate {
   id: string
   name: string
@@ -59,6 +71,8 @@ export interface AgentBuilderTemplate {
   mode?: string | null
   builtin?: boolean
   graph_json: unknown
+  /** Ключ появился в новых institute-шаблонах; старый ответ из 3 builtin его не содержит. */
+  metadata?: AgentBuilderTemplateMetadata | null
   [key: string]: unknown
 }
 

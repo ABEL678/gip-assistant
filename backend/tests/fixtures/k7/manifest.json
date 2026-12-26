@@ -20,6 +20,7 @@
     "run_create.response.json": "03ddb9f0fd4b00f15c9eab239c1f5ce44dae3dd253e1bc05adf1ef2722d55ac5",
     "run_detail.response.json": "03ddb9f0fd4b00f15c9eab239c1f5ce44dae3dd253e1bc05adf1ef2722d55ac5",
     "run_list.response.json": "972f438ce37bb46db1666f7d1d7df8da7e7f9cc091ce3f40978e557fdc93b4b0",
+    "templates.response.json": "04638932e428cb1ea076efd66cffbf0e91f85a17e19c16f0f47767d1dd4a1481",
     "validate.response.json": "268ff975ccc1e2f3b8a8a81b267a4388ba9907f18629bc2bcd18e7e19ba95da7",
     "validate_invalid.response.json": "39e537d075ace73beecb2a115fac1c3c8ac1093a8314b5fa347f31384371833a"
   }

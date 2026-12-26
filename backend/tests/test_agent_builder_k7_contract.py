@@ -26,6 +26,7 @@ from backend.src.application.dto.agent_builder import (
     AgentBuilderRunCreateRequest,
     AgentBuilderRunListResponse,
     AgentBuilderRunResponse,
+    AgentBuilderTemplateListResponse,
     AgentBuilderValidateResponse,
 )
 from backend.src.domain.ports.agent_builder_port import (
@@ -134,8 +135,98 @@ def test_success_fixtures_carry_schema_version():
         "run_list.response.json",
         "events.response.json",
         "resume.response.json",
+        "templates.response.json",
     ):
         assert_schema_version(load_fixture(name))
+
+
+# ── шаблоны К7: волна 2 СОД ────────────────────────────────────────────────
+# Новый ответ GET templates/: count=27 (3 builtin + 24 institute:<position_code>
+# с metadata). Форма конверта прежняя; institute-карточки несут graph_json
+# должности (start → llm → end). Старый ответ (3 builtin без metadata) — валиден.
+INSTITUTE_METADATA_KEYS = {
+    "position_code",
+    "title",
+    "origin",
+    "functions",
+    "disciplines",
+    "stages",
+    "catalog_url",
+}
+
+
+def test_templates_fixture_has_builtin_and_institute_positions():
+    fixture = load_fixture("templates.response.json")
+    templates = fixture["templates"]
+    assert fixture["count"] == len(templates) == 27
+    ids = [template["id"] for template in templates]
+    assert len(set(ids)) == len(ids)
+    builtins = [t for t in templates if t["id"].startswith("builtin:")]
+    institutes = [t for t in templates if t["id"].startswith("institute:")]
+    assert len(builtins) == 3
+    assert len(institutes) == 24
+    assert len(builtins) + len(institutes) == len(templates)
+
+    for template in builtins:
+        assert template["builtin"] is True
+        assert "metadata" not in template
+        assert template["mode"] in {"agent", "workflow"}
+        assert isinstance(template["graph_json"], dict) and template["graph_json"]["nodes"]
+
+    for template in institutes:
+        assert template["builtin"] is True
+        assert template["mode"] == "workflow"
+        metadata = template["metadata"]
+        assert INSTITUTE_METADATA_KEYS <= set(metadata)
+        assert template["id"] == f"institute:{metadata['position_code']}"
+        assert metadata["title"] and metadata["title"] in template["name"]
+        assert isinstance(metadata["functions"], list)
+        assert isinstance(metadata["disciplines"], list)
+        assert isinstance(metadata["stages"], list)
+        assert metadata["origin"]
+        assert metadata["catalog_url"].startswith("/institute/")
+        graph = template["graph_json"]
+        assert graph["mode"] == "workflow"
+        assert [node["type"] for node in graph["nodes"]] == ["start", "llm", "end"]
+        llm = graph["nodes"][1]
+        assert llm["data"]["model"] == "GigaChat-4-708B-A41"
+        assert metadata["title"] in llm["data"]["system_prompt"]
+        assert len(graph["edges"]) == 2
+
+
+def test_templates_dto_accepts_new_27_and_legacy_3():
+    fixture = load_fixture("templates.response.json")
+    new = AgentBuilderTemplateListResponse.model_validate(fixture)
+    assert new.schema_version == SCHEMA_VERSION
+    assert new.count == 27 and len(new.templates) == 27
+    institute = [t for t in new.templates if t["id"].startswith("institute:")]
+    assert len(institute) == 24
+    sample = institute[0]
+    assert sample["metadata"]["position_code"] and sample["metadata"]["catalog_url"]
+    # metadata и graph_json не теряются и не переписываются DTO BFF.
+    assert new.model_dump()["templates"] == fixture["templates"]
+
+    legacy_payload = {
+        "schema_version": SCHEMA_VERSION,
+        "templates": [t for t in fixture["templates"] if t["id"].startswith("builtin:")],
+        "count": 3,
+    }
+    legacy = AgentBuilderTemplateListResponse.model_validate(legacy_payload)
+    assert legacy.count == 3 and len(legacy.templates) == 3
+    assert all("metadata" not in t for t in legacy.templates)
+    assert [t["id"] for t in legacy.templates] == [
+        t["id"] for t in new.templates if t["id"].startswith("builtin:")
+    ]
+
+    # Неизвестный id и лишние ключи не ломают разбор.
+    extended = {
+        "schema_version": SCHEMA_VERSION,
+        "templates": [{"id": "future:x", "name": "X", "graph_json": {}, "extra": 1}],
+        "count": 1,
+        "unknown_envelope_key": True,
+    }
+    parsed = AgentBuilderTemplateListResponse.model_validate(extended)
+    assert parsed.templates[0]["id"] == "future:x" and parsed.count == 1
 
 
 # ── запросы: DTO GIP собирают ровно то, что ждёт СОД ────────────────────────
@@ -310,6 +401,7 @@ async def test_client_parses_success_fixtures_and_sends_contract_requests():
         "run_detail": load_fixture("run_detail.response.json"),
         "events": load_fixture("events.response.json"),
         "resume": load_fixture("resume.response.json"),
+        "templates": load_fixture("templates.response.json"),
     }
     run_request = load_fixture("run_create.request.json")
     resume_request = load_fixture("resume.request.json")
@@ -322,6 +414,8 @@ async def test_client_parses_success_fixtures_and_sends_contract_requests():
             return _json(200, fixtures["graph_list"])
         if path == "/api/v1/agent-builder/graphs/7/":
             return _json(200, fixtures["graph_detail"])
+        if path == "/api/v1/agent-builder/templates/":
+            return _json(200, fixtures["templates"])
         if path == "/api/v1/agent-builder/validate/":
             return _json(200, fixtures["validate"])
         if path == "/api/v1/agent-builder/runs/" and request.method == "POST":
@@ -346,6 +440,15 @@ async def test_client_parses_success_fixtures_and_sends_contract_requests():
     assert_contract_shape(graph.to_dict(), fixtures["graph_detail"], "graph_detail")
     assert graph.graph["version"] == 1
     assert graph.graph["graph_json"]["nodes"]
+
+    listed = await client.list_templates()
+    assert_contract_shape(listed.to_dict(), fixtures["templates"], "templates")
+    assert listed.count == 27 and len(listed.templates) == 27
+    assert listed.to_dict() == fixtures["templates"]
+    institute = [t for t in listed.templates if t["id"].startswith("institute:")]
+    assert len(institute) == 24
+    assert institute[0]["metadata"]["position_code"] in institute[0]["id"]
+    assert institute[0]["graph_json"]["nodes"][1]["data"]["model"] == "GigaChat-4-708B-A41"
 
     validation = await client.validate_graph({"graph_json": graph.graph["graph_json"]})
     assert_contract_shape(

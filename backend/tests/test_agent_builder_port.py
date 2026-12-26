@@ -126,6 +126,42 @@ def test_template_list_from_payload():
     assert dto.count == 1
 
 
+def test_template_list_from_payload_keeps_institute_metadata_and_legacy_list():
+    institute = {
+        "id": "institute:rail-engineer",
+        "name": "Агент должности: Инженер железнодорожных путей",
+        "description": "Шаблон должности",
+        "mode": "workflow",
+        "builtin": True,
+        "graph_json": {"schema_version": 1, "nodes": [], "edges": []},
+        "metadata": {
+            "position_code": "rail-engineer",
+            "title": "Инженер железнодорожных путей",
+            "origin": "matrix-v2",
+            "functions": ["Разработка"],
+            "disciplines": ["ПЖ"],
+            "stages": ["ПД"],
+            "catalog_url": "/institute/agents/rail-engineer/",
+        },
+    }
+    payload = {
+        "schema_version": "agent-builder-v1",
+        "templates": [{"id": "builtin:qa", "name": "QA-агент", "graph_json": {}}, institute],
+        "count": 2,
+    }
+    dto = AgentBuilderTemplateList.from_payload(payload)
+    assert dto.count == 2
+    assert [t["id"] for t in dto.templates] == ["builtin:qa", "institute:rail-engineer"]
+    assert dto.templates[1]["metadata"]["position_code"] == "rail-engineer"
+    assert dto.to_dict() == payload
+
+    legacy = AgentBuilderTemplateList.from_payload(
+        {"schema_version": "agent-builder-v1", "templates": [{"id": "builtin:x"}], "count": 3}
+    )
+    assert legacy.count == 3 and len(legacy.templates) == 1
+    assert AgentBuilderTemplateList.from_payload({"templates": []}).count == 0
+
+
 def test_validation_result_from_payload():
     dto = AgentBuilderValidationResult.from_payload(
         {

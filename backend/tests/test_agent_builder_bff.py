@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from uuid import uuid4
 
 import httpx
@@ -19,6 +21,7 @@ from backend.src.adapters.api.dependencies import (
 )
 from backend.src.adapters.api.errors import register_agent_builder_exception_handlers
 from backend.src.adapters.api.routes.agent_builder import router
+from backend.src.application.dto.agent_builder import AgentBuilderTemplateListResponse
 from backend.src.application.use_cases.agent_builder_service import (
     AgentBuilderService,
 )
@@ -44,6 +47,7 @@ PROJECT_ID = uuid4()
 EXTERNAL_ID = "sod-ext-1"
 BASE = "https://sod.example.ru/api/v1"
 SOD_TOKEN = "sod-SECRET-token-xyz"
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "k7"
 SCOPES = {"agent:read", "agent:write", "agent:run", "agent:resume"}
 
 
@@ -451,6 +455,38 @@ async def test_no_catch_all_proxy_route():
     assert not any("{path:path}" in path or "{full_path" in path for path in paths)
     response = await _call(app, "GET", _url("/graphs/1/admin"))
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_templates_passthrough_27_institute_and_legacy_3():
+    """BFF отдаёт шаблоны СОД без изменений: 27 (3 builtin + 24 institute) и старые 3."""
+    fixture = json.loads((FIXTURES / "templates.response.json").read_text(encoding="utf-8"))
+    legacy = {
+        "schema_version": "agent-builder-v1",
+        "templates": [t for t in fixture["templates"] if t["id"].startswith("builtin:")],
+        "count": 3,
+    }
+    for payload in (fixture, legacy):
+
+        def handler(request: httpx.Request, payload=payload) -> httpx.Response:
+            assert request.method == "GET"
+            assert request.url.path == "/api/v1/agent-builder/templates/"
+            return httpx.Response(200, json=payload)
+
+        app = _app(_real_port(handler))
+        response = await _call(app, "GET", _url("/templates"))
+        assert response.status_code == 200
+        body = response.json()
+        assert body == payload
+        assert body["schema_version"] == "agent-builder-v1"
+        assert body["count"] == len(body["templates"])
+
+    response = await _call(app, "GET", _url("/templates"))
+    assert response.json()["count"] == 3
+    # DTO-схема BFF (response_model) не срезает metadata институтских карточек.
+    validated = AgentBuilderTemplateListResponse.model_validate(fixture)
+    assert validated.count == 27
+    assert sum(1 for t in validated.templates if "metadata" in t) == 24
 
 
 def _real_port(handler):

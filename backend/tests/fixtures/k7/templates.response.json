@@ -1,0 +1,2947 @@
+{
+  "schema_version": "agent-builder-v1",
+  "templates": [
+    {
+      "id": "builtin:human-approval",
+      "name": "Подтверждение человеком",
+      "description": "",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Подтверждение человеком",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 40,
+              "y": 220
+            }
+          },
+          {
+            "id": "draft_reply",
+            "type": "llm",
+            "data": {
+              "model": "gpt-4o-mini",
+              "system_prompt": "Ты — сотрудник поддержки. Подготовь вежливый черновик ответа клиенту. Ответ будет отправлен только после одобрения человеком.",
+              "prompt": "Подготовь черновик ответа клиенту по обращению: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 300,
+              "y": 220
+            }
+          },
+          {
+            "id": "approve_reply",
+            "type": "human-in-the-loop",
+            "data": {
+              "message": "Проверьте черновик ответа клиенту. Отправка выполнится только после одобрения.",
+              "approval_timeout_ms": 3600000,
+              "options": [
+                "approve",
+                "reject"
+              ],
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 560,
+              "y": 220
+            }
+          },
+          {
+            "id": "send_reply",
+            "type": "tool",
+            "data": {
+              "tool_name": "http_request",
+              "input_schema": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "url",
+                  "method"
+                ]
+              },
+              "arguments": {
+                "url": "https://example.com/api/support/reply",
+                "method": "POST",
+                "body": "Ответ клиенту согласован и отправлен из конструктора ИИ-агентов."
+              },
+              "dangerous": true,
+              "requires_approval": true,
+              "idempotent": false,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 15000,
+              "retries": 1
+            },
+            "position": {
+              "x": 820,
+              "y": 220
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 1080,
+              "y": 220
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "draft_reply",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "draft_reply",
+            "target": "approve_reply",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_3",
+            "source": "approve_reply",
+            "target": "send_reply",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_4",
+            "source": "send_reply",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      }
+    },
+    {
+      "id": "builtin:rag-agent",
+      "name": "RAG-агент",
+      "description": "",
+      "mode": "agent",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "RAG-агент",
+        "mode": "agent",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 10,
+              "max_tokens": 30000,
+              "timeout_ms": 90000,
+              "retries": 1
+            },
+            "position": {
+              "x": 40,
+              "y": 220
+            }
+          },
+          {
+            "id": "guardrail_1",
+            "type": "guardrail",
+            "data": {
+              "rule": "injection_defense",
+              "stage": "input",
+              "action": "block",
+              "max_steps": 10,
+              "max_tokens": 30000,
+              "timeout_ms": 90000,
+              "retries": 1
+            },
+            "position": {
+              "x": 300,
+              "y": 220
+            }
+          },
+          {
+            "id": "rag_agent",
+            "type": "llm",
+            "data": {
+              "model": "gpt-4o-mini",
+              "system_prompt": "Ты — ассистент по документам проекта. Ищи ответ только в документах проекта с помощью инструмента search_project_documents. В ответе ссылайся на найденные источники. Если в документах нет ответа — так и скажи.",
+              "prompt": "Ответь на вопрос сотрудника по документам проекта: {{ query }}. Сначала вызови инструмент search_project_documents действием tool, затем сформулируй ответ действием finish.",
+              "temperature": 0.1,
+              "tools": [
+                "search_project_documents"
+              ],
+              "max_steps": 10,
+              "max_tokens": 30000,
+              "timeout_ms": 90000,
+              "retries": 1
+            },
+            "position": {
+              "x": 560,
+              "y": 220
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 10,
+              "max_tokens": 30000,
+              "timeout_ms": 90000,
+              "retries": 1
+            },
+            "position": {
+              "x": 860,
+              "y": 220
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "guardrail_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "guardrail_1",
+            "target": "rag_agent",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_3",
+            "source": "rag_agent",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 10,
+          "max_tokens": 30000,
+          "timeout_ms": 90000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      }
+    },
+    {
+      "id": "builtin:support-bot",
+      "name": "Чат-бот поддержки",
+      "description": "",
+      "mode": "agent",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Чат-бот поддержки",
+        "mode": "agent",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 12,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 40,
+              "y": 220
+            }
+          },
+          {
+            "id": "support_bot",
+            "type": "llm",
+            "data": {
+              "model": "gpt-4o-mini",
+              "system_prompt": "Ты — вежливый оператор поддержки клиентов. Отвечай кратко и по-русски. Если данных для ответа не хватает, задай один уточняющий вопрос. Не выдумывай факты и не обещай того, чего не можешь выполнить.",
+              "prompt": "Ответь пользователю на обращение: {{ query }}. Если нужен инструмент, вызови его действием tool; когда ответ готов — действием finish.",
+              "temperature": 0.2,
+              "tools": [],
+              "max_steps": 12,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 320,
+              "y": 220
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 12,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 620,
+              "y": 220
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "support_bot",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "support_bot",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 12,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      }
+    },
+    {
+      "id": "institute:assistant-gip",
+      "name": "Агент должности: Ассистент ГИП",
+      "description": "Шаблон графа должности «Ассистент ГИП» (код assistant-gip): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Ассистент ГИП",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Ассистент ГИП» (код assistant-gip) института проектной компании. Функции должности: Разработка. Дисциплины: ПЗ, ИД. Стадии: ПП, ПД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Ассистент ГИП»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "assistant-gip",
+        "title": "Ассистент ГИП",
+        "origin": "kept",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "ПЗ",
+          "ИД"
+        ],
+        "stages": [
+          "ПП",
+          "ПД"
+        ],
+        "catalog_url": "/institute/agents/assistant-gip/"
+      }
+    },
+    {
+      "id": "institute:architect",
+      "name": "Агент должности: Архитектор",
+      "description": "Шаблон графа должности «Архитектор» (код architect): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Архитектор",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Архитектор» (код architect) института проектной компании. Функции должности: Разработка. Дисциплины: АР, ЗС. Стадии: ПП, ПД, РД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Архитектор»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "architect",
+        "title": "Архитектор",
+        "origin": "kept",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "АР",
+          "ЗС"
+        ],
+        "stages": [
+          "ПП",
+          "ПД",
+          "РД"
+        ],
+        "catalog_url": "/institute/agents/architect/"
+      }
+    },
+    {
+      "id": "institute:vk-engineer",
+      "name": "Агент должности: Инженер ВК",
+      "description": "Шаблон графа должности «Инженер ВК» (код vk-engineer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Инженер ВК",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Инженер ВК» (код vk-engineer) института проектной компании. Функции должности: Разработка. Дисциплины: ВС, ВО, ВК, НВ, НК. Стадии: ПП, ПД, РД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Инженер ВК»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "vk-engineer",
+        "title": "Инженер ВК",
+        "origin": "kept",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "ВС",
+          "ВО",
+          "ВК",
+          "НВ",
+          "НК"
+        ],
+        "stages": [
+          "ПП",
+          "ПД",
+          "РД"
+        ],
+        "catalog_url": "/institute/agents/vk-engineer/"
+      }
+    },
+    {
+      "id": "institute:genplan-engineer",
+      "name": "Агент должности: Инженер генплана",
+      "description": "Шаблон графа должности «Инженер генплана» (код genplan-engineer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Инженер генплана",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Инженер генплана» (код genplan-engineer) института проектной компании. Функции должности: Разработка. Дисциплины: ПЗУ, ПО. Стадии: ПП, ПД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Инженер генплана»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "genplan-engineer",
+        "title": "Инженер генплана",
+        "origin": "kept",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "ПЗУ",
+          "ПО"
+        ],
+        "stages": [
+          "ПП",
+          "ПД"
+        ],
+        "catalog_url": "/institute/agents/genplan-engineer/"
+      }
+    },
+    {
+      "id": "institute:structural-engineer",
+      "name": "Агент должности: Конструктор КР/КЖ/КМ",
+      "description": "Шаблон графа должности «Конструктор КР/КЖ/КМ» (код structural-engineer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Конструктор КР/КЖ/КМ",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Конструктор КР/КЖ/КМ» (код structural-engineer) института проектной компании. Функции должности: Разработка. Дисциплины: КР, КЖ, КМ, ТКР, ЗС. Стадии: ПП, ПД, РД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Конструктор КР/КЖ/КМ»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "structural-engineer",
+        "title": "Конструктор КР/КЖ/КМ",
+        "origin": "renamed",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "КР",
+          "КЖ",
+          "КМ",
+          "ТКР",
+          "ЗС"
+        ],
+        "stages": [
+          "ПП",
+          "ПД",
+          "РД"
+        ],
+        "catalog_url": "/institute/agents/structural-engineer/"
+      }
+    },
+    {
+      "id": "institute:normcontrol",
+      "name": "Агент должности: Нормоконтроль",
+      "description": "Шаблон графа должности «Нормоконтроль» (код normcontrol): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Нормоконтроль",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Нормоконтроль» (код normcontrol) института проектной компании. Функции должности: Нормоконтроль. Дисциплины: ПЗ, ПЗУ, АР, КР, КЖ, КМ, ЭС, ВС, ВО, ОВ, СС, ГС, ГСН, ГСВ, ТХ, ПОС, ООС, ПБ, ТБЭ, ОДИ, СМ, ИД, ЭОМ, ЭВ, ЭК, ЭН, ВК, НВ, НК, ТС, СПА, АК, ПО, ТКР, ЗС, АД, ПЖ. Стадии: ПП, ПД, РД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Нормоконтроль»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "normcontrol",
+        "title": "Нормоконтроль",
+        "origin": "kept",
+        "functions": [
+          "Нормоконтроль"
+        ],
+        "disciplines": [
+          "ПЗ",
+          "ПЗУ",
+          "АР",
+          "КР",
+          "КЖ",
+          "КМ",
+          "ЭС",
+          "ВС",
+          "ВО",
+          "ОВ",
+          "СС",
+          "ГС",
+          "ГСН",
+          "ГСВ",
+          "ТХ",
+          "ПОС",
+          "ООС",
+          "ПБ",
+          "ТБЭ",
+          "ОДИ",
+          "СМ",
+          "ИД",
+          "ЭОМ",
+          "ЭВ",
+          "ЭК",
+          "ЭН",
+          "ВК",
+          "НВ",
+          "НК",
+          "ТС",
+          "СПА",
+          "АК",
+          "ПО",
+          "ТКР",
+          "ЗС",
+          "АД",
+          "ПЖ"
+        ],
+        "stages": [
+          "ПП",
+          "ПД",
+          "РД"
+        ],
+        "catalog_url": "/institute/agents/normcontrol/"
+      }
+    },
+    {
+      "id": "institute:ov-engineer",
+      "name": "Агент должности: Инженер ОВ",
+      "description": "Шаблон графа должности «Инженер ОВ» (код ov-engineer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Инженер ОВ",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Инженер ОВ» (код ov-engineer) института проектной компании. Функции должности: Разработка. Дисциплины: ОВ, ТС. Стадии: ПП, ПД, РД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Инженер ОВ»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "ov-engineer",
+        "title": "Инженер ОВ",
+        "origin": "kept",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "ОВ",
+          "ТС"
+        ],
+        "stages": [
+          "ПП",
+          "ПД",
+          "РД"
+        ],
+        "catalog_url": "/institute/agents/ov-engineer/"
+      }
+    },
+    {
+      "id": "institute:ss-engineer",
+      "name": "Агент должности: Инженер СС",
+      "description": "Шаблон графа должности «Инженер СС» (код ss-engineer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Инженер СС",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Инженер СС» (код ss-engineer) института проектной компании. Функции должности: Разработка. Дисциплины: СС. Стадии: ПП, ПД, РД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Инженер СС»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "ss-engineer",
+        "title": "Инженер СС",
+        "origin": "kept",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "СС"
+        ],
+        "stages": [
+          "ПП",
+          "ПД",
+          "РД"
+        ],
+        "catalog_url": "/institute/agents/ss-engineer/"
+      }
+    },
+    {
+      "id": "institute:eom-engineer",
+      "name": "Агент должности: Инженер ЭОМ",
+      "description": "Шаблон графа должности «Инженер ЭОМ» (код eom-engineer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Инженер ЭОМ",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Инженер ЭОМ» (код eom-engineer) института проектной компании. Функции должности: Разработка. Дисциплины: ЭС, ЭОМ, ЭВ, ЭК, ЭН. Стадии: ПП, ПД, РД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Инженер ЭОМ»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "eom-engineer",
+        "title": "Инженер ЭОМ",
+        "origin": "kept",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "ЭС",
+          "ЭОМ",
+          "ЭВ",
+          "ЭК",
+          "ЭН"
+        ],
+        "stages": [
+          "ПП",
+          "ПД",
+          "РД"
+        ],
+        "catalog_url": "/institute/agents/eom-engineer/"
+      }
+    },
+    {
+      "id": "institute:drafter",
+      "name": "Агент должности: Чертёжник",
+      "description": "Шаблон графа должности «Чертёжник» (код drafter): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Чертёжник",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Чертёжник» (код drafter) института проектной компании. Функции должности: Чертёж. Дисциплины: ПЗУ, АР, КР, КЖ, КМ, ЭС, ВС, ВО, ОВ, СС, ГС, ГСН, ГСВ, ТХ, ПОС, ООС, ПБ, ТБЭ, ЭОМ, ЭВ, ЭК, ЭН, ВК, НВ, НК, ТС, СПА, АК, ПО, ТКР, ЗС, АД, ПЖ. Стадии: ПП, ПД, РД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Чертёжник»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "drafter",
+        "title": "Чертёжник",
+        "origin": "merged",
+        "functions": [
+          "Чертёж"
+        ],
+        "disciplines": [
+          "ПЗУ",
+          "АР",
+          "КР",
+          "КЖ",
+          "КМ",
+          "ЭС",
+          "ВС",
+          "ВО",
+          "ОВ",
+          "СС",
+          "ГС",
+          "ГСН",
+          "ГСВ",
+          "ТХ",
+          "ПОС",
+          "ООС",
+          "ПБ",
+          "ТБЭ",
+          "ЭОМ",
+          "ЭВ",
+          "ЭК",
+          "ЭН",
+          "ВК",
+          "НВ",
+          "НК",
+          "ТС",
+          "СПА",
+          "АК",
+          "ПО",
+          "ТКР",
+          "ЗС",
+          "АД",
+          "ПЖ"
+        ],
+        "stages": [
+          "ПП",
+          "ПД",
+          "РД"
+        ],
+        "catalog_url": "/institute/agents/drafter/"
+      }
+    },
+    {
+      "id": "institute:calculator",
+      "name": "Агент должности: Расчётчик",
+      "description": "Шаблон графа должности «Расчётчик» (код calculator): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Расчётчик",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Расчётчик» (код calculator) института проектной компании. Функции должности: Расчёт. Дисциплины: ПЗ, ПЗУ, АР, КР, КЖ, КМ, ЭС, ВС, ВО, ОВ, СС, ГС, ГСН, ГСВ, ТХ, ПОС, ООС, ПБ, ТБЭ, СМ, ЭОМ, ЭВ, ЭК, ЭН, ВК, НВ, НК, ТС, СПА, АК, ПО, ТКР, ЗС, АД, ПЖ. Стадии: ПП, ПД, РД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Расчётчик»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "calculator",
+        "title": "Расчётчик",
+        "origin": "merged",
+        "functions": [
+          "Расчёт"
+        ],
+        "disciplines": [
+          "ПЗ",
+          "ПЗУ",
+          "АР",
+          "КР",
+          "КЖ",
+          "КМ",
+          "ЭС",
+          "ВС",
+          "ВО",
+          "ОВ",
+          "СС",
+          "ГС",
+          "ГСН",
+          "ГСВ",
+          "ТХ",
+          "ПОС",
+          "ООС",
+          "ПБ",
+          "ТБЭ",
+          "СМ",
+          "ЭОМ",
+          "ЭВ",
+          "ЭК",
+          "ЭН",
+          "ВК",
+          "НВ",
+          "НК",
+          "ТС",
+          "СПА",
+          "АК",
+          "ПО",
+          "ТКР",
+          "ЗС",
+          "АД",
+          "ПЖ"
+        ],
+        "stages": [
+          "ПП",
+          "ПД",
+          "РД"
+        ],
+        "catalog_url": "/institute/agents/calculator/"
+      }
+    },
+    {
+      "id": "institute:reviewer",
+      "name": "Агент должности: Проверяющий",
+      "description": "Шаблон графа должности «Проверяющий» (код reviewer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Проверяющий",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Проверяющий» (код reviewer) института проектной компании. Функции должности: Проверка. Дисциплины: ПЗ, ПЗУ, АР, КР, КЖ, КМ, ЭС, ВС, ВО, ОВ, СС, ГС, ГСН, ГСВ, ТХ, ПОС, ООС, ПБ, ТБЭ, ОДИ, СМ, ИД, ЭОМ, ЭВ, ЭК, ЭН, ВК, НВ, НК, ТС, СПА, АК, ПО, ТКР, ЗС, АД, ПЖ. Стадии: ПП, ПД, РД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Проверяющий»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "reviewer",
+        "title": "Проверяющий",
+        "origin": "merged",
+        "functions": [
+          "Проверка"
+        ],
+        "disciplines": [
+          "ПЗ",
+          "ПЗУ",
+          "АР",
+          "КР",
+          "КЖ",
+          "КМ",
+          "ЭС",
+          "ВС",
+          "ВО",
+          "ОВ",
+          "СС",
+          "ГС",
+          "ГСН",
+          "ГСВ",
+          "ТХ",
+          "ПОС",
+          "ООС",
+          "ПБ",
+          "ТБЭ",
+          "ОДИ",
+          "СМ",
+          "ИД",
+          "ЭОМ",
+          "ЭВ",
+          "ЭК",
+          "ЭН",
+          "ВК",
+          "НВ",
+          "НК",
+          "ТС",
+          "СПА",
+          "АК",
+          "ПО",
+          "ТКР",
+          "ЗС",
+          "АД",
+          "ПЖ"
+        ],
+        "stages": [
+          "ПП",
+          "ПД",
+          "РД"
+        ],
+        "catalog_url": "/institute/agents/reviewer/"
+      }
+    },
+    {
+      "id": "institute:technologist",
+      "name": "Агент должности: Технолог",
+      "description": "Шаблон графа должности «Технолог» (код technologist): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Технолог",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Технолог» (код technologist) института проектной компании. Функции должности: Разработка. Дисциплины: ТХ, ТКР. Стадии: ПП, ПД, РД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Технолог»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "technologist",
+        "title": "Технолог",
+        "origin": "new",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "ТХ",
+          "ТКР"
+        ],
+        "stages": [
+          "ПП",
+          "ПД",
+          "РД"
+        ],
+        "catalog_url": "/institute/agents/technologist/"
+      }
+    },
+    {
+      "id": "institute:automation-engineer",
+      "name": "Агент должности: Инженер автоматизации и диспетчеризации",
+      "description": "Шаблон графа должности «Инженер автоматизации и диспетчеризации» (код automation-engineer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Инженер автоматизации и диспетчеризации",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Инженер автоматизации и диспетчеризации» (код automation-engineer) института проектной компании. Функции должности: Разработка. Дисциплины: АК. Стадии: РД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Инженер автоматизации и диспетчеризации»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "automation-engineer",
+        "title": "Инженер автоматизации и диспетчеризации",
+        "origin": "new",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "АК"
+        ],
+        "stages": [
+          "РД"
+        ],
+        "catalog_url": "/institute/agents/automation-engineer/"
+      }
+    },
+    {
+      "id": "institute:spa-engineer",
+      "name": "Агент должности: Инженер СПА",
+      "description": "Шаблон графа должности «Инженер СПА» (код spa-engineer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Инженер СПА",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Инженер СПА» (код spa-engineer) института проектной компании. Функции должности: Разработка. Дисциплины: СПА. Стадии: РД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Инженер СПА»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "spa-engineer",
+        "title": "Инженер СПА",
+        "origin": "new",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "СПА"
+        ],
+        "stages": [
+          "РД"
+        ],
+        "catalog_url": "/institute/agents/spa-engineer/"
+      }
+    },
+    {
+      "id": "institute:pos-engineer",
+      "name": "Агент должности: Инженер ПОС",
+      "description": "Шаблон графа должности «Инженер ПОС» (код pos-engineer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Инженер ПОС",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Инженер ПОС» (код pos-engineer) института проектной компании. Функции должности: Разработка. Дисциплины: ПОС. Стадии: ПД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Инженер ПОС»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "pos-engineer",
+        "title": "Инженер ПОС",
+        "origin": "new",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "ПОС"
+        ],
+        "stages": [
+          "ПД"
+        ],
+        "catalog_url": "/institute/agents/pos-engineer/"
+      }
+    },
+    {
+      "id": "institute:oos-engineer",
+      "name": "Агент должности: Инженер ООС",
+      "description": "Шаблон графа должности «Инженер ООС» (код oos-engineer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Инженер ООС",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Инженер ООС» (код oos-engineer) института проектной компании. Функции должности: Разработка. Дисциплины: ООС. Стадии: ПД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Инженер ООС»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "oos-engineer",
+        "title": "Инженер ООС",
+        "origin": "new",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "ООС"
+        ],
+        "stages": [
+          "ПД"
+        ],
+        "catalog_url": "/institute/agents/oos-engineer/"
+      }
+    },
+    {
+      "id": "institute:pb-engineer",
+      "name": "Агент должности: Инженер ПБ",
+      "description": "Шаблон графа должности «Инженер ПБ» (код pb-engineer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Инженер ПБ",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Инженер ПБ» (код pb-engineer) института проектной компании. Функции должности: Разработка. Дисциплины: ПБ. Стадии: ПД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Инженер ПБ»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "pb-engineer",
+        "title": "Инженер ПБ",
+        "origin": "new",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "ПБ"
+        ],
+        "stages": [
+          "ПД"
+        ],
+        "catalog_url": "/institute/agents/pb-engineer/"
+      }
+    },
+    {
+      "id": "institute:tbe-engineer",
+      "name": "Агент должности: Инженер ТБЭ",
+      "description": "Шаблон графа должности «Инженер ТБЭ» (код tbe-engineer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Инженер ТБЭ",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Инженер ТБЭ» (код tbe-engineer) института проектной компании. Функции должности: Разработка. Дисциплины: ТБЭ. Стадии: ПД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Инженер ТБЭ»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "tbe-engineer",
+        "title": "Инженер ТБЭ",
+        "origin": "new",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "ТБЭ"
+        ],
+        "stages": [
+          "ПД"
+        ],
+        "catalog_url": "/institute/agents/tbe-engineer/"
+      }
+    },
+    {
+      "id": "institute:odi-engineer",
+      "name": "Агент должности: Инженер ОДИ",
+      "description": "Шаблон графа должности «Инженер ОДИ» (код odi-engineer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Инженер ОДИ",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Инженер ОДИ» (код odi-engineer) института проектной компании. Функции должности: Разработка. Дисциплины: ОДИ. Стадии: ПД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Инженер ОДИ»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "odi-engineer",
+        "title": "Инженер ОДИ",
+        "origin": "new",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "ОДИ"
+        ],
+        "stages": [
+          "ПД"
+        ],
+        "catalog_url": "/institute/agents/odi-engineer/"
+      }
+    },
+    {
+      "id": "institute:cost-engineer",
+      "name": "Агент должности: Инженер-сметчик",
+      "description": "Шаблон графа должности «Инженер-сметчик» (код cost-engineer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Инженер-сметчик",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Инженер-сметчик» (код cost-engineer) института проектной компании. Функции должности: Разработка. Дисциплины: СМ. Стадии: ПД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Инженер-сметчик»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "cost-engineer",
+        "title": "Инженер-сметчик",
+        "origin": "new",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "СМ"
+        ],
+        "stages": [
+          "ПД"
+        ],
+        "catalog_url": "/institute/agents/cost-engineer/"
+      }
+    },
+    {
+      "id": "institute:gs-engineer",
+      "name": "Агент должности: Инженер ГС",
+      "description": "Шаблон графа должности «Инженер ГС» (код gs-engineer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Инженер ГС",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Инженер ГС» (код gs-engineer) института проектной компании. Функции должности: Разработка. Дисциплины: ГС, ГСН, ГСВ. Стадии: ПП, ПД, РД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Инженер ГС»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "gs-engineer",
+        "title": "Инженер ГС",
+        "origin": "new",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "ГС",
+          "ГСН",
+          "ГСВ"
+        ],
+        "stages": [
+          "ПП",
+          "ПД",
+          "РД"
+        ],
+        "catalog_url": "/institute/agents/gs-engineer/"
+      }
+    },
+    {
+      "id": "institute:road-engineer",
+      "name": "Агент должности: Инженер автомобильных дорог",
+      "description": "Шаблон графа должности «Инженер автомобильных дорог» (код road-engineer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Инженер автомобильных дорог",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Инженер автомобильных дорог» (код road-engineer) института проектной компании. Функции должности: Разработка. Дисциплины: АД. Стадии: РД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Инженер автомобильных дорог»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "road-engineer",
+        "title": "Инженер автомобильных дорог",
+        "origin": "new",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "АД"
+        ],
+        "stages": [
+          "РД"
+        ],
+        "catalog_url": "/institute/agents/road-engineer/"
+      }
+    },
+    {
+      "id": "institute:rail-engineer",
+      "name": "Агент должности: Инженер железнодорожных путей",
+      "description": "Шаблон графа должности «Инженер железнодорожных путей» (код rail-engineer): start → llm (роль-промпт должности) → end. Инструменты не выданы (fail-closed); политика — проект v2: модель GigaChat-4-708B-A41, лимиты 150.00 / 1800 с / 3.",
+      "mode": "workflow",
+      "builtin": true,
+      "graph_json": {
+        "schema_version": 1,
+        "name": "Агент должности: Инженер железнодорожных путей",
+        "mode": "workflow",
+        "nodes": [
+          {
+            "id": "start_1",
+            "type": "start",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 80,
+              "y": 160
+            }
+          },
+          {
+            "id": "llm_1",
+            "type": "llm",
+            "data": {
+              "model": "GigaChat-4-708B-A41",
+              "system_prompt": "Ты — ИИ-агент должности «Инженер железнодорожных путей» (код rail-engineer) института проектной компании. Функции должности: Разработка. Дисциплины: ПЖ. Стадии: РД. Навыки должности подгружаются по стадии и дисциплинам проекта (матрица навыков v2). Статусы замечаний и документов не меняй; выдача и аттестация навыков — только человеком.",
+              "prompt": "Выполни поручение по должности «Инженер железнодорожных путей»: {{ query }}",
+              "temperature": 0.2,
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 360,
+              "y": 160
+            }
+          },
+          {
+            "id": "end_1",
+            "type": "end",
+            "data": {
+              "max_steps": 20,
+              "max_tokens": 20000,
+              "timeout_ms": 60000,
+              "retries": 1
+            },
+            "position": {
+              "x": 660,
+              "y": 160
+            }
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge_1",
+            "source": "start_1",
+            "target": "llm_1",
+            "condition": null,
+            "label": null
+          },
+          {
+            "id": "edge_2",
+            "source": "llm_1",
+            "target": "end_1",
+            "condition": null,
+            "label": null
+          }
+        ],
+        "settings": {
+          "max_steps": 20,
+          "max_tokens": 20000,
+          "timeout_ms": 60000,
+          "retries": 1,
+          "max_handoffs": 5,
+          "max_cost": null,
+          "stop_rule": null
+        }
+      },
+      "metadata": {
+        "position_code": "rail-engineer",
+        "title": "Инженер железнодорожных путей",
+        "origin": "new",
+        "functions": [
+          "Разработка"
+        ],
+        "disciplines": [
+          "ПЖ"
+        ],
+        "stages": [
+          "РД"
+        ],
+        "catalog_url": "/institute/agents/rail-engineer/"
+      }
+    }
+  ],
+  "count": 27
+}

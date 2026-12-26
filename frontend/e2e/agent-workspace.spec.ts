@@ -426,3 +426,131 @@ test("запуск шаблона → paused_human → одобрение → su
   expect(writes.filter((item) => item.path === `${BASE}/runs` && item.method === "POST")).toHaveLength(1)
   expect(pageErrors).toEqual([])
 })
+
+test("вкладка «Агенты»: 27 шаблонов К7 (3 builtin + 24 institute), создание графа из institute-шаблона", async ({
+  page,
+}: { page: Page }) => {
+  const instituteGraph = {
+    ...GRAPH_JSON,
+    name: "Агент должности: Инженер железнодорожных путей",
+  }
+  const builtins = [1, 2, 3].map((index) => ({
+    id: `builtin:template-${index}`,
+    name: `Встроенный шаблон ${index}`,
+    description: `Описание встроенного ${index}`,
+    mode: "workflow",
+    builtin: true,
+    graph_json: GRAPH_JSON,
+  }))
+  const institutes = Array.from({ length: 24 }, (_, index) => {
+    const isTarget = index === 0
+    return {
+      id: isTarget ? "institute:rail-engineer" : `institute:position-${index}`,
+      name: isTarget
+        ? "Агент должности: Инженер железнодорожных путей"
+        : `Агент должности: Должность ${index}`,
+      description: isTarget
+        ? "Шаблон графа должности «Инженер железнодорожных путей» (код rail-engineer)"
+        : `Шаблон должности ${index}`,
+      mode: "workflow",
+      builtin: true,
+      graph_json: isTarget ? instituteGraph : { ...GRAPH_JSON, name: `Агент должности: Должность ${index}` },
+      metadata: {
+        position_code: isTarget ? "rail-engineer" : `position-${index}`,
+        title: isTarget ? "Инженер железнодорожных путей" : `Должность ${index}`,
+        origin: "matrix-v2",
+        functions: ["Разработка"],
+        disciplines: ["ПЖ"],
+        stages: ["ПД"],
+        catalog_url: `/institute/agents/${isTarget ? "rail-engineer" : `position-${index}`}/`,
+      },
+    }
+  })
+  const writes: { method: string; path: string; body?: unknown }[] = []
+  let createdGraph: Record<string, unknown> | null = null
+  const pageErrors: string[] = []
+  page.on("pageerror", (error) => pageErrors.push(String(error)))
+
+  await page.route(/\/api\/(?:auth|projects|agent-builder)\//, async (route) => {
+    const request = route.request()
+    const method = request.method()
+    const path = new URL(request.url()).pathname
+    if (method === "POST" && path === "/api/auth/refresh") {
+      await json(route, 200, { access_token: "e2e-access-token", token_type: "bearer", user: USER })
+      return
+    }
+    if (method !== "GET") {
+      writes.push({ method, path, body: request.postDataJSON() })
+    }
+    if (method === "GET" && path === `/api/projects/${PROJECT}`) {
+      await json(route, 200, PROJECT_ROW)
+      return
+    }
+    if (method === "GET" && path === "/api/agent-builder/meta") {
+      await json(route, 200, { enabled: true, schema_version: "1" })
+      return
+    }
+    if (method === "GET" && path === `${BASE}/graphs`) {
+      await json(route, 200, {
+        schema_version: "1",
+        graphs: createdGraph ? [createdGraph] : [],
+        count: createdGraph ? 1 : 0,
+      })
+      return
+    }
+    if (method === "GET" && path === `${BASE}/templates`) {
+      await json(route, 200, {
+        schema_version: "agent-builder-v1",
+        templates: [...builtins, ...institutes],
+        count: 27,
+      })
+      return
+    }
+    if (method === "POST" && path === `${BASE}/graphs`) {
+      const body = request.postDataJSON() as { name: string; mode?: string; graph: unknown }
+      createdGraph = {
+        id: 11,
+        name: body.name,
+        description: "",
+        mode: body.mode ?? "workflow",
+        current_version: 1,
+      }
+      await json(route, 201, {
+        schema_version: "1",
+        graph: { ...createdGraph, graph_json: body.graph },
+        version: 1,
+      })
+      return
+    }
+    if (method === "GET" && path === `${BASE}/graphs/11`) {
+      await json(route, 200, {
+        schema_version: "1",
+        graph: { ...createdGraph, graph_json: instituteGraph },
+        version: 1,
+      })
+      return
+    }
+    await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ detail: "not mocked" }) })
+  })
+
+  await page.goto(`/projects/${PROJECT}/agents`)
+  await expect(page.getByTestId("agent-template-count")).toHaveText("27")
+  await expect(page.getByTestId("agent-template-group-builtin").getByTestId(/^agent-template-builtin:/)).toHaveCount(3)
+  await expect(page.getByTestId("agent-template-group-institute").getByTestId(/^agent-template-institute:/)).toHaveCount(24)
+  const card = page.getByTestId("agent-template-institute:rail-engineer")
+  await expect(card).toBeVisible()
+  await expect(card.getByTestId("agent-template-source-institute:rail-engineer")).toHaveText("Институт")
+  await expect(page.getByTestId("agent-template-group-builtin").getByTestId(/^agent-template-source-/).first()).toHaveText("СОД")
+
+  await card.getByRole("button", { name: "Создать граф" }).click()
+  await page.waitForURL(/\/projects\/p1\/agents\?graph=11/)
+  const graphPost = writes.find((item) => item.method === "POST" && item.path === `${BASE}/graphs`)
+  expect(graphPost).toBeTruthy()
+  const body = graphPost?.body as { name: string; mode: string; graph: unknown; id?: unknown }
+  expect(body.name).toBe("Агент должности: Инженер железнодорожных путей")
+  expect(body.mode).toBe("workflow")
+  expect(body.graph).toEqual(instituteGraph)
+  expect(body.id).toBeUndefined()
+  expect(writes.filter((item) => item.method === "POST" && item.path === `${BASE}/graphs`)).toHaveLength(1)
+  expect(pageErrors).toEqual([])
+})

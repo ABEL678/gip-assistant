@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from "react"
+import { useSyncExternalStore } from "react"
 import { Link, useLocation } from "react-router-dom"
 import {
   getAgentBuilderAvailability,
@@ -29,12 +29,8 @@ const PROJECT_SECTIONS: ProjectSection[] = [
   { key: "premises", label: "Вводные", path: "/premises" },
   { key: "goals", label: "Цели", path: "/goals" },
   { key: "decisions", label: "Решения", path: "/decisions" },
-  {
-    key: "management-decisions",
-    label: "Управленческие решения",
-    path: "/management-decisions",
-  },
-  { key: "actions", label: "Задачи и действия", path: "/actions" },
+  { key: "management-decisions", label: "Упр. решения", path: "/management-decisions" },
+  { key: "actions", label: "Задачи", path: "/actions" },
   { key: "matrix", label: "Матрица", path: "/matrix" },
   { key: "rfis", label: "RFI", path: "/rfis" },
   { key: "agents", label: "Агенты", path: "/agents" },
@@ -58,9 +54,14 @@ function isSectionActive(
   return pathname === sectionPath || pathname.startsWith(`${sectionPath}/`)
 }
 
+const ITEM_CLASS =
+  "inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-md px-2 text-[13px] focus-visible:outline-none focus-visible:shadow-ring"
+const ACTIVE_ITEM_CLASS = "bg-secondary font-medium text-secondary-foreground"
+const IDLE_ITEM_CLASS =
+  "text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+
 export function ProjectSectionNav() {
   const location = useLocation()
-  const activeRef = useRef<HTMLAnchorElement | null>(null)
 
   const match = location.pathname.match(/^\/projects\/([^/]+)(?:\/|$)/)
   const projectId = match?.[1]
@@ -83,10 +84,6 @@ export function ProjectSectionNav() {
       )?.key ?? null)
     : null
 
-  useEffect(() => {
-    activeRef.current?.scrollIntoView({ block: "nearest", inline: "center" })
-  }, [location.pathname])
-
   if (!projectId) return null
 
   return (
@@ -95,20 +92,19 @@ export function ProjectSectionNav() {
       className="sticky top-row-comfort z-40 border-b border-hairline bg-card"
     >
       <div className="container mx-auto px-4">
-        <div className="flex min-h-row-comfort items-center gap-1 overflow-x-auto overflow-y-hidden py-2">
+        {/* Без overflow-x: на узкой ширине пункты переносятся на вторую строку. */}
+        <div
+          data-testid="project-sections"
+          className="flex min-h-row-comfort flex-wrap items-center gap-0.5 py-1.5"
+        >
           {sections.map((section) => {
             const isActive = section.key === activeKey
             return (
               <Link
                 key={section.key}
-                ref={isActive ? activeRef : undefined}
                 to={`${base}${section.path}`}
                 aria-current={isActive ? "page" : undefined}
-                className={
-                  isActive
-                    ? "inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-md bg-secondary px-2.5 text-body font-medium text-secondary-foreground focus-visible:outline-none focus-visible:shadow-ring"
-                    : "inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-md px-2.5 text-body text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:shadow-ring"
-                }
+                className={`${ITEM_CLASS} ${isActive ? ACTIVE_ITEM_CLASS : IDLE_ITEM_CLASS}`}
               >
                 {section.label}
               </Link>

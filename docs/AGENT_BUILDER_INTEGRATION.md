@@ -359,8 +359,17 @@ CSS-модулей и Bootstrap); стили и React Flow пакета подк
 ошибки, запросы в BFF/СОД не уходят); 2) `GET /api/agent-builder/meta` (флаг К7,
 `enabled=false` → заглушка); 3) `GET .../graphs` + `GET .../templates`; 4) выбранный
 граф `?graph=<id>` (по умолчанию первый) → `GET .../graphs/{id}` → хост.
-Без графов показываются встроенные шаблоны СОД: «Создать граф» → `POST .../graphs`
-→ переход на `?graph=<id>`. Роли без права записи (`canWrite(user.role)` —
+Без графов показываются все шаблоны СОД (`GET .../templates/`): с волны 2 СОД это
+3 встроенных `builtin:*` + 24 шаблона должностей `institute:<position_code>` с
+`metadata`. Страница группирует их по источнику (`src/lib/agentTemplates.ts`):
+«Встроенные шаблоны СОД» и «Агенты института (шаблоны должностей)», у карточек —
+бейдж источника («СОД»/«Институт») и `position_code` у институтских; неизвестные id
+не отбрасываются (группа «Прочие шаблоны»). Старый ответ из 3 `builtin:` без
+`metadata` показывает одну группу — как прежде. «Создать граф» → `POST .../graphs`
+с `name/description/mode/graph` выбранного шаблона как есть → переход на
+`?graph=<id>`. В форме запуска (`AgentRunLauncher.tsx`) цель институтского шаблона
+подписана «Шаблон (Институт): …», value — `template:institute:<code>`; создание
+графа из него идёт тем же потоком, id шаблона в тело запроса не передаётся. Роли без права записи (`canWrite(user.role)` —
 OBSERVER/неизвестная роль): бейдж «Только просмотр», кнопка создания скрыта,
 редактор получает `canWrite=false` (сохранение/HITL скрыты ядром; backend
 `ROLE_GUARD` остаётся последним рубежом).
@@ -654,9 +663,11 @@ BFF `/api/agent-builder/*`, а тот — API К7 СОД. Выключенный
 редактировании одного графа — он разрешается штатно (409 `version_conflict` →
 «Загрузить актуальную версию» / «Сохранить как новую», §6).
 
-**Шаблоны.** Список шаблонов единый: встроенные глобальные шаблоны СОД
-(`GET .../templates/`). ГИП отдаёт их как есть; шаблонов своей компании в v1 нет
-(см. §9, F-2).
+**Шаблоны.** Список шаблонов единый: глобальные шаблоны СОД
+(`GET .../templates/`) — 3 встроенных `builtin:*` и с волны 2 СОД ещё 24 шаблона
+должностей «Агенты института» `institute:<position_code>` с `metadata` (см. §11).
+ГИП отдаёт их как есть и совместим с обоими ответами (27 и старые 3); шаблонов
+своей компании в v1 нет (см. §9, F-2).
 
 **Инструменты ГИП — только для запусков из ГИП.** Сервисные инструменты ГИП
 (`/api/agent-gateway/agent-tools/*`: чтение проекта, задач, RFI; запись задач с
@@ -682,3 +693,52 @@ BFF `/api/agent-builder/*`, а тот — API К7 СОД. Выключенный
 независимость редактора/запуска/истории/HITL закреплена тестами СОД (см.
 `docs/SPINE_CONTRACTS_K7_AGENT_BUILDER.md` и журнал СОД). Живой совместный стенд
 СОД + ГИП в этой сессии не поднимался — не проверено.
+
+## 11. Шаблоны должностей «Агенты института» (волна 2 СОД, 27 шаблонов)
+
+**Источник.** СОД `agent_builder/services/templates.py` (`builtin_templates()`),
+реэкспорт `external_api/k7_templates.py` → `GET /api/v1/agent-builder/templates/`.
+Ответ — прежний конверт `{schema_version:"agent-builder-v1", templates, count}`;
+`count` = 27: 3 файловых `builtin:*` (`human-approval`, `rag-agent`, `support-bot`)
+и 24 должности `institute:<position_code>` (по одной на должность с навыками
+матрицы v2). У builtin-карточек состав полей не менялся (`id`, `name`,
+`description`, `mode`, `builtin`, `graph_json`; `mode` бывает `agent` или
+`workflow`). У institute-карточек добавлен ключ `metadata`: `position_code`,
+`title`, `origin`, `functions`, `disciplines`, `stages`, `catalog_url`;
+`graph_json` — валидный workflow `start → llm → end` (роль-промпт должности,
+модель `GigaChat-4-708B-A41`, без инструментов — fail-closed).
+
+**ГИП-сторона.**
+- Backend: `AgentBuilderTemplateList.from_payload` (`backend/src/domain/ports/agent_builder_port.py`)
+  и `AgentBuilderTemplateListResponse` (`backend/src/application/dto/agent_builder.py`,
+  `extra="allow"`, `templates: list[dict[str, Any]]`) сохраняют `metadata`,
+  `graph_json` и неизвестные id; `to_dict()` возвращает исходный `raw`, поэтому BFF
+  `GET /api/agent-builder/projects/{project_id}/templates` отдаёт ответ СОД без
+  изменений. `POST .../graphs` принимает `graph` из институтского шаблона как есть
+  (id шаблона в тело не входит; подмены на builtin нет).
+- Frontend: `frontend/src/lib/agentTemplates.ts` — `templateOrigin` (`builtin:` →
+  `builtin`, `institute:` → `institute`, иное → `other`), `templateSourceLabel`
+  («СОД»/«Институт»/«Шаблон»), `templateOptionLabel`, `groupAgentTemplates`
+  (порядок групп builtin → institute → other, элементы внутри — в порядке ответа).
+  `frontend/src/pages/AgentBuilderPage.tsx` (нет графов) показывает все шаблоны
+  группами «Встроенные шаблоны СОД» / «Агенты института (шаблоны должностей)» /
+  «Прочие шаблоны», счётчик «Доступно шаблонов: N», бейдж источника и
+  `position_code` у институтских; OBSERVER — без кнопок «Создать граф».
+  `frontend/src/components/agent-builder/AgentRunLauncher.tsx` — цель запуска
+  «Шаблон (Институт): <name>» (value `template:institute:<code>`), запуск создаёт
+  граф из `graph_json` и запускает его версию — существующий поток.
+- Совместимость: старый ответ (3 `builtin:` без `metadata`, `count: 3`) — одна
+  группа builtin, `metadata` не требуется; неизвестные id и лишние ключи не ломают
+  разбор и показываются в группе «Прочие шаблоны».
+
+**Фикстура и тесты.** `backend/tests/fixtures/k7/templates.response.json` — снимок
+фактического ответа К7 (27 шаблонов, SHA-256 в `manifest.json`); паритет с
+СОД-стороной (`agent_builder/contracts/k7/`) на стороне ГИП проверяется по
+`manifest.json`, синхронизацию файла в СОД выполняет оркестратор. Тесты:
+`test_agent_builder_k7_contract.py` (состав 27 = 3+24, `metadata`/`graph_json`,
+DTO на новом/старом/неизвестном списке, клиентский `list_templates`),
+`test_agent_builder_port.py`, `test_agent_builder_bff.py` (passthrough 27 и 3);
+`frontend/tests/agent-templates.test.ts`, `page.test.tsx` (27 в группах, старые 3,
+создание из institute), `workspace.test.tsx` (запуск institute-шаблона),
+`e2e/agent-workspace.spec.ts` (+1 сценарий в Chromium: 27 шаблонов, группы/бейджи,
+создание графа из `institute:rail-engineer`).

@@ -18,6 +18,7 @@ import { AgentWorkspaceTabs } from "@/components/agent-builder/AgentWorkspaceTab
 import { AgentRunLauncher } from "@/components/agent-builder/AgentRunLauncher"
 import { AgentRunHistory } from "@/components/agent-builder/AgentRunHistory"
 import { AgentRunMonitor } from "@/components/agent-builder/AgentRunMonitor"
+import { AgentBuilderGuide } from "@/components/agent-builder/AgentBuilderGuide"
 import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -248,6 +249,8 @@ export function AgentWorkspacePage() {
   return (
     <div className="space-y-6" data-testid="agent-workspace">
       {header}
+
+      <AgentBuilderGuide />
 
       {!allowWrite ? (
         <p

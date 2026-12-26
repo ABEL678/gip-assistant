@@ -391,3 +391,35 @@ describe("Деградация и права рабочего места (6.5–
     expect(screen.queryByTestId("agent-workspace")).toBeNull()
   })
 })
+
+describe("Памятка «Как создать агента: 5 шагов» на вкладке «Агенты»", () => {
+  it("сворачиваемый блок с пятью шагами и фразой про общее хранилище СОД", async () => {
+    installClient(client, { get: workspaceGet({}) })
+    renderWorkspace()
+
+    const guide = await screen.findByTestId("agent-builder-guide")
+    expect(guide.tagName).toBe("DETAILS")
+    expect((guide as HTMLDetailsElement).open).toBe(true)
+    expect(guide.textContent).toContain("Как создать агента: 5 шагов")
+
+    const steps = within(guide).getAllByRole("listitem")
+    expect(steps).toHaveLength(5)
+    expect(steps[0].textContent).toContain("Выберите шаблон или создайте граф")
+    expect(steps[1].textContent).toContain("Отредактируйте узлы и связи в редакторе и сохраните")
+    expect(steps[2].textContent).toContain("Заполните вход и нажмите «Запустить»")
+    expect(steps[3].textContent).toContain("При паузе HITL одобрите, отклоните или отредактируйте")
+    expect(steps[4].textContent).toContain("Смотрите статус, трассу и replay")
+    expect(guide.textContent).toContain(
+      "Графы и запуски хранятся в СОД: созданное в СОД видно здесь, а созданное здесь — в СОД.",
+    )
+
+    // Сворачивается/раскрывается пользователем (нативный details + summary).
+    const summary = guide.querySelector("summary") as HTMLElement
+    expect(summary).toBeTruthy()
+    const user = userEvent.setup()
+    await user.click(summary)
+    expect((guide as HTMLDetailsElement).open).toBe(false)
+    await user.click(summary)
+    expect((guide as HTMLDetailsElement).open).toBe(true)
+  })
+})

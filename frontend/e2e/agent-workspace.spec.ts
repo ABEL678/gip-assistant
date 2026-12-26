@@ -299,6 +299,63 @@ test("запуск шаблона → paused_human → одобрение → su
 
   await page.goto(`/projects/${PROJECT}/agents/runs`)
   await expect(page.getByRole("heading", { name: /Агенты/ })).toBeVisible()
+
+  // Памятка «Как создать агента: 5 шагов»: раскрыта по умолчанию и сворачивается.
+  const guide = page.getByTestId("agent-builder-guide")
+  await expect(guide).toBeVisible()
+  await expect(guide.getByText("Как создать агента: 5 шагов")).toBeVisible()
+  await expect(guide.getByRole("listitem")).toHaveCount(5)
+  await expect(guide).toContainText(
+    "Графы и запуски хранятся в СОД: созданное в СОД видно здесь, а созданное здесь — в СОД.",
+  )
+  await guide.locator("summary").click()
+  await expect(guide).not.toHaveAttribute("open")
+  await guide.locator("summary").click()
+  await expect(guide).toHaveAttribute("open", "")
+
+  // Лента разделов проекта: короткие подписи, без горизонтального скролла (flex-wrap).
+  const sectionNav = page.getByRole("navigation", { name: "Разделы проекта" })
+  await expect(sectionNav).toBeVisible()
+  await expect(sectionNav.getByRole("link", { name: "Упр. решения" })).toBeVisible()
+  await expect(sectionNav.getByRole("link", { name: "Задачи", exact: true })).toBeVisible()
+  await expect(sectionNav.getByRole("link", { name: "Управленческие решения" })).toHaveCount(0)
+  const strip = page.getByTestId("project-sections")
+  await expect(strip.getByRole("link")).toHaveCount(16)
+
+  const navLayout = () =>
+    strip.evaluate((el) => {
+      const box = el.getBoundingClientRect()
+      const links = Array.from(el.querySelectorAll("a"))
+      return {
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+        flexWrap: getComputedStyle(el).flexWrap,
+        overflowX: getComputedStyle(el).overflowX,
+        outOfBounds: links.filter((a) => {
+          const rect = a.getBoundingClientRect()
+          return (
+            rect.left < box.left - 0.5 ||
+            rect.right > box.right + 0.5 ||
+            rect.bottom > box.bottom + 0.5
+          )
+        }).length,
+        rows: new Set(links.map((a) => Math.round(a.getBoundingClientRect().top))).size,
+      }
+    })
+
+  // Широкий экран — одна строка; узкий — перенос на две строки; скролла нет ни там, ни там.
+  for (const width of [1280, 900]) {
+    await page.setViewportSize({ width, height: 720 })
+    const layout = await navLayout()
+    expect(layout.flexWrap).toBe("wrap")
+    expect(layout.overflowX).toBe("visible")
+    expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth)
+    expect(layout.outOfBounds).toBe(0)
+    if (width === 1280) expect(layout.rows).toBe(1)
+    if (width === 900) expect(layout.rows).toBeGreaterThanOrEqual(2)
+  }
+  await page.setViewportSize({ width: 1280, height: 720 })
+
   const target = page.getByTestId("agent-run-target")
   await expect(target).toBeEnabled()
   await expect(target).toHaveValue("template:builtin:qa")

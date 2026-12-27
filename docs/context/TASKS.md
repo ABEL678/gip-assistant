@@ -6,8 +6,8 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.39
-**Обновлено:** 27.12.2026 (ветка `main`: в СОД на проде включена S3 Data Lake-синхронизация — Cloud.ru `sod-assistant-sync`, выгружены 4 проекта / 12 объектов; ГИП storage остаётся `local` (отдельные ключи/бакет не выданы, БД/upload пусты) — описан план; подробно — §5 «Журнал», запись 27.12.2026)
+**Версия:** 2.40
+**Обновлено:** 27.12.2026 (ветка `main`: ГИП storage переключён на S3 — Cloud.ru `gip-assistant-storage`, регион `ru-central-1`; локальных файлов и ссылок в БД было 0; также на проде СОД включена S3 Data Lake-синхронизация — `sod-assistant-sync`; подробно — §5 «Журнал», запись 27.12.2026)
 **Автор:** ГИП, руководитель разработки
 
 ---
@@ -1198,6 +1198,14 @@ DecisionLink), не смешиваются с 6.11a–e.
   содержит (проверяется тестом `test_sod_only_sections.py`).
 
 ## 5. Журнал (Changelog)
+
+### 27.12.2026 — ГИП storage переключён на S3 (Cloud.ru `gip-assistant-storage`, `ru-central-1`) (`main`)
+
+- ✅ **Бакет.** Ключами из локального `.env` СОД (без печати значений): `https://s3.cloud.ru`, `ru-central-1`, бакет `gip-assistant-storage` — отсутствовал (404), создан `create_bucket(LocationConstraint=ru-central-1)` → OK, голова OK. Приватность: анонимный `head_bucket` — 400, анонимный `list` — ошибка авторизации, ACL — только владелец FULL_CONTROL, bucket policy нет. Тестовая запись/чтение/удаление — OK; бакет пуст.
+- ✅ **Инвентаризация/бэкапы.** Прод-ГИП до: `STORAGE_BACKEND=local`, `STORAGE_LOCAL_DIR=/opt/gip-assistant/data/uploads` — файлов 0 (0 Б); БД: `document_versions` 0 (колонка `s3_key`), `premises` 0; unit читает `/opt/gip-assistant/.env` (600, gip:gip, 1694 Б). Бэкапы: `/var/backups/gip-s3-storage-20261227-223606/` — `env.gip-assistant` (600, 1694 Б) и `gip-db-gip_assistant.sql.gz` (18 749 Б, `gzip -t` OK). Копировать в бакет нечего (0 файлов, расхождений 0).
+- ✅ **Переключение.** В `/opt/gip-assistant/.env` (600, gip:gip, 1941 Б): `STORAGE_BACKEND=s3` (заменено), добавлены `S3_ENDPOINT_URL=https://s3.cloud.ru`, `S3_REGION=ru-central-1`, `S3_BUCKET=gip-assistant-storage`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` (значения не печатались); `STORAGE_LOCAL_DIR` оставлен. `systemctl restart gip-assistant.service` — active, `NRestarts=0`, ошибок в логах нет; `/api/health` 200, `/api/ready` 200 (`db/storage/llm: ok`).
+- ✅ **Проверки S3.** До переключения S3-адаптер ГИП проверен локально (save/open/exists/presigned HTTP 200/delete — OK); после переключения на проде: `storage_backend=s3`, save→exists→open (25 Б, совпало)→presigned HTTP 200→delete, exists=False; локальные uploads — 0 файлов, не удалялись. Отчёт: `C:\Users\abelo\Stream Harness\_analysis\gip-s3-storage-2026-12-27.md`.
+- ➖ **Не проверено:** загрузка/скачивание через HTTP-API с созданием записи в БД (файлов/записей не было). Откат: вернуть `env.gip-assistant` из бэкапа в `/opt/gip-assistant/.env` (600, gip:gip) → restart → health/ready.
 
 ### 27.12.2026 — S3 на проде: синхронизация СОД включена (12 объектов), ГИП storage не переключён (`main`)
 

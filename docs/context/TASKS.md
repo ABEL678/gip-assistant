@@ -6,8 +6,8 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.38
-**Обновлено:** 27.12.2026 (ветка `main`: включение S3 на проде остановлено на шаге 0 — нет готовых S3-кредов/бакета ни в СОД, ни в ГИП; прод не менялся, требуется список реквизитов от владельца; подробно — §5 «Журнал», запись 27.12.2026)
+**Версия:** 2.39
+**Обновлено:** 27.12.2026 (ветка `main`: в СОД на проде включена S3 Data Lake-синхронизация — Cloud.ru `sod-assistant-sync`, выгружены 4 проекта / 12 объектов; ГИП storage остаётся `local` (отдельные ключи/бакет не выданы, БД/upload пусты) — описан план; подробно — §5 «Журнал», запись 27.12.2026)
 **Автор:** ГИП, руководитель разработки
 
 ---
@@ -1198,6 +1198,13 @@ DecisionLink), не смешиваются с 6.11a–e.
   содержит (проверяется тестом `test_sod_only_sections.py`).
 
 ## 5. Журнал (Changelog)
+
+### 27.12.2026 — S3 на проде: синхронизация СОД включена (12 объектов), ГИП storage не переключён (`main`)
+
+- ✅ **СОД S3 Data Lake включена (по подтверждению владельца).** Ключи перенесены из локального `.env` СОД (без печати значений) в `/var/www/sod-project/.env` и `/etc/sod-celery.env` (600): `S3_ENDPOINT=https://s3.cloud.ru`, `S3_BUCKET_NAME=sod-assistant-sync`, `S3_REGION=ru-central-1`, `S3_SYNC_ENABLED=true`, `S3_ACCESS_KEY`/`S3_SECRET_KEY`. Бэкапы до изменений: `/var/backups/sod-s3-enable-20261227-213154/` — `sod-db-streamcad_db.sql.gz` (1 701 526 Б gz / 11 845 409 Б SQL, `gzip -t` OK), копии обоих env (600), `celery_agent_builder_beat.py.bak`. Миграция `storage.0034` уже применена. `gunicorn`, `celery`, `celery-beat-agent-builder` — active, `NRestarts=0`. Полная выгрузка: 4 проекта → 12 объектов в бакете (4×3 `projects/{slug}/outbox/...`, 4 509 Б); `SyncState` gen=1, dirty=False, err=0; `SyncLog` 4 `out/info`, ошибок 0. В `/etc/sod/celery_agent_builder_beat.py` (вне git) whitelist расширен задачами `sync_all_projects_to_s3`, `sync_s3_full`, `process_s3_inbox` — в активном расписании появились `s3-sync-dirty/full/inbox` (ранее beat фильтровал только `agent_builder.*`).
+- ⚠️ **Найден предсуществующий баг СОД (код не менялся):** `storage/tasks.py:104` — `timezone.now()` без `from django.utils import timezone` → `sync_s3_full()` после выгрузки проектов падает с `NameError` на `last_full_sync_at` (поле NULL; дневная `s3-sync-full` будет логировать ошибку после выгрузки). Нужен отдельный фикс (ветка/патч).
+- ➖ **ГИП storage — не переключён.** Факты: `STORAGE_BACKEND=local`, `STORAGE_LOCAL_DIR=/opt/gip-assistant/data/uploads` (0 файлов), в БД `document_versions` 0 строк / `premises` 0 строк; 0 файлов → миграция не нужна, но нет отдельных ключей/бакета ГИП (ключи СОД делить нельзя по §3.7.1) и отдельного подтверждения владельца. План: отдельный бакет/префикс и ключи ГИП (`STORAGE_BACKEND=s3`, `S3_ENDPOINT_URL`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`) → restart `gip-assistant` → `/api/health`/`/api/ready` → smoke upload/download; откат — `local` + restart.
+- ➖ **Не проверено:** следующий автоматический тик beat (dirty/full/inbox), dirty-сигналы на изменении данных, живой браузер. Отчёт: `C:\Users\abelo\Stream Harness\_analysis\s3-enable-2026-12-27.md`; чужие untracked и прод-код не трогались. Коммит docs — в отчёте.
 
 ### 27.12.2026 — включение S3 на проде: остановлено на шаге 0 (нет реквизитов S3), прод не менялся (`main`)
 

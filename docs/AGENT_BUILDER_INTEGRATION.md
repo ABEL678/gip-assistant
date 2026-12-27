@@ -706,7 +706,9 @@ BFF `/api/agent-builder/*`, а тот — API К7 СОД. Выключенный
 `workflow`). У institute-карточек добавлен ключ `metadata`: `position_code`,
 `title`, `origin`, `functions`, `disciplines`, `stages`, `catalog_url`;
 `graph_json` — валидный workflow `start → llm → end` (роль-промпт должности,
-модель `GigaChat-4-708B-A41`, без инструментов — fail-closed).
+в узле указана `GigaChat-4-708B-A41`, без инструментов — fail-closed; модель в
+узле/политике должности игнорируется — действует модель компании: Cloud.ru
+`GigaChat/GigaChat-4-708B-A41` через `openai_compatible`).
 
 **ГИП-сторона.**
 - Backend: `AgentBuilderTemplateList.from_payload` (`backend/src/domain/ports/agent_builder_port.py`)

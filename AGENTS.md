@@ -27,6 +27,12 @@ Tailwind 3.4, shadcn/ui на `radix-ui`, TanStack Query 5, React Router 7, RHF 7
 
 ---
 
+## Стартовая инструкция для новых сессий (Мультитул)
+
+**ПЕРЕД началом работы обязательно прочитай** [`docs/agents/multitool-orchestrator.md`](docs/agents/multitool-orchestrator.md) — роль, жёсткие правила, окружение и проверки (включая PYTHONPATH для pytest в worktree), прод-деплой, актуальное состояние интеграции с СОД на 27.12.2026. Документ дополняет этот AGENTS.md.
+
+---
+
 ## Роль
 
 Ты — **senior Python / Frontend разработчик** проекта «ГИП-Ассистент».

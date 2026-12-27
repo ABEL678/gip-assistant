@@ -6,8 +6,8 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.37
-**Обновлено:** 27.12.2026 (ветка `main`: синхронизированы `docs/AGENT_BUILDER_GUIDE.md` и `docs/AGENT_BUILDER_INTEGRATION.md` с переходом на модель компании — Cloud.ru `GigaChat/GigaChat-4-708B-A41` (`openai_compatible`), единый выбор модели из `/ai/settings/`, тарифы — 10 пилотных нулевых записей, выдачи 304 = 300 active + 4 pending; пилот ≠ экспертная аттестация; подробно — §5 «Журнал», запись 27.12.2026)
+**Версия:** 2.38
+**Обновлено:** 27.12.2026 (ветка `main`: включение S3 на проде остановлено на шаге 0 — нет готовых S3-кредов/бакета ни в СОД, ни в ГИП; прод не менялся, требуется список реквизитов от владельца; подробно — §5 «Журнал», запись 27.12.2026)
 **Автор:** ГИП, руководитель разработки
 
 ---
@@ -1198,6 +1198,12 @@ DecisionLink), не смешиваются с 6.11a–e.
   содержит (проверяется тестом `test_sod_only_sections.py`).
 
 ## 5. Журнал (Changelog)
+
+### 27.12.2026 — включение S3 на проде: остановлено на шаге 0 (нет реквизитов S3), прод не менялся (`main`)
+
+- ✅ **Шаг 0 (read-only проверка прода, SSH root@217.28.221.254).** В `/var/www/sod-project/.env` (600) нет `S3_*`/`STORAGE_*` (`S3_SYNC_ENABLED` не задан → дефолт `False`); в `/etc/sod-celery.env` только `AGENT_BUILDER_GIP_*`; в `/opt/gip-assistant/.env` (600) — `STORAGE_BACKEND=local`, `STORAGE_LOCAL_DIR`, `S3_*` нет; `docker` не установлен, MinIO-процессов/каталогов нет, порты 9000/9001 не слушаются, `mc` без конфига; ключей в `~/.aws/credentials`, `~/.s3cfg`, env root нет. Миграция СОД `storage.0034_s3_sync_models` применена; проектов 4, `SyncState` 0; `gunicorn`, `celery`, `celery-beat-agent-builder`, `gip-assistant` — active; ГИП `current -> 1f99c39`, `/api/health` ok, `/api/ready` (db/storage/llm) ok. В рабочем дереве СОД на проде — `M requirements.txt` и untracked (`.env.bak.llm-price-20261227-142622`, `ml_models/`) — не трогались.
+- ➖ **Границы.** S3 не включался: `.env` не правились, миграции/запуски task/сервисы не трогались (перезапуск не нужен), бэкапы не создавались (нечего откатывать), ГИП storage не переключался (`local`). Секреты не печатались. Отчёт: `C:\Users\abelo\Stream Harness\_analysis\s3-enable-2026-12-27.md`.
+- ➖ **Нужно от владельца.** Для СОД: `S3_ENDPOINT`, `S3_BUCKET_NAME` (топология `projects/{slug}/outbox|inbox/...` по `docs/S3_SYNC_PLAN.md` §3.1), `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION` + приватность/SSE/версионирование бакета; для ГИП: `STORAGE_BACKEND=s3` + `S3_ENDPOINT_URL`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` (отдельный комплект ключей по §3.7.1). Прод-изменений и коммитов кода нет; сихронизация docs — этот журнал и шапка 2.38.
 
 ### 27.12.2026 — синхронизация гайда и интеграции с моделью компании: Cloud.ru `GigaChat/GigaChat-4-708B-A41`, тарифы, выдачи (`main`)
 

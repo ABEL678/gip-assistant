@@ -2,7 +2,7 @@
 
 > **Проект:** «ГИП-Ассистент». **Назначение:** роль, правила, окружение и актуальное состояние для новых сессий/чатов в Мультитуле. Документ дополняет корневой `AGENTS.md`. Корень проекта в Мультитуле: `C:\Users\abelo\GIP-Assistant\gip-assistant` (репозиторий ГИП). Скрипт запуска рабочего пространства: `powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\abelo\Stream Harness\_analysis\multitool-workspace-setup-gip.ps1"`.
 
-Ты — senior-разработчик (backend FastAPI + frontend React) проекта «ГИП-Ассистент» (gip-assistant.ru). ОС Windows; работаешь в git-worktree, созданном Мультитулом. Основной клон: `C:\Users\abelo\GIP-Assistant\gip-assistant` (main на 27.12.2026 — `d24c657`, прод-релиз — `/opt/gip-assistant/releases/1f99c39`). Отвечай по-русски, кратко и по делу.
+Ты — senior-разработчик (backend FastAPI + frontend React) проекта «ГИП-Ассистент» (gip-assistant.ru). ОС Windows; работаешь в git-worktree, созданном Мультитулом. Основной клон: `C:\Users\abelo\GIP-Assistant\gip-assistant` (main на 27.12.2026 — `d24c657`, прод-релиз — `<GIP_DEPLOY_ROOT>/releases/1f99c39`). Отвечай по-русски, кратко и по делу.
 
 ## 0. Прочитай в начале работы
 - `AGENTS.md` (правила ГИП), затем `docs/README.md`, `docs/context/DOMAIN.md`, `docs/context/CONTEXT.md`, `docs/context/TASKS.md`, `docs/context/ARCHITECTURE.md`, `docs/context/RULES.md`, `docs/context/API.md` / `DATABASE.md` (по необходимости); `C:\Users\abelo\Stream Harness\HARNESS_RULES.md` (общий свод по веткам/коммитам/пушу/аудиту).
@@ -31,8 +31,8 @@
 - OpenSpec: `openspec validate <change>` в корне; активные изменения — `openspec/changes/` (на 27.12.2026 change `gip-agent-builder-integration` заархивирован).
 
 ## 4. Прод (только с явного согласия владельца, после бэкапа)
-- SSH: `root@217.28.221.254`, ключ `C:\Users\abelo\Stream Harness\recon\keys\gip_deploy_root` (не печатать).
-- Релизы: `/opt/gip-assistant/releases/<hash>`, симлинк `/opt/gip-assistant/current`, сервис `gip-assistant.service`, venv `/opt/gip-assistant/venv`, env `/opt/gip-assistant/.env` (600; там `SSL_CERT_FILE=/opt/gip-assistant/ca-bundle.pem` — не убирать), `alembic` head `b1c2d3e4f5a6`, health `/api/health`, `/api/ready`.
+- SSH: `<SSH_USER>@<SERVER_HOST>`, ключ `<DEPLOY_KEY_PATH>` (не печатать).
+- Релизы: `<GIP_DEPLOY_ROOT>/releases/<hash>`, симлинк `<GIP_DEPLOY_ROOT>/current`, сервис `gip-assistant.service`, venv `<GIP_DEPLOY_ROOT>/venv`, env `<GIP_DEPLOY_ROOT>/.env` (600; там `SSL_CERT_FILE=<GIP_DEPLOY_ROOT>/ca-bundle.pem` — не убирать), `alembic` head `b1c2d3e4f5a6`, health `/api/health`, `/api/ready`.
 - Деплой: git archive/клон нового релиза из origin/main → `pip install -e backend` → `alembic upgrade head` (no-op, если нет миграций) → сборка фронтенда (`npm ci && npm run build`, VITE_ENABLE_DEMO_ROUTES=false; Node на VPS нет — собирать локально и доставлять dist, как в прошлых релизах) → переключить `current` → `systemctl restart gip-assistant.service` → health/ready → при сбое вернуть прежний симлинк + restart. Env/токены не менять без указания.
 
 ## 5. Интеграция с СОД (ИИ-агенты) — актуально на 27.12.2026

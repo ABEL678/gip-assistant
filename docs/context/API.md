@@ -2562,7 +2562,7 @@ Query-параметры:
 `agents/rfi/proposals/confirm|reject` и ручной `POST /api/rfis/{rfi_id}/escalate` —
 только `GIP`/`ADMIN` (остальные роли → 403).
 
-### GET /api/ready (деплой 25.12.2026, VPS 217.28.221.254)
+### GET /api/ready (деплой 25.12.2026, VPS <SERVER_HOST>)
 
 Readiness-check для мониторинга: `200` с
 `{"status":"ok","checks":{"db":"ok","storage":"ok","llm":"ok|down"}}`,

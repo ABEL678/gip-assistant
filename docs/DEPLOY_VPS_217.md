@@ -1,4 +1,4 @@
-# Развёртывание ГИП-Ассистента на VPS 217.28.221.254
+# Развёртывание ГИП-Ассистента на VPS
 
 **Дата:** 25.12.2026. **Статус:** минимальный прод-контур запущен на существующем VPS
 (без Docker и без локальной LLM — ресурсы сервера ограничены).
@@ -7,27 +7,27 @@
 
 | Компонент | Где |
 |---|---|
-| Код | `/opt/gip-assistant/releases/f0cf254` (симлинк `/opt/gip-assistant/current`) |
+| Код | `<APP_DIR>/releases/f0cf254` (симлинк `<APP_DIR>/current`) |
 | Источник | ветка `feat/mpi-gip-p2-final3`, коммит `f0cf254` + правки деплоя (см. §7) |
 | Backend | systemd `gip-assistant.service`, `uvicorn backend.src.main:app`, `127.0.0.1:8000`, 1 worker, пользователь `gip` |
-| Виртуальное окружение | `/opt/gip-assistant/venv` (Python 3.12) |
+| Виртуальное окружение | `<APP_DIR>/venv` (Python 3.12) |
 | БД | PostgreSQL 16 (системный кластер), база `gip_assistant`, роль `gip_app` |
-| Файлы | локально: `/opt/gip-assistant/data/uploads` (`STORAGE_BACKEND=local`) |
+| Файлы | локально: `<APP_DIR>/data/uploads` (`STORAGE_BACKEND=local`) |
 | Фронтенд | статика `frontend/dist` (собрана из `fada371`, дерево совпадает с `f0cf254`) |
 | Nginx | `/etc/nginx/sites-available/gip-assistant.ru` → `sites-enabled/gip-assistant.ru`; TLS Let's Encrypt (до 24.03.2027), HTTP→HTTPS, `www`→apex (301) |
-| Переменные окружения | `/opt/gip-assistant/.env` (владелец `gip:gip`, режим 600) |
+| Переменные окружения | `<APP_DIR>/.env` (владелец `gip:gip`, режим 600) |
 | SMTP | `smtp.timeweb.ru:587` (STARTTLS), `noreply@gip-assistant.ru`; вход и отправка проверены 25.12.2026 |
 | LLM | `gigachat-proxy.service` (gpt2giga 0.3.0, `127.0.0.1:8090`); активная настройка — `openai_compatible` / `GigaChat-2-Max` / внешний контур; nginx-путь `/gigachat-proxy/` |
 | Бэкапы | `/var/backups/gip-assistant/`, cron `/etc/cron.d/gip-assistant` (ежедневно 03:30) |
 | Healthcheck | `/usr/local/sbin/gip-healthcheck.sh` каждые 2 минуты (пишет в syslog при сбое) |
 
 Схема запроса: браузер → `https://gip-assistant.ru` (nginx, TLS) → статика
-`/opt/gip-assistant/current/frontend/dist`; `/api/` → `http://127.0.0.1:8000` → PostgreSQL.
+`<APP_DIR>/current/frontend/dist`; `/api/` → `http://127.0.0.1:8000` → PostgreSQL.
 Порт 8000 наружу не публикуется. PostgreSQL слушает только `127.0.0.1:5432`.
 
 ## 2. DNS
 
-Домен `gip-assistant.ru` (`@` и `www`) — A-запись на `217.28.221.254`.
+Домен `gip-assistant.ru` (`@` и `www`) — A-запись на `<SERVER_HOST>`.
 AAAA-записи старой парковки Timeweb удалены: у VPS нет IPv6.
 MX и TXT (почта Timeweb, SPF/DKIM) не менялись.
 Сертификат Let's Encrypt выпущен для `gip-assistant.ru` и `www.gip-assistant.ru`
@@ -63,12 +63,12 @@ journalctl -t gip-healthcheck -n 20 --no-pager
 ## 4. Обновление релиза
 
 1. Собрать новый релиз (фронтенд: `npm ci && npm run build`, `VITE_ENABLE_DEMO_ROUTES=false`).
-2. Разложить архив в `/opt/gip-assistant/releases/<revision>`; владелец `root:root`,
+2. Разложить архив в `<APP_DIR>/releases/<revision>`; владелец `root:root`,
    файлы читаемы, каталоги `755`.
-3. Установить зависимости: `/opt/gip-assistant/venv/bin/pip install -e /opt/gip-assistant/releases/<revision>/backend`.
+3. Установить зависимости: `<APP_DIR>/venv/bin/pip install -e <APP_DIR>/releases/<revision>/backend`.
 4. Прогнать миграции:
-   `set -a; . /opt/gip-assistant/.env; set +a; cd /opt/gip-assistant/releases/<revision>/backend && /opt/gip-assistant/venv/bin/alembic upgrade head`
-5. Переключить симлинк: `ln -sfn /opt/gip-assistant/releases/<revision> /opt/gip-assistant/current`.
+   `set -a; . <APP_DIR>/.env; set +a; cd <APP_DIR>/releases/<revision>/backend && <APP_DIR>/venv/bin/alembic upgrade head`
+5. Переключить симлинк: `ln -sfn <APP_DIR>/releases/<revision> <APP_DIR>/current`.
 6. `systemctl restart gip-assistant.service`; проверить `/api/health`, `/api/ready`.
 7. При проблеме вернуть симлинк на предыдущий релиз и перезапустить сервис (миграции
    откатывать только отдельным осознанным `alembic downgrade`).
@@ -147,7 +147,7 @@ journalctl -t gip-healthcheck -n 20 --no-pager
 
 ## 8. Доступы
 
-- SSH: ключ `C:\Users\abelo\Stream Harness\recon\keys\gip_deploy_root` (root@217.28.221.254).
+- SSH: доступ по ключу деплоя; пользователь и хост задаются вне репозитория, root-доступ и локальные пути в документе не приводятся.
 - Первичная учётная запись администратора: создать/сменить пароль сразу после первого
   входа; логин и пароль не хранятся в репозитории.
 
@@ -158,7 +158,7 @@ journalctl -t gip-healthcheck -n 20 --no-pager
   API-ключом (`GPT2GIGA_ENABLE_API_KEY_AUTH=true`). Секреты — в `/opt/gigachat-proxy/.env`
   (600, `gip:gip`).
 - **Доступ к GigaChat:** взяты действующие параметры СОД: `AI_GIGACHAT_AUTH_KEY` из
-  `/var/www/sod-project/.env`, модель `GigaChat-2-Max`, scope `GIGACHAT_API_PERS`,
+  `<SOD_DIR>/.env`, модель `GigaChat-2-Max`, scope `GIGACHAT_API_PERS`,
   base URL `https://api.giga.chat/v1`. Проверка TLS включена, CA-бандл —
   `russian_trusted_root_ca.pem` из релиза. Ключ СОД в GIP-репозиторий и в этот отчёт
   не копировался.
@@ -168,7 +168,7 @@ journalctl -t gip-healthcheck -n 20 --no-pager
   `provider=openai_compatible`, `model_name=GigaChat-2-Max`,
   `base_url=https://gip-assistant.ru/gigachat-proxy/v1`, `placement=external`.
   API-ключ хранится только в зашифрованном виде в БД (`api_key_last4`). В
-  `/opt/gip-assistant/.env` добавлено `LLM_EXTERNAL_ALLOWED_HOSTS=gip-assistant.ru`.
+  `<APP_DIR>/.env` добавлено `LLM_EXTERNAL_ALLOWED_HOSTS=gip-assistant.ru`.
 - **Проверка:** gpt2giga `/v1/models` → 200; реальный `/v1/chat/completions` через
   приложение для `DEMO-2026` → ответ «Да»; `/api/admin/llm/status` →
   `healthy=true`; `/api/ready` → `checks.llm=ok`. Демо-проекту `DEMO-2026` выставлен

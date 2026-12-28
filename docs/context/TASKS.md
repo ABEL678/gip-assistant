@@ -6,8 +6,8 @@
 > **Главный документ проекта — `DOMAIN.md`.** TASKS.md — статус.
 > Если противоречие между TASKS.md и DOMAIN.md — верен DOMAIN.md.
 
-**Версия:** 2.41
-**Обновлено:** 27.12.2026 (ветка `main`: рекомендации по S3 — расписание СОД работает, версионирование бакетов включено, подготовлен резервный экспорт `/var/backups/s3-export`, ключи не ротированы (нужны отдельные ключи Cloud.ru), ГИП HTTP-проверка — чек-лист; подробно — §5 «Журнал», запись 27.12.2026)
+**Версия:** 2.42
+**Обновлено:** 28.12.2026 (ветка `main`: S3-хвосты на проде — плановый тик СОД 02:00 MSK отработал, cron экспорта установлен, файлов ГИП 0 (чек-лист), ключи не менялись (нужны отдельные ключи Cloud.ru); подробно — §5 «Журнал», запись 28.12.2026)
 **Автор:** ГИП, руководитель разработки
 
 ---
@@ -1198,6 +1198,13 @@ DecisionLink), не смешиваются с 6.11a–e.
   содержит (проверяется тестом `test_sod_only_sections.py`).
 
 ## 5. Журнал (Changelog)
+
+### 28.12.2026 — S3-хвосты на проде: тик СОД, cron экспорта, проверка ГИП, ключи (`main`)
+
+- ✅ **Тик СОД `s3-sync-full` 02:00 MSK работает.** Beat active, `NRestarts=0`: `Scheduler: Sending due task s3-sync-full` в 02:00:00 MSK; celery succeeded `4` в 02:00:31; `SyncState` 4 проектов `generation=3`, `last_full_sync_at=2026-12-27 23:00:31 UTC` (обновился сам, было 19:32:02 UTC 27.12), `dirty=False`, `err=0`; `SyncLog` +4 `out/info/gen=3`, добавлена запись `id=13` о подтверждении тика. В `sod-assistant-sync` 12 объектов / 4509 Б.
+- ✅ **Cron резервного экспорта.** `/usr/local/bin/s3-export-backup-daily.sh` + `/etc/cron.d/s3-export-backup`: `30 3 * * * root ... >> /var/log/s3-export-backup.log 2>&1` (сервер MSK, 03:30 после синка 02:00); ротация — только каталоги `YYYYMMDD` старше 30 дней внутри `/var/backups/s3-export/<bucket>/`. Ручной запуск 28.12: `sod-assistant-sync` 12/4509 + `_manifest.json`, `gip-assistant-storage` 0/0 + `_manifest.json`.
+- ➖ **ГИП — файлов 0.** `document_versions=0`, `premises=0`, `documents=0` (projects=1), uploads 0, бакет `gip-assistant-storage` `KeyCount=0`; `/api/health` 200, `/api/ready` ok (`db/storage/llm`); сервис active. Ничего не создавалось; чек-лист после первого реального файла — в отчёте.
+- ➖ **Ключи не менялись.** `s3-keys-new.env` отсутствует; нужны отдельные сервисные ключи Cloud.ru (СОД → `sod-assistant-sync`, ГИП → `gip-assistant-storage`) и замена env с бэкапами/рестартом/проверкой; старые ключи не отзывались. Отчёт: `C:\Users\abelo\Stream Harness\_analysis\s3-backlog-2026-12-28.md`.
 
 ### 27.12.2026 — рекомендации по S3: расписание СОД, версионирование/бэкап бакетов, ключи, чек-лист ГИП (`main`)
 

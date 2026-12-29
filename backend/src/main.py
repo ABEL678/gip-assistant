@@ -1,6 +1,7 @@
 """FastAPI-приложение ГИП-Ассистента."""
 
 import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Response
@@ -14,7 +15,6 @@ from backend.src.adapters.api.errors import (
     register_domain_exception_handlers,
     register_spine_exception_handlers,
 )
-from backend.src.adapters.db.session import AsyncSessionLocal
 from backend.src.adapters.api.routes import (
     actions_router,
     admin_llm_router,
@@ -24,6 +24,7 @@ from backend.src.adapters.api.routes import (
     agent_proposals_router,
     agents_router,
     auth_router,
+    cde_router,
     decision_journal_router,
     decision_links_router,
     decision_norms_router,
@@ -50,6 +51,8 @@ from backend.src.adapters.api.routes import (
     tasks_router,
     timeline_router,
 )
+from backend.src.adapters.db.session import AsyncSessionLocal
+from backend.src.application.cde_scheduler import create_cde_scheduler
 from backend.src.bootstrap import get_container
 from backend.src.config import (
     validate_auth_cookie_config,
@@ -61,10 +64,24 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
+logger = logging.getLogger(__name__)
 
 container = get_container()
 settings = container.settings
 _IS_PROD = settings.APP_ENV == "prod"
+
+# CDE-tracker: планировщик синхронизации (APScheduler) — включается
+# только при CDE_ENABLED + CDE_SYNC_ENABLED (fail-closed, по умолчанию no-op).
+_cde_scheduler = create_cde_scheduler(settings)
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    _cde_scheduler.start()
+    try:
+        yield
+    finally:
+        _cde_scheduler.shutdown()
 
 # Fail-fast: в prod нельзя стартовать с плейсхолдером/коротким секретом JWT.
 # В dev (APP_ENV != "prod") старт не блокируется.
@@ -93,6 +110,7 @@ app = FastAPIOffline(
     # FastAPIOffline требует openapi_url строкой даже в prod; сам маршрут
     # схемы закрываем ниже после сборки приложения.
     openapi_url="/api/openapi.json",
+    lifespan=_lifespan,
 )
 if _IS_PROD:
     app.router.routes = [
@@ -142,6 +160,8 @@ app.include_router(revisions_router)
 app.include_router(rfis_router)
 app.include_router(release_stages_router)
 app.include_router(spine_router)
+app.include_router(cde_router)
+
 
 # Единый маппинг доменных ошибок спайна (409/400/403/502/202).
 register_spine_exception_handlers(app)
@@ -149,6 +169,8 @@ register_spine_exception_handlers(app)
 register_domain_exception_handlers(app)
 # Ошибки конструктора агентов СОД (К7) — коды GIP без секретов (3.6).
 register_agent_builder_exception_handlers(app)
+
+
 
 
 # ---------- System routes ----------
@@ -220,3 +242,4 @@ async def ai_ping(_current_user: CurrentUserDep) -> dict:
         project_context="test",
     )
     return {"ai_stub_response": draft}
+

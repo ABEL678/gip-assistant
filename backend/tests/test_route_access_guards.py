@@ -196,6 +196,11 @@ NO_OWNERSHIP_PARAM_ROUTES = {
         "флаг доступности раздела «Агенты» (enabled) для любого "
         "аутентифицированного; данных проекта/СОД не отдаёт и сети не зовёт",
     ),
+    ("GET", "/api/cde/meta"): (
+        "инфраструктура",
+        "флаги доступности CDE-tracker (enabled/source) для любого "
+        "аутентифицированного; данных проекта и сети не отдаёт",
+    ),
 }
 
 
@@ -422,7 +427,7 @@ def test_no_ownership_inventory_size():
     в прозе и в `docs/context/TASKS.md` не должна расходиться с фактом.
     """
     without_param = _routes_without_ownership_param()
-    assert len(without_param) == len(NO_OWNERSHIP_PARAM_ROUTES) == 18, (
+    assert len(without_param) == len(NO_OWNERSHIP_PARAM_ROUTES) == 19, (
         f"маршрутов без параметра владения: {len(without_param)}, "
         f"пунктов инвентаризации: {len(NO_OWNERSHIP_PARAM_ROUTES)} — "
         "обновите NO_OWNERSHIP_PARAM_ROUTES и пересмотрите решения R3.1"

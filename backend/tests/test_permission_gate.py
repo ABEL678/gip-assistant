@@ -90,8 +90,11 @@ ROUTERS_WITHOUT_ROLE_GUARD = {
 #: Планирование исполнителей (`executor_plans`, ветка `feat/executors-planning`)
 #: — 26-й роутер, сразу с `ROLE_GUARD`: чтение и решение по разделу идут по
 #: матрице прав, а «свой раздел» дополнительно режет домен.
-GUARDED_ROUTERS_COUNT = 29
-GATED_ROUTERS_COUNT = 26
+#: CDE-tracker (`cde`, ветка `feat/cde-tracker`, change cde-tracker) — 30-й
+#: роутер, сразу с `ROLE_GUARD`: запуск синхронизации — запись (CREATE),
+#: журнал и meta — чтение (READ); наблюдатель чтение сохраняет.
+GUARDED_ROUTERS_COUNT = 30
+GATED_ROUTERS_COUNT = 27
 
 
 def _iter_calls(dependant):

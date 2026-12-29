@@ -16,6 +16,7 @@ from backend.src.adapters.api.routes.agent_proposals import (
 )
 from backend.src.adapters.api.routes.agents import router as agents_router
 from backend.src.adapters.api.routes.auth import router as auth_router
+from backend.src.adapters.api.routes.cde import router as cde_router
 from backend.src.adapters.api.routes.decision_journal import (
     router as decision_journal_router,
 )
@@ -73,6 +74,7 @@ __all__ = [
     "agent_proposals_router",
     "agents_router",
     "auth_router",
+    "cde_router",
     "decision_links_router",
     "decision_journal_router",
     "decision_norms_router",
@@ -99,3 +101,4 @@ __all__ = [
     "tasks_router",
     "timeline_router",
 ]
+

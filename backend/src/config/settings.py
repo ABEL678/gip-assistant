@@ -206,8 +206,17 @@ class Settings(BaseSettings):
     CDE_SYNC_ENABLED: bool = False
     CDE_SYNC_CRON: str = "0 2 * * *"
     CDE_SYNC_FULL_ON_START: bool = False
+    # Проекты ГИП-Ассистента (UUID, CSV) для плановой синхронизации.
+    CDE_SYNC_PROJECT_IDS: str = ""
     # Путь разового импорта существующей БД vitro-tracker.
     CDE_IMPORT_SQLITE_PATH: str = ""
+
+    @property
+    def cde_sync_project_ids(self) -> tuple[str, ...]:
+        """Список UUID проектов для плановой синхронизации CDE-tracker."""
+        return tuple(
+            p.strip() for p in self.CDE_SYNC_PROJECT_IDS.split(",") if p.strip()
+        )
 
     @property
     def vitrocad_ready(self) -> bool:

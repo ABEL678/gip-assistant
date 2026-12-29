@@ -3,16 +3,16 @@
 ## 1. Подготовка и фиксация контракта
 
 - [x] 1.1 Зафиксировать change `cde-tracker` в `openspec/changes/cde-tracker/` и решения Q1–Q6 (29.12.2026); change перенесён из внешней спеки (`Downloads/openspec/port-vitro-tracker-to-gip-assistant`) и слит с `openspec/` ГИП-Ассистента (ветка `feat/cde-tracker`). Проверка: `openspec validate cde-tracker` — valid.
-- [ ] 1.2 Создать ветку `feat/cde-tracker` от `main`; получить доступ к репозиторию `vitro-tracker` (`vitro/`, `data/vitro.db` ~68k, `scripts/test_patch22*.py`), зафиксировать эталонный дамп и эталонные выгрузки Streamlit. Проверка: дамп и эталоны доступны, контрольные суммы зафиксированы.
-- [ ] 1.3 Выписать точный перечень запросов данных Витрокада (сущности → поля → фильтры → внешние идентификаторы) и подготовить спеку-аналог REST-контракта данных СОД (Q1) для `StreamCadAdapter`. Проверка: перечень запросов покрывает замечания, листы/ревизии, комплекты и инкрементальную выборку.
-- [ ] 1.4 Описать параметры окружения CDE-tracker (в т.ч. прежние подключения Витрокада и параметры СОД) в `.env.example` без секретов. Проверка: `.env` не тронут, секреты не в репозитории.
+- [x] 1.2 Создать ветку `feat/cde-tracker` от `main`; получить доступ к репозиторию `vitro-tracker` (`vitro/`, `data/vitro.db` ~68k, `scripts/test_patch22*.py`), зафиксировать эталонный дамп и эталонные выгрузки Streamlit. Проверка: дамп и эталоны доступны, контрольные суммы зафиксированы.
+- [x] 1.3 Выписать точный перечень запросов данных Витрокада (сущности → поля → фильтры → внешние идентификаторы) и подготовить спеку-аналог REST-контракта данных СОД (Q1) для `StreamCadAdapter`. Проверка: перечень запросов покрывает замечания, листы/ревизии, комплекты и инкрементальную выборку.
+- [x] 1.4 Описать параметры окружения CDE-tracker (в т.ч. прежние подключения Витрокада и параметры СОД) в `.env.example` без секретов. Проверка: `.env` не тронут, секреты не в репозитории.
 
 ## 2. Доменное ядро CDE-tracker (перенос vitro/)
 
-- [ ] 2.1 Перенести пакет `vitro/` в backend как `vitro_core` без Streamlit-зависимостей: `sheets` (включая `unique_vitro_sheets`, `get_kit_statuses`, `get_kit_revision_info`), `text_utils`, `time_utils`, `workdays`, `disciplines`, `plan_xlsx`, `xlsx_builder`, `pdf_builder`. Размещение — по гексагональной архитектуре: вычисления в домене, файловые адаптеры (openpyxl/reportlab) вне домена; домен без fastapi/sqlalchemy/pydantic. Проверка: импорты без streamlit; unit-тесты `text_utils`/`workdays` зелёные.
+- [x] 2.1 Перенести пакет `vitro/` в backend как `vitro_core` без Streamlit-зависимостей: `sheets` (включая `unique_vitro_sheets`, `get_kit_statuses`, `get_kit_revision_info`), `text_utils`, `time_utils`, `workdays`, `disciplines`, `plan_xlsx`, `xlsx_builder`, `pdf_builder`. Размещение — по гексагональной архитектуре: вычисления в домене, файловые адаптеры (openpyxl/reportlab) вне домена; домен без fastapi/sqlalchemy/pydantic. Проверка: импорты без streamlit; unit-тесты `text_utils`/`workdays` зелёные.
 - [ ] 2.2 Слой репозиториев SQLAlchemy 2.0 async + Alembic на PostgreSQL 15 (Q2): таблицы `comments` (+категории, optimistic-lock версия), `sheets`, `kits`, `plan_kits`, `plan_drawings`, `plan_upload_log`, `sync_log`, `project_links`; `users` и `agent_runs` — существующие (Q4), не дублируются. Проверка: миграции накатываются с нуля и откатываются; `alembic check` без дрейфа.
-- [ ] 2.3 Сервис `DataCatalogService` (порт `_load_all_categorized`) — единый источник активных замечаний для всех страниц; расчёт `holder`, `our_bucket`, `customer_bucket`, `category_flag`. Проверка: сверка результата со Streamlit-эталоном на экспортированном дампе (счётчики сходятся).
-- [ ] 2.4 Исправить `history_summary`/`_is_closed`: «Закрыто» и «Выполнено» считаются раздельно во всех сервисах и билдерах. Проверка: тест на fixture с обоими статусами даёт разные значения.
+- [x] 2.3 Сервис `DataCatalogService` (порт `_load_all_categorized`) — единый источник активных замечаний для всех страниц; расчёт `holder`, `our_bucket`, `customer_bucket`, `category_flag`. Проверка: сверка результата со Streamlit-эталоном на экспортированном дампе (счётчики сходятся).
+- [x] 2.4 Исправить `history_summary`/`_is_closed`: «Закрыто» и «Выполнено» считаются раздельно во всех сервисах и билдерах. Проверка: тест на fixture с обоими статусами даёт разные значения.
 
 ## 3. Источники данных, клиенты АПИ и синхронизация
 
@@ -67,3 +67,4 @@
 
 - После выполнения всех задач: `openspec archive cde-tracker`.
 - Обновить `docs/context/DATABASE.md`, `docs/context/API.md` после появления таблиц/эндпоинтов CDE-tracker.
+

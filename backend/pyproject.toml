@@ -40,6 +40,8 @@ dependencies = [
 
     # --- Excel ---
     "openpyxl>=3.1",
+    "reportlab>=4.0",
+    "apscheduler>=3.10",
     "pandas>=2.2",
 
     # --- HTTP client ---
@@ -75,6 +77,11 @@ ignore = [
     "E501",  # line too long — Black всё равно форматирует
     "B008",  # FastAPI: Depends(), File(), Query() в аргументах — это норма
 ]
+
+# Портированный 1:1 из vitro-tracker код (change cde-tracker): сохраняем
+# исходное форматирование и структуру перенесённых функций без переписывания.
+[tool.ruff.lint.per-file-ignores]
+"src/domain/cde/vitro_core/*" = ["E701", "E702", "B007", "E402"]
 
 # --- Black ---
 [tool.black]

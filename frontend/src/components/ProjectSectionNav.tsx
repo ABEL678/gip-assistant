@@ -38,6 +38,7 @@ const PROJECT_SECTIONS: ProjectSection[] = [
   { key: "norms", label: "Нормы", path: "/norms" },
   { key: "stages", label: "Этапы", path: "", activePath: "/stages" },
   { key: "timeline", label: "Время", path: "/timeline" },
+  { key: "cde", label: "CDE-tracker", path: "/cde" },
   { key: "entity-types", label: "Сущности", path: "/entity-types" },
   { key: "import", label: "Импорт", path: "/import" },
 ]

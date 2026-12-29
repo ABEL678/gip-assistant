@@ -39,6 +39,7 @@ import { AgentWorkspacePage } from "@/pages/AgentWorkspacePage"
 import { AdminLLMPage } from "@/pages/AdminLLMPage"
 import { ReleaseStagePage } from "@/pages/ReleaseStagePage"
 import { DeadlineDashboardPage } from "@/pages/DeadlineDashboardPage"
+import { CdeTrackerPage } from "@/pages/CdeTrackerPage"
 import { NotFoundPage } from "@/pages/NotFoundPage"
 import { ToastHost } from "@/components/ToastHost"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -104,6 +105,7 @@ function App() {
                 <Route path="projects/:id/management-decisions" element={<ManagementDecisionsPage />} />
                 <Route path="projects/:id/stages/:stageId" element={<ReleaseStagePage />} />
                 <Route path="projects/:id/deadlines" element={<DeadlineDashboardPage />} />
+            <Route path="projects/:id/cde" element={<CdeTrackerPage />} />
                 <Route path="projects/:id/rfis" element={<RfiPage />} />
                 {/* Конструктор ИИ-агентов СОД (К7): вкладка «Агенты» (5.5). */}
                 <Route path="projects/:projectId/agents" element={<AgentBuilderPage />} />

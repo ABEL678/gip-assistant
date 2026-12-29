@@ -23,6 +23,7 @@ from backend.src.application.cde_scheduler import build_cde_adapter
 from backend.src.application.dto.cde import CdeCategoryUpdateRequest
 from backend.src.domain.cde.ports import CdeRepository
 from backend.src.domain.cde.source_port import SourceAdapter
+from backend.src.domain.services.cde_analytics_service import CdeAnalyticsService
 from backend.src.domain.services.cde_query_service import (
     CdeCatalogQueryService,
     CdeCommentFilters,
@@ -51,9 +52,43 @@ def get_cde_query_service() -> CdeCatalogQueryService:
     return CdeCatalogQueryService()
 
 
+def get_cde_analytics_service() -> CdeAnalyticsService:
+    """Сервис аналитики CDE-tracker (сводка, динамика, авторы, сроки)."""
+    return CdeAnalyticsService()
+
+
+def get_cde_filters(
+    discipline: Annotated[list[str] | None, Query()] = None,
+    section: Annotated[list[str] | None, Query()] = None,
+    location: Annotated[list[str] | None, Query()] = None,
+    complex: Annotated[list[str] | None, Query()] = None,
+    marka: str = Query(default=""),
+    status_filter: Annotated[list[str] | None, Query(alias="status")] = None,
+    sheet_group: Annotated[list[str] | None, Query()] = None,
+    category: Annotated[list[str] | None, Query()] = None,
+    q: str = Query(default=""),
+) -> CdeCommentFilters:
+    """Единый фильтр-бар CDE-tracker (каскад + статусы + поиск)."""
+    return CdeCommentFilters(
+        disciplines=tuple(discipline or ()),
+        sections=tuple(section or ()),
+        locations=tuple(location or ()),
+        complexes=tuple(complex or ()),
+        marka=marka,
+        remark_statuses=tuple(status_filter or ()),
+        sheet_groups=tuple(sheet_group or ()),
+        categories=tuple(category or ()),
+        q=q,
+    )
+
+
 CdeRepositoryDep = Annotated[CdeRepository, Depends(get_cde_repository)]
 CdeSourceAdapterDep = Annotated[SourceAdapter | None, Depends(get_cde_adapter)]
 CdeQueryServiceDep = Annotated[CdeCatalogQueryService, Depends(get_cde_query_service)]
+CdeAnalyticsServiceDep = Annotated[
+    CdeAnalyticsService, Depends(get_cde_analytics_service)
+]
+CdeFiltersDep = Annotated[CdeCommentFilters, Depends(get_cde_filters)]
 
 
 def _entry_json(entry: dict) -> dict:
@@ -116,32 +151,13 @@ async def get_sync_log(
 async def list_comments(
     repo: CdeRepositoryDep,
     service: CdeQueryServiceDep,
-    discipline: Annotated[list[str] | None, Query()] = None,
-    section: Annotated[list[str] | None, Query()] = None,
-    location: Annotated[list[str] | None, Query()] = None,
-    complex: Annotated[list[str] | None, Query()] = None,
-    marka: str = Query(default=""),
-    status_filter: Annotated[list[str] | None, Query(alias="status")] = None,
-    sheet_group: Annotated[list[str] | None, Query()] = None,
-    category: Annotated[list[str] | None, Query()] = None,
-    q: str = Query(default=""),
+    filters: CdeFiltersDep,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
     sort: str = Query(default="id"),
     order: Literal["asc", "desc"] = Query(default="asc"),
 ) -> dict:
     """Отфильтрованная страница реестра замечаний проекта."""
-    filters = CdeCommentFilters(
-        disciplines=tuple(discipline or ()),
-        sections=tuple(section or ()),
-        locations=tuple(location or ()),
-        complexes=tuple(complex or ()),
-        marka=marka,
-        remark_statuses=tuple(status_filter or ()),
-        sheet_groups=tuple(sheet_group or ()),
-        categories=tuple(category or ()),
-        q=q,
-    )
     return await service.list_comments(
         repo, filters, page=page, page_size=page_size, sort=sort, order=order
     )
@@ -155,6 +171,64 @@ async def get_filter_options(
     repo: CdeRepositoryDep, service: CdeQueryServiceDep
 ) -> dict:
     return await service.filter_options(repo)
+
+
+async def _load_snapshot(repo: CdeRepository) -> tuple[list[dict], list[dict]]:
+    """Срез данных проекта для аналитики (листы + замечания, dict-форма)."""
+    sheets = await repo.load_sheets()
+    comments = await repo.load_comments()
+    return [s.as_dict() for s in sheets], [c.as_dict() for c in comments]
+
+
+@router.get(
+    "/projects/{project_id}/analytics/summary",
+    summary="Сводка по проекту CDE-tracker (5 секций)",
+)
+async def analytics_summary(
+    repo: CdeRepositoryDep, service: CdeAnalyticsServiceDep, filters: CdeFiltersDep
+) -> dict:
+    sheets, comments = await _load_snapshot(repo)
+    return service.summary(sheets, comments, filters)
+
+
+@router.get(
+    "/projects/{project_id}/analytics/dynamics",
+    summary="Динамика замечаний по месяцам (поступление/ответ/закрытие)",
+)
+async def analytics_dynamics(
+    repo: CdeRepositoryDep,
+    service: CdeAnalyticsServiceDep,
+    filters: CdeFiltersDep,
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+) -> dict:
+    sheets, comments = await _load_snapshot(repo)
+    return service.dynamics(sheets, comments, filters, date_from=date_from, date_to=date_to)
+
+
+@router.get(
+    "/projects/{project_id}/analytics/authors",
+    summary="Авторы замечаний: ТОП с фильтрацией",
+)
+async def analytics_authors(
+    repo: CdeRepositoryDep,
+    service: CdeAnalyticsServiceDep,
+    filters: CdeFiltersDep,
+    limit: int = Query(default=30, ge=1, le=200),
+) -> dict:
+    sheets, comments = await _load_snapshot(repo)
+    return service.authors(sheets, comments, filters, limit=limit)
+
+
+@router.get(
+    "/projects/{project_id}/analytics/deadlines",
+    summary="Сроки ответов и группы статусов листов",
+)
+async def analytics_deadlines(
+    repo: CdeRepositoryDep, service: CdeAnalyticsServiceDep, filters: CdeFiltersDep
+) -> dict:
+    sheets, comments = await _load_snapshot(repo)
+    return service.deadlines(sheets, comments, filters)
 
 
 @router.patch(

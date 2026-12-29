@@ -230,7 +230,7 @@ def _seeded_repo() -> _FakeRepo:
                 "discipline": "03_ЭС",
                 "section": "ЭС",
                 "complex": "АТ-РД-ОВ1-С-00",
-                "status": "A",
+                "status": "B",
                 "status_date": "2026-01-02",
                 "sheet_number": "1.1",
                 "name": "Лист 2",
@@ -407,3 +407,92 @@ class TestScheduler:
         assert build_cde_adapter(self._settings(CDE_SOURCE="streamcad")) is None
         adapter = build_cde_adapter(self._settings())
         assert adapter is not None and adapter.source == "vitrocad"
+
+
+@pytest.mark.asyncio
+async def test_analytics_summary_has_five_sections() -> None:
+    repo = _seeded_repo()
+    app = _build_app(repo=repo)
+    async with await _client(app) as client:
+        resp = await client.get(f"/api/cde/projects/{PROJECT_ID}/analytics/summary")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert set(body) == {"scale", "sheets", "ours", "customer", "categories"}
+    assert body["scale"]["total_all"] == 2
+    assert body["scale"]["completed"] == 1
+    assert body["sheets"]["total"] == 2
+    assert body["ours"]["total"] == 1
+    assert body["ours"]["new"] == 1
+    assert body["customer"]["total"] == 1
+    assert body["categories"]["total"] == 1
+    assert body["categories"]["none"] == 1
+
+
+@pytest.mark.asyncio
+async def test_analytics_summary_respects_filters() -> None:
+    repo = _seeded_repo()
+    app = _build_app(repo=repo)
+    async with await _client(app) as client:
+        resp = await client.get(
+            f"/api/cde/projects/{PROJECT_ID}/analytics/summary",
+            params={"discipline": "02_КР"},
+        )
+    body = resp.json()
+    assert resp.status_code == 200
+    assert body["scale"]["total_all"] == 1
+    assert body["sheets"]["total"] == 1
+    assert body["ours"]["total"] == 1
+    assert body["customer"]["total"] == 0
+
+
+@pytest.mark.asyncio
+async def test_analytics_dynamics_months() -> None:
+    repo = _seeded_repo()
+    app = _build_app(repo=repo)
+    async with await _client(app) as client:
+        resp = await client.get(
+            f"/api/cde/projects/{PROJECT_ID}/analytics/dynamics"
+        )
+    assert resp.status_code == 200
+    months = {m["month"]: m for m in resp.json()["months"]}
+    assert months["2026-01"]["created"] == 2
+    assert months["2026-01"]["answers"] == 1
+    # «Закрыто» не пришло — замечаний с ним нет
+    assert months["2026-01"]["closed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_analytics_authors_and_deadlines() -> None:
+    repo = _seeded_repo()
+    app = _build_app(repo=repo)
+    async with await _client(app) as client:
+        authors = await client.get(
+            f"/api/cde/projects/{PROJECT_ID}/analytics/authors"
+        )
+        deadlines = await client.get(
+            f"/api/cde/projects/{PROJECT_ID}/analytics/deadlines"
+        )
+    assert authors.status_code == 200
+    items = {i["author"]: i for i in authors.json()["items"]}
+    assert items["Иванов"]["total"] == 1
+    assert items["Петров"]["total"] == 1
+    assert authors.json()["total_authors"] == 2
+
+    assert deadlines.status_code == 200
+    data = deadlines.json()
+    assert set(data["our_buckets"]) == {"≤10", "10–30", "30–90", ">90"}
+    assert set(data["customer_buckets"]) == {"≤10", "10–30", "30–90", ">90"}
+    assert sum(data["sheet_groups"].values()) == 2
+    assert "our_overdue" in data and "customer_overdue" in data
+
+
+@pytest.mark.asyncio
+async def test_observer_can_read_analytics() -> None:
+    repo = _seeded_repo()
+    app = _build_app(UserRole.OBSERVER, repo=repo)
+    async with await _client(app) as client:
+        for suffix in ("summary", "dynamics", "authors", "deadlines"):
+            resp = await client.get(
+                f"/api/cde/projects/{PROJECT_ID}/analytics/{suffix}"
+            )
+            assert resp.status_code == 200, suffix

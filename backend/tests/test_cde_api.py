@@ -70,7 +70,21 @@ class _FakeRepo(CdeRepository):
     async def update_category(
         self, comment_id: int, category: str, user: str, expected_version: int
     ) -> bool:
-        return True
+        for i, row in enumerate(self.comments):
+            if row.id != comment_id:
+                continue
+            if row.category_version != expected_version:
+                return False
+            self.comments[i] = CdeCommentRow(
+                **{
+                    **row.as_dict(),
+                    "category": category,
+                    "category_user": user,
+                    "category_version": expected_version + 1,
+                }
+            )
+            return True
+        return False
 
     async def log_sync(self, entry: dict[str, Any]) -> None:
         self.sync_log.append(entry)
@@ -190,6 +204,161 @@ async def test_observer_cannot_run_sync_but_can_read_log() -> None:
     assert post.status_code == 403
     assert get.status_code == 200
     assert meta.status_code == 200
+
+
+def _seeded_repo() -> _FakeRepo:
+    repo = _FakeRepo()
+    repo.sheets = [
+        CdeSheetRow.from_mapping(
+            {
+                "id": 5,
+                "leaf": "АТ-РД-КЖ1-С-00-1.1.pdf",
+                "discipline": "02_КР",
+                "section": "КР",
+                "complex": "АТ-РД-КЖ1-С-00",
+                "status": "B",
+                "status_date": "2026-01-01",
+                "sheet_number": "1.1",
+                "name": "Лист 1",
+                "revision": "1.0",
+            }
+        ),
+        CdeSheetRow.from_mapping(
+            {
+                "id": 6,
+                "leaf": "АТ-РД-ОВ1-С-00-1.1.pdf",
+                "discipline": "03_ЭС",
+                "section": "ЭС",
+                "complex": "АТ-РД-ОВ1-С-00",
+                "status": "A",
+                "status_date": "2026-01-02",
+                "sheet_number": "1.1",
+                "name": "Лист 2",
+                "revision": "1.0",
+            }
+        ),
+    ]
+    repo.comments = [
+        CdeCommentRow.from_mapping(
+            {
+                "id": 10,
+                "doc_id": 5,
+                "comment": "Замечание по кабелю",
+                "status": "Новое",
+                "author": "Иванов",
+                "created": "2026-01-10",
+                "category_version": 0,
+            }
+        ),
+        CdeCommentRow.from_mapping(
+            {
+                "id": 11,
+                "doc_id": 6,
+                "comment": "Замечание по освещению",
+                "status": "Выполнено",
+                "author": "Петров",
+                "created": "2026-01-05",
+                "fix_date": "2026-01-20",
+                "category_version": 0,
+            }
+        ),
+    ]
+    return repo
+
+
+@pytest.mark.asyncio
+async def test_comments_registry_filters_search_and_pagination() -> None:
+    repo = _seeded_repo()
+    app = _build_app(repo=repo)
+    async with await _client(app) as client:
+        all_resp = await client.get(f"/api/cde/projects/{PROJECT_ID}/comments")
+        cplx = await client.get(
+            f"/api/cde/projects/{PROJECT_ID}/comments",
+            params={"complex": "АТ-РД-КЖ1-С-00"},
+        )
+        status = await client.get(
+            f"/api/cde/projects/{PROJECT_ID}/comments",
+            params={"status": "Новое"},
+        )
+        search = await client.get(
+            f"/api/cde/projects/{PROJECT_ID}/comments",
+            params={"q": "kж1"},  # латинская k вместо кириллической к
+        )
+        page1 = await client.get(
+            f"/api/cde/projects/{PROJECT_ID}/comments",
+            params={"page": 1, "page_size": 1},
+        )
+        page2 = await client.get(
+            f"/api/cde/projects/{PROJECT_ID}/comments",
+            params={"page": 2, "page_size": 1},
+        )
+    assert all_resp.status_code == 200
+    assert all_resp.json()["total"] == 2
+    assert cplx.json()["total"] == 1
+    assert cplx.json()["items"][0]["id"] == 10
+    assert status.json()["total"] == 1
+    assert status.json()["items"][0]["id"] == 10
+    assert search.json()["total"] >= 1
+    assert any(i["id"] == 10 for i in search.json()["items"])
+    assert page1.json()["total"] == 2 and len(page1.json()["items"]) == 1
+    assert page2.json()["total"] == 2 and len(page2.json()["items"]) == 1
+    assert page1.json()["items"][0]["id"] != page2.json()["items"][0]["id"]
+
+
+@pytest.mark.asyncio
+async def test_filter_options() -> None:
+    repo = _seeded_repo()
+    app = _build_app(repo=repo)
+    async with await _client(app) as client:
+        resp = await client.get(f"/api/cde/projects/{PROJECT_ID}/filters")
+    assert resp.status_code == 200
+    data = resp.json()
+    codes = [d["code"] for d in data["disciplines"]]
+    assert "02_КР" in codes and "03_ЭС" in codes
+    assert "АТ-РД-КЖ1-С-00" in data["complexes"]
+    assert len(data["categories"]) == 4
+    assert "marks" in data and "locations" in data
+
+
+@pytest.mark.asyncio
+async def test_category_update_optimistic_lock_and_validation() -> None:
+    repo = _seeded_repo()
+    app = _build_app(repo=repo)
+    url = f"/api/cde/projects/{PROJECT_ID}/comments/10/category"
+    async with await _client(app) as client:
+        ok = await client.patch(
+            url,
+            json={"category": "Принято/корректное", "version": 0},
+        )
+        conflict = await client.patch(
+            url,
+            json={"category": "Принято/корректное", "version": 0},
+        )
+        invalid = await client.patch(
+            url,
+            json={"category": "Нет такой категории", "version": 1},
+        )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["category_version"] == 1
+    assert conflict.status_code == 409
+    assert invalid.status_code == 422
+    assert repo.comments[0].category == "Принято/корректное"
+
+
+@pytest.mark.asyncio
+async def test_observer_cannot_update_category_but_can_read_registry() -> None:
+    repo = _seeded_repo()
+    app = _build_app(UserRole.OBSERVER, repo=repo)
+    async with await _client(app) as client:
+        patch = await client.patch(
+            f"/api/cde/projects/{PROJECT_ID}/comments/10/category",
+            json={"category": "Принято/корректное", "version": 0},
+        )
+        lst = await client.get(f"/api/cde/projects/{PROJECT_ID}/comments")
+        opts = await client.get(f"/api/cde/projects/{PROJECT_ID}/filters")
+    assert patch.status_code == 403
+    assert lst.status_code == 200
+    assert opts.status_code == 200
 
 
 class TestScheduler:

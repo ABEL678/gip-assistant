@@ -1,6 +1,8 @@
 """Таблицы CDE-tracker (`cde_*`, change cde-tracker).
 
-Перенос данных и структуры vitro-tracker (SQLite) в PostgreSQL ГИП-Ассистента:
+CDE-tracker — часть ГИП-Ассистента: та же PostgreSQL-БД, что и проекты
+ГИП-Ассистента. Все таблицы привязаны к проекту (`project_id` → projects.id,
+ON DELETE CASCADE). Перенос данных и структуры vitro-tracker (SQLite):
 листы/ревизии, замечания с категорией и optimistic-lock версией, комплекты,
 снимки статусов/сводки, план выдачи (комплекты, чертежи, журнал загрузок),
 журнал синхронизаций, правило исключения листов.
@@ -16,6 +18,7 @@ Create Date: 2026-12-29
 from collections.abc import Sequence
 
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
@@ -25,10 +28,20 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+def _project_col() -> sa.Column:
+    return sa.Column(
+        "project_id",
+        postgresql.UUID(as_uuid=True),
+        sa.ForeignKey("projects.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+
 def upgrade() -> None:
     op.create_table(
         "cde_sheets",
         sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=False),
+        _project_col(),
         sa.Column("source", sa.String(20), nullable=False, server_default="vitrocad"),
         sa.Column("leaf", sa.Text(), nullable=False, server_default=""),
         sa.Column("discipline", sa.Text(), nullable=True),
@@ -45,20 +58,26 @@ def upgrade() -> None:
         sa.Column("send_date", sa.Text(), nullable=True),
         sa.Column("workflow_id", sa.BigInteger(), nullable=True),
     )
-    op.create_index("idx_cde_sheets_complex", "cde_sheets", ["complex"])
+    op.create_index("idx_cde_sheets_project", "cde_sheets", ["project_id"])
+    op.create_index(
+        "idx_cde_sheets_project_complex", "cde_sheets", ["project_id", "complex"]
+    )
     op.create_index("idx_cde_sheets_discipline", "cde_sheets", ["discipline"])
     op.create_index("idx_cde_sheets_guid", "cde_sheets", ["vitro_guid"])
 
     op.create_table(
         "cde_kits",
-        sa.Column("code", sa.String(200), primary_key=True),
+        _project_col(),
+        sa.Column("code", sa.String(200), nullable=False),
         sa.Column("name", sa.Text(), nullable=True),
         sa.Column("discipline", sa.Text(), nullable=True),
+        sa.PrimaryKeyConstraint("project_id", "code"),
     )
 
     op.create_table(
         "cde_comments",
         sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=False),
+        _project_col(),
         sa.Column("doc_id", sa.BigInteger(), nullable=False),
         sa.Column("comment", sa.Text(), nullable=True),
         sa.Column("status", sa.Text(), nullable=True),
@@ -75,36 +94,44 @@ def upgrade() -> None:
         sa.Column("vitro_group_num", sa.Float(), nullable=True),
         sa.Column("vitro_group_id", sa.String(100), nullable=True),
     )
+    op.create_index("idx_cde_comments_project", "cde_comments", ["project_id"])
     op.create_index("idx_cde_comments_doc", "cde_comments", ["doc_id"])
     op.create_index("idx_cde_comments_status", "cde_comments", ["status"])
     op.create_index("idx_cde_comments_category", "cde_comments", ["category"])
 
     op.create_table(
         "cde_history_status",
-        sa.Column("snapshot_date", sa.String(32), primary_key=True),
-        sa.Column("comment_id", sa.BigInteger(), primary_key=True),
+        _project_col(),
+        sa.Column("snapshot_date", sa.String(32), nullable=False),
+        sa.Column("comment_id", sa.BigInteger(), nullable=False),
         sa.Column("status", sa.Text(), nullable=True),
         sa.Column("complex", sa.Text(), nullable=True),
+        sa.PrimaryKeyConstraint("project_id", "snapshot_date", "comment_id"),
     )
     op.create_index(
-        "idx_cde_history_status_complex", "cde_history_status", ["complex"]
+        "idx_cde_history_status_complex",
+        "cde_history_status",
+        ["project_id", "complex"],
     )
 
     op.create_table(
         "cde_history_summary",
-        sa.Column("snapshot_date", sa.String(32), primary_key=True),
-        sa.Column("complex", sa.String(200), primary_key=True),
+        _project_col(),
+        sa.Column("snapshot_date", sa.String(32), nullable=False),
+        sa.Column("complex", sa.String(200), nullable=False),
         sa.Column("total", sa.Integer(), nullable=True),
         sa.Column("closed", sa.Integer(), nullable=True),
         sa.Column("completed", sa.Integer(), nullable=True),
         sa.Column("annulled", sa.Integer(), nullable=True),
         sa.Column("active", sa.Integer(), nullable=True),
         sa.Column("percent", sa.Float(), nullable=True),
+        sa.PrimaryKeyConstraint("project_id", "snapshot_date", "complex"),
     )
 
     op.create_table(
         "cde_plan_kits",
-        sa.Column("code", sa.String(200), primary_key=True),
+        _project_col(),
+        sa.Column("code", sa.String(200), nullable=False),
         sa.Column("name", sa.Text(), nullable=True),
         sa.Column("discipline", sa.Text(), nullable=True),
         sa.Column("section", sa.Text(), nullable=True),
@@ -113,13 +140,13 @@ def upgrade() -> None:
         sa.Column("due_comment", sa.Text(), nullable=True),
         sa.Column("updated_at", sa.Text(), nullable=True),
         sa.Column("updated_by", sa.Text(), nullable=True),
+        sa.PrimaryKeyConstraint("project_id", "code"),
     )
 
     op.create_table(
         "cde_plan_drawings",
-        sa.Column(
-            "id", sa.BigInteger(), primary_key=True, autoincrement=True
-        ),
+        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
+        _project_col(),
         sa.Column("kit_code", sa.Text(), nullable=True),
         sa.Column("sheet_no", sa.Text(), nullable=True),
         sa.Column("title", sa.Text(), nullable=True),
@@ -133,14 +160,13 @@ def upgrade() -> None:
         sa.Column("uploaded_by", sa.Text(), nullable=True),
     )
     op.create_index(
-        "idx_cde_plan_drawings_kit", "cde_plan_drawings", ["kit_code"]
+        "idx_cde_plan_drawings_kit", "cde_plan_drawings", ["project_id", "kit_code"]
     )
 
     op.create_table(
         "cde_plan_upload_log",
-        sa.Column(
-            "id", sa.BigInteger(), primary_key=True, autoincrement=True
-        ),
+        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
+        _project_col(),
         sa.Column(
             "uploaded_at",
             sa.DateTime(timezone=True),
@@ -154,12 +180,14 @@ def upgrade() -> None:
         sa.Column("status", sa.String(30), nullable=False, server_default="OK"),
         sa.Column("message", sa.Text(), nullable=True),
     )
+    op.create_index(
+        "idx_cde_plan_upload_log_project", "cde_plan_upload_log", ["project_id"]
+    )
 
     op.create_table(
         "cde_sync_log",
-        sa.Column(
-            "id", sa.BigInteger(), primary_key=True, autoincrement=True
-        ),
+        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
+        _project_col(),
         sa.Column(
             "started_at",
             sa.DateTime(timezone=True),
@@ -181,13 +209,14 @@ def upgrade() -> None:
         ),
         sa.Column("message", sa.Text(), nullable=True),
     )
-    op.create_index("idx_cde_sync_log_started", "cde_sync_log", ["started_at"])
+    op.create_index(
+        "idx_cde_sync_log_started", "cde_sync_log", ["project_id", "started_at"]
+    )
 
     op.create_table(
         "cde_ui_exclusions",
-        sa.Column(
-            "id", sa.BigInteger(), primary_key=True, autoincrement=True
-        ),
+        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
+        _project_col(),
         sa.Column("kind", sa.String(50), nullable=False),
         sa.Column("value", sa.String(100), nullable=False),
         sa.Column(
@@ -197,7 +226,9 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("created_by", sa.String(200), nullable=True),
-        sa.UniqueConstraint("kind", "value", name="uq_cde_ui_exclusions"),
+        sa.UniqueConstraint(
+            "project_id", "kind", "value", name="uq_cde_ui_exclusions_project"
+        ),
     )
 
 
@@ -205,6 +236,7 @@ def downgrade() -> None:
     op.drop_table("cde_ui_exclusions")
     op.drop_index("idx_cde_sync_log_started", table_name="cde_sync_log")
     op.drop_table("cde_sync_log")
+    op.drop_index("idx_cde_plan_upload_log_project", table_name="cde_plan_upload_log")
     op.drop_table("cde_plan_upload_log")
     op.drop_index("idx_cde_plan_drawings_kit", table_name="cde_plan_drawings")
     op.drop_table("cde_plan_drawings")
@@ -215,9 +247,11 @@ def downgrade() -> None:
     op.drop_index("idx_cde_comments_category", table_name="cde_comments")
     op.drop_index("idx_cde_comments_status", table_name="cde_comments")
     op.drop_index("idx_cde_comments_doc", table_name="cde_comments")
+    op.drop_index("idx_cde_comments_project", table_name="cde_comments")
     op.drop_table("cde_comments")
     op.drop_table("cde_kits")
     op.drop_index("idx_cde_sheets_guid", table_name="cde_sheets")
     op.drop_index("idx_cde_sheets_discipline", table_name="cde_sheets")
-    op.drop_index("idx_cde_sheets_complex", table_name="cde_sheets")
+    op.drop_index("idx_cde_sheets_project_complex", table_name="cde_sheets")
+    op.drop_index("idx_cde_sheets_project", table_name="cde_sheets")
     op.drop_table("cde_sheets")

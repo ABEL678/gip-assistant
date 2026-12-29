@@ -1,6 +1,10 @@
 """Модели CDE-tracker (таблицы cde_*, change cde-tracker).
 
-Перенос данных/структуры vitro-tracker (SQLite) в PostgreSQL ГИП-Ассистента.
+CDE-tracker — часть ГИП-Ассистента: те же PostgreSQL-БД, сессии SQLAlchemy,
+Alembic и таблица `projects`. Все таблицы имеют `project_id` (FK на
+projects.id, ON DELETE CASCADE) — данные замечаний, листов, комплектов
+и плана принадлежат проекту ГИП-Ассистента.
+
 Имена с префиксом `cde_`, чтобы не пересекаться с существующими таблицами
 (documents — ГОСТ-документы ГИП-Ассистента и т.д.).
 
@@ -18,11 +22,13 @@
 """
 
 from datetime import datetime
+from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
     DateTime,
     Float,
+    ForeignKey,
     Index,
     Integer,
     String,
@@ -30,9 +36,21 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.src.adapters.db.base import Base
+
+_PROJECT_FK = "projects.id"
+
+
+def _project_column() -> Mapped[UUID]:
+    """project_id проекта ГИП-Ассистента (FK projects.id)."""
+    return mapped_column(
+        postgresql.UUID(as_uuid=True),
+        ForeignKey(_PROJECT_FK, ondelete="CASCADE"),
+        nullable=False,
+    )
 
 
 class CdeSheetModel(Base):
@@ -40,12 +58,14 @@ class CdeSheetModel(Base):
 
     __tablename__ = "cde_sheets"
     __table_args__ = (
-        Index("idx_cde_sheets_complex", "complex"),
+        Index("idx_cde_sheets_project", "project_id"),
+        Index("idx_cde_sheets_project_complex", "project_id", "complex"),
         Index("idx_cde_sheets_discipline", "discipline"),
         Index("idx_cde_sheets_guid", "vitro_guid"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    project_id: Mapped[UUID] = _project_column()
     source: Mapped[str] = mapped_column(String(20), nullable=False, default="vitrocad")
     leaf: Mapped[str] = mapped_column(Text, nullable=False, default="")
     discipline: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -68,6 +88,11 @@ class CdeKitModel(Base):
 
     __tablename__ = "cde_kits"
 
+    project_id: Mapped[UUID] = mapped_column(
+        postgresql.UUID(as_uuid=True),
+        ForeignKey(_PROJECT_FK, ondelete="CASCADE"),
+        primary_key=True,
+    )
     code: Mapped[str] = mapped_column(String(200), primary_key=True)
     name: Mapped[str | None] = mapped_column(Text, nullable=True)
     discipline: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -78,12 +103,14 @@ class CdeCommentModel(Base):
 
     __tablename__ = "cde_comments"
     __table_args__ = (
+        Index("idx_cde_comments_project", "project_id"),
         Index("idx_cde_comments_doc", "doc_id"),
         Index("idx_cde_comments_status", "status"),
         Index("idx_cde_comments_category", "category"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    project_id: Mapped[UUID] = _project_column()
     doc_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -103,8 +130,13 @@ class CdeHistoryStatusModel(Base):
     """Снимок статусов замечаний (порт history_status)."""
 
     __tablename__ = "cde_history_status"
-    __table_args__ = (Index("idx_cde_history_status_complex", "complex"),)
+    __table_args__ = (Index("idx_cde_history_status_complex", "project_id", "complex"),)
 
+    project_id: Mapped[UUID] = mapped_column(
+        postgresql.UUID(as_uuid=True),
+        ForeignKey(_PROJECT_FK, ondelete="CASCADE"),
+        primary_key=True,
+    )
     snapshot_date: Mapped[str] = mapped_column(String(32), primary_key=True)
     comment_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     status: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -116,6 +148,11 @@ class CdeHistorySummaryModel(Base):
 
     __tablename__ = "cde_history_summary"
 
+    project_id: Mapped[UUID] = mapped_column(
+        postgresql.UUID(as_uuid=True),
+        ForeignKey(_PROJECT_FK, ondelete="CASCADE"),
+        primary_key=True,
+    )
     snapshot_date: Mapped[str] = mapped_column(String(32), primary_key=True)
     complex: Mapped[str] = mapped_column(String(200), primary_key=True)
     total: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -132,6 +169,11 @@ class CdePlanKitModel(Base):
 
     __tablename__ = "cde_plan_kits"
 
+    project_id: Mapped[UUID] = mapped_column(
+        postgresql.UUID(as_uuid=True),
+        ForeignKey(_PROJECT_FK, ondelete="CASCADE"),
+        primary_key=True,
+    )
     code: Mapped[str] = mapped_column(String(200), primary_key=True)
     name: Mapped[str | None] = mapped_column(Text, nullable=True)
     discipline: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -147,9 +189,10 @@ class CdePlanDrawingModel(Base):
     """Чертёж плана выдачи (порт plan_drawings)."""
 
     __tablename__ = "cde_plan_drawings"
-    __table_args__ = (Index("idx_cde_plan_drawings_kit", "kit_code"),)
+    __table_args__ = (Index("idx_cde_plan_drawings_kit", "project_id", "kit_code"),)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    project_id: Mapped[UUID] = _project_column()
     kit_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     sheet_no: Mapped[str | None] = mapped_column(Text, nullable=True)
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -167,8 +210,10 @@ class CdePlanUploadLogModel(Base):
     """Журнал загрузок ведомостей плана выдачи."""
 
     __tablename__ = "cde_plan_upload_log"
+    __table_args__ = (Index("idx_cde_plan_upload_log_project", "project_id"),)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    project_id: Mapped[UUID] = _project_column()
     uploaded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -184,9 +229,10 @@ class CdeSyncLogModel(Base):
     """Журнал синхронизаций CDE-tracker."""
 
     __tablename__ = "cde_sync_log"
-    __table_args__ = (Index("idx_cde_sync_log_started", "started_at"),)
+    __table_args__ = (Index("idx_cde_sync_log_started", "project_id", "started_at"),)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    project_id: Mapped[UUID] = _project_column()
     started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -208,12 +254,19 @@ class CdeUiExclusionModel(Base):
     """Правило исключения листов (порт ui_exclusions)."""
 
     __tablename__ = "cde_ui_exclusions"
-    __table_args__ = (UniqueConstraint("kind", "value", name="uq_cde_ui_exclusions"),)
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id", "kind", "value", name="uq_cde_ui_exclusions_project"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    project_id: Mapped[UUID] = _project_column()
     kind: Mapped[str] = mapped_column(String(50), nullable=False)
     value: Mapped[str] = mapped_column(String(100), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     created_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+

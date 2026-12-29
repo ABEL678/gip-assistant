@@ -1,9 +1,15 @@
-"""SQLAlchemy-реализация CdeRepository (change cde-tracker)."""
+"""SQLAlchemy-реализация CdeRepository (change cde-tracker).
+
+Репозиторий привязан к проекту ГИП-Ассистента (`project_id`): все чтения
+и записи фильтруются/проставляются `project_id`, данные CDE-tracker живут
+в общей БД ГИП-Ассистента вместе с `projects`, `users`, ролями и миграциями.
+"""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -31,25 +37,36 @@ def _chunks(rows: list[Any], size: int = _CHUNK):
 
 
 class SqlAlchemyCdeRepository(CdeRepository):
-    """Данные CDE-tracker в PostgreSQL (листы, замечания, комплекты, журнал)."""
+    """Данные CDE-tracker проекта в PostgreSQL (листы, замечания, комплекты)."""
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, project_id: UUID) -> None:
         self._session = session
+        self._project_id = project_id
 
     # ---------- Чтение ----------
 
     async def load_sheets(self) -> list[CdeSheetRow]:
-        result = await self._session.execute(select(CdeSheetModel).order_by(CdeSheetModel.id))
+        result = await self._session.execute(
+            select(CdeSheetModel)
+            .where(CdeSheetModel.project_id == self._project_id)
+            .order_by(CdeSheetModel.id)
+        )
         return [self._sheet_to_domain(m) for m in result.scalars().all()]
 
     async def load_comments(self) -> list[CdeCommentRow]:
         result = await self._session.execute(
-            select(CdeCommentModel).order_by(CdeCommentModel.id)
+            select(CdeCommentModel)
+            .where(CdeCommentModel.project_id == self._project_id)
+            .order_by(CdeCommentModel.id)
         )
         return [self._comment_to_domain(m) for m in result.scalars().all()]
 
     async def load_kits(self) -> list[CdeKitRow]:
-        result = await self._session.execute(select(CdeKitModel).order_by(CdeKitModel.code))
+        result = await self._session.execute(
+            select(CdeKitModel)
+            .where(CdeKitModel.project_id == self._project_id)
+            .order_by(CdeKitModel.code)
+        )
         return [
             CdeKitRow(code=m.code, name=m.name, discipline=m.discipline)
             for m in result.scalars().all()
@@ -62,7 +79,11 @@ class SqlAlchemyCdeRepository(CdeRepository):
             ("comments", CdeCommentModel),
             ("kits", CdeKitModel),
         ):
-            cnt = await self._session.scalar(select(func.count()).select_from(model))
+            cnt = await self._session.scalar(
+                select(func.count())
+                .select_from(model)
+                .where(model.project_id == self._project_id)
+            )
             out[name] = int(cnt or 0)
         return out
 
@@ -72,11 +93,12 @@ class SqlAlchemyCdeRepository(CdeRepository):
         if not rows:
             return 0, 0
         ids = [r.id for r in rows]
-        existing = await self._existing_ids(CdeSheetModel.id, ids)
+        existing = await self._existing_ids(CdeSheetModel, ids)
         created = sum(1 for i in ids if i not in existing)
         values = [
             {
                 "id": r.id,
+                "project_id": self._project_id,
                 "source": r.source,
                 "leaf": r.leaf,
                 "discipline": r.discipline,
@@ -124,11 +146,12 @@ class SqlAlchemyCdeRepository(CdeRepository):
         if not rows:
             return 0, 0
         ids = [r.id for r in rows]
-        existing = await self._existing_ids(CdeCommentModel.id, ids)
+        existing = await self._existing_ids(CdeCommentModel, ids)
         created = sum(1 for i in ids if i not in existing)
         values = [
             {
                 "id": r.id,
+                "project_id": self._project_id,
                 "doc_id": r.doc_id,
                 "comment": r.comment,
                 "status": r.status,
@@ -173,16 +196,21 @@ class SqlAlchemyCdeRepository(CdeRepository):
         if not rows:
             return 0, 0
         codes = [r.code for r in rows]
-        existing = await self._existing_ids(CdeKitModel.code, codes)
+        existing = await self._existing_codes(codes)
         created = sum(1 for i in codes if i not in existing)
         values = [
-            {"code": r.code, "name": r.name, "discipline": r.discipline}
+            {
+                "project_id": self._project_id,
+                "code": r.code,
+                "name": r.name,
+                "discipline": r.discipline,
+            }
             for r in rows
         ]
         for chunk in _chunks(values):
             stmt = pg_insert(CdeKitModel).values(chunk)
             stmt = stmt.on_conflict_do_update(
-                index_elements=[CdeKitModel.code],
+                index_elements=[CdeKitModel.project_id, CdeKitModel.code],
                 set_={
                     "name": stmt.excluded.name,
                     "discipline": stmt.excluded.discipline,
@@ -200,6 +228,7 @@ class SqlAlchemyCdeRepository(CdeRepository):
             update(CdeCommentModel)
             .where(
                 CdeCommentModel.id == comment_id,
+                CdeCommentModel.project_id == self._project_id,
                 CdeCommentModel.category_version == expected_version,
             )
             .values(
@@ -215,19 +244,25 @@ class SqlAlchemyCdeRepository(CdeRepository):
         return bool(res.rowcount)
 
     async def log_sync(self, entry: dict[str, Any]) -> None:
-        model = CdeSyncLogModel(**entry)
+        payload = dict(entry)
+        payload["project_id"] = self._project_id
+        model = CdeSyncLogModel(**payload)
         self._session.add(model)
         await self._session.flush()
 
     async def list_sync_log(self, limit: int = 50) -> list[dict[str, Any]]:
         result = await self._session.execute(
-            select(CdeSyncLogModel).order_by(CdeSyncLogModel.started_at.desc()).limit(limit)
+            select(CdeSyncLogModel)
+            .where(CdeSyncLogModel.project_id == self._project_id)
+            .order_by(CdeSyncLogModel.started_at.desc())
+            .limit(limit)
         )
         out: list[dict[str, Any]] = []
         for m in result.scalars().all():
             out.append(
                 {
                     "id": m.id,
+                    "project_id": m.project_id,
                     "started_at": m.started_at,
                     "finished_at": m.finished_at,
                     "source": m.source,
@@ -245,17 +280,40 @@ class SqlAlchemyCdeRepository(CdeRepository):
 
     # ---------- Служебные ----------
 
-    async def _existing_ids(self, column, ids: list[Any]) -> set[Any]:
+    async def _existing_ids(self, model, ids: list[Any]) -> set[Any]:
         existing: set[Any] = set()
         for chunk in _chunks(ids):
-            result = await self._session.execute(select(column).where(column.in_(chunk)))
+            result = await self._session.execute(
+                select(model.id).where(
+                    model.project_id == self._project_id,
+                    model.id.in_(chunk),
+                )
+            )
+            existing.update(result.scalars().all())
+        return existing
+
+    async def _existing_codes(self, codes: list[str]) -> set[str]:
+        existing: set[str] = set()
+        for chunk in _chunks(codes):
+            result = await self._session.execute(
+                select(CdeKitModel.code).where(
+                    CdeKitModel.project_id == self._project_id,
+                    CdeKitModel.code.in_(chunk),
+                )
+            )
             existing.update(result.scalars().all())
         return existing
 
     async def clear_sheets_and_comments(self) -> None:
-        """Удалить срез листов/замечаний (полная перезапись при импорте)."""
-        await self._session.execute(delete(CdeCommentModel))
-        await self._session.execute(delete(CdeSheetModel))
+        """Удалить срез листов/замечаний проекта (полная перезапись при импорте)."""
+        await self._session.execute(
+            delete(CdeCommentModel).where(
+                CdeCommentModel.project_id == self._project_id
+            )
+        )
+        await self._session.execute(
+            delete(CdeSheetModel).where(CdeSheetModel.project_id == self._project_id)
+        )
         await self._session.flush()
 
     @staticmethod
@@ -297,3 +355,4 @@ class SqlAlchemyCdeRepository(CdeRepository):
             vitro_group_num=m.vitro_group_num,
             vitro_group_id=m.vitro_group_id,
         )
+

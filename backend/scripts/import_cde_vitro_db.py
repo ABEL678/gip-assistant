@@ -6,7 +6,8 @@ cde_history_summary), план выдачи (cde_plan_kits, cde_plan_drawings),
 правило исключений (cde_ui_exclusions).
 
 Запуск (из корня репозитория, с настроенным DATABASE_URL / .env):
-    python -m backend.scripts.import_cde_vitro_db --sqlite path/to/vitro.db
+    python -m backend.scripts.import_cde_vitro_db \
+        --sqlite path/to/vitro.db --project-id <UUID проекта ГИП-Ассистента>
 
 Безопасность: по умолчанию только ЧТЕНИЕ SQLite (mode=ro), бэкап PostgreSQL
 перед накатом — на стороне оператора. Импорт идемпотентен: использует
@@ -21,6 +22,7 @@ import asyncio
 import sqlite3
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from backend.src.adapters.db.models.cde import (
     CdeHistoryStatusModel,
@@ -89,13 +91,22 @@ def read_sqlite(path: str) -> dict[str, list[dict[str, Any]]]:
         con.close()
 
 
-async def import_to_db(path: str, *, replace: bool = False) -> dict[str, tuple[int, int]]:
-    """Импорт дампа в PostgreSQL. Возвращает счётчики по сущностям."""
+async def import_to_db(
+    path: str,
+    project_id: UUID,
+    *,
+    replace: bool = False,
+) -> dict[str, tuple[int, int]]:
+    """Импорт дампа в PostgreSQL в рамках проекта ГИП-Ассистента.
+
+    Все данные получают project_id проекта ГИП-Ассистента — CDE-tracker
+    является частью ГИП-Ассистента и использует его единую БД.
+    """
     data = read_sqlite(path)
     stats: dict[str, tuple[int, int]] = {}
 
     async with AsyncSessionLocal() as session:
-        repo = SqlAlchemyCdeRepository(session)
+        repo = SqlAlchemyCdeRepository(session, project_id)
 
         if replace:
             await repo.clear_sheets_and_comments()
@@ -113,6 +124,7 @@ async def import_to_db(path: str, *, replace: bool = False) -> dict[str, tuple[i
         for r in data["history_status"]:
             session.add(
                 CdeHistoryStatusModel(
+                    project_id=project_id,
                     snapshot_date=str(r["snapshot_date"]),
                     comment_id=int(r["comment_id"]),
                     status=r.get("status"),
@@ -122,6 +134,7 @@ async def import_to_db(path: str, *, replace: bool = False) -> dict[str, tuple[i
         for r in data["history_summary"]:
             session.add(
                 CdeHistorySummaryModel(
+                    project_id=project_id,
                     snapshot_date=str(r["snapshot_date"]),
                     complex=str(r["complex"]),
                     total=r.get("total"),
@@ -133,10 +146,16 @@ async def import_to_db(path: str, *, replace: bool = False) -> dict[str, tuple[i
                 )
             )
         for r in data["plan_kits"]:
-            session.add(CdePlanKitModel(**{k: r.get(k) for k in _PLAN_KIT_KEYS}))
+            session.add(
+                CdePlanKitModel(
+                    project_id=project_id,
+                    **{k: r.get(k) for k in _PLAN_KIT_KEYS},
+                )
+            )
         for r in data["plan_drawings"]:
             session.add(
                 CdePlanDrawingModel(
+                    project_id=project_id,
                     id=r.get("id"),
                     kit_code=r.get("kit_code"),
                     sheet_no=r.get("sheet_no"),
@@ -154,6 +173,7 @@ async def import_to_db(path: str, *, replace: bool = False) -> dict[str, tuple[i
         for r in data["ui_exclusions"]:
             session.add(
                 CdeUiExclusionModel(
+                    project_id=project_id,
                     kind=r.get("kind") or "",
                     value=r.get("value") or "",
                     created_by=r.get("created_by"),
@@ -190,16 +210,22 @@ def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Импорт дампа vitro-tracker в PostgreSQL")
     parser.add_argument("--sqlite", required=True, help="Путь к data/vitro.db")
     parser.add_argument(
+        "--project-id",
+        required=True,
+        help="UUID проекта ГИП-Ассистента, к которому относятся данные CDE-tracker",
+    )
+    parser.add_argument(
         "--replace",
         action="store_true",
-        help="Очистить cde_sheets/cde_comments перед записью",
+        help="Очистить cde_sheets/cde_comments проекта перед записью",
     )
     return parser.parse_args()
 
 
 async def _amain() -> None:
     args = _parse_args()
-    stats = await import_to_db(args.sqlite, replace=args.replace)
+    project_id = UUID(args.project_id)
+    stats = await import_to_db(args.sqlite, project_id, replace=args.replace)
     for name, (created, updated) in stats.items():
         print(f"{name}: создано {created}, обновлено {updated}")
 

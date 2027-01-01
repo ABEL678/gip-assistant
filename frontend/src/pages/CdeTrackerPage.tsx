@@ -32,6 +32,7 @@ import {
   parseCdeFilters,
   type CdeFilterState,
 } from "@/lib/cdeFilters"
+import { nextCdeSort, type CdeSortOrder } from "@/lib/cdeTable"
 import { toApiError } from "@/lib/apiError"
 import { canWrite } from "@/lib/permissions"
 import { Badge } from "@/components/ui/badge"
@@ -113,13 +114,19 @@ function RegistryTab({
   projectId,
   filters,
   page,
+  sort,
+  order,
   onPageChange,
+  onSortChange,
   allowWrite,
 }: {
   projectId: string
   filters: CdeFilterState
   page: number
+  sort: string
+  order: "asc" | "desc"
   onPageChange: (page: number) => void
+  onSortChange: (sort: string, order: "asc" | "desc") => void
   allowWrite: boolean
 }) {
   const toast = useToast()
@@ -129,6 +136,8 @@ function RegistryTab({
     ...apiFilters,
     page,
     page_size: pageSize,
+    sort,
+    order,
   })
   const updateCategory = useCdeUpdateCategory(projectId)
 
@@ -152,6 +161,7 @@ function RegistryTab({
                 apiErr.detail ??
                   "Замечание изменено другим пользователем. Перезагрузите данные.",
               )
+              void query.refetch()
               return
             }
             toast.error(
@@ -162,7 +172,7 @@ function RegistryTab({
         },
       )
     },
-    [toast, updateCategory],
+    [query, toast, updateCategory],
   )
 
   if (query.isPending) return <PageSkeleton />
@@ -195,7 +205,13 @@ function RegistryTab({
         total={data.total}
         page={data.page}
         pageSize={data.page_size}
+        sort={sort}
+        order={order}
         allowWrite={allowWrite}
+        onSortChange={(columnId) => {
+          const next = nextCdeSort({ sort, order }, columnId)
+          onSortChange(next.sort, next.order)
+        }}
         onCategoryChange={handleCategory}
         onPageChange={onPageChange}
       />
@@ -656,9 +672,17 @@ export function CdeTrackerPage() {
   const tab: TabKey = isTabKey(tabParam) ? tabParam : "registry"
   const filters = useMemo(() => parseCdeFilters(searchParams), [searchParams])
   const page = Math.max(1, Number(searchParams.get("page") ?? "1") || 1)
+  const sort = searchParams.get("sort") ?? "id"
+  const order: CdeSortOrder = searchParams.get("order") === "desc" ? "desc" : "asc"
 
   const updateParams = useCallback(
-    (next: { tab?: TabKey; page?: number; filters?: CdeFilterState }) => {
+    (next: {
+      tab?: TabKey
+      page?: number
+      filters?: CdeFilterState
+      sort?: string
+      order?: CdeSortOrder
+    }) => {
       const params = new URLSearchParams()
       const nextTab = next.tab ?? tab
       if (nextTab !== "registry") params.set("tab", nextTab)
@@ -666,11 +690,15 @@ export function CdeTrackerPage() {
       for (const [k, v] of Object.entries(cdeFiltersToSearchParams(f))) {
         params.set(k, v)
       }
+      const nextSort = next.sort ?? sort
+      const nextOrder = next.order ?? order
+      if (nextSort !== "id") params.set("sort", nextSort)
+      if (nextOrder !== "asc") params.set("order", nextOrder)
       const nextPage = next.page ?? page
       if (nextPage > 1 && !next.filters) params.set("page", String(nextPage))
       setSearchParams(params, { replace: true })
     },
-    [filters, page, setSearchParams, tab],
+    [filters, order, page, sort, setSearchParams, tab],
   )
 
   if (!projectId) {
@@ -771,7 +799,12 @@ export function CdeTrackerPage() {
             projectId={projectId}
             filters={filters}
             page={page}
+            sort={sort}
+            order={order}
             onPageChange={(p) => updateParams({ page: p })}
+            onSortChange={(nextSort, nextOrder) =>
+              updateParams({ sort: nextSort, order: nextOrder, page: 1 })
+            }
             allowWrite={allowWrite}
           />
         </TabsContent>

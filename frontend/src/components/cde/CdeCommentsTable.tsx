@@ -1,10 +1,18 @@
-import { useMemo } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { createColumnHelper, tableFeatures, useTable } from "@tanstack/react-table"
+import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react"
 import {
   CDE_CATEGORIES,
   type CdeCategory,
   type CdeComment,
 } from "@/api/cdeApi"
+import {
+  CDE_ROW_HEIGHT,
+  CDE_SORTABLE,
+  CDE_VIEWPORT_HEIGHT,
+  virtualWindow,
+  type CdeSortOrder,
+} from "@/lib/cdeTable"
 import { Button } from "@/components/ui/button"
 import {
   Select,
@@ -14,7 +22,6 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import {
-  Table,
   TableBody,
   TableCaption,
   TableCell,
@@ -26,8 +33,9 @@ import {
 /**
  * CDE-tracker: реестр замечаний на `@tanstack/react-table` (v9 API проекта).
  *
- * Серверная пагинация (manual — `page`, `page_size` уходят в API), строки
- * рендерятся страницей (`CdeTrackerPage`), категория меняется селектом при
+ * Серверная пагинация и сортировка (manual — `page`, `page_size`, `sort`,
+ * `order` уходят в API), виртуализация строк в прокручиваемом контейнере
+ * фиксированной высоты (`lib/cdeTable.ts`), категория меняется селектом при
  * праве записи (optimistic locking: `version` уходит в PATCH; 409 — тост с
  * предложением перезагрузить).
  */
@@ -42,7 +50,10 @@ export interface CdeCommentsTableProps {
   total: number
   page: number
   pageSize: number
+  sort: string
+  order: CdeSortOrder
   allowWrite: boolean
+  onSortChange: (columnId: string) => void
   onCategoryChange: (comment: CdeComment, category: CdeCategory) => void
   onPageChange: (page: number) => void
 }
@@ -52,10 +63,22 @@ export function CdeCommentsTable({
   total,
   page,
   pageSize,
+  sort,
+  order,
   allowWrite,
+  onSortChange,
   onCategoryChange,
   onPageChange,
 }: CdeCommentsTableProps) {
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const [scrollTop, setScrollTop] = useState(0)
+
+  // Смена страницы/сортировки — показываем начало списка.
+  useEffect(() => {
+    setScrollTop(0)
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }, [page, sort, order])
+
   const columns = useMemo(
     () =>
       columnHelper.columns([
@@ -88,7 +111,10 @@ export function CdeCommentsTable({
             const text = info.getValue() ?? ""
             const short = text.length > 120 ? `${text.slice(0, 120)}…` : text
             return (
-              <span title={text} className="block max-w-[420px] whitespace-pre-wrap">
+              <span
+                title={text}
+                className="line-clamp-2 block max-w-[420px] whitespace-normal"
+              >
                 {short || "—"}
               </span>
             )
@@ -156,27 +182,74 @@ export function CdeCommentsTable({
   )
 
   const table = useTable({ features: cdeTableFeatures, columns, data: items })
+  const rows = table.getRowModel().rows
+  const window = virtualWindow(
+    rows.length,
+    scrollTop,
+    CDE_VIEWPORT_HEIGHT,
+    CDE_ROW_HEIGHT,
+  )
+  const visibleRows = rows.slice(window.start, window.end)
+  const columnCount = columns.length
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="overflow-x-auto rounded-lg bg-card ring-1 ring-foreground/10">
-        <Table>
+      <div
+        ref={scrollRef}
+        data-testid="cde-comments-scroll"
+        className="overflow-auto rounded-lg bg-card ring-1 ring-foreground/10"
+        style={{ maxHeight: CDE_VIEWPORT_HEIGHT }}
+        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+      >
+        <table className="w-full caption-bottom text-sm">
           <TableCaption className="sr-only">Реестр замечаний CDE-tracker</TableCaption>
-          <TableHeader>
+          <TableHeader className="sticky top-0 z-10 bg-surface-sunken">
             {table.getHeaderGroups().map((headerGroup) => (
               <TableRow
                 key={headerGroup.id}
                 className="bg-surface-sunken hover:bg-surface-sunken"
               >
                 {headerGroup.headers.map((header) => {
+                  const columnId = header.column.id
                   const label =
                     typeof header.column.columnDef.header === "string"
                       ? header.column.columnDef.header
-                      : header.column.id
+                      : columnId
+                  const sortable = CDE_SORTABLE[columnId] != null
+                  const active = sortable && sort === CDE_SORTABLE[columnId]
                   return (
-                    <TableHead key={header.id} scope="col">
-                      {header.isPlaceholder ? null : label}
+                    <TableHead
+                      key={header.id}
+                      scope="col"
+                      aria-sort={
+                        active ? (order === "asc" ? "ascending" : "descending") : undefined
+                      }
+                    >
+                      {header.isPlaceholder ? null : sortable ? (
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 hover:text-foreground"
+                          title={`Сортировать: ${label}`}
+                          onClick={() => onSortChange(columnId)}
+                        >
+                          {label}
+                          {active ? (
+                            order === "asc" ? (
+                              <ArrowUp aria-hidden="true" className="size-3.5" />
+                            ) : (
+                              <ArrowDown aria-hidden="true" className="size-3.5" />
+                            )
+                          ) : (
+                            <ArrowUpDown
+                              aria-hidden="true"
+                              className="size-3.5 opacity-40"
+                            />
+                          )}
+                        </button>
+                      ) : (
+                        label
+                      )}
                     </TableHead>
                   )
                 })}
@@ -184,17 +257,31 @@ export function CdeCommentsTable({
             ))}
           </TableHeader>
           <TableBody>
-            {table.getRowModel().rows.map((row) => (
-              <TableRow key={row.id} className="relative hover:bg-row-hover">
+            {window.top > 0 && (
+              <tr aria-hidden="true" data-testid="cde-spacer-top" style={{ height: window.top }}>
+                <td colSpan={columnCount} className="p-0" />
+              </tr>
+            )}
+            {visibleRows.map((row) => (
+              <TableRow
+                key={row.id}
+                className="relative hover:bg-row-hover"
+                style={{ height: CDE_ROW_HEIGHT }}
+              >
                 {row.getAllCells().map((cell) => (
-                  <TableCell key={cell.id}>
+                  <TableCell key={cell.id} className="overflow-hidden">
                     <table.FlexRender cell={cell} />
                   </TableCell>
                 ))}
               </TableRow>
             ))}
+            {window.bottom > 0 && (
+              <tr aria-hidden="true" data-testid="cde-spacer-bottom" style={{ height: window.bottom }}>
+                <td colSpan={columnCount} className="p-0" />
+              </tr>
+            )}
           </TableBody>
-        </Table>
+        </table>
       </div>
       <div className="flex items-center justify-between gap-2">
         <span className="text-caption text-muted-foreground" data-testid="cde-total">

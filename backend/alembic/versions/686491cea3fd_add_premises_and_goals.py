@@ -82,4 +82,7 @@ def downgrade() -> None:
     op.drop_index('idx_goals_project', table_name='goals')
     op.drop_index('idx_goals_deadline', table_name='goals')
     op.drop_table('goals')
+    # enum-типы колонок создаются вместе с таблицами — снимаем их при откате
+    op.execute("DROP TYPE IF EXISTS goal_state")
+    op.execute("DROP TYPE IF EXISTS premise_category")
     # ### end Alembic commands ###

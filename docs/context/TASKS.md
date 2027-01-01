@@ -1200,6 +1200,13 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 01.01.2027 — 2.2 CDE-tracker: миграции с нуля и откат проверены (ветка `feat/cde-tracker`)
+
+- ✅ **Dev-БД:** миграция `c9e1a7b3d542` применена (до этого отметка стояла на `c4e6a9d2f8b1` из ветки `feat/management-methods-p2`; переведена на общего предка `c7d3e5f9a1b2` и накачены 7 миграций); `alembic current` → `c9e1a7b3d542 (head)`, 10 таблиц `cde_*`; бэкап — `tmp/gip_assistant_before_cde_20270101.dump`.
+- ✅ **Временная БД (цикл проверки 2.2):** `upgrade head` с нуля → `c9e1a7b3d542`; `downgrade c9e1a7b3d542 → b1c2d3e4f5a6` (таблицы, индексы и последовательности `cde_*` сняты полностью); повторный `upgrade head`; `downgrade base` → только `alembic_version`, enum-типов нет; `upgrade head` с base → `c9e1a7b3d542`; `alembic check` — без дрейфа. Временная БД удалена.
+- ✅ **Исправлены downgrade старых миграций** (блокировали откат): `c719d9b4537e` — `DELETE FROM document_types` после `drop_table`; `d357e719c8bf` — лишний `drop_index('idx_tasks_to_section')` (индекс принадлежит `272f011cf740`); `f9eba6941cdf` и `686491cea3fd` — не снимались enum-типы `action_state`, `goal_state`, `premise_category`.
+- ℹ️ **Дрейф на dev-БД:** `alembic check` показывает только объекты незамерженной ветки `feat/management-methods-p2` (`raci_assignments`, `root_cause_nodes`, `corrective_actions`, `tasks.priority` — таблицы пустые); на чистой БД дрейфа нет. Вопрос их удаления — за владельцем.
+
 ### 01.01.2027 — этап 9 CDE-tracker: готовность к переключению (ветка `feat/cde-tracker`)
 
 - ✅ **9.2 (код).** Флаг `CDE_SYNC_FULL_ON_START` был объявлен в настройках, но не использовался: при старте APScheduler теперь ставит разовую полную синхронизацию (`cde_sync_start_full`, `_run_once(mode="full")`) — догонка после перезапуска вместо внешнего планировщика. Тесты: полная задача ставится только при `CDE_SYNC_FULL_ON_START=true`.

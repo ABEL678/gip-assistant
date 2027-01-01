@@ -139,5 +139,4 @@ def downgrade() -> None:
     op.drop_index('idx_documents_entity', table_name='documents')
     op.drop_table('documents')
     op.drop_table('document_types')
-    op.execute("DELETE FROM document_types")
     # ### end Alembic commands ###

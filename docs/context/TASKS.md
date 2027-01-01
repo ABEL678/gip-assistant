@@ -1200,6 +1200,14 @@ DecisionLink), не смешиваются с 6.11a–e.
 
 ## 5. Журнал (Changelog)
 
+### 01.01.2027 — этап 9 CDE-tracker: готовность к переключению (ветка `feat/cde-tracker`)
+
+- ✅ **9.2 (код).** Флаг `CDE_SYNC_FULL_ON_START` был объявлен в настройках, но не использовался: при старте APScheduler теперь ставит разовую полную синхронизацию (`cde_sync_start_full`, `_run_once(mode="full")`) — догонка после перезапуска вместо внешнего планировщика. Тесты: полная задача ставится только при `CDE_SYNC_FULL_ON_START=true`.
+- ✅ **9.3 (сверка).** Новый домен `backend/src/domain/services/cde_source_compare.py` (`compare_snapshots`, `report_lines`: счётчики листов/уникальных листов/замечаний/комплектов, контрольные листы `sheet_key` по `unique_vitro_sheets`, id замечаний) и скрипт `backend/scripts/compare_cde_sources.py` (параллельно опрашивает Витрокад и СОД по настройкам, `--json`, `--limit`, коды возврата 0/1/2). Тесты `backend/tests/test_cde_source_compare.py` (6).
+- ✅ **Рунбук.** `openspec/changes/cde-tracker/cutover-runbook.md` — пошаговые действия владельца по 9.1–9.4 (миграция и env, проверка старта и `cde_sync_log`, остановка Windows Task Scheduler, недельное наблюдение, сверка источников и переключение `CDE_SOURCE=streamcad`, откаты, Streamlit read-only и `openspec archive`); `tasks.md` — аннотации 9.2–9.4 и отметка о созданном PR #18.
+- ✅ **Проверки.** pytest 406 passed / 4 skipped (CDE + сторожевые/матрица ролей), ruff по изменённым файлам 0.
+- ➖ **Не выполнено (нужен прод/СОД/владелец).** 9.1 пилот и подпись чек-листа; 9.2 переключение на проде и недельное наблюдение; 9.3 включение `StreamCadAdapter` при доступном API данных СОД и сверка на живом API; 9.4 Streamlit read-only, закрытие входа и `openspec archive cde-tracker`.
+
 ### 01.01.2027 — CDE-tracker: этапы 1–8 change `cde-tracker` и документация (ветка `feat/cde-tracker`)
 
 - ✅ **Что сделано.** Ветка `feat/cde-tracker` (12 коммитов `b6f3af0..73c825f`): перенесено ядро vitro-tracker (`vitro_core`, без Streamlit) и `DataCatalogService`; 10 таблиц `cde_*` (миграция `c9e1a7b3d542`, `project_id` → `projects.id`, к реальной БД не применялась); адаптеры источников `VitroSharePointAdapter` (прежние подключения Витрокада) и `StreamCadAdapter` (контракт СОД), APScheduler + ручная синхронизация + журнал `cde_sync_log`; API `/api/cde/*` — 24 маршрута (реестр с фильтрами, поиском и серверной сортировкой, справочники, аналитика, категории с optimistic lock → 409, план выдачи комплектов — шаблоны/загрузка/сроки/выгрузка/«Обновить статусы», экспорт Excel/PDF и форматированный XLSX); SPA-раздел `/projects/:id/cde` (7 вкладок, фильтр-бар, URL-состояние, виртуализация и сортировка реестра, кнопки экспорта, конфликт версий — тост и перечитывание, наблюдатель read-only). Закрыты задачи 1–3, 4.1–4.4, 5, 6.1–6.2, 7, 8 в `openspec/changes/cde-tracker/tasks.md`.

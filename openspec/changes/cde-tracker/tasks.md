@@ -59,15 +59,15 @@
 ## 9. Миграция и отсечка
 
 - [ ] 9.1 Параллельный пилот: включение разделов по очереди, обучение пользователей, чек-лист приёмки (цифры сходятся, план выдачи работает, экспорт открывается без восстановления). Проверка: подписанный чек-лист приёмки. — чек-лист подготовлен 01.01.2027: `pilot-checklist.md` (ждёт проведения пилота и подписи).
-- [ ] 9.2 Переключение расписания на APScheduler, остановка Windows Task Scheduler. Проверка: журнал `sync_log` ведётся без пропусков в течение 1 недели.
-- [ ] 9.3 Включение `StreamCadAdapter` при доступности API данных СОД (по аналогии с Витрокадом, Q1); параллельная сверка с Витрокад-источником. Проверка: счётчики и контрольные листы совпадают между адаптерами.
-- [ ] 9.4 Streamlit в read-only → архивация; обновить `docs/context/TASKS.md`, `CONTEXT.md`, `API.md`, `DATABASE.md` и справочник пользователя. Проверка: документация в репо; вход в Streamlit закрыт. — документация обновлена 01.01.2027 (`API.md` раздел «CDE-tracker», `DATABASE.md` §2.51, `CONTEXT.md` 2.27, `TASKS.md` 2.43, `docs/CDE_TRACKER_GUIDE.md`, `docs/README.md`); остаётся Streamlit в read-only и закрытие входа.
+- [ ] 9.2 Переключение расписания на APScheduler, остановка Windows Task Scheduler. Проверка: журнал `sync_log` ведётся без пропусков в течение 1 недели. — код 01.01.2027: догонка полным прогоном при старте (`CDE_SYNC_FULL_ON_START`, задача APScheduler `cde_sync_start_full`), тесты; инструкция — `cutover-runbook.md` §9.2. Осталось на проде: переключение и недельное наблюдение (владелец).
+- [ ] 9.3 Включение `StreamCadAdapter` при доступности API данных СОД (по аналогии с Витрокадом, Q1); параллельная сверка с Витрокад-источником. Проверка: счётчики и контрольные листы совпадают между адаптерами. — инструмент сверки 01.01.2027: `cde_source_compare.py` + `backend/scripts/compare_cde_sources.py` (счётчики, уникальные листы, замечания; `--json`, коды возврата 0/1/2), тесты; инструкция — `cutover-runbook.md` §9.3. Осталось: живой API данных СОД и сверка на нём.
+- [ ] 9.4 Streamlit в read-only → архивация; обновить `docs/context/TASKS.md`, `CONTEXT.md`, `API.md`, `DATABASE.md` и справочник пользователя. Проверка: документация в репо; вход в Streamlit закрыт. — документация обновлена 01.01.2027 (`API.md` раздел «CDE-tracker», `DATABASE.md` §2.51, `CONTEXT.md` 2.27, `TASKS.md` 2.43, `docs/CDE_TRACKER_GUIDE.md`, `docs/README.md`); инструкция — `cutover-runbook.md` §9.4; остаётся Streamlit в read-only, закрытие входа и `openspec archive` после 9.1–9.3.
 
 ## Workflow follow-up
 
 - После выполнения всех задач: `openspec archive cde-tracker`.
 - [x] Обновить `docs/context/DATABASE.md`, `docs/context/API.md` после появления таблиц/эндпоинтов CDE-tracker (01.01.2027).
-- [ ] Пуш ветки и создание PR: описание подготовлено — `pr-description.md`; пуш и `gh pr create` — после подтверждения владельца.
+- [x] Пуш ветки и создание PR (01.01.2027): `origin/feat/cde-tracker`, PR #18 — https://github.com/ABEL678/gip-assistant/pull/18, описание — `pr-description.md`.
 
 
 

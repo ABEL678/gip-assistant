@@ -498,6 +498,48 @@ class TestScheduler:
         adapter = build_cde_adapter(self._settings())
         assert adapter is not None and adapter.source == "vitrocad"
 
+    @pytest.mark.asyncio
+    async def test_no_full_on_start_job_by_default(self) -> None:
+        s = CdeSyncScheduler(self._settings())
+        s.start()
+        try:
+            assert s.running is True
+            job_ids = {job.id for job in s._scheduler.get_jobs()}
+            assert "cde_sync_cron" in job_ids
+            assert "cde_sync_start_full" not in job_ids
+        finally:
+            s.shutdown()
+
+    @pytest.mark.asyncio
+    async def test_full_on_start_schedules_full_sync(self) -> None:
+        """CDE_SYNC_FULL_ON_START=True → разовая полная догонка сразу при старте."""
+        import asyncio
+
+        calls: list[str] = []
+
+        async def spy(mode: str = "incremental") -> None:
+            calls.append(mode)
+
+        s = CdeSyncScheduler(
+            self._settings(
+                CDE_SYNC_FULL_ON_START=True,
+                cde_sync_project_ids=("00000000-0000-0000-0000-000000000001",),
+            )
+        )
+        s._run_once = spy  # type: ignore[method-assign]
+        s.start()
+        try:
+            assert s.running is True
+            job_ids = {job.id for job in s._scheduler.get_jobs()}
+            assert "cde_sync_start_full" in job_ids
+            for _ in range(100):
+                if calls:
+                    break
+                await asyncio.sleep(0.02)
+            assert "full" in calls
+        finally:
+            s.shutdown()
+
 
 @pytest.mark.asyncio
 async def test_analytics_summary_has_five_sections() -> None:

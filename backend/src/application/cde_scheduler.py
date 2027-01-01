@@ -93,12 +93,24 @@ class CdeSyncScheduler:
                 max_instances=1,
                 coalesce=True,
             )
+            if getattr(self._settings, "CDE_SYNC_FULL_ON_START", False):
+                # Догонка после перезапуска (замена ручному запуску прежнего
+                # внешнего планировщика): один полный прогон сразу при старте.
+                scheduler.add_job(
+                    self._run_once,
+                    "date",
+                    kwargs={"mode": "full"},
+                    id="cde_sync_start_full",
+                    replace_existing=True,
+                    max_instances=1,
+                )
             scheduler.start()
             self._scheduler = scheduler
             logger.info(
-                "CDE sync: APScheduler запущен (cron=%s, проектов=%s)",
+                "CDE sync: APScheduler запущен (cron=%s, проектов=%s, full_on_start=%s)",
                 self._settings.CDE_SYNC_CRON,
                 len(self._settings.cde_sync_project_ids),
+                bool(getattr(self._settings, "CDE_SYNC_FULL_ON_START", False)),
             )
         except Exception:  # noqa: BLE001
             logger.exception("CDE sync: не удалось запустить APScheduler")
@@ -111,8 +123,12 @@ class CdeSyncScheduler:
                 logger.exception("CDE sync: ошибка остановки APScheduler")
             self._scheduler = None
 
-    async def _run_once(self) -> None:
-        """Один плановый прогон для проектов из CDE_SYNC_PROJECT_IDS."""
+    async def _run_once(self, mode: str = "incremental") -> None:
+        """Один плановый прогон для проектов из CDE_SYNC_PROJECT_IDS.
+
+        `mode="incremental"` — по расписанию; `mode="full"` — разовая догонка
+        при старте (`CDE_SYNC_FULL_ON_START`).
+        """
         project_ids = self._settings.cde_sync_project_ids
         if not project_ids:
             logger.warning(
@@ -135,18 +151,21 @@ class CdeSyncScheduler:
             try:
                 async with AsyncSessionLocal() as session:
                     entry = await run_sync_for_project(
-                        session, project_id, adapter, mode="incremental"
+                        session, project_id, adapter, mode=mode
                     )
                     await session.commit()
                 logger.info(
-                    "CDE sync project=%s status=%s created=%s updated=%s",
+                    "CDE sync project=%s mode=%s status=%s created=%s updated=%s",
                     project_id,
+                    mode,
                     entry.get("status"),
                     entry.get("created"),
                     entry.get("updated"),
                 )
             except Exception:  # noqa: BLE001
-                logger.exception("CDE sync project=%s: ошибка прогона", project_id)
+                logger.exception(
+                    "CDE sync project=%s mode=%s: ошибка прогона", project_id, mode
+                )
 
 
 def create_cde_scheduler(app_settings) -> CdeSyncScheduler:

@@ -184,6 +184,64 @@ class Settings(BaseSettings):
     # Проект вне привязки → 409/404 без вызова СОД.
     SOD_AGENT_BUILDER_PROJECT_MAP: str = ""
 
+    # --- CDE-tracker (change cde-tracker) ---
+    # Функция учёта замечаний РД, плана выдачи, аналитики и экспорта.
+    # Fail-closed: без включённого флага раздел не активен.
+    CDE_ENABLED: bool = False
+    # Источник синхронизации: vitrocad (legacy, Витрокад) | streamcad (СОД).
+    CDE_SOURCE: str = "vitrocad"
+    # Витрокад (legacy, read-only): ТЕ ЖЕ подключения, что были в vitro-tracker.
+    VITRO_USER: str = ""
+    VITRO_PASSWORD: str = ""
+    VITRO_BASE_URL: str = "https://pdm-lakhta.ru"
+    VITRO_VERIFY_SSL: bool = True
+    # Префикс имён выгрузок (как в vitro-tracker).
+    PROJECT_CODE: str = ""
+    PROJECT_NAME: str = ""
+    PROJECT_NAME_SHORT: str = ""
+    # СОД «Стрим-кад»: данные по аналогии с Витрокадом (Q1).
+    CDE_STREAMCAD_ENABLED: bool = False
+    CDE_STREAMCAD_SCOPES: str = ""
+    # Планировщик (APScheduler внутри backend).
+    CDE_SYNC_ENABLED: bool = False
+    CDE_SYNC_CRON: str = "0 2 * * *"
+    CDE_SYNC_FULL_ON_START: bool = False
+    # Проекты ГИП-Ассистента (UUID, CSV) для плановой синхронизации.
+    CDE_SYNC_PROJECT_IDS: str = ""
+    # Путь разового импорта существующей БД vitro-tracker.
+    CDE_IMPORT_SQLITE_PATH: str = ""
+
+    @property
+    def cde_sync_project_ids(self) -> tuple[str, ...]:
+        """Список UUID проектов для плановой синхронизации CDE-tracker."""
+        return tuple(
+            p.strip() for p in self.CDE_SYNC_PROJECT_IDS.split(",") if p.strip()
+        )
+
+    @property
+    def vitrocad_ready(self) -> bool:
+        """Витрокад-источник настроен (адрес и креды заданы)."""
+        return bool(self.VITRO_BASE_URL.strip() and self.VITRO_USER.strip())
+
+    @property
+    def cde_streamcad_token(self) -> str:
+        """Токен СОД для CDE-данных (общий с К7 клиентом)."""
+        return self.SOD_AGENT_BUILDER_TOKEN.strip()
+
+    @property
+    def cde_streamcad_scopes_set(self) -> frozenset[str]:
+        raw = self.CDE_STREAMCAD_SCOPES or self.SOD_AGENT_BUILDER_SCOPES
+        return frozenset(s.strip() for s in raw.split(",") if s.strip())
+
+    @property
+    def cde_streamcad_ready(self) -> bool:
+        """СОД-источник данных включён и настроен."""
+        return bool(
+            self.CDE_STREAMCAD_ENABLED
+            and self.SOD_BASE_URL.strip()
+            and self.cde_streamcad_token
+        )
+
     @property
     def spine_scopes_set(self) -> set[str]:
         """Ожидаемые scope токена спайна (CSV → set)."""

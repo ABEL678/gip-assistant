@@ -24,6 +24,7 @@ const EXPECTED_LABELS = [
   "Нормы",
   "Этапы",
   "Время",
+  "CDE-tracker",
   "Сущности",
   "Импорт",
 ]
@@ -50,10 +51,10 @@ afterEach(() => {
 })
 
 describe("Лента разделов проекта: короткие подписи и перенос без горизонтального скролла", () => {
-  it("все 16 вкладок рендерятся с новыми подписями; старых длинных подписей нет", () => {
+  it("все 17 вкладок рендерятся с новыми подписями; старых длинных подписей нет", () => {
     renderNav()
     const links = navLinks()
-    expect(links).toHaveLength(16)
+    expect(links).toHaveLength(17)
     expect(links.map((link) => link.textContent)).toEqual(EXPECTED_LABELS)
     expect(screen.getByRole("link", { name: "Упр. решения" }).getAttribute("href")).toBe(
       `/projects/${PROJECT}/management-decisions`,
@@ -94,7 +95,7 @@ describe("Лента разделов проекта: короткие подп�
     setAgentBuilderAvailability(PROJECT, false)
     const first = renderNav()
     const linksWithoutAgents = navLinks()
-    expect(linksWithoutAgents).toHaveLength(15)
+    expect(linksWithoutAgents).toHaveLength(16)
     expect(linksWithoutAgents.map((link) => link.textContent)).not.toContain("Агенты")
     expect(screen.queryByRole("link", { name: "Агенты" })).toBeNull()
     expect(screen.getByRole("link", { name: "Упр. решения" })).toBeTruthy()
@@ -103,7 +104,7 @@ describe("Лента разделов проекта: короткие подп�
     // Флаг включён — вкладка на месте, по-прежнему активна на своих маршрутах.
     setAgentBuilderAvailability(PROJECT, true)
     const second = renderNav(`/projects/${PROJECT}/agents/runs`)
-    expect(navLinks()).toHaveLength(16)
+    expect(navLinks()).toHaveLength(17)
     const agents = screen.getByRole("link", { name: "Агенты" })
     expect(agents.getAttribute("aria-current")).toBe("page")
     second.unmount()
@@ -111,7 +112,7 @@ describe("Лента разделов проекта: короткие подп�
     // Флаг неизвестен — вкладка видима (раздел сам покажет состояние).
     resetAgentBuilderAvailability()
     renderNav()
-    expect(navLinks()).toHaveLength(16)
+    expect(navLinks()).toHaveLength(17)
     expect(screen.getByRole("link", { name: "Агенты" })).toBeTruthy()
   })
 })

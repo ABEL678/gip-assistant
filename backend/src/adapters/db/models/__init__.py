@@ -8,6 +8,18 @@ from backend.src.adapters.db.models.backlog_item_premise import BacklogItemPremi
 from backend.src.adapters.db.models.backlog_item_rfi_link import (
     BacklogItemRfiLinkModel,
 )
+from backend.src.adapters.db.models.cde import (
+    CdeCommentModel,
+    CdeHistoryStatusModel,
+    CdeHistorySummaryModel,
+    CdeKitModel,
+    CdePlanDrawingModel,
+    CdePlanKitModel,
+    CdePlanUploadLogModel,
+    CdeSheetModel,
+    CdeSyncLogModel,
+    CdeUiExclusionModel,
+)
 from backend.src.adapters.db.models.change import ChangeModel
 from backend.src.adapters.db.models.cross_task import CrossTask
 from backend.src.adapters.db.models.decision import DecisionModel
@@ -92,6 +104,16 @@ __all__ = [
     "BacklogItemModel",
     "BacklogItemPremiseModel",
     "BacklogItemRfiLinkModel",
+    "CdeCommentModel",
+    "CdeHistoryStatusModel",
+    "CdeHistorySummaryModel",
+    "CdeKitModel",
+    "CdePlanDrawingModel",
+    "CdePlanKitModel",
+    "CdePlanUploadLogModel",
+    "CdeSheetModel",
+    "CdeSyncLogModel",
+    "CdeUiExclusionModel",
     "ChangeModel",
     "CrossTask",
     "DecisionGoalModel",

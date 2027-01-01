@@ -82,4 +82,5 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("actions")
-    sa.Enum("action_state").drop(bind=op.get_bind(), checkfirst=True)
+    # Тип создан в upgrade этим же именем; прежний sa.Enum("action_state") его не находил
+    op.execute("DROP TYPE IF EXISTS action_state")

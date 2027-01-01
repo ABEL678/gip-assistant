@@ -86,6 +86,15 @@ UNGUARDED_PATH_PARAMS: dict[tuple[str, str], str] = {
         "run_id",
         "/api/agent-builder/projects/{project_id}/runs/{run_id}/resume",
     ): "объект СОД (запуск компании); проект сверяет use case по контексту",
+    # CDE-tracker (change cde-tracker): доступ к проекту GIP проверяет
+    # `project_id` того же пути (гвард), а `comment_id` — замечание
+    # (cde_comments.id), обновляемое только через репозиторий проекта
+    # (`update_category` WHERE id + project_id + version — чужие данные не
+    # задеваются).
+    (
+        "comment_id",
+        "/api/cde/projects/{project_id}/comments/{comment_id}/category",
+    ): "замечание проекта CDE; владение — по project_id пути и репозиторию проекта",
 }
 
 # Виды пунктов инвентаризации (машинно-читаемый тег причины).
@@ -195,6 +204,11 @@ NO_OWNERSHIP_PARAM_ROUTES = {
         "инфраструктура",
         "флаг доступности раздела «Агенты» (enabled) для любого "
         "аутентифицированного; данных проекта/СОД не отдаёт и сети не зовёт",
+    ),
+    ("GET", "/api/cde/meta"): (
+        "инфраструктура",
+        "флаги доступности CDE-tracker (enabled/source) для любого "
+        "аутентифицированного; данных проекта и сети не отдаёт",
     ),
 }
 
@@ -422,18 +436,18 @@ def test_no_ownership_inventory_size():
     в прозе и в `docs/context/TASKS.md` не должна расходиться с фактом.
     """
     without_param = _routes_without_ownership_param()
-    assert len(without_param) == len(NO_OWNERSHIP_PARAM_ROUTES) == 18, (
+    assert len(without_param) == len(NO_OWNERSHIP_PARAM_ROUTES) == 19, (
         f"маршрутов без параметра владения: {len(without_param)}, "
         f"пунктов инвентаризации: {len(NO_OWNERSHIP_PARAM_ROUTES)} — "
         "обновите NO_OWNERSHIP_PARAM_ROUTES и пересмотрите решения R3.1"
     )
     # Размер реестра исключений зафиксирован: 4 → 3 после перевода
     # `…/assignments` на гвардский `project_code` (MAJOR-3 аудита 15.12.2026).
-    assert len(UNGUARDED_PATH_PARAMS) == 9, (
+    assert len(UNGUARDED_PATH_PARAMS) == 10, (
         f"пар в UNGUARDED_PATH_PARAMS: {len(UNGUARDED_PATH_PARAMS)}, "
-        "ожидалось 9 (code, document_type_id, member_id + graph_id/run_id BFF) — обновите число "
-        "в докстринге и в docs/context/TASKS.md, если исключение добавлено "
-        "или снято осознанно"
+        "ожидалось 10 (code, document_type_id, member_id + graph_id/run_id BFF + "
+        "comment_id CDE) — обновите число в докстринге и в docs/context/TASKS.md, "
+        "если исключение добавлено или снято осознанно"
     )
     pending = [
         key

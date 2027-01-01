@@ -2181,3 +2181,108 @@ UUID FK users SET NULL, `proposal_approved_at` timestamptz.
 WHERE idempotency_key_hash IS NOT NULL` — однократное выполнение пишущего вызова при
 повторе `Idempotency-Key`; индекс `idx_agent_tool_audit_project_created (project_id,
 created_at)`.
+
+---
+
+## 2.51. CDE-tracker: таблицы `cde_*` (change `cde-tracker`, миграция `c9e1a7b3d542`)
+
+**Статус:** миграция в репозитории
+(`backend/alembic/versions/c9e1a7b3d542_cde_tracker_tables.py`,
+`down_revision = b1c2d3e4f5a6`), обратима (downgrade удаляет таблицы).
+**К реальной БД не применялась** — накат выполняет владелец при выкатке.
+Модели — `backend/src/adapters/db/models/cde.py`.
+
+Все таблицы привязаны к проекту ГИП-Ассистента: `project_id` UUID, FK
+`projects.id` `ON DELETE CASCADE` (кроме `cde_kits`, `cde_history_status`,
+`cde_history_summary`, `cde_plan_kits`, где `project_id` входит в первичный
+ключ). Префикс `cde_` — чтобы не пересекаться с существующими таблицами
+(`documents` занято ГОСТ-документами).
+
+### cde_sheets — листы/файлы РД (порт `documents` vitro-tracker)
+
+| Колонка | Тип | Примечание |
+|---|---|---|
+| `id` | BigInteger PK | без autoincrement (перенос id источника) |
+| `project_id` | UUID FK → projects.id CASCADE | NOT NULL |
+| `source` | String(20) | NOT NULL, default `vitrocad` |
+| `leaf` | Text | NOT NULL, default `""` — имя файла/листа |
+| `discipline`, `section`, `complex`, `status`, `revision`, `dir_ref`, `name`, `status_date`, `sheet_number`, `send_date` | Text | nullable |
+| `vitro_guid` | String(100) | внешний GUID источника |
+| `vitro_version` | Integer | версия источника |
+| `workflow_id` | BigInteger | nullable |
+
+Индексы: `idx_cde_sheets_project (project_id)`,
+`idx_cde_sheets_project_complex (project_id, complex)`,
+`idx_cde_sheets_discipline (discipline)`, `idx_cde_sheets_guid (vitro_guid)`.
+
+### cde_kits — комплекты РД (порт `complexes`)
+
+PK `(project_id, code)`; поля `code` String(200), `name` Text, `discipline` Text.
+
+### cde_comments — замечания (порт `comments`)
+
+| Колонка | Тип | Примечание |
+|---|---|---|
+| `id` | BigInteger PK | без autoincrement |
+| `project_id` | UUID FK → projects.id CASCADE | NOT NULL |
+| `doc_id` | BigInteger | NOT NULL — ссылка на `cde_sheets.id` |
+| `comment`, `status`, `author`, `created`, `fix_date` | Text | nullable |
+| `category` | Text | nullable — одна из 4 категорий |
+| `category_date`, `category_user`, `category_updated_at` | Text | nullable |
+| `category_version` | Integer | NOT NULL, default 0 — optimistic lock |
+| `vitro_group_num` | Float | nullable |
+| `vitro_group_id` | String(100) | nullable |
+
+Индексы: `idx_cde_comments_project (project_id)`, `idx_cde_comments_doc (doc_id)`,
+`idx_cde_comments_status (status)`, `idx_cde_comments_category (category)`.
+Смена категории (`PATCH /api/cde/projects/{id}/comments/{comment_id}/category`)
+идёт с проверкой `category_version` (конфликт → 409).
+
+### cde_history_status — снимки статусов замечаний
+
+PK `(project_id, snapshot_date String(32), comment_id BigInteger)`; поля
+`status` Text, `complex` Text; индекс `idx_cde_history_status_complex (project_id, complex)`.
+
+### cde_history_summary — снимки сводки по комплектам
+
+PK `(project_id, snapshot_date String(32), complex String(200))`; поля
+`total`, `closed`, `completed`, `annulled`, `active` Integer, `percent` Float.
+Задача 2.4: «Закрыто» (`closed`) и «Выполнено» (`completed`) считаются
+раздельно.
+
+### cde_plan_kits — ведомость комплектов плана выдачи
+
+PK `(project_id, code String(200))`; поля `name`, `discipline`, `section`,
+`plan_status`, `due_date`, `due_comment`, `updated_at`, `updated_by` (Text,
+nullable).
+
+### cde_plan_drawings — ведомость чертежей плана выдачи
+
+`id` BigInteger PK (autoincrement), `project_id` UUID FK CASCADE,
+`kit_code`, `sheet_no`, `title`, `discipline`, `section`, `planned_date`,
+`source`, `source_file`, `uploaded_at`, `uploaded_by` (Text), `qty` Integer.
+Индекс `idx_cde_plan_drawings_kit (project_id, kit_code)`.
+
+### cde_plan_upload_log — журнал загрузок ведомостей плана
+
+`id` BigInteger PK (autoincrement), `project_id` UUID FK CASCADE,
+`uploaded_at` timestamptz NOT NULL `server_default=now()`, `uploaded_by`
+String(200), `filename` Text, `kind` String(50) (`kits`/`drawings`), `rows`
+Integer, `status` String(30) NOT NULL default `OK`, `message` Text.
+Индекс `idx_cde_plan_upload_log_project (project_id)`.
+
+### cde_sync_log — журнал синхронизаций
+
+`id` BigInteger PK (autoincrement), `project_id` UUID FK CASCADE,
+`started_at` timestamptz NOT NULL `server_default=now()`, `finished_at`
+timestamptz, `source` String(30) default `vitrocad`, `mode` String(20) default
+`incremental`, `status` String(20) default `OK`, `created`/`updated`/`errors`
+Integer default 0, `changed` bool default false, `insecure_tls` bool default
+false, `message` Text. Индекс `idx_cde_sync_log_started (project_id, started_at)`.
+
+### cde_ui_exclusions — правило исключения листов (порт `ui_exclusions`)
+
+`id` BigInteger PK (autoincrement), `project_id` UUID FK CASCADE, `kind`
+String(50), `value` String(100), `created_at` timestamptz NOT NULL
+`server_default=now()`, `created_by` String(200). Уникальное ограничение
+`uq_cde_ui_exclusions_project (project_id, kind, value)`.

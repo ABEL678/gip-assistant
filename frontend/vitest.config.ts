@@ -4,7 +4,8 @@ import { defineConfig } from "vitest/config"
 
 // Vitest + RTL для компонентных тестов фронтенда GIP (волна 2.4B):
 // существующие тесты `tests/*.test.ts` остаются на `node --test`
-// (`npm run test:unit`), здесь — только `tests/agent-builder/**/*.test.tsx`.
+// (`npm run test:unit`), здесь — компонентные тесты `tests/**/*.test.tsx`
+// (agent-builder и CDE-tracker).
 export default defineConfig({
   plugins: [react()],
   resolve: {
@@ -14,7 +15,7 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
-    include: ["tests/agent-builder/**/*.test.tsx"],
+    include: ["tests/**/*.test.tsx"],
     setupFiles: ["./tests/agent-builder/setup.ts"],
     css: false,
     restoreMocks: true,

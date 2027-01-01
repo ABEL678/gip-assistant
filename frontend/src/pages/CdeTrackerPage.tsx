@@ -11,6 +11,7 @@ import { useAuth } from "@/auth/AuthContext"
 import { useToast } from "@/components/ToastHost"
 import { CdeFilterBar } from "@/components/cde/CdeFilterBar"
 import { CdeCommentsTable } from "@/components/cde/CdeCommentsTable"
+import { CdeExportButtons } from "@/components/cde/CdeExportButtons"
 import { CdePlanTab } from "@/components/cde/CdePlanTab"
 import {
   useCdeAuthors,
@@ -180,15 +181,25 @@ function RegistryTab({
   }
 
   return (
-    <CdeCommentsTable
-      items={data.items}
-      total={data.total}
-      page={data.page}
-      pageSize={data.page_size}
-      allowWrite={allowWrite}
-      onCategoryChange={handleCategory}
-      onPageChange={onPageChange}
-    />
+    <div className="space-y-2">
+      <div className="flex justify-end">
+        <CdeExportButtons
+          projectId={projectId}
+          filters={filters}
+          kind="comments"
+          label="Экспорт замечаний"
+        />
+      </div>
+      <CdeCommentsTable
+        items={data.items}
+        total={data.total}
+        page={data.page}
+        pageSize={data.page_size}
+        allowWrite={allowWrite}
+        onCategoryChange={handleCategory}
+        onPageChange={onPageChange}
+      />
+    </div>
   )
 }
 
@@ -219,11 +230,21 @@ function SummaryTab({
   const s = query.data
 
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      <Card>
-        <CardHeader>
-          <CardTitle>Масштаб проекта</CardTitle>
-        </CardHeader>
+    <div className="space-y-3">
+      <div className="flex justify-end">
+        <CdeExportButtons
+          projectId={projectId}
+          filters={filters}
+          kind="summary"
+          summaryKind="discipline"
+          label="Экспорт сводки"
+        />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Масштаб проекта</CardTitle>
+          </CardHeader>
         <CardContent className="space-y-1">
           <StatRow label="Всего замечаний" value={s.scale.total_all} />
           <StatRow label="Закрыто" value={s.scale.closed} />
@@ -288,6 +309,7 @@ function SummaryTab({
           <StatRow label="Без категории" value={s.categories.none} />
         </CardContent>
       </Card>
+      </div>
     </div>
   )
 }
@@ -312,11 +334,21 @@ function DynamicsTab({
     return <EmptyState title="Нет данных динамики" hint="Измените фильтры." />
   }
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Динамика по месяцам</CardTitle>
-        <CardDescription>Поступление, ответ, закрытие</CardDescription>
-      </CardHeader>
+    <div className="space-y-2">
+      <div className="flex justify-end">
+        <CdeExportButtons
+          projectId={projectId}
+          filters={filters}
+          kind="analytics"
+          analyticsKind="dynamics"
+          label="Экспорт динамики"
+        />
+      </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>Динамика по месяцам</CardTitle>
+          <CardDescription>Поступление, ответ, закрытие</CardDescription>
+        </CardHeader>
       <CardContent>
         <table className="w-full text-body">
           <thead>
@@ -340,6 +372,7 @@ function DynamicsTab({
         </table>
       </CardContent>
     </Card>
+    </div>
   )
 }
 
@@ -363,11 +396,21 @@ function AuthorsTab({
     return <EmptyState title="Нет авторов" hint="Измените фильтры." />
   }
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Авторы замечаний</CardTitle>
-        <CardDescription>Всего авторов: {total_authors}</CardDescription>
-      </CardHeader>
+    <div className="space-y-2">
+      <div className="flex justify-end">
+        <CdeExportButtons
+          projectId={projectId}
+          filters={filters}
+          kind="analytics"
+          analyticsKind="authors"
+          label="Экспорт авторов"
+        />
+      </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>Авторы замечаний</CardTitle>
+          <CardDescription>Всего авторов: {total_authors}</CardDescription>
+        </CardHeader>
       <CardContent>
         <table className="w-full text-body">
           <thead>
@@ -391,6 +434,7 @@ function AuthorsTab({
         </table>
       </CardContent>
     </Card>
+    </div>
   )
 }
 
@@ -432,7 +476,17 @@ function DeadlinesTab({
   }
   const d = query.data
   return (
-    <div className="grid gap-4 lg:grid-cols-3">
+    <div className="space-y-2">
+      <div className="flex justify-end">
+        <CdeExportButtons
+          projectId={projectId}
+          filters={filters}
+          kind="analytics"
+          analyticsKind="lagging"
+          label="Экспорт сроков"
+        />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-3">
       <Card>
         <CardHeader>
           <CardTitle>Статусы листов</CardTitle>
@@ -450,6 +504,7 @@ function DeadlinesTab({
         title="Сроки ответа — заказчик"
         buckets={d.customer_buckets}
       />
+      </div>
     </div>
   )
 }
@@ -673,6 +728,13 @@ export function CdeTrackerPage() {
           <Link to={`/projects/${projectId}`} className={buttonVariants({ variant: "outline", size: "sm" })}>
             Обзор проекта
           </Link>
+          <CdeExportButtons
+            projectId={projectId}
+            filters={filters}
+            kind="report"
+            reportKind="all"
+            label="Форматированный отчёт"
+          />
         </div>
       </div>
 

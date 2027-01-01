@@ -38,6 +38,10 @@ from backend.src.application.dto.cde import (
 from backend.src.domain.cde.ports import CdeRepository
 from backend.src.domain.cde.source_port import SourceAdapter
 from backend.src.domain.services.cde_analytics_service import CdeAnalyticsService
+from backend.src.domain.services.cde_export_service import (
+    CdeExportService,
+    ExportError,
+)
 from backend.src.domain.services.cde_plan_service import (
     CdePlanFilters,
     CdePlanService,
@@ -79,6 +83,11 @@ def get_cde_analytics_service() -> CdeAnalyticsService:
 def get_cde_plan_service() -> CdePlanService:
     """Сервис плана выдачи комплектов (этап 7)."""
     return CdePlanService()
+
+
+def get_cde_export_service() -> CdeExportService:
+    """Сервис экспорта отчётов Excel/PDF (этап 8)."""
+    return CdeExportService()
 
 
 def get_plan_filters(
@@ -136,6 +145,7 @@ CdeAnalyticsServiceDep = Annotated[
 CdeFiltersDep = Annotated[CdeCommentFilters, Depends(get_cde_filters)]
 CdePlanServiceDep = Annotated[CdePlanService, Depends(get_cde_plan_service)]
 CdePlanFiltersDep = Annotated[CdePlanFilters, Depends(get_plan_filters)]
+CdeExportServiceDep = Annotated[CdeExportService, Depends(get_cde_export_service)]
 
 
 def _entry_json(entry: dict) -> dict:
@@ -522,3 +532,137 @@ async def plan_update_statuses(
     resp = _xlsx_stream(content, meta["filename"])
     resp.headers["X-Cde-Plan-Summary"] = str(meta["summary"]["rows"])
     return resp
+
+
+# ---------- Экспорт отчётов Excel/PDF (этап 8) ----------
+
+
+def _binary_stream(data: bytes, media_type: str, filename: str) -> StreamingResponse:
+    return StreamingResponse(
+        iter([data]),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": (
+                f"attachment; filename*=UTF-8''{quote(filename)}"
+            ),
+        },
+    )
+
+
+async def _run_export(coro) -> StreamingResponse:
+    """Обёртка экспорта: ошибки генерации → 400 с диагностикой (без traceback)."""
+    try:
+        content, media_type, filename = await coro
+    except ExportError as err:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)
+        ) from err
+    except ValueError as err:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)
+        ) from err
+    return _binary_stream(content, media_type, filename)
+
+
+@router.get(
+    "/projects/{project_id}/export/comments",
+    summary="Экспорт замечаний по фильтрам (Excel/PDF)",
+)
+async def export_comments(
+    repo: CdeRepositoryDep,
+    service: CdeExportServiceDep,
+    filters: CdeFiltersDep,
+    fmt: Literal["xlsx", "pdf"] = Query(default="xlsx"),
+    limit: int = Query(default=20000, ge=1, le=100000),
+) -> StreamingResponse:
+    return await _run_export(
+        service.export_comments_async(repo, filters, fmt, limit=limit)
+    )
+
+
+@router.get(
+    "/projects/{project_id}/export/summary",
+    summary="Экспорт сводки (по дисциплинам/комплектам) в Excel/PDF",
+)
+async def export_summary(
+    repo: CdeRepositoryDep,
+    service: CdeExportServiceDep,
+    filters: CdeFiltersDep,
+    kind: Literal["discipline", "complex"] = Query(default="discipline"),
+    fmt: Literal["xlsx", "pdf"] = Query(default="xlsx"),
+) -> StreamingResponse:
+    return await _run_export(
+        service.export_summary_async(repo, kind, fmt, filters)
+    )
+
+
+@router.get(
+    "/projects/{project_id}/export/analytics",
+    summary="Экспорт аналитики (авторы/динамика/топ просрочек) в Excel/PDF",
+)
+async def export_analytics(
+    repo: CdeRepositoryDep,
+    service: CdeExportServiceDep,
+    filters: CdeFiltersDep,
+    kind: Literal["authors", "dynamics", "lagging"] = Query(default="authors"),
+    fmt: Literal["xlsx", "pdf"] = Query(default="xlsx"),
+) -> StreamingResponse:
+    return await _run_export(
+        service.export_analytics_async(repo, filters, kind, fmt)
+    )
+
+
+@router.get(
+    "/projects/{project_id}/export/report",
+    summary="Экспорт форматированного XLSX-отчёта (гиперссылки, категории)",
+)
+async def export_formatted_report(
+    repo: CdeRepositoryDep,
+    service: CdeExportServiceDep,
+    kind: Literal["discipline", "all"] = Query(default="all"),
+    discipline: str = Query(default=""),
+) -> StreamingResponse:
+    """XLSX через `xlsx_builder`: по дисциплине или общая сводка."""
+    try:
+        sheets = [s.as_dict() for s in await repo.load_sheets()]
+        comments = [c.as_dict() for c in await repo.load_comments()]
+        kits = [k.as_dict() for k in await repo.load_kits()]
+        if not sheets and not comments and not kits:
+            raise ExportError(
+                "Нет данных для формирования отчёта: проект пуст"
+            )
+        if kind == "discipline" and discipline:
+            code = discipline.strip()
+            codes = {c.get("discipline") for c in kits}
+            if code not in codes and code != "ГИС":
+                raise ExportError(
+                    f"Дисциплина «{code}» не найдена среди комплектов проекта"
+                )
+        import tempfile
+
+        with tempfile.TemporaryDirectory(prefix="cde_export_") as tmp:
+            paths = service.build_formatted_xlsx(
+                sheets, comments, kits, output_dir=tmp
+            )
+            if not paths:
+                raise ExportError(
+                    "Нет данных для формирования отчёта: не найден ни один комплект"
+                )
+            if kind == "discipline" and discipline:
+                code = discipline.strip()
+                chosen = [p for p in paths if code in p.name]
+                target = chosen[0] if chosen else paths[0]
+            else:
+                summary = [p for p in paths if "Сводка" in p.name]
+                target = summary[0] if summary else paths[-1]
+            content = target.read_bytes()
+            filename = target.name
+    except ExportError as err:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)
+        ) from err
+    return _binary_stream(
+        content,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename,
+    )

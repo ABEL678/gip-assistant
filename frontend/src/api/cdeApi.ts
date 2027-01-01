@@ -543,4 +543,80 @@ export const cdeApi = {
       filename: (resp.headers["content-disposition"] as string | undefined) ?? null,
     }
   },
+
+  // ---------- Экспорт отчётов (этап 8) ----------
+
+  async exportComments(
+    projectId: string,
+    filters: CdeFilters,
+    fmt: "xlsx" | "pdf" = "xlsx",
+  ): Promise<{ blob: Blob; filename: string | null }> {
+    const resp = await apiClient.get(
+      `/cde/projects/${projectId}/export/comments`,
+      {
+        params: compactParams({ ...filtersToParams(filters), fmt }),
+        responseType: "blob",
+      },
+    )
+    return {
+      blob: resp.data as Blob,
+      filename: (resp.headers["content-disposition"] as string | undefined) ?? null,
+    }
+  },
+
+  async exportSummary(
+    projectId: string,
+    filters: CdeFilters,
+    kind: "discipline" | "complex" = "discipline",
+    fmt: "xlsx" | "pdf" = "xlsx",
+  ): Promise<{ blob: Blob; filename: string | null }> {
+    const resp = await apiClient.get(
+      `/cde/projects/${projectId}/export/summary`,
+      {
+        params: compactParams({ ...filtersToParams(filters), kind, fmt }),
+        responseType: "blob",
+      },
+    )
+    return {
+      blob: resp.data as Blob,
+      filename: (resp.headers["content-disposition"] as string | undefined) ?? null,
+    }
+  },
+
+  async exportAnalytics(
+    projectId: string,
+    filters: CdeFilters,
+    kind: "authors" | "dynamics" | "lagging" = "authors",
+    fmt: "xlsx" | "pdf" = "xlsx",
+  ): Promise<{ blob: Blob; filename: string | null }> {
+    const resp = await apiClient.get(
+      `/cde/projects/${projectId}/export/analytics`,
+      {
+        params: compactParams({ ...filtersToParams(filters), kind, fmt }),
+        responseType: "blob",
+      },
+    )
+    return {
+      blob: resp.data as Blob,
+      filename: (resp.headers["content-disposition"] as string | undefined) ?? null,
+    }
+  },
+
+  async exportReport(
+    projectId: string,
+    kind: "discipline" | "all" = "all",
+    discipline?: string,
+  ): Promise<{ blob: Blob; filename: string | null }> {
+    const resp = await apiClient.get(
+      `/cde/projects/${projectId}/export/report`,
+      {
+        params: compactParams({ kind, discipline }),
+        responseType: "blob",
+      },
+    )
+    return {
+      blob: resp.data as Blob,
+      filename: (resp.headers["content-disposition"] as string | undefined) ?? null,
+    }
+  },
 }

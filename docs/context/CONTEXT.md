@@ -4,8 +4,8 @@
 > **Главный документ — `DOMAIN.md`.** При противоречии верен он.
 > Карта документации — `docs/README.md`.
 
-**Версия:** 2.26 (26.12.2026)
-**Актуально на:** 26.12.2026 — `main` + ветка `feat/institute-agent-templates` (конструктор агентов СОД (К7): интеграция, фронтенд, рабочее место, приёмка, шаблоны должностей института; см. §4, пп. 14–19)
+**Версия:** 2.27 (01.01.2027)
+**Актуально на:** 01.01.2027 — `main` + ветка `feat/cde-tracker` (CDE-tracker: ядро, источники и синхронизация, API и SPA, аналитика, план выдачи, экспорт, справочник; этапы 1–8, этап 9 «Миграция и отсечка» впереди; см. §4, п. 20); на `main` — конструктор агентов СОД (К7), пп. 14–19
 **Стек:** FastAPI + SQLAlchemy 2.0 async + PostgreSQL 15 + React 19 + Vite 8 + TS 6 + Tailwind 3.4
 
 ---
@@ -96,6 +96,7 @@ ImportLog) + пользовательские (EntityType + Entity в JSONB). П
 
 | 18. Фронтенд-редизайн по ТЗ/Спеке фронтенда (ветка `feat/frontend-design-system`, на приёмке) | Шаги 1–7 Спеки реализованы (31 коммит, диапазон `9debf3d..af31b3c`): токены СОД + Tailwind 3.4 + Geist, примитивы под v3.4 и новые (`skeleton/toast/dropdown-menu/popover/tooltip/tabs/sheet/form`), оболочка (хедер 48px, лента разделов, skip-link, live-регион, 404), ядро экранов и остальные группы (состояния загрузки/пусто/ошибки, `StatusBadge` «иконка + текст», RHF+zod, `ConfirmDialog`, `ToastHost/useToast`, ролевой гейт OBSERVER, 403/404 через `RegistryError`), демо-маршруты за флагом `VITE_ENABLE_DEMO_ROUTES`. Шаг 8 — документация: `docs/ТЗ_Фронтенд_ред1.0.md`, `docs/specs/FRONTEND_SPEC_ред1.0.md`, `docs/UX_GUIDE.md`. Проверки на `af31b3c`: `npm run build` — успешно (предупреждение о чанке 1 720 КБ — ленивые маршруты не внедрены), `npm test` — 10/10, `npm run lint` — 0 ошибок. Пуш и мерж не выполнялись. 18.12.2026. |
 | 19. MPI wave 0: G-B01 светофор данных + G-B02 журнал вызовов LLM (ветка `fix/mpi-wave0-gip`, на приёмке) | **G-B01** (`4a4083f`): fail-closed светофор `evaluate_llm_call_policy` — локальный контур: `red` только `qwen`, `yellow`/`green` любой локальный провайдер; внешний — только `green` + https + `LLM_EXTERNAL_ALLOWED_HOSTS`; NULL-уровень проекта → отказ `unknown_classification`; `llm_settings.placement`; миграция `8f2a4c6d1b90` (данные `green` → NULL необратимы — бэкап до наката). **G-B02** (`a3b7bde` + исправления по ревью): `llm_call_logs` — журнал на каждую попытку (`success`/`error`/`denied`/`stopped`), только метаданные без сырых prompt/ответа/ключей; миграция `b7c1d2e3f4a5`; `OpenAICompatibleAdapter`/`QwenAdapter` возвращают `LLMResult` с токенами из `usage` ответа, runtime считает `cost_est` по `LLM_PRICE_TABLE`; стоимость считается отдельно от токенов: нет usage → отсутствующие токены NULL (частичный usage → пришедшие поля записаны), нет тарифа/цены → `cost_est=NULL`, `cost_status=unknown`, токены остаются записанными; без recorder — только явный `allow_no_journal=True` (иначе `call_log_not_configured`). Это журнал порта LLM, **не полный LLM-ассистент** (сценарии/скиллы/ContextPack — вне пакета). Тесты: целевой прогон 6 файлов — 144 passed; ruff/compileall чисты. DB-тесты и накат миграций не выполнялись (БД недоступна). 21.12.2026. |
+| 20. CDE-tracker: учёт замечаний РД, аналитика, план выдачи комплектов, экспорт Excel/PDF (change `cde-tracker`, ветка `feat/cde-tracker`, этапы 1–8) | Порт vitro-tracker в ГИП-Ассистент: домен `vitro_core` (листы, сводки, план, `xlsx_builder`, `pdf_builder`), `DataCatalogService` — единый источник активных замечаний; 10 таблиц `cde_*` (миграция `c9e1a7b3d542`, привязаны к `project_id`, к реальной БД не применялась); адаптеры источников `VitroSharePointAdapter` (прежние подключения Витрокада) и `StreamCadAdapter` (контракт СОД, contract-тесты на JSON-моках), APScheduler + ручная синхронизация, журнал `cde_sync_log`; роутер `/api/cde/*` (24 маршрута: реестр с фильтрами/пагинацией/сортировкой, справочники, аналитика 5 секций, категории с optimistic lock → 409, план выдачи — шаблоны/загрузка/сроки/выгрузка/«Обновить статусы», экспорт Excel/PDF и форматированный XLSX); SPA-раздел `/projects/:id/cde` (7 вкладок, фильтр-бар с каскадом, URL-состояние, сортировка и виртуализация реестра, кнопки экспорта, конфликт версий — тост и перечитывание); справочник `docs/CDE_TRACKER_GUIDE.md`, `API.md` §CDE-tracker, `DATABASE.md` §2.51. Проверки: pytest 398 passed / 4 skipped (CDE + сторожевые/матрица ролей), ruff 0, frontend build/lint 0 ошибок, `node --test` 179, Vitest 74. Осталось — этап 9 (пилот, остановка Task Scheduler, `StreamCadAdapter` при доступном API СОД, Streamlit read-only). 01.01.2027. |
 
 **Текущее состояние (15.12.2026):** 1710 тестов pytest passed (0 failed, 0 errors;
 +14 новых: 5 параметра К3/К4/К5 (Г7) и 9 покрытия (Г10)),
@@ -153,6 +154,18 @@ Refresh-cookie работает и на кросс-origin топологии (`S
 | 18. Конструктор агентов СОД (К7) — лента разделов без горизонтального скролла, памятка «Как создать агента: 5 шагов», инструкция и раздел о независимости/синхронизации (26.12.2026, ветка `fix/project-tabs-overflow`) | `ProjectSectionNav.tsx`: подписи «Упр. решения»/«Задачи», контейнер `flex flex-wrap gap-0.5` без `overflow-x-auto overflow-y-hidden`, пункты `h-7 px-2 text-[13px]`, без `ref`/`scrollIntoView`; активная подсветка и скрытие «Агенты» при `availability===false` сохранены. Памятка `AgentBuilderGuide.tsx` (нативный `<details>`) в `AgentWorkspacePage`; `docs/AGENT_BUILDER_GUIDE.md` — практическая инструкция пользователя; `docs/AGENT_BUILDER_INTEGRATION.md` §10 «Независимость СОД и синхронизация»; `docs/UX_GUIDE.md` §5.3. Тесты: Vitest `project-section-nav.test.tsx` (3) + `workspace.test.tsx` (+1, памятка) → 65 passed в 8 файлах, `node --test` 159, Playwright 1 passed (проверки ленты на 1280/900 px). 26.12.2026. |
 
 ## 5. Что в работе / следующий шаг
+
+**CDE-tracker (01.01.2027, ветка `feat/cde-tracker`, коммиты
+`046ea2c..73c825f` + docs): этапы 1–8 change `cde-tracker` закрыты, пакет на
+приёмке.** Реализованы домен и БД, источники/синхронизация, API, SPA-раздел,
+аналитика, категорирование (API + UI), план выдачи комплектов, экспорт
+Excel/PDF; документация — `API.md`, `DATABASE.md` §2.51,
+`docs/CDE_TRACKER_GUIDE.md`. Пуш и мерж в `main` не выполнялись; миграция
+`c9e1a7b3d542` к реальной БД не применялась. Открыто: этап 9 «Миграция и
+отсечка» (9.1 пилот и подписанный чек-лист, 9.2 остановка Windows Task
+Scheduler на проде, 9.3 включение `StreamCadAdapter` при доступном API СОД,
+9.4 Streamlit в read-only и архивация change). Подробности — `TASKS.md` §1, §2,
+§5 и `openspec/changes/cde-tracker/tasks.md`.
 
 **Фронтенд-редизайн (18.12.2026, ветка `feat/frontend-design-system`, head
 `af31b3c`) — шаги 1–7 Спеки реализованы, шаг 8 (документация) закрыт этим

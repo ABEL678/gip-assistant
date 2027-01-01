@@ -90,6 +90,7 @@ docs/*
 !docs/context/
 !docs/context/**
 !docs/README.md
+!docs/CDE_TRACKER_GUIDE.md
 !docs/Дорожная_карта_7.0.md
 !docs/tasks/
 !docs/tasks/**

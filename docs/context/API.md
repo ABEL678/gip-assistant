@@ -2944,4 +2944,82 @@ approval_id/статус, без секретов), миграция `b1c2d3e4f5
 первого запроса в `agent-builder/*`. Подробности и таблица соответствия —
 [`docs/AGENT_BUILDER_INTEGRATION.md`](../AGENT_BUILDER_INTEGRATION.md) §6.
 
+---
+
+## CDE-tracker (change `cde-tracker`, ветка `feat/cde-tracker`)
+
+Учёт замечаний рабочей документации (РД), план выдачи комплектов, аналитика и
+экспорт. API — под существующей аутентификацией и ролями ГИП-Ассистента (Q4),
+роутер `prefix="/api/cde"` под `dependencies=[*AUTH_GUARDED, *ROLE_GUARD]`:
+`project_id` пути проверяется на владение (нет доступа → 404), `OBSERVER` —
+только чтение (запись → 403).
+
+**Маршруты (после `/api/cde`):**
+
+| Метод | Путь | Назначение |
+|---|---|---|
+| GET | `/meta` | `{enabled, source, ready, sync_enabled}` — без данных проекта и без сети |
+| POST | `/projects/{project_id}/sync?mode=incremental\|full` | Ручной запуск синхронизации; итог в `cde_sync_log`; адаптер не настроен/выключен → 503 |
+| GET | `/projects/{project_id}/sync/log?limit=` | Журнал синхронизаций (1–200, по умолчанию 50) |
+| GET | `/projects/{project_id}/comments` | Реестр замечаний: фильтры + серверная пагинация и сортировка |
+| GET | `/projects/{project_id}/filters` | Справочники каскада, статусов и категорий для фильтр-бара |
+| GET | `/projects/{project_id}/analytics/summary` | Сводка по проекту (5 секций) |
+| GET | `/projects/{project_id}/analytics/dynamics?date_from=&date_to=` | Динамика по месяцам (поступление / ответ / закрытие) |
+| GET | `/projects/{project_id}/analytics/authors?limit=` | Авторы замечаний: ТОП (1–200, по умолчанию 30) |
+| GET | `/projects/{project_id}/analytics/deadlines` | Сроки ответов и группы статусов листов |
+| PATCH | `/projects/{project_id}/comments/{comment_id}/category` | Категория замечания (optimistic locking), тело `{category, version}`; 409 — конфликт версий |
+| GET | `/projects/{project_id}/plan/overview` | План выдачи: общая таблица комплектов и числа бубликов |
+| GET | `/projects/{project_id}/plan/sheets` | План выдачи: детальный план по листам комплекта за период |
+| GET | `/projects/{project_id}/plan/export` | План выдачи: выгрузка детальной таблицы за период (Excel) |
+| GET | `/projects/{project_id}/plan/template?kind=kits\|drawings` | Шаблон ведомости (Excel): комплектов или чертежей |
+| POST | `/projects/{project_id}/plan/upload/kits` | Загрузка ведомости основных комплектов (multipart `files[]`, `replace`); ошибка формата → 422 |
+| POST | `/projects/{project_id}/plan/upload/drawings` | Загрузка ведомостей чертежей (multipart `files[]`, `default_kit`) |
+| PATCH | `/projects/{project_id}/plan/due-dates` | Сроки готовности комплектов, тело `{changes: {"<код>": "YYYY-MM-DD" \| null}}` |
+| DELETE | `/projects/{project_id}/plan` | Очистить план (комплекты и чертежи) |
+| GET | `/projects/{project_id}/plan/upload-log?limit=` | Журнал загрузок ведомостей (1–200, по умолчанию 30) |
+| POST | `/projects/{project_id}/plan/update-statuses` | «Обновить статусы» во внешнем Excel (multipart `file`); ответ — xlsx, заголовок `X-Cde-Plan-Summary` |
+| GET | `/projects/{project_id}/export/comments?fmt=xlsx\|pdf` | Экспорт замечаний по фильтрам; `limit` 1–100000 (по умолчанию 20000) |
+| GET | `/projects/{project_id}/export/summary?kind=discipline\|complex&fmt=` | Экспорт сводки (по дисциплинам/комплектам), учитывает фильтры |
+| GET | `/projects/{project_id}/export/analytics?kind=authors\|dynamics\|lagging&fmt=` | Экспорт аналитики (авторы / динамика / топ просрочек) |
+| GET | `/projects/{project_id}/export/report?kind=discipline\|all&discipline=` | Форматированный XLSX (`xlsx_builder`); `kind=all` — сводная книга, `kind=discipline` — книга комплектов дисциплины; пустой проект / неизвестная дисциплина → 400 |
+
+**Параметры реестра (`GET /comments`):** `page` (≥1, по умолчанию 1),
+`page_size` (1–200, по умолчанию 50), `sort`
+(`id|created|status|author|complex|category|sheet_number`, по умолчанию `id`),
+`order` (`asc|desc`, по умолчанию `asc`). Неизвестное поле `sort` молча даёт
+сортировку по `id`.
+
+**Фильтры (query, повторяющиеся параметры — массивы):**
+- `CdeCommentFilters` (реестр и аналитика): `discipline[]`, `section[]`,
+  `location[]`, `complex[]`, `marka`, `status[]` (alias параметра; в модели —
+  `remark_statuses[]`), `sheet_group[]`, `category[]`, `q` — поиск по тексту с
+  нормализацией гомоглифов (`normalize_homoglyphs`).
+- `CdePlanFilters` (план выдачи): `discipline[]`, `section[]`, `location[]`,
+  `complex[]`, `marka`, `kit_status[]`, `only_dated`; для `overview`, `sheets`
+  и `export` — ещё `date_from`/`date_to`.
+
+**Ошибки:** `fmt` вне `xlsx|pdf` (или `kind` вне допустимых значений) — 422
+(валидация FastAPI); `ExportError` (некорректная комбинация фильтров/формата,
+пустой проект) — 400 с человеческим `detail`, без traceback (stack trace — в
+логах backend); `PlanUploadError` — 422; 409 — только конфликт версий
+категории (`PATCH .../category`, версия `category_version` уходит в теле;
+успех возвращает `category_version + 1`).
+
+**Окружение CDE-tracker (`.env.example`):** `CDE_ENABLED=false` (fail-closed),
+`CDE_SOURCE=vitrocad|streamcad`, `CDE_STREAMCAD_ENABLED`, `CDE_STREAMCAD_SCOPES`,
+`CDE_SYNC_ENABLED`, `CDE_SYNC_CRON`, `CDE_SYNC_FULL_ON_START`,
+`CDE_SYNC_PROJECT_IDS` (UUID проектов ГИП через запятую),
+`CDE_IMPORT_SQLITE_PATH`; источник Витрокад — `VITRO_USER`, `VITRO_PASSWORD`,
+`VITRO_BASE_URL`, `VITRO_VERIFY_SSL`, `PROJECT_CODE`, `PROJECT_NAME`,
+`PROJECT_NAME_SHORT` (те же подключения, что были в vitro-tracker).
+
+**Фронтенд:** страница `/projects/:id/cde` (`frontend/src/pages/CdeTrackerPage.tsx`),
+вкладки `?tab=registry|plan|summary|dynamics|authors|deadlines|management`;
+фильтры, `sort`, `order` и `page` хранятся в URL. Экспорт — кнопки Excel/PDF на
+вкладках и «Форматированный отчёт» в шапке (`frontend/src/components/cde/CdeExportButtons.tsx`).
+Инструкция пользователя — [`docs/CDE_TRACKER_GUIDE.md`](../CDE_TRACKER_GUIDE.md).
+Таблицы БД — [`DATABASE.md`](DATABASE.md) §2.51.
+
+---
+
 **Конец API.md.**

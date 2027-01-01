@@ -86,6 +86,38 @@ class InMemoryCdeRepository(CdeRepository):
     async def list_sync_log(self, limit: int = 50) -> list[dict[str, Any]]:
         return self.sync_log[-limit:]
 
+    # План выдачи (этап 7): для тестов синхронизации достаточно пустых списков
+    async def load_plan_kits(self) -> list[dict[str, Any]]:
+        return []
+
+    async def load_plan_drawings(self) -> list[dict[str, Any]]:
+        return []
+
+    async def upsert_plan_kits(self, rows, user: str) -> int:
+        return 0
+
+    async def delete_plan_kits(self, codes: list[str]) -> int:
+        return 0
+
+    async def replace_plan_drawings_for_kits(self, rows, user: str) -> int:
+        return 0
+
+    async def update_plan_due_dates(
+        self, changes: dict[str, str | None], user: str
+    ) -> int:
+        return 0
+
+    async def clear_plan(self) -> None:
+        return None
+
+    async def log_plan_upload(self, entry: dict[str, Any]) -> None:
+        return None
+
+    async def list_plan_upload_log(
+        self, limit: int = 30
+    ) -> list[dict[str, Any]]:
+        return []
+
 
 class TestParsePath:
     def test_atp_path(self) -> None:

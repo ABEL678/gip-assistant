@@ -35,6 +35,9 @@ class _FakeRepo(CdeRepository):
         self.comments: list[CdeCommentRow] = []
         self.kits: list[CdeKitRow] = []
         self.sync_log: list[dict[str, Any]] = []
+        self.plan_kits: list[dict[str, Any]] = []
+        self.plan_drawings: list[dict[str, Any]] = []
+        self.plan_upload_log: list[dict[str, Any]] = []
 
     async def load_sheets(self) -> list[CdeSheetRow]:
         return list(self.sheets)
@@ -91,6 +94,93 @@ class _FakeRepo(CdeRepository):
 
     async def list_sync_log(self, limit: int = 50) -> list[dict[str, Any]]:
         return list(reversed(self.sync_log))[:limit]
+
+    async def load_plan_kits(self) -> list[dict[str, Any]]:
+        return list(self.plan_kits)
+
+    async def load_plan_drawings(self) -> list[dict[str, Any]]:
+        return list(self.plan_drawings)
+
+    async def upsert_plan_kits(
+        self, rows: list[dict[str, Any]], user: str
+    ) -> int:
+        by_code = {k["code"]: k for k in self.plan_kits}
+        for r in rows:
+            code = str(r.get("code") or "").strip()
+            if not code:
+                continue
+            prev = by_code.get(code, {})
+            merged = {
+                "code": code,
+                "name": r.get("name") or prev.get("name") or "",
+                "discipline": r.get("discipline") or prev.get("discipline") or "",
+                "section": r.get("section") or prev.get("section") or "",
+                "plan_status": r.get("plan_status") or prev.get("plan_status") or "",
+                "due_date": r.get("due_date") or prev.get("due_date"),
+                "due_comment": r.get("due_comment") or prev.get("due_comment") or "",
+                "updated_at": "now",
+                "updated_by": user,
+            }
+            by_code[code] = merged
+        self.plan_kits = sorted(by_code.values(), key=lambda k: k["code"])
+        return len(rows)
+
+    async def delete_plan_kits(self, codes: list[str]) -> int:
+        drop = set(codes)
+        before = len(self.plan_kits)
+        self.plan_kits = [k for k in self.plan_kits if k["code"] not in drop]
+        self.plan_drawings = [
+            d for d in self.plan_drawings if d.get("kit_code") not in drop
+        ]
+        return before - len(self.plan_kits)
+
+    async def replace_plan_drawings_for_kits(
+        self, rows: list[dict[str, Any]], user: str
+    ) -> int:
+        codes = {str(r["kit_code"]).strip() for r in rows if r.get("kit_code")}
+        self.plan_drawings = [
+            d for d in self.plan_drawings if d.get("kit_code") not in codes
+        ]
+        for r in rows:
+            self.plan_drawings.append(
+                {
+                    "id": len(self.plan_drawings) + 1,
+                    "kit_code": r["kit_code"],
+                    "sheet_no": r.get("sheet_no") or "",
+                    "title": r.get("title") or "",
+                    "discipline": r.get("discipline") or "",
+                    "section": r.get("section") or "",
+                    "qty": int(r.get("qty") or 1),
+                    "planned_date": r.get("planned_date"),
+                    "source": "excel",
+                    "source_file": r.get("source_file") or "",
+                    "uploaded_by": user,
+                }
+            )
+        return len(rows)
+
+    async def update_plan_due_dates(
+        self, changes: dict[str, str | None], user: str
+    ) -> int:
+        n = 0
+        for k in self.plan_kits:
+            if k["code"] in changes:
+                k["due_date"] = changes[k["code"]]
+                k["updated_by"] = user
+                n += 1
+        return n
+
+    async def clear_plan(self) -> None:
+        self.plan_kits = []
+        self.plan_drawings = []
+
+    async def log_plan_upload(self, entry: dict[str, Any]) -> None:
+        self.plan_upload_log.append(entry)
+
+    async def list_plan_upload_log(
+        self, limit: int = 30
+    ) -> list[dict[str, Any]]:
+        return list(reversed(self.plan_upload_log))[:limit]
 
 
 class _FakeAdapter(SourceAdapter):

@@ -67,3 +67,51 @@ class CdeRepository(ABC):
     @abstractmethod
     async def list_sync_log(self, limit: int = 50) -> list[dict[str, Any]]:
         """Последние записи журнала синхронизаций."""
+
+    # ---------- План выдачи комплектов (этап 7) ----------
+
+    @abstractmethod
+    async def load_plan_kits(self) -> list[dict[str, Any]]:
+        """Комплекты плана (порт `plan_kits`): code, name, discipline,
+        section, plan_status, due_date, due_comment, updated_at, updated_by."""
+
+    @abstractmethod
+    async def load_plan_drawings(self) -> list[dict[str, Any]]:
+        """Позиции ведомости чертежей (порт `plan_drawings`)."""
+
+    @abstractmethod
+    async def upsert_plan_kits(
+        self, rows: list[dict[str, Any]], user: str
+    ) -> int:
+        """Добавить/обновить комплекты плана (пустые значения не затирают
+        сохранённые; due_date не затирается пустым). Возвращает число строк."""
+
+    @abstractmethod
+    async def delete_plan_kits(self, codes: list[str]) -> int:
+        """Удалить комплекты плана (режим «Заменить план») и их чертежи."""
+
+    @abstractmethod
+    async def replace_plan_drawings_for_kits(
+        self, rows: list[dict[str, Any]], user: str
+    ) -> int:
+        """Заменить чертежи указанных комплектов (DELETE + INSERT)."""
+
+    @abstractmethod
+    async def update_plan_due_dates(
+        self, changes: dict[str, str | None], user: str
+    ) -> int:
+        """Обновить сроки готовности комплектов; {шифр: ISO-дата | None}."""
+
+    @abstractmethod
+    async def clear_plan(self) -> None:
+        """Очистить план выдачи проекта (комплекты + чертежи)."""
+
+    @abstractmethod
+    async def log_plan_upload(self, entry: dict[str, Any]) -> None:
+        """Добавить запись в журнал загрузок ведомостей (`cde_plan_upload_log`)."""
+
+    @abstractmethod
+    async def list_plan_upload_log(
+        self, limit: int = 30
+    ) -> list[dict[str, Any]]:
+        """Последние записи журнала загрузок ведомостей плана."""

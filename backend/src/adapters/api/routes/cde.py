@@ -8,9 +8,20 @@
 from __future__ import annotations
 
 from typing import Annotated, Literal
+from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    UploadFile,
+    status,
+)
+from fastapi.responses import StreamingResponse
 
 from backend.src.adapters.api.access import AUTH_GUARDED, ROLE_GUARD
 from backend.src.adapters.api.dependencies import (
@@ -20,10 +31,18 @@ from backend.src.adapters.api.dependencies import (
 )
 from backend.src.adapters.db.repositories.cde_repository import SqlAlchemyCdeRepository
 from backend.src.application.cde_scheduler import build_cde_adapter
-from backend.src.application.dto.cde import CdeCategoryUpdateRequest
+from backend.src.application.dto.cde import (
+    CdeCategoryUpdateRequest,
+    CdePlanDueDatesUpdateRequest,
+)
 from backend.src.domain.cde.ports import CdeRepository
 from backend.src.domain.cde.source_port import SourceAdapter
 from backend.src.domain.services.cde_analytics_service import CdeAnalyticsService
+from backend.src.domain.services.cde_plan_service import (
+    CdePlanFilters,
+    CdePlanService,
+    PlanUploadError,
+)
 from backend.src.domain.services.cde_query_service import (
     CdeCatalogQueryService,
     CdeCommentFilters,
@@ -55,6 +74,32 @@ def get_cde_query_service() -> CdeCatalogQueryService:
 def get_cde_analytics_service() -> CdeAnalyticsService:
     """Сервис аналитики CDE-tracker (сводка, динамика, авторы, сроки)."""
     return CdeAnalyticsService()
+
+
+def get_cde_plan_service() -> CdePlanService:
+    """Сервис плана выдачи комплектов (этап 7)."""
+    return CdePlanService()
+
+
+def get_plan_filters(
+    discipline: Annotated[list[str] | None, Query()] = None,
+    section: Annotated[list[str] | None, Query()] = None,
+    location: Annotated[list[str] | None, Query()] = None,
+    complex: Annotated[list[str] | None, Query()] = None,
+    marka: str = Query(default=""),
+    kit_status: Annotated[list[str] | None, Query()] = None,
+    only_dated: bool = Query(default=False),
+) -> CdePlanFilters:
+    """Фильтры плана выдачи (стандартный каскад + статус комплекта)."""
+    return CdePlanFilters(
+        disciplines=tuple(discipline or ()),
+        sections=tuple(section or ()),
+        locations=tuple(location or ()),
+        complexes=tuple(complex or ()),
+        marka=marka,
+        kit_statuses=tuple(kit_status or ()),
+        only_dated=bool(only_dated),
+    )
 
 
 def get_cde_filters(
@@ -89,6 +134,8 @@ CdeAnalyticsServiceDep = Annotated[
     CdeAnalyticsService, Depends(get_cde_analytics_service)
 ]
 CdeFiltersDep = Annotated[CdeCommentFilters, Depends(get_cde_filters)]
+CdePlanServiceDep = Annotated[CdePlanService, Depends(get_cde_plan_service)]
+CdePlanFiltersDep = Annotated[CdePlanFilters, Depends(get_plan_filters)]
 
 
 def _entry_json(entry: dict) -> dict:
@@ -265,3 +312,213 @@ async def update_comment_category(
         "category_version": payload.version + 1,
         "category_user": user,
     }
+
+
+# ---------- План выдачи комплектов (этап 7) ----------
+
+
+def _user_label(current_user) -> str:
+    return (
+        getattr(current_user, "email", None)
+        or getattr(current_user, "name", None)
+        or str(getattr(current_user, "id", ""))
+    )
+
+
+def _xlsx_stream(data: bytes, filename: str) -> StreamingResponse:
+    return StreamingResponse(
+        iter([data]),
+        media_type=(
+            "application/vnd.openxmlformats-officedocument."
+            "spreadsheetml.sheet"
+        ),
+        headers={
+            "Content-Disposition": (
+                f"attachment; filename*=UTF-8''{quote(filename)}"
+            ),
+        },
+    )
+
+
+@router.get(
+    "/projects/{project_id}/plan/overview",
+    summary="План выдачи: общая таблица комплектов и числа бубликов",
+)
+async def plan_overview(
+    repo: CdeRepositoryDep,
+    service: CdePlanServiceDep,
+    filters: CdePlanFiltersDep,
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+) -> dict:
+    return await service.overview(
+        repo, filters, date_from=date_from, date_to=date_to
+    )
+
+
+@router.get(
+    "/projects/{project_id}/plan/sheets",
+    summary="План выдачи: детальный план по листам комплекта за период",
+)
+async def plan_sheets(
+    repo: CdeRepositoryDep,
+    service: CdePlanServiceDep,
+    filters: CdePlanFiltersDep,
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+) -> dict:
+    return await service.sheet_plan(
+        repo, filters, date_from=date_from, date_to=date_to
+    )
+
+
+@router.get(
+    "/projects/{project_id}/plan/export",
+    summary="План выдачи: выгрузка детальной таблицы за период (Excel)",
+)
+async def plan_export(
+    repo: CdeRepositoryDep,
+    service: CdePlanServiceDep,
+    filters: CdePlanFiltersDep,
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+) -> StreamingResponse:
+    try:
+        content, filename = await service.export_sheets(
+            repo, filters, date_from=date_from, date_to=date_to
+        )
+    except ValueError as err:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(err)
+        ) from err
+    return _xlsx_stream(content, filename)
+
+
+@router.get(
+    "/projects/{project_id}/plan/template",
+    summary="План выдачи: скачать шаблон ведомости (kits или drawings)",
+)
+async def plan_template(
+    service: CdePlanServiceDep,
+    kind: Literal["kits", "drawings"] = Query(default="kits"),
+) -> StreamingResponse:
+    content, filename = service.template_bytes(kind)
+    return _xlsx_stream(content, filename)
+
+
+@router.post(
+    "/projects/{project_id}/plan/upload/kits",
+    summary="План выдачи: загрузить ведомость основных комплектов",
+)
+async def plan_upload_kits(
+    project_id: UUID,  # noqa: ARG001 — используется зависимостью репозитория
+    repo: CdeRepositoryDep,
+    service: CdePlanServiceDep,
+    current_user: CurrentUserDep,
+    files: Annotated[list[UploadFile], File(description="Ведомости .xlsx")],
+    replace: bool = Form(default=False),
+) -> dict:
+    payload = [(f.filename or "file.xlsx", await f.read()) for f in files]
+    try:
+        return await service.upload_kits(
+            repo, payload, replace=replace, user=_user_label(current_user)
+        )
+    except PlanUploadError as err:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(err)
+        ) from err
+
+
+@router.post(
+    "/projects/{project_id}/plan/upload/drawings",
+    summary="План выдачи: загрузить ведомости чертежей комплектов",
+)
+async def plan_upload_drawings(
+    project_id: UUID,  # noqa: ARG001 — используется зависимостью репозитория
+    repo: CdeRepositoryDep,
+    service: CdePlanServiceDep,
+    current_user: CurrentUserDep,
+    files: Annotated[list[UploadFile], File(description="Ведомости .xlsx")],
+    default_kit: str = Form(default=""),
+) -> dict:
+    payload = [(f.filename or "file.xlsx", await f.read()) for f in files]
+    try:
+        return await service.upload_drawings(
+            repo,
+            payload,
+            default_kit=default_kit,
+            user=_user_label(current_user),
+        )
+    except PlanUploadError as err:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(err)
+        ) from err
+
+
+@router.patch(
+    "/projects/{project_id}/plan/due-dates",
+    summary="План выдачи: сохранить сроки готовности комплектов",
+)
+async def plan_update_due_dates(
+    payload: CdePlanDueDatesUpdateRequest,
+    repo: CdeRepositoryDep,
+    service: CdePlanServiceDep,
+    current_user: CurrentUserDep,
+) -> dict:
+    try:
+        return await service.update_due_dates(
+            repo, payload.changes, user=_user_label(current_user)
+        )
+    except ValueError as err:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(err)
+        ) from err
+
+
+@router.delete(
+    "/projects/{project_id}/plan",
+    summary="План выдачи: очистить план (комплекты и чертежи)",
+)
+async def plan_clear(
+    repo: CdeRepositoryDep,
+    service: CdePlanServiceDep,
+    current_user: CurrentUserDep,
+) -> dict:
+    await service.clear_plan(repo, user=_user_label(current_user))
+    return {"cleared": True}
+
+
+@router.get(
+    "/projects/{project_id}/plan/upload-log",
+    summary="План выдачи: журнал загрузок ведомостей",
+)
+async def plan_upload_log(
+    repo: CdeRepositoryDep,
+    service: CdePlanServiceDep,
+    limit: int = Query(default=30, ge=1, le=200),
+) -> dict:
+    return await service.upload_log(repo, limit=limit)
+
+
+@router.post(
+    "/projects/{project_id}/plan/update-statuses",
+    summary="План выдачи: «Обновить статусы» во внешнем Excel",
+)
+async def plan_update_statuses(
+    project_id: UUID,  # noqa: ARG001 — используется зависимостью репозитория
+    repo: CdeRepositoryDep,
+    service: CdePlanServiceDep,
+    file: UploadFile = File(description="Внешний Excel с перечнем комплектов"),
+) -> StreamingResponse:
+    data = await file.read()
+    try:
+        content, meta = await service.update_external_statuses(
+            repo, data, filename=file.filename or "file.xlsx"
+        )
+    except PlanUploadError as err:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(err)
+        ) from err
+    resp = _xlsx_stream(content, meta["filename"])
+    resp.headers["X-Cde-Plan-Summary"] = str(meta["summary"]["rows"])
+    return resp

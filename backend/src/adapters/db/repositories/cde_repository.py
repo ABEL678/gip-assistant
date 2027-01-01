@@ -11,13 +11,16 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, literal, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.src.adapters.db.models.cde import (
     CdeCommentModel,
     CdeKitModel,
+    CdePlanDrawingModel,
+    CdePlanKitModel,
+    CdePlanUploadLogModel,
     CdeSheetModel,
     CdeSyncLogModel,
 )
@@ -278,7 +281,281 @@ class SqlAlchemyCdeRepository(CdeRepository):
             )
         return out
 
+    # ---------- План выдачи комплектов ----------
+
+    async def load_plan_kits(self) -> list[dict[str, Any]]:
+        result = await self._session.execute(
+            select(CdePlanKitModel)
+            .where(CdePlanKitModel.project_id == self._project_id)
+            .order_by(CdePlanKitModel.code)
+        )
+        return [
+            {
+                "code": m.code,
+                "name": m.name,
+                "discipline": m.discipline,
+                "section": m.section,
+                "plan_status": m.plan_status,
+                "due_date": m.due_date,
+                "due_comment": m.due_comment,
+                "updated_at": m.updated_at,
+                "updated_by": m.updated_by,
+            }
+            for m in result.scalars().all()
+        ]
+
+    async def load_plan_drawings(self) -> list[dict[str, Any]]:
+        result = await self._session.execute(
+            select(CdePlanDrawingModel)
+            .where(CdePlanDrawingModel.project_id == self._project_id)
+            .order_by(CdePlanDrawingModel.kit_code, CdePlanDrawingModel.id)
+        )
+        return [
+            {
+                "id": m.id,
+                "kit_code": m.kit_code,
+                "sheet_no": m.sheet_no,
+                "title": m.title,
+                "discipline": m.discipline,
+                "section": m.section,
+                "qty": m.qty,
+                "planned_date": m.planned_date,
+                "source": m.source,
+                "source_file": m.source_file,
+                "uploaded_at": m.uploaded_at,
+                "uploaded_by": m.uploaded_by,
+            }
+            for m in result.scalars().all()
+        ]
+
+    async def upsert_plan_kits(
+        self, rows: list[dict[str, Any]], user: str
+    ) -> int:
+        if not rows:
+            return 0
+        now = datetime.now(UTC).isoformat()
+        values = [
+            {
+                "project_id": self._project_id,
+                "code": str(r.get("code") or "").strip(),
+                "name": r.get("name") or "",
+                "discipline": r.get("discipline") or "",
+                "section": r.get("section") or "",
+                "plan_status": r.get("plan_status") or "",
+                "due_date": r.get("due_date") or None,
+                "due_comment": r.get("due_comment") or "",
+                "updated_at": now,
+                "updated_by": user,
+            }
+            for r in rows
+            if str(r.get("code") or "").strip()
+        ]
+        if not values:
+            return 0
+        for chunk in _chunks(values):
+            stmt = pg_insert(CdePlanKitModel).values(chunk)
+            excluded = stmt.excluded
+            stmt = stmt.on_conflict_do_update(
+                index_elements=[
+                    CdePlanKitModel.project_id,
+                    CdePlanKitModel.code,
+                ],
+                set_={
+                    "name": func.coalesce(
+                        func.nullif(excluded.name, ""),
+                        CdePlanKitModel.name,
+                        literal(""),
+                    ),
+                    "discipline": func.coalesce(
+                        func.nullif(excluded.discipline, ""),
+                        CdePlanKitModel.discipline,
+                        literal(""),
+                    ),
+                    "section": func.coalesce(
+                        func.nullif(excluded.section, ""),
+                        CdePlanKitModel.section,
+                        literal(""),
+                    ),
+                    "plan_status": func.coalesce(
+                        func.nullif(excluded.plan_status, ""),
+                        CdePlanKitModel.plan_status,
+                        literal(""),
+                    ),
+                    "due_date": func.coalesce(
+                        excluded.due_date, CdePlanKitModel.due_date
+                    ),
+                    "due_comment": func.coalesce(
+                        func.nullif(excluded.due_comment, ""),
+                        CdePlanKitModel.due_comment,
+                        literal(""),
+                    ),
+                    "updated_at": excluded.updated_at,
+                    "updated_by": excluded.updated_by,
+                },
+            )
+            await self._session.execute(stmt)
+        await self._session.flush()
+        return len(values)
+
+    async def delete_plan_kits(self, codes: list[str]) -> int:
+        if not codes:
+            return 0
+        existing = await self._existing_plan_codes(codes)
+        if not existing:
+            return 0
+        existing_list = sorted(existing)
+        await self._session.execute(
+            delete(CdePlanDrawingModel).where(
+                CdePlanDrawingModel.project_id == self._project_id,
+                CdePlanDrawingModel.kit_code.in_(existing_list),
+            )
+        )
+        await self._session.execute(
+            delete(CdePlanKitModel).where(
+                CdePlanKitModel.project_id == self._project_id,
+                CdePlanKitModel.code.in_(existing_list),
+            )
+        )
+        await self._session.flush()
+        return len(existing_list)
+
+    async def replace_plan_drawings_for_kits(
+        self, rows: list[dict[str, Any]], user: str
+    ) -> int:
+        if not rows:
+            return 0
+        now = datetime.now(UTC).isoformat()
+        kit_codes = sorted(
+            {str(r["kit_code"]).strip() for r in rows if r.get("kit_code")}
+        )
+        if not kit_codes:
+            return 0
+        # Комплекты, отсутствующие в плане, добавляем заглушками
+        stub_values = [
+            {
+                "project_id": self._project_id,
+                "code": code,
+                "updated_at": now,
+                "updated_by": user,
+            }
+            for code in kit_codes
+        ]
+        for chunk in _chunks(stub_values):
+            stmt = pg_insert(CdePlanKitModel).values(chunk)
+            stmt = stmt.on_conflict_do_nothing(
+                index_elements=[
+                    CdePlanKitModel.project_id,
+                    CdePlanKitModel.code,
+                ]
+            )
+            await self._session.execute(stmt)
+        await self._session.execute(
+            delete(CdePlanDrawingModel).where(
+                CdePlanDrawingModel.project_id == self._project_id,
+                CdePlanDrawingModel.kit_code.in_(kit_codes),
+            )
+        )
+        values = [
+            {
+                "project_id": self._project_id,
+                "kit_code": str(r["kit_code"]).strip(),
+                "sheet_no": r.get("sheet_no") or "",
+                "title": r.get("title") or "",
+                "discipline": r.get("discipline") or "",
+                "section": r.get("section") or "",
+                "qty": int(r.get("qty") or 1),
+                "planned_date": r.get("planned_date"),
+                "source": "excel",
+                "source_file": r.get("source_file") or "",
+                "uploaded_at": now,
+                "uploaded_by": user,
+            }
+            for r in rows
+        ]
+        for chunk in _chunks(values):
+            stmt = pg_insert(CdePlanDrawingModel).values(chunk)
+            await self._session.execute(stmt)
+        await self._session.flush()
+        return len(values)
+
+    async def update_plan_due_dates(
+        self, changes: dict[str, str | None], user: str
+    ) -> int:
+        if not changes:
+            return 0
+        now = datetime.now(UTC).isoformat()
+        updated = 0
+        for code, iso in changes.items():
+            res = await self._session.execute(
+                update(CdePlanKitModel)
+                .where(
+                    CdePlanKitModel.project_id == self._project_id,
+                    CdePlanKitModel.code == code,
+                )
+                .values(due_date=iso, updated_at=now, updated_by=user)
+            )
+            updated += int(res.rowcount or 0)
+        await self._session.flush()
+        return updated
+
+    async def clear_plan(self) -> None:
+        await self._session.execute(
+            delete(CdePlanDrawingModel).where(
+                CdePlanDrawingModel.project_id == self._project_id
+            )
+        )
+        await self._session.execute(
+            delete(CdePlanKitModel).where(
+                CdePlanKitModel.project_id == self._project_id
+            )
+        )
+        await self._session.flush()
+
+    async def log_plan_upload(self, entry: dict[str, Any]) -> None:
+        payload = dict(entry)
+        payload["project_id"] = self._project_id
+        self._session.add(CdePlanUploadLogModel(**payload))
+        await self._session.flush()
+
+    async def list_plan_upload_log(
+        self, limit: int = 30
+    ) -> list[dict[str, Any]]:
+        result = await self._session.execute(
+            select(CdePlanUploadLogModel)
+            .where(CdePlanUploadLogModel.project_id == self._project_id)
+            .order_by(
+                CdePlanUploadLogModel.uploaded_at.desc(),
+                CdePlanUploadLogModel.id.desc(),
+            )
+            .limit(limit)
+        )
+        return [
+            {
+                "id": m.id,
+                "uploaded_at": m.uploaded_at,
+                "uploaded_by": m.uploaded_by,
+                "filename": m.filename,
+                "kind": m.kind,
+                "rows": m.rows,
+                "status": m.status,
+                "message": m.message,
+            }
+            for m in result.scalars().all()
+        ]
+
     # ---------- Служебные ----------
+
+    async def _existing_plan_codes(self, codes: list[str]) -> set[str]:
+        existing: set[str] = set()
+        for chunk in _chunks(codes):
+            result = await self._session.execute(
+                select(CdePlanKitModel.code).where(
+                    CdePlanKitModel.project_id == self._project_id,
+                    CdePlanKitModel.code.in_(chunk),
+                )
+            )
+            existing.update(result.scalars().all())
+        return existing
 
     async def _existing_ids(self, model, ids: list[Any]) -> set[Any]:
         existing: set[Any] = set()

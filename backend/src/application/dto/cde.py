@@ -24,3 +24,12 @@ class CdeCategoryUpdateRequest(BaseModel):
                 "Категория должна быть одной из: " + "; ".join(CATEGORIES)
             )
         return v
+
+
+class CdePlanDueDatesUpdateRequest(BaseModel):
+    """Правка сроков готовности комплектов плана выдачи (7.2)."""
+
+    changes: dict[str, str | None] = Field(
+        default_factory=dict,
+        description="Словарь {шифр комплекта: ISO-дата готовности | null}",
+    )

@@ -176,6 +176,105 @@ export interface CdeCategoryUpdateResult {
   category_user: string
 }
 
+// ---------- План выдачи комплектов (этап 7) ----------
+
+export interface CdePlanTotals {
+  kits_total: number
+  kits_loaded: number
+  kits_passed: number
+  kits_plan: number
+  sheets_total: number
+  sheets_vitro: number
+  sheets_plan: number
+  sheets_excess: number
+  sheets_remaining: number
+  sheets_done: number
+}
+
+export interface CdePlanItem {
+  kind: "group" | "kit" | "total"
+  code: string
+  name: string
+  discipline: string
+  section: string
+  status: string
+  sheets_vitro: number
+  sheets_plan: number
+  due_date: string | null
+  in_vitro: boolean
+  updated_at: string
+  updated_by: string
+}
+
+export interface CdePlanFilterOptions {
+  disciplines: string[]
+  sections: string[]
+  locations: string[]
+  complexes: { code: string; name: string }[]
+  markas: string[]
+}
+
+export interface CdePlanOverview {
+  items: CdePlanItem[]
+  totals: CdePlanTotals
+  period_label: string
+  filter_options: CdePlanFilterOptions
+  kit_status_options: string[]
+  has_plan_data: boolean
+}
+
+export interface CdePlanQuery {
+  discipline?: string[]
+  section?: string[]
+  location?: string[]
+  complex?: string[]
+  marka?: string
+  kit_status?: string[]
+  only_dated?: boolean
+  date_from?: string
+  date_to?: string
+}
+
+export interface CdePlanSheetsResult {
+  items: Record<string, string>[]
+  total: number
+  shown: number
+  period_label: string
+}
+
+export interface CdePlanUploadResult {
+  saved: number
+  removed?: number
+  kits?: number
+  skipped_new_kits?: number
+  warnings: string[]
+}
+
+export interface CdePlanUploadLogEntry {
+  id?: number
+  uploaded_at: string
+  uploaded_by: string | null
+  filename: string | null
+  kind: string | null
+  rows: number | null
+  status: string
+  message: string | null
+}
+
+function planFiltersToParams(query: CdePlanQuery): Record<string, unknown> {
+  return compactParams({
+    discipline: query.discipline,
+    section: query.section,
+    location: query.location,
+    complex: query.complex,
+    marka: query.marka,
+    kit_status: query.kit_status,
+    only_dated: query.only_dated ? true : undefined,
+    date_from: query.date_from,
+    date_to: query.date_to,
+  })
+}
+
 function compactParams(params: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(params)) {
@@ -317,5 +416,131 @@ export const cdeApi = {
       { category, version },
     )
     return data
+  },
+
+  async getPlanOverview(
+    projectId: string,
+    query: CdePlanQuery = {},
+  ): Promise<CdePlanOverview> {
+    const { data } = await apiClient.get<CdePlanOverview>(
+      `/cde/projects/${projectId}/plan/overview`,
+      { params: planFiltersToParams(query) },
+    )
+    return data
+  },
+
+  async getPlanSheets(
+    projectId: string,
+    query: CdePlanQuery = {},
+  ): Promise<CdePlanSheetsResult> {
+    const { data } = await apiClient.get<CdePlanSheetsResult>(
+      `/cde/projects/${projectId}/plan/sheets`,
+      { params: planFiltersToParams(query) },
+    )
+    return data
+  },
+
+  async exportPlanSheets(
+    projectId: string,
+    query: CdePlanQuery = {},
+  ): Promise<{ blob: Blob; filename: string | null }> {
+    const resp = await apiClient.get(
+      `/cde/projects/${projectId}/plan/export`,
+      { params: planFiltersToParams(query), responseType: "blob" },
+    )
+    return {
+      blob: resp.data as Blob,
+      filename: (resp.headers["content-disposition"] as string | undefined) ?? null,
+    }
+  },
+
+  async downloadPlanTemplate(
+    projectId: string,
+    kind: "kits" | "drawings",
+  ): Promise<{ blob: Blob; filename: string | null }> {
+    const resp = await apiClient.get(
+      `/cde/projects/${projectId}/plan/template`,
+      { params: { kind }, responseType: "blob" },
+    )
+    return {
+      blob: resp.data as Blob,
+      filename: (resp.headers["content-disposition"] as string | undefined) ?? null,
+    }
+  },
+
+  async uploadPlanKits(
+    projectId: string,
+    files: File[],
+    replace: boolean,
+  ): Promise<CdePlanUploadResult> {
+    const fd = new FormData()
+    for (const file of files) fd.append("files", file)
+    fd.append("replace", replace ? "true" : "false")
+    const { data } = await apiClient.post<CdePlanUploadResult>(
+      `/cde/projects/${projectId}/plan/upload/kits`,
+      fd,
+    )
+    return data
+  },
+
+  async uploadPlanDrawings(
+    projectId: string,
+    files: File[],
+    defaultKit = "",
+  ): Promise<CdePlanUploadResult> {
+    const fd = new FormData()
+    for (const file of files) fd.append("files", file)
+    if (defaultKit) fd.append("default_kit", defaultKit)
+    const { data } = await apiClient.post<CdePlanUploadResult>(
+      `/cde/projects/${projectId}/plan/upload/drawings`,
+      fd,
+    )
+    return data
+  },
+
+  async updatePlanDueDates(
+    projectId: string,
+    changes: Record<string, string | null>,
+  ): Promise<{ updated: number }> {
+    const { data } = await apiClient.patch<{ updated: number }>(
+      `/cde/projects/${projectId}/plan/due-dates`,
+      { changes },
+    )
+    return data
+  },
+
+  async clearPlan(projectId: string): Promise<{ cleared: boolean }> {
+    const { data } = await apiClient.delete<{ cleared: boolean }>(
+      `/cde/projects/${projectId}/plan`,
+    )
+    return data
+  },
+
+  async getPlanUploadLog(
+    projectId: string,
+    limit = 30,
+  ): Promise<{ items: CdePlanUploadLogEntry[] }> {
+    const { data } = await apiClient.get<{ items: CdePlanUploadLogEntry[] }>(
+      `/cde/projects/${projectId}/plan/upload-log`,
+      { params: { limit } },
+    )
+    return data
+  },
+
+  async updatePlanStatuses(
+    projectId: string,
+    file: File,
+  ): Promise<{ blob: Blob; filename: string | null }> {
+    const fd = new FormData()
+    fd.append("file", file)
+    const resp = await apiClient.post(
+      `/cde/projects/${projectId}/plan/update-statuses`,
+      fd,
+      { responseType: "blob" },
+    )
+    return {
+      blob: resp.data as Blob,
+      filename: (resp.headers["content-disposition"] as string | undefined) ?? null,
+    }
   },
 }

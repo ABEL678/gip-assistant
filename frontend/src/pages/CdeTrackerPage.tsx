@@ -11,6 +11,7 @@ import { useAuth } from "@/auth/AuthContext"
 import { useToast } from "@/components/ToastHost"
 import { CdeFilterBar } from "@/components/cde/CdeFilterBar"
 import { CdeCommentsTable } from "@/components/cde/CdeCommentsTable"
+import { CdePlanTab } from "@/components/cde/CdePlanTab"
 import {
   useCdeAuthors,
   useCdeComments,
@@ -60,6 +61,7 @@ import { ErrorState } from "@/components/ErrorState"
 
 const TABS = [
   { key: "registry", label: "Замечания" },
+  { key: "plan", label: "План выдачи" },
   { key: "summary", label: "Сводка" },
   { key: "dynamics", label: "Динамика" },
   { key: "authors", label: "Авторы" },
@@ -708,6 +710,13 @@ export function CdeTrackerPage() {
             filters={filters}
             page={page}
             onPageChange={(p) => updateParams({ page: p })}
+            allowWrite={allowWrite}
+          />
+        </TabsContent>
+        <TabsContent value="plan">
+          <CdePlanTab
+            projectId={projectId}
+            filters={filters}
             allowWrite={allowWrite}
           />
         </TabsContent>

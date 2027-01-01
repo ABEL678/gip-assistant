@@ -4,6 +4,7 @@ import {
   type CdeCategory,
   type CdeCommentsQuery,
   type CdeFilters,
+  type CdePlanQuery,
 } from "@/api/cdeApi"
 
 /** CDE-tracker: хуки TanStack Query (change cde-tracker, этап 4). */
@@ -108,5 +109,77 @@ export function useCdeUpdateCategory(projectId: string) {
       queryClient.invalidateQueries({ queryKey: ["cde", "comments", projectId] })
       queryClient.invalidateQueries({ queryKey: ["cde", "summary", projectId] })
     },
+  })
+}
+
+// ---------- План выдачи комплектов (этап 7) ----------
+
+export function useCdePlanOverview(projectId: string, query: CdePlanQuery) {
+  return useQuery({
+    queryKey: ["cde", "plan", "overview", projectId, query],
+    queryFn: () => cdeApi.getPlanOverview(projectId, query),
+    enabled: !!projectId,
+    placeholderData: (prev) => prev,
+  })
+}
+
+export function useCdePlanSheets(projectId: string, query: CdePlanQuery) {
+  return useQuery({
+    queryKey: ["cde", "plan", "sheets", projectId, query],
+    queryFn: () => cdeApi.getPlanSheets(projectId, query),
+    enabled: !!projectId,
+    placeholderData: (prev) => prev,
+  })
+}
+
+export function useCdePlanUploadLog(projectId: string, limit = 30) {
+  return useQuery({
+    queryKey: ["cde", "plan", "upload-log", projectId, limit],
+    queryFn: () => cdeApi.getPlanUploadLog(projectId, limit),
+    enabled: !!projectId,
+  })
+}
+
+function invalidatePlan(
+  queryClient: ReturnType<typeof useQueryClient>,
+  projectId: string,
+) {
+  queryClient.invalidateQueries({ queryKey: ["cde", "plan", "overview", projectId] })
+  queryClient.invalidateQueries({ queryKey: ["cde", "plan", "sheets", projectId] })
+  queryClient.invalidateQueries({ queryKey: ["cde", "plan", "upload-log", projectId] })
+}
+
+export function useCdePlanUploadKits(projectId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ files, replace }: { files: File[]; replace: boolean }) =>
+      cdeApi.uploadPlanKits(projectId, files, replace),
+    onSuccess: () => invalidatePlan(queryClient, projectId),
+  })
+}
+
+export function useCdePlanUploadDrawings(projectId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ files, defaultKit }: { files: File[]; defaultKit: string }) =>
+      cdeApi.uploadPlanDrawings(projectId, files, defaultKit),
+    onSuccess: () => invalidatePlan(queryClient, projectId),
+  })
+}
+
+export function useCdePlanDueDates(projectId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (changes: Record<string, string | null>) =>
+      cdeApi.updatePlanDueDates(projectId, changes),
+    onSuccess: () => invalidatePlan(queryClient, projectId),
+  })
+}
+
+export function useCdePlanClear(projectId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => cdeApi.clearPlan(projectId),
+    onSuccess: () => invalidatePlan(queryClient, projectId),
   })
 }
